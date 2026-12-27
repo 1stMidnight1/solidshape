@@ -56,6 +56,12 @@ const UTILITY: DialogKind[] = ['measure', 'massProps', 'export', 'openSave', 'do
 const PLANE_BOX: Accept = { kinds: ['plane', 'face'], planar: true };
 const same = (a: SelectionItem, b: SelectionItem) => a.kind === b.kind && a.id === b.id;
 
+/** Engine messages, without its internal constraint names. */
+const readable = (e: unknown) => {
+  const text = (e instanceof Error ? e.message : String(e)).replace(/\s*\(conflicts with [^)]*\)/, '').trim();
+  const full = text.charAt(0).toUpperCase() + text.slice(1);
+  return /[.!?]$/.test(full) ? full : `${full}.`;
+};
 const versionOf = (s: AppState) => `${s.activeTabId}:${s.doc.revision}`;
 
 /** Every reply carries the whole model. Keep what did not change, so nothing is rebuilt or redrawn for it. */
@@ -107,7 +113,7 @@ export const App: React.FC = () => {
     setNotice({ text, error });
     timer.current = window.setTimeout(() => setNotice(null), error ? 6000 : 2600);
   }, []);
-  const fail = useCallback((e: unknown) => notify(e instanceof Error ? e.message : String(e), true), [notify]);
+  const fail = useCallback((e: unknown) => notify(readable(e), true), [notify]);
 
   // "Restore" undoes the last step, so the offer ends with the next change to the model.
   const version = versionOf(state);

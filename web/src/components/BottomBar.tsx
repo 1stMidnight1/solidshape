@@ -26,10 +26,19 @@ export const BottomBar: React.FC<BottomBarProps> = ({
 
   const openPlus = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
-    onOpenMenu(r.left, r.top - 108, [
-      { label: 'Create Part Studio', onClick: () => onAddTab('part-studio') },
-      { label: 'Create Assembly', disabled: true, tooltip: 'Post-V1 workspace (backend: assembly.*, joint.*)' },
-      { label: 'Create Variable Studio', disabled: true, tooltip: 'Use Variable Table (x) on the right rail' },
+    const off = (label: string, icon: string, tooltip: string): MenuEntry => ({ label, icon, disabled: true, tooltip });
+    onOpenMenu(r.left, r.top - 268, [
+      off('Applications', 'customFeature', 'Cloud applications do not exist here'),
+      off('Create Material Library', 'appearance', 'Not available in SolidCraft'),
+      off('Create Feature Studio', 'script', 'FeatureScript does not run in SolidCraft'),
+      { separator: true, label: '' },
+      { label: 'Create Part Studio', icon: 'cube', onClick: () => onAddTab('part-studio') },
+      off('Create Assembly', 'boolean', 'Planned: SolidCraft supports assemblies and joints'),
+      off('Create Variable Studio', 'variable', 'Use the variable table in the right rail'),
+      off('Create Drawing…', 'notes', 'Planned: SolidCraft supports drawings'),
+      off('Create folder', 'folder', 'Planned'),
+      { separator: true, label: '' },
+      off('Import…', 'export', 'Planned: SolidCraft reads STEP files'),
     ]);
   };
 

@@ -1,4 +1,4 @@
-import type { AppState, PreviewRequest, PreviewResponse } from './types';
+import type { AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse } from './types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -17,30 +17,33 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getState: () => requestJson<AppState>('/api/state'),
-  execute: (command: string, params: Record<string, unknown> = {}) =>
-    requestJson<{ result: unknown; state: AppState }>('/api/execute', {
+  execute: <R = Record<string, any>>(command: string, params: Record<string, unknown> = {}, ui?: FeatureUi) =>
+    requestJson<{ result: R; state: AppState }>('/api/execute', {
       method: 'POST',
-      body: JSON.stringify({ command, params }),
+      body: JSON.stringify({ command, params, ui }),
     }),
   inspectFeature: (feature: number | string) =>
-    requestJson<{ info: Record<string, unknown>; position: number | null }>('/api/feature/inspect', {
+    requestJson<{
+      info: Record<string, any>;
+      position: number | null;
+      featurePos: number | null;
+      ui: FeatureUi | null;
+      baseBodies: BodySnapshot[];
+    }>('/api/feature/inspect', {
       method: 'POST',
       body: JSON.stringify({ feature }),
     }),
-  redefineFeature: (payload: {
-    feature: number | string;
+  commitFeature: (payload: {
     command: string;
     params: Record<string, unknown>;
-    name?: string;
+    name: string;
+    ui: FeatureUi;
+    consumes: number[];
+    editing: number | null;
   }) =>
-    requestJson<{ result: unknown; state: AppState }>('/api/feature/redefine', {
+    requestJson<{ result: Record<string, any>; state: AppState }>('/api/feature/commit', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
-  editFeature: (feature: number | string, set: Record<string, unknown>) =>
-    requestJson<{ result: unknown; state: AppState }>('/api/feature/edit', {
-      method: 'POST',
-      body: JSON.stringify({ feature, set }),
     }),
   previewFeature: (payload: PreviewRequest, signal?: AbortSignal) =>
     requestJson<PreviewResponse>('/api/preview', {
@@ -84,6 +87,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  /** Asks before an action that would drop unsaved work. */
+  mayDiscard: (dirty: boolean) => !dirty || window.confirm('This document has changes that are not saved. Continue without saving?'),
   newFile: (name = 'Untitled document', units = 'mm') =>
     requestJson<{ state: AppState }>('/api/file/new', {
       method: 'POST',

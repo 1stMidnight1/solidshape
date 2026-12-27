@@ -1,0 +1,328 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../api';
+import type { AppState, BodySnapshot, DialogKind, PreviewResponse, SelectionItem, TimelineItem } from '../types';
+import { bodyModel, edgeItem, faceItem, findEdge, findFace, ownerFeature } from '../viewer/bodyModel';
+import { FEATURES, allFields, holeSize, hostBody, requiredBoxes, type Build, type Ctx, type Field, type Sels, type Values } from './defs';
+import { bodyItem } from '../viewer/bodyModel';
+
+export interface Session {
+  kind: DialogKind;
+  name: string;
+  renamed: boolean;
+  values: Values;
+  sels: Sels;
+  /** The selection box that takes clicks. */
+  focus: string | null;
+  touched: Set<string>;
+  /** Something was selected at least once, so empty boxes show as errors. */
+  started: boolean;
+  editing: { id: number; position: number; featurePos: number } | null;
+  base: BodySnapshot[] | null;
+}
+
+/** Sizes that carry over to the next feature of the same kind; an extrude always starts afresh. */
+const CARRY: DialogKind[] = ['fillet', 'chamfer', 'shell', 'thicken', 'draft', 'rib'];
+const SIZES_KEY = 'solidshape.lastSizes';
+const lastSizes: Partial<Record<DialogKind, Values>> = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(SIZES_KEY) || '{}');
+  } catch {
+    return {};
+  }
+})();
+
+export function nextName(timeline: TimelineItem[], title: string): string {
+  let n = 0;
+  for (const t of timeline) {
+    const m = t.name.match(/^(.*) (\d+)$/);
+    if (m && m[1] === title) n = Math.max(n, Number(m[2]));
+  }
+  return `${title} ${n + 1}`;
+}
+
+const boxFields = (fields: Field[], v: Values) => allFields(fields, v).filter((f): f is Extract<Field, { t: 'box' }> => f.t === 'box' && !f.off);
+
+export function accepts(f: Extract<Field, { t: 'box' }>, s: SelectionItem): boolean {
+  const a = f.accept;
+  if (s.kind === 'sketch') return Boolean(f.whole);
+  if (!a.kinds.includes(s.kind)) return false;
+  if (s.kind === 'face') {
+    if (a.planar && s.surfaceType !== 'plane') return false;
+    if (a.axial && !s.axis) return false;
+  }
+  if ((s.kind === 'edge' || s.kind === 'sketchCurve') && a.straight && !s.dir) return false;
+  return true;
+}
+
+export function useFeature(state: AppState, onState: (s: AppState) => void, onError: (m: string) => void) {
+  const [session, setSession] = useState<Session | null>(null);
+  const [preview, setPreview] = useState<PreviewResponse | null>(null);
+  const [opacity, setOpacity] = useState(0.7);
+  const [final, setFinal] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const seq = useRef(0);
+  const abort = useRef<AbortController | null>(null);
+
+  const ctx = useMemo<Ctx>(
+    () => ({ state, bodies: session?.base ?? state.bodies, editing: Boolean(session?.editing) }),
+    [state, session?.base, session?.editing]
+  );
+  const def = session ? FEATURES[session.kind] ?? null : null;
+  const fields = useMemo(() => (session && def ? def.fields(session.values, session.sels, ctx) : []), [session, def, ctx]);
+  const missing = useMemo(
+    () => (session ? requiredBoxes(fields, session.values).filter((f) => !session.sels[f.key]?.length).map((f) => f.key) : []),
+    [fields, session]
+  );
+  const built = useMemo<Build | string | null>(
+    () => (session && def && !missing.length ? def.build(session.values, session.sels, ctx) : null),
+    [session, def, missing, ctx]
+  );
+  const build = built && typeof built !== 'string' ? built : null;
+
+  const stopPreview = useCallback(() => {
+    seq.current++;
+    abort.current?.abort();
+    setPreview(null);
+  }, []);
+
+  // Live preview, rerun whenever what would be sent changes.
+  const editing = session?.editing ?? null;
+  const key = build ? JSON.stringify([build.command, build.params, editing, final]) : '';
+  useEffect(() => {
+    if (!build) {
+      stopPreview();
+      return;
+    }
+    const mine = ++seq.current;
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => {
+      abort.current?.abort();
+      abort.current = ctrl;
+      const tool = ['add', 'remove', 'intersect'].includes(build.op) && !final && 'operation' in build.params;
+      const { targets, ...rest } = build.params;
+      void targets;
+      // The part keeps its name while its feature is being edited.
+      const before = new Set(ctx.bodies.map((b) => b.name));
+      const own =
+        editing && !final && build.params.operation === 'new_body'
+          ? ctx.state.bodies.find((b) => !before.has(b.name) && b.faces.some((f) => ownerFeature(f.name) === editing.id))?.name
+          : undefined;
+      api
+        .previewFeature(
+          {
+            command: build.command,
+            params: own ? { ...build.params, body_name: own } : build.params,
+            editing: editing && { id: editing.id, position: editing.position },
+            finalPreview: final,
+            ghost: tool ? { command: build.command, params: { ...rest, operation: 'new_body' } } : null,
+          },
+          ctrl.signal
+        )
+        .then((r) => {
+          if (mine !== seq.current || r.stale) return;
+          // The engine still holds the name for the rolled-back part and answers with "Part 1 (2)".
+          const made = own && r.created?.length === 1 ? r.created[0] : null;
+          const bodies = made ? r.bodies?.map((b) => (b.name === made ? { ...b, name: own! } : b)) : r.bodies;
+          setPreview({ ...r, bodies, created: made ? [own!] : r.created, op: build.op });
+        })
+        .catch((e) => {
+          if (mine === seq.current && e?.name !== 'AbortError') setPreview({ ok: false, error: e.message });
+        });
+    }, 40);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  const close = useCallback(() => {
+    stopPreview();
+    setSession(null);
+    setFinal(false);
+  }, [stopPreview]);
+
+  /** Applies what follows from a new set of selections: operation, scope, titles. */
+  const settle = useCallback(
+    (s: Session, c: Ctx): Session => {
+      const d = FEATURES[s.kind]!;
+      let values = s.values;
+      if (d.adapt && !s.editing) values = { ...values, ...d.adapt(values, s.sels, c, s.touched) };
+      let sels = s.sels;
+      if (!s.editing && !s.touched.has('scope') && 'op' in values && values.op !== 'new') {
+        const host = hostBody(s.sels.profiles, c) ?? c.bodies.filter((b) => b.visible)[0]?.name;
+        if (host && sels.scope?.[0]?.body !== host) sels = { ...sels, scope: [bodyItem(host)] };
+      }
+      if (s.kind === 'hole' && !s.touched.has('scope') && sels.points?.length && !sels.scope?.length) {
+        const all = c.bodies.filter((b) => b.visible);
+        if (all.length === 1) sels = { ...sels, scope: [bodyItem(all[0].name)] };
+      }
+      const name = d.autoTitle && !s.renamed ? d.autoTitle(values) : s.name;
+      return { ...s, values, sels, name };
+    },
+    []
+  );
+
+  const open = useCallback(
+    (kind: DialogKind, picked: SelectionItem[], from: AppState = state) => {
+      const d = FEATURES[kind];
+      if (!d) return;
+      const values = { ...d.defaults, ...lastSizes[kind] };
+      const c: Ctx = { state: from, bodies: from.bodies, editing: false };
+      const boxes = boxFields(d.fields(values, {}, c), values);
+      const sels: Sels = {};
+      for (const item of picked) {
+        const box = boxes.find((b) => b.key !== 'scope' && accepts(b, item) && !(b.max && (sels[b.key]?.length ?? 0) >= b.max));
+        if (box) sels[box.key] = [...(sels[box.key] || []), item];
+      }
+      const focus = boxes.find((b) => b.key !== 'scope' && !sels[b.key]?.length)?.key ?? boxes[0]?.key ?? null;
+      const started = Object.keys(sels).length > 0;
+      setPreview(null);
+      setFinal(false);
+      setSession(
+        settle(
+          { kind, name: nextName(from.timeline, d.title), renamed: false, values, sels, focus: started ? (boxes[0]?.key ?? focus) : focus, touched: new Set(), started, editing: null, base: null },
+          c
+        )
+      );
+    },
+    [state, settle]
+  );
+
+  const edit = useCallback(
+    async (item: TimelineItem) => {
+      const r = await api.inspectFeature(item.id);
+      const ui = r.ui;
+      const kind = ui?.kind;
+      const d = kind && FEATURES[kind];
+      if (!ui || !kind || !d) throw new Error(`${item.name} was not made in SolidShape, so its dialog cannot be reopened.`);
+      const models = r.baseBodies.map(bodyModel);
+      const sels: Sels = {};
+      for (const [k, list] of Object.entries(ui.sels)) {
+        sels[k] = list.map((s) => {
+          // The model may have changed since: take the entity as it is now.
+          if (s.kind === 'face') {
+            const f = findFace(models, s);
+            const now = f && faceItem(f.m, f.face, state.timeline);
+            return now ? { ...now, point: s.point && f.m.faces.get(f.face)?.surface_type !== 'plane' ? now.point : now.point ?? s.point } : s;
+          }
+          if (s.kind === 'edge') {
+            const e = findEdge(models, s);
+            return e ? edgeItem(e.m, e.e, state.timeline) : s;
+          }
+          return s;
+        });
+      }
+      const values = { ...d.defaults, ...ui.values };
+      const c: Ctx = { state, bodies: r.baseBodies, editing: true };
+      const boxes = boxFields(d.fields(values, sels, c), values);
+      setPreview(null);
+      setFinal(false);
+      setSession({
+        kind,
+        name: item.name,
+        renamed: d.autoTitle?.(values) !== item.name,
+        values,
+        sels,
+        focus: boxes[0]?.key ?? null,
+        touched: new Set(['op', 'scope', 'flip']),
+        started: true,
+        editing: { id: item.id, position: r.position ?? item.pos, featurePos: r.featurePos ?? item.pos },
+        base: r.baseBodies,
+      });
+    },
+    [state]
+  );
+
+  const update = useCallback(
+    (fn: (s: Session) => Session) => setSession((s) => (s ? settle(fn(s), { state, bodies: s.base ?? state.bodies, editing: Boolean(s.editing) }) : s)),
+    [settle, state]
+  );
+
+  const setValue = useCallback(
+    (key: string, value: unknown) =>
+      update((s) => {
+        const values: Values = { ...s.values, [key]: value };
+        const touched = new Set(s.touched).add(key);
+        // A cut goes into the material, so choosing Remove turns the arrow round until the user turns it back.
+        if (key === 'op' && s.kind === 'extrude' && !touched.has('flip')) values.flip = value === 'remove' || value === 'intersect';
+        if (s.kind === 'hole' && ['standard', 'type', 'size', 'bolt', 'fit', 'pitch'].includes(key)) Object.assign(values, holeSize(values, key));
+        const next = { ...s, values, touched };
+        const fs = boxFields(FEATURES[s.kind]!.fields(values, s.sels, ctx), values);
+        const keep = fs.some((f) => f.key === s.focus);
+        const empty = fs.find((f) => f.key !== 'scope' && !s.sels[f.key]?.length);
+        return { ...next, focus: keep && !(empty && !['depth', 'flip'].includes(key) && !s.sels[s.focus!]?.length) ? s.focus : empty?.key ?? fs[0]?.key ?? null };
+      }),
+    [update, ctx]
+  );
+
+  /** A click in the view or the feature list, while a dialog is open. */
+  const pick = useCallback(
+    (item: SelectionItem) =>
+      update((s) => {
+        const boxes = boxFields(FEATURES[s.kind]!.fields(s.values, s.sels, ctx), s.values);
+        const box = boxes.find((b) => b.key === s.focus);
+        if (!box || !accepts(box, item)) return s;
+        const list = s.sels[box.key] || [];
+        const have = list.some((x) => x.kind === item.kind && x.id === item.id);
+        const next = have ? list.filter((x) => !(x.kind === item.kind && x.id === item.id)) : box.max === 1 ? [item] : [...list, item];
+        const sels = { ...s.sels, [box.key]: next };
+        const touched = box.key === 'scope' ? new Set(s.touched).add('scope') : s.touched;
+        // A box for a single entity is done after one click: the next empty one takes over.
+        let focus = s.focus;
+        if (!have && box.max === 1) focus = boxes.find((b) => b.key !== 'scope' && !sels[b.key]?.length)?.key ?? s.focus;
+        return { ...s, sels, touched, focus, started: true };
+      }),
+    [update, ctx]
+  );
+
+  const removePick = useCallback(
+    (key: string, index: number) =>
+      update((s) => ({
+        ...s,
+        sels: { ...s.sels, [key]: index < 0 ? [] : s.sels[key].filter((_, i) => i !== index) },
+        touched: key === 'scope' ? new Set(s.touched).add('scope') : s.touched,
+        focus: key,
+      })),
+    [update]
+  );
+
+  const accept = useCallback(async () => {
+    if (!session || !build || busy) return;
+    setBusy(true);
+    try {
+      const f = allFields(fields, session.values);
+      lastSizes[session.kind] = {
+        ...lastSizes[session.kind],
+        ...Object.fromEntries(f.filter((x) => x.t === 'num' && x.unit !== '').map((x) => [(x as { key: string }).key, session.values[(x as { key: string }).key]])),
+      };
+      if (!CARRY.includes(session.kind)) delete lastSizes[session.kind];
+      localStorage.setItem(SIZES_KEY, JSON.stringify(lastSizes));
+      const r = await api.commitFeature({
+        command: build.command,
+        params: build.params,
+        name: session.name,
+        ui: { kind: session.kind, values: session.values, sels: session.sels },
+        consumes: build.consumes,
+        editing: session.editing?.id ?? null,
+      });
+      onState(r.state);
+      close();
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      setPreview((p) => ({ ...(p || {}), ok: false, error: m }));
+      onError(m);
+    } finally {
+      setBusy(false);
+    }
+  }, [session, build, busy, fields, onState, onError, close]);
+
+  const error = typeof built === 'string' ? built : preview && preview.ok === false ? preview.error || 'This cannot be built.' : null;
+  const invalid = Boolean(session) && (!build || Boolean(error));
+
+  /** Whether anything comes after the feature being edited, so "Final" has something to show. */
+  const hasLater = Boolean(session?.editing && state.timeline.some((t) => t.pos > session.editing!.featurePos));
+
+  return {
+    session, hasLater, def, fields, missing, build, preview, error, invalid, busy, opacity, final,
+    setOpacity, setFinal, open, edit, close, accept, setValue, pick, removePick, update,
+  };
+}
+export type FeatureApi = ReturnType<typeof useFeature>;

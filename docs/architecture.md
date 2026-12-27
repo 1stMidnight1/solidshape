@@ -39,6 +39,9 @@ Desktop Compute Host (This Windows PC)
    - Default save location during development: `projects/` inside the `solidshape` project folder (git-ignored). For installed builds later, default to the app's configured projects directory (note: on Windows, `Program Files` requires admin rights to write, so use a user-writable default like `%LOCALAPPDATA%\SolidShape\Projects` or a portable `data/projects/` folder next to the executable).
    - Files remain in SolidCraft's native format so they stay compatible with stock SolidCraft.
 
+   - A `.sc` file holds one design, so the studio that is open goes into the file itself and the others go into a folder beside it, `<name> studios/`. Move or copy the two together.
+   - What SolidCraft has no field for is stored as document metadata. `app.solidshape.ui` holds dialog values, hidden items, colours and dimension text positions; `app.solidshape.studios` lists the studios in tab order. The engine accepts only an object under a reverse-DNS key, at most 64 KiB each; larger studio data is deflated.
+
 5. **Input & Laptop Compatibility**
    - Support both classic Onshape mouse bindings (right-drag orbit, middle-drag pan, scroll zoom) **and** laptop trackpad ergonomics (two-finger scroll/pan, pinch-to-zoom, modifier-drag orbit options).
    - Responsive layout tuned for laptop viewports (e.g. 1280×720–1440×900) as well as large desktop monitors.

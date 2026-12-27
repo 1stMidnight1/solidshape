@@ -1,0 +1,290 @@
+import React from 'react';
+import { Icon } from '../icons';
+import type { DialogKind, MenuEntry, SketchTool } from '../types';
+
+export type Tool =
+  | '|'
+  | {
+      icon: string;
+      tip: string;
+      label?: string;
+      active?: boolean;
+      off?: boolean;
+      run?: () => void;
+      menu?: MenuEntry[];
+    };
+
+/** One row of tools. Button, arrow and gap widths are Onshape's, so tools sit where its users expect them. */
+const Toolbar: React.FC<{ name: string; tools: Tool[]; onOpenMenu: (x: number, y: number, entries: MenuEntry[]) => void; onSearch: () => void }> = ({
+  name,
+  tools,
+  onOpenMenu,
+  onSearch,
+}) => {
+  const [open, setOpen] = React.useState(-1);
+  React.useEffect(() => {
+    if (open < 0) return;
+    const shut = () => setOpen(-1);
+    window.addEventListener('pointerdown', shut);
+    window.addEventListener('keydown', shut);
+    return () => {
+      window.removeEventListener('pointerdown', shut);
+      window.removeEventListener('keydown', shut);
+    };
+  }, [open]);
+  return (
+  <div className="ss-tools" role="toolbar" aria-label={name}>
+    {tools.map((t, i) =>
+      t === '|' ? (
+        <span key={i} className="gap" />
+      ) : (
+        <React.Fragment key={`${t.icon}-${i}`}>
+          <button
+            type="button"
+            className={`tool ${t.active || open === i ? 'active' : ''} ${t.label ? 'wide' : ''}`}
+            title={t.tip}
+            disabled={t.off}
+            onClick={t.run}
+          >
+            <Icon name={t.icon} size={20} />
+            {t.label ? <span>{t.label}</span> : null}
+          </button>
+          {t.menu ? (
+            <button
+              type="button"
+              className={`more ${open === i ? 'active' : ''}`}
+              title={`More ${t.tip.toLowerCase().replace(/ \(.*/, '')} tools`}
+              onClick={(e) => {
+                const r = e.currentTarget.previousElementSibling!.getBoundingClientRect();
+                setOpen(i);
+                onOpenMenu(
+                  r.left - 1,
+                  r.bottom + 2,
+                  t.menu!.map((m) => (m.separator ? m : { ...m, checked: false, tall: true, icon: m.icon ?? MENU_ICONS[m.label] ?? t.icon }))
+                );
+              }}
+            >
+              <i />
+            </button>
+          ) : null}
+        </React.Fragment>
+      )
+    )}
+    <button type="button" className="search" title="Search tools (alt+c)" onClick={onSearch}>
+      Search tools… <kbd>alt</kbd>
+      <kbd>c</kbd>
+    </button>
+  </div>
+  );
+};
+
+/** Entries whose icon is not simply the one of the tool they sit under. */
+const MENU_ICONS: Record<string, string> = {
+  'Linear pattern': 'patternLinear',
+  'Circular pattern': 'patternCircular',
+  'Curve pattern': 'sweep',
+  'Delete face': 'deletePart',
+  'Move face': 'transform',
+  Variable: 'variable',
+  Helix: 'thread',
+  '3D fit spline': 'spline',
+  'Projected curve': 'project',
+  'Bridging curve': 'spline',
+  'Composite curve': 'spline',
+  'Composite part': 'part',
+  'Mate connector': 'origin',
+  'Center point rectangle': 'rectCenter',
+  'Corner rectangle': 'rect',
+  'Aligned rectangle': 'rect',
+  Slot: 'offset',
+  Transform: 'transform',
+};
+
+interface Shared {
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  onOpenMenu: (x: number, y: number, entries: MenuEntry[]) => void;
+  onSearch: () => void;
+}
+const history = (p: Shared): Tool[] => [
+  { icon: 'undo', tip: 'Undo (ctrl+z)', off: !p.canUndo, run: p.onUndo },
+  { icon: 'redo', tip: 'Redo (ctrl+y)', off: !p.canRedo, run: p.onRedo },
+  '|',
+];
+const planned = (label: string, tooltip = 'Planned: SolidCraft supports it'): MenuEntry => ({ label, disabled: true, tooltip });
+const gap = (label: string): MenuEntry => ({ label, disabled: true, tooltip: 'Not available in SolidCraft' });
+
+export const FeatureToolbar: React.FC<Shared & { active: DialogKind | null; onOpen: (k: DialogKind) => void }> = (p) => {
+  const tool = (kind: DialogKind, icon: string, tip: string, menu?: MenuEntry[]): Tool => ({
+    icon,
+    tip,
+    menu,
+    active: p.active === kind,
+    run: () => p.onOpen(kind),
+  });
+  // The pattern tool stays the one used last.
+  const [pattern, setPattern] = React.useState<DialogKind>('linearPattern');
+  React.useEffect(() => {
+    if (p.active === 'linearPattern' || p.active === 'circularPattern') setPattern(p.active);
+  }, [p.active]);
+  const go = (label: string, kind: DialogKind, shortcut?: string): MenuEntry => ({ label, shortcut, onClick: () => p.onOpen(kind) });
+  return (
+    <Toolbar
+      name="Part Studio features"
+      onOpenMenu={p.onOpenMenu}
+      onSearch={p.onSearch}
+      tools={[
+        ...history(p),
+        { ...(tool('sketch', 'sketch', 'Sketch (shift+s)') as Exclude<Tool, '|'>), label: 'Sketch' },
+        '|',
+        tool('extrude', 'extrude', 'Extrude (shift+e)'),
+        tool('revolve', 'revolve', 'Revolve (shift+w)'),
+        tool('sweep', 'sweep', 'Sweep'),
+        tool('loft', 'loft', 'Loft'),
+        tool('thicken', 'thicken', 'Thicken', [go('Thicken', 'thicken'), planned('Enclose')]),
+        '|',
+        tool('fillet', 'fillet', 'Fillet (shift+f)', [go('Fillet', 'fillet', 'shift+f'), planned('Face blend')]),
+        tool('chamfer', 'chamfer', 'Chamfer'),
+        tool('draft', 'draft', 'Draft', [go('Draft', 'draft'), gap('Body draft')]),
+        tool('rib', 'rib', 'Rib'),
+        tool('shell', 'shell', 'Shell'),
+        tool('hole', 'hole', 'Hole'),
+        { icon: 'thread', tip: 'External thread (planned: SolidCraft supports it)', off: true },
+        '|',
+        tool(pattern, pattern === 'circularPattern' ? 'patternCircular' : 'patternLinear', pattern === 'circularPattern' ? 'Circular pattern' : 'Linear pattern', [
+          go('Linear pattern', 'linearPattern'),
+          go('Circular pattern', 'circularPattern'),
+          planned('Curve pattern'),
+        ]),
+        tool('mirror', 'mirror', 'Mirror'),
+        '|',
+        tool('boolean', 'boolean', 'Boolean'),
+        tool('split', 'split', 'Split'),
+        tool('transform', 'transform', 'Transform', [go('Transform', 'transform'), planned('Wrap'), planned('Decal')]),
+        tool('deletePart', 'deletePart', 'Delete part'),
+        '|',
+        tool('moveFace', 'modifyFillet', 'Move face', [
+          gap('Modify fillet'),
+          go('Delete face', 'deleteFace'),
+          go('Move face', 'moveFace'),
+          planned('Replace face'),
+        ]),
+        '|',
+        tool('plane', 'plane', 'Plane', [
+          go('Plane', 'plane'),
+          go('Variable', 'variables'),
+          { separator: true, label: '' },
+          planned('Offset surface'),
+          planned('Boundary surface'),
+          planned('Fill'),
+          planned('Ruled surface'),
+          { separator: true, label: '' },
+          gap('Helix'),
+          planned('3D fit spline'),
+          planned('Projected curve'),
+          gap('Bridging curve'),
+          gap('Composite curve'),
+          gap('Composite part'),
+          planned('Mate connector'),
+        ]),
+        '|',
+        { icon: 'frame', tip: 'Frames (not available in SolidCraft)', off: true },
+        { icon: 'sheetMetal', tip: 'Sheet metal (planned)', off: true },
+        { icon: 'customFeature', tip: 'Custom features (FeatureScript does not run in SolidCraft)', off: true },
+      ]}
+    />
+  );
+};
+
+export interface ConstraintTool {
+  command: string;
+  label: string;
+}
+export const CONSTRAINTS: Array<ConstraintTool & { key: string }> = [
+  { label: 'Coincident', command: 'coincident', key: 'i' },
+  { label: 'Concentric', command: 'concentric', key: 'shift+o' },
+  { label: 'Parallel', command: 'parallel', key: 'b' },
+  { label: 'Tangent', command: 'tangent', key: 't' },
+  { label: 'Horizontal', command: 'horizontal', key: 'h' },
+  { label: 'Vertical', command: 'vertical', key: 'v' },
+  { label: 'Perpendicular', command: 'perpendicular', key: 'shift+l' },
+  { label: 'Equal', command: 'equal', key: 'e' },
+  { label: 'Midpoint', command: 'midpoint', key: 'shift+m' },
+  { label: 'Symmetric', command: 'symmetry', key: 'shift+q' },
+  { label: 'Fix', command: 'fix', key: 'shift+j' },
+];
+
+export const SketchToolbar: React.FC<
+  Shared & {
+    /** Off until the sketch has a plane. */
+    ready: boolean;
+    tool: SketchTool;
+    construction: boolean;
+    constraint: ConstraintTool | null;
+    onTool: (t: SketchTool) => void;
+    onConstruction: () => void;
+    onExtrude: () => void;
+    onRevolve: () => void;
+    onConstraint: (c: ConstraintTool) => void;
+  }
+> = (p) => {
+  const [rect, setRect] = React.useState<SketchTool>('rectCorner');
+  const pick = (t: SketchTool) => () => p.onTool(p.tool === t ? 'select' : t);
+  const tool = (t: SketchTool, icon: string, tip: string, menu?: MenuEntry[]): Tool => ({ icon, tip, menu, active: p.tool === t, off: !p.ready, run: pick(t) });
+  const entry = (label: string, t: SketchTool, shortcut?: string): MenuEntry => ({ label, shortcut, checked: p.tool === t, onClick: () => p.onTool(t) });
+  const setRectTool = (t: SketchTool) => () => {
+    setRect(t);
+    p.onTool(t);
+  };
+  React.useEffect(() => {
+    if (p.tool === 'rectCorner' || p.tool === 'rectCenter') setRect(p.tool);
+  }, [p.tool]);
+  const list = CONSTRAINTS.map((c) => ({ label: c.label, shortcut: c.key, checked: p.constraint?.command === c.command, onClick: () => p.onConstraint(c) }));
+  return (
+    <Toolbar
+      name="Sketch tools"
+      onOpenMenu={p.onOpenMenu}
+      onSearch={p.onSearch}
+      tools={[
+        ...history(p),
+        { icon: 'extrude', tip: 'Extrude (shift+e)', off: !p.ready, run: p.onExtrude },
+        { icon: 'revolve', tip: 'Revolve (shift+w)', off: !p.ready, run: p.onRevolve },
+        '|',
+        tool('line', 'line', 'Line (l)', [entry('Line', 'line', 'l'), planned('Midpoint line')]),
+        tool(rect, rect === 'rectCenter' ? 'rectCenter' : 'rect', rect === 'rectCenter' ? 'Center point rectangle (r)' : 'Corner rectangle (g)', [
+          { label: 'Corner rectangle', shortcut: 'g', checked: p.tool === 'rectCorner', onClick: setRectTool('rectCorner') },
+          { label: 'Center point rectangle', shortcut: 'r', checked: p.tool === 'rectCenter', onClick: setRectTool('rectCenter') },
+          planned('Aligned rectangle'),
+        ]),
+        tool('circle', 'circle', 'Center point circle (c)', [entry('Center point circle', 'circle', 'c'), planned('3 point circle'), planned('Ellipse')]),
+        tool('arc3pt', 'arc', '3 point arc (a)', [entry('3 point arc', 'arc3pt', 'a'), planned('Tangent arc'), planned('Center point arc'), gap('Elliptical arc')]),
+        tool('polygon', 'polygon', 'Inscribed polygon', [entry('Inscribed polygon', 'polygon'), planned('Circumscribed polygon')]),
+        { icon: 'spline', tip: 'Spline (planned)', off: true, menu: [planned('Spline'), planned('Bezier'), planned('Spline point')] },
+        tool('point', 'point', 'Point'),
+        { icon: 'text', tip: 'Text (planned)', off: true },
+        { icon: 'project', tip: 'Use (planned)', off: true, menu: [planned('Use'), planned('Intersection')] },
+        { icon: 'construction', tip: 'Construction (q)', active: p.construction, off: !p.ready, run: p.onConstruction },
+        '|',
+        { icon: 'sketchFillet', tip: 'Sketch fillet (planned)', off: true, menu: [planned('Sketch fillet'), planned('Sketch chamfer')] },
+        { icon: 'trim', tip: 'Trim (planned)', off: true, menu: [planned('Trim'), planned('Extend'), planned('Split')] },
+        { icon: 'offset', tip: 'Offset (planned)', off: true, menu: [planned('Offset'), planned('Slot')] },
+        { icon: 'mirror', tip: 'Mirror (planned)', off: true },
+        { icon: 'patternLinear', tip: 'Linear pattern (planned)', off: true, menu: [planned('Linear pattern'), planned('Circular pattern'), planned('Transform')] },
+        { icon: 'dxf', tip: 'Insert DXF or DWG (planned)', off: true, menu: [planned('Insert DXF or DWG'), planned('Insert image')] },
+        '|',
+        tool('dimension', 'dimension', 'Dimension (d)'),
+        '|',
+        {
+          icon: 'constraint',
+          tip: p.constraint?.label ?? 'Coincident (i)',
+          active: p.tool === 'constraint',
+          off: !p.ready,
+          run: () => p.onConstraint(p.constraint ?? CONSTRAINTS[0]),
+          menu: [...list, { separator: true, label: '' }, gap('Pierce'), gap('Normal'), gap('Curvature')],
+        },
+      ]}
+    />
+  );
+};

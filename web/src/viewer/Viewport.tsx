@@ -1,0 +1,464 @@
+import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import type {
+  Accept,
+  BodySnapshot,
+  Callout,
+  PlaneItem,
+  PreviewArrow,
+  SelectionItem,
+  SketchDetail,
+  SketchSummary,
+  TimelineItem,
+  Vec2,
+  VisualStyle,
+} from '../types';
+import { bodyModel, findFace } from './bodyModel';
+import { Overlay } from './Overlay';
+import { hitFace, pickAt, type PickWorld } from './pick';
+import { VIEWS, toThree, uprightView, type CameraRig, type StandardView } from './rig';
+import { StudioScene, type Mark, type PlaneDraw, type SceneTheme, type SketchDraw } from './scene';
+import type { SketchTools } from './SketchTools';
+import { Basis, DEFAULT_FRAMES, curvePoints, frameNormal, isImprint, sketchFrame } from './sketchGeom';
+
+export interface GhostDraw {
+  snap: BodySnapshot;
+  /** Null: the part's own colour. */
+  color: string | null;
+  opacity: number;
+  /** Material the feature takes away. */
+  cut?: boolean;
+}
+
+export interface ViewportHandle {
+  view(q: THREE.Quaternion): void;
+  standard(view: StandardView): void;
+  fit(): void;
+  normalTo(): void;
+}
+
+interface ViewportProps {
+  handle: React.RefObject<ViewportHandle | null>;
+  rig: CameraRig;
+  sketch: SketchTools;
+  bodies: BodySnapshot[];
+  ghosts: GhostDraw[];
+  /** What the cursor picks against: the model before the open feature, not its preview. */
+  pickBodies: BodySnapshot[];
+  timeline: TimelineItem[];
+  planes: PlaneItem[];
+  hiddenPlanes: string[];
+  sketches: SketchSummary[];
+  /** Ids of the finished sketches to draw; the rest only light up when hovered in the list. */
+  shownSketches: Set<number>;
+  activeSketch: SketchDetail | null;
+  theme: SceneTheme;
+  visualStyle: VisualStyle;
+  section: { axis: 'x' | 'y' | 'z'; offset: number } | null;
+  selection: SelectionItem[];
+  /** Hovered in the feature list. */
+  listHover: SelectionItem | null;
+  inDialog: boolean;
+  accept: Accept | null;
+  arrow: PreviewArrow | null;
+  callout: Callout | null;
+  showConstraints: boolean;
+  onPick: (item: SelectionItem) => void;
+  onEmpty: () => void;
+  onContextMenu: (x: number, y: number) => void;
+  onFlip: () => void;
+  onArrowDrag: (deltaMm: number, done: boolean) => void;
+  onSelectDimension: (id: string) => void;
+  onDimensionText: (id: string, at: Vec2) => void;
+}
+
+const PLANE_HALF = 75;
+
+export const Viewport: React.FC<ViewportProps> = (props) => {
+  const { rig, sketch, theme, visualStyle, selection, accept, inDialog } = props;
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const sceneRef = useRef<StudioScene | null>(null);
+  const [hover, setHover] = useState<SelectionItem | null>(null);
+  const [ready, setReady] = useState(0);
+
+  const models = useMemo(() => props.pickBodies.filter((b) => b.visible && b.triangles.length).map(bodyModel), [props.pickBodies]);
+
+  const finished = useMemo<SketchDraw[]>(
+    () =>
+      props.sketches.flatMap((s) => {
+        const frame = sketchFrame(s.detail);
+        if (!s.detail || !frame || s.id == null) return [];
+        if (props.activeSketch && (props.activeSketch.id ?? props.activeSketch.sketch) === s.id) return [];
+        return [{ id: Number(s.id), name: String(s.name), detail: s.detail, basis: new Basis(frame) }];
+      }),
+    [props.sketches, props.activeSketch]
+  );
+  const sketches = useMemo(() => finished.filter((s) => props.shownSketches.has(s.id)), [finished, props.shownSketches]);
+  const active = useMemo<SketchDraw | null>(() => {
+    const d = props.activeSketch;
+    const frame = sketchFrame(d);
+    return d && frame ? { id: Number(d.id ?? d.sketch), name: String(d.name), detail: d, basis: new Basis(frame) } : null;
+  }, [props.activeSketch]);
+
+  /** A sketch on a face is laid out around that face. */
+  const middle = useMemo<Vec2>(() => {
+    const box = new THREE.Box2();
+    for (const c of active?.detail.curves || []) if (isImprint(c)) for (const p of curvePoints(c)) box.expandByPoint(new THREE.Vector2(...p));
+    if (box.isEmpty()) return [0, 0];
+    const c = box.getCenter(new THREE.Vector2());
+    return [c.x, c.y];
+  }, [active]);
+  /** Its plane outline takes its size from the view the sketch was opened in. */
+  const outline = useRef<{ id: number; half: Vec2 } | null>(null);
+  if (!active) outline.current = null;
+  else if (outline.current?.id !== active.id) {
+    outline.current = { id: active.id, half: [(0.4137 * rig.width) / rig.pose.ppm, (0.35 * rig.height) / rig.pose.ppm] };
+  }
+
+  const half = useMemo(() => {
+    let m = 0;
+    for (const b of models) for (const v of [b.box.min, b.box.max]) m = Math.max(m, Math.abs(v.x), Math.abs(v.y), Math.abs(v.z));
+    return Math.max(PLANE_HALF, m * 1.1);
+  }, [models]);
+
+  const planes = useMemo<PlaneDraw[]>(() => {
+    const hidden = new Set(props.hiddenPlanes);
+    return [
+      ...['Top', 'Front', 'Right'].filter((n) => !hidden.has(n)).map((n) => ({ name: n, frame: DEFAULT_FRAMES[n], half })),
+      ...props.planes.filter((p) => !p.hidden).map((p) => ({ name: p.name, frame: p.frame, half, faint: p.id < 0 })),
+    ];
+  }, [props.planes, props.hiddenPlanes, half]);
+
+  const clip = useMemo(() => {
+    if (!props.section) return null;
+    const d = toThree(props.section.axis === 'x' ? [-1, 0, 0] : props.section.axis === 'y' ? [0, -1, 0] : [0, 0, -1]);
+    return new THREE.Plane(d, props.section.offset);
+  }, [props.section]);
+
+  const originVisible = !props.hiddenPlanes.includes('Origin');
+  const world: PickWorld = {
+    rig,
+    models,
+    planes: active ? [] : planes,
+    sketches: active ? [active] : sketches,
+    timeline: props.timeline,
+    originVisible: originVisible || Boolean(active),
+    clip,
+  };
+
+  // Handlers read the latest props through this, so the listeners are attached once.
+  const live = useRef({ props, world, active, hover });
+  live.current = { props, world, active, hover };
+
+  /* ------------------------------------------------------------ camera */
+
+  const corners = () => {
+    const box = new THREE.Box3();
+    for (const m of models) box.union(m.box);
+    if (planes.length) box.union(new THREE.Box3(new THREE.Vector3(-half, -half, -half), new THREE.Vector3(half, half, half)));
+    for (const s of [...sketches, ...(active ? [active] : [])]) {
+      for (const c of s.detail.curves || []) for (const p of curvePoints(c)) box.expandByPoint(s.basis.to3(p));
+    }
+    if (box.isEmpty()) return [];
+    const { min, max } = box;
+    return [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z));
+  };
+
+  useImperativeHandle(props.handle, () => ({
+    view: (q) => rig.animateTo(rig.fitPose(corners(), q)),
+    standard: (view) => rig.animateTo(rig.fitPose(corners(), VIEWS[view]())),
+    fit: () => rig.animateTo(rig.fitPose(corners(), rig.pose.q)),
+    normalTo: () => {
+      const s = selection.find((x) => x.kind === 'face' || x.kind === 'plane');
+      if (s?.kind === 'face') {
+        const f = findFace(models, s);
+        const info = f?.m.faces.get(f.face);
+        if (info?.plane_normal) {
+          rig.animateTo({ q: uprightView(info.plane_normal), target: toThree(info.centroid ?? info.point ?? [0, 0, 0]) });
+          return;
+        }
+      }
+      if (!s && active) {
+        rig.animateTo({ q: uprightView(frameNormal(sketchFrame(active.detail)!)), target: active.basis.to3(middle) });
+        return;
+      }
+      const frame = planes.find((p) => p.name === s?.id)?.frame;
+      if (!frame) return;
+      rig.animateTo({ q: uprightView(frameNormal(frame)), target: toThree(frame.origin) });
+    },
+  }));
+
+  /* ------------------------------------------------------------ scene */
+
+  useEffect(() => {
+    const scene = new StudioScene(canvasRef.current!, rig);
+    sceneRef.current = scene;
+    const size = () => {
+      const r = wrapRef.current!.getBoundingClientRect();
+      scene.resize(r.width, r.height);
+      rig.resize(r.width, r.height);
+    };
+    size();
+    const ro = new ResizeObserver(size);
+    ro.observe(wrapRef.current!);
+    let raf = 0;
+    const loop = (now: number) => {
+      rig.tick(now);
+      pump.current();
+      scene.frame();
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    setReady((n) => n + 1);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      scene.dispose();
+      sceneRef.current = null;
+    };
+  }, [rig]);
+
+  useEffect(() => sceneRef.current?.setBackground(theme.background), [theme, ready]);
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    scene.clip = clip;
+    scene.setBodies(
+      props.bodies.filter((b) => b.triangles.length).map((b) => ({ m: bodyModel(b), color: b.color || theme.part, opacity: b.opacity ?? 1 })),
+      visualStyle,
+      theme.edge
+    );
+  }, [props.bodies, visualStyle, theme, clip, ready]);
+  useEffect(() => sceneRef.current?.setPlanes(planes, theme.planeBorder), [planes, theme, ready]);
+  useEffect(() => sceneRef.current?.setSketches(sketches), [sketches, ready]);
+  const note = JSON.stringify(props.callout);
+  useEffect(() => sceneRef.current?.setCallout(JSON.parse(note)), [note, ready]);
+  useEffect(() => {
+    const [w, h] = outline.current?.half ?? [0, 0];
+    sceneRef.current?.setActiveSketch(active, [middle[0] - w, middle[1] - h, middle[0] + w, middle[1] + h]);
+    sketch.setContext(active?.detail ?? null, active?.basis ?? null);
+  }, [active, middle, sketch, ready]);
+
+  const allSketches = useMemo(() => (active ? [...finished, active] : finished), [finished, active]);
+  const profiles = useMemo(() => {
+    const picked = new Set(selection.filter((s) => s.kind === 'region' || s.kind === 'sketch').map((s) => s.sketch));
+    return allSketches.filter((s) => picked.has(s.id)).map((s) => s.basis);
+  }, [selection, allSketches]);
+  useEffect(() => {
+    sceneRef.current?.setGhosts(
+      props.ghosts
+        .filter((g) => g.snap.triangles.length)
+        .map((g) => ({ m: bodyModel(g.snap), color: g.color || g.snap.color || theme.part, opacity: g.opacity, edge: theme.edge, cut: g.cut })),
+      profiles
+    );
+  }, [props.ghosts, profiles, theme, clip, ready]);
+  useEffect(() => {
+    const faint = props.ghosts.some((g) => g.cut);
+    const marks: Mark[] = selection.map((item) => ({ item, style: inDialog ? 'dialog' : 'select', faint }));
+    sceneRef.current?.setMarks('marks', marks, models, planes, allSketches);
+  }, [selection, inDialog, models, planes, allSketches, ready]);
+  const shownHover = hover ?? (active && props.listHover?.kind === 'plane' ? null : props.listHover);
+  useEffect(() => {
+    const on = shownHover && !selection.some((s) => s.kind === shownHover.kind && s.id === shownHover.id);
+    sceneRef.current?.setMarks('hover', on ? [{ item: shownHover, style: 'hover' }] : [], models, planes, allSketches);
+  }, [shownHover, selection, models, planes, allSketches, ready]);
+
+  /* ------------------------------------------------------------ pointer */
+
+  /** Hover work is done once per frame, on the latest cursor position. */
+  const cursor = useRef<{ x: number; y: number } | null>(null);
+  const pump = useRef<() => void>(() => {});
+  const same = (a: SelectionItem | null, b: SelectionItem | null) => a === b || (a != null && b != null && a.kind === b.kind && a.id === b.id);
+  const drawing = () => Boolean(live.current.active) && !['select', 'constraint'].includes(sketch.tool);
+  const pick = (x: number, y: number) => {
+    const { world: w, props: p, active: a } = live.current;
+    if (a) return pickAt(w, x, y, { kinds: ['sketchPoint', 'sketchCurve', 'origin', ...(sketch.tool === 'select' ? (['region'] as const) : [])] });
+    return pickAt(w, x, y, p.accept);
+  };
+  pump.current = () => {
+    const c = cursor.current;
+    if (!c) return;
+    cursor.current = null;
+    if (drawing()) {
+      if (live.current.hover) setHover(null);
+      sketch.move(c.x, c.y);
+      return;
+    }
+    const next = pick(c.x, c.y);
+    if (!same(next, live.current.hover)) setHover(next);
+  };
+
+  useEffect(() => {
+    const el = canvasRef.current!;
+    const touches = new Map<number, { x: number; y: number }>();
+    let press: { x: number; y: number; button: number; mode: 'none' | 'orbit' | 'pan' | 'draw' | 'drag'; moved: boolean; pivot: THREE.Vector3; entity?: string } | null = null;
+    let last = { x: 0, y: 0 };
+    let dragging = false;
+    let dragFrom: Vec2 | null = null;
+
+    const at = (e: PointerEvent | WheelEvent | MouseEvent) => {
+      const r = el.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    const pivotAt = (p: { x: number; y: number }) => {
+      const { world: w } = live.current;
+      const hit = hitFace(rig.ray(p.x, p.y).ray, w.models, w.clip);
+      if (hit) return hit.at;
+      const box = new THREE.Box3();
+      for (const m of w.models) box.union(m.box);
+      return box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
+    };
+
+    const down = (e: PointerEvent) => {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      el.setPointerCapture(e.pointerId);
+      const p = at(e);
+      if (e.pointerType === 'touch') touches.set(e.pointerId, p);
+      const mode =
+        e.pointerType === 'touch'
+          ? 'orbit'
+          : e.button === 2
+          ? e.ctrlKey || e.shiftKey
+            ? 'pan'
+            : 'orbit'
+          : e.button === 1 || (e.button === 0 && e.shiftKey)
+          ? 'pan'
+          : drawing()
+          ? 'draw'
+          : live.current.active && sketch.tool === 'select'
+          ? 'drag'
+          : 'none';
+      let entity: string | undefined;
+      if (mode === 'drag') {
+        const hit = pick(p.x, p.y);
+        entity = hit?.kind === 'sketchPoint' || hit?.kind === 'sketchCurve' ? hit.ref : undefined;
+        dragFrom = sketch.basis?.hit(rig.ray(p.x, p.y).ray) ?? null;
+      }
+      press = { ...p, button: e.button, mode, moved: false, pivot: mode === 'orbit' ? pivotAt(p) : new THREE.Vector3(), entity };
+      last = p;
+    };
+    const move = (e: PointerEvent) => {
+      const p = at(e);
+      if (touches.size === 2 && touches.has(e.pointerId)) {
+        const [a, b] = [...touches.values()];
+        const before = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
+        touches.set(e.pointerId, p);
+        const [c, d] = [...touches.values()];
+        const after = { x: (c.x + d.x) / 2, y: (c.y + d.y) / 2, d: Math.hypot(c.x - d.x, c.y - d.y) };
+        rig.pan(after.x - before.x, after.y - before.y);
+        if (before.d > 0) rig.zoomAt(after.x, after.y, after.d / before.d);
+        if (press) press.moved = true;
+        return;
+      }
+      if (touches.has(e.pointerId)) touches.set(e.pointerId, p);
+      if (!press) {
+        cursor.current = p;
+        return;
+      }
+      if (!press.moved && Math.hypot(p.x - press.x, p.y - press.y) < 4) return;
+      const first = !press.moved;
+      press.moved = true;
+      if (press.mode === 'orbit') rig.orbitAbout(press.pivot, p.x - last.x, p.y - last.y);
+      else if (press.mode === 'pan') rig.pan(p.x - last.x, p.y - last.y);
+      else if (press.mode === 'draw') {
+        if (first && sketch.tool !== 'dimension') sketch.click(press.x, press.y);
+        cursor.current = p;
+      } else if (press.mode === 'drag' && press.entity && dragFrom && !dragging) {
+        const to = sketch.basis?.hit(rig.ray(p.x, p.y).ray);
+        if (to) {
+          dragging = true;
+          const from = dragFrom;
+          dragFrom = to;
+          void sketch.drag(press.entity, from, to).finally(() => {
+            dragging = false;
+          });
+        }
+      }
+      last = p;
+    };
+    const up = (e: PointerEvent) => {
+      const p = at(e);
+      touches.delete(e.pointerId);
+      const was = press;
+      press = null;
+      if (!was) return;
+      if (was.mode === 'draw') {
+        sketch.click(p.x, p.y);
+        cursor.current = p;
+        return;
+      }
+      if (was.moved) return;
+      if (was.button === 2) {
+        live.current.props.onContextMenu(e.clientX, e.clientY);
+        return;
+      }
+      if (was.button !== 0) return;
+      const item = pick(p.x, p.y);
+      if (item) live.current.props.onPick(item);
+      else live.current.props.onEmpty();
+    };
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const p = at(e);
+      const step = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
+      // A trackpad pinch arrives as a wheel event with Ctrl held and small deltas.
+      rig.zoomAt(p.x, p.y, Math.exp(-step * (e.ctrlKey ? 0.01 : 0.0015)));
+      cursor.current = p;
+    };
+    const leave = () => {
+      cursor.current = null;
+      if (live.current.hover) setHover(null);
+      if (drawing()) sketch.leave();
+    };
+    const dbl = () => {
+      if (live.current.active && sketch.tool === 'line' && sketch.points.length) {
+        sketch.points = [];
+        sketch.emit();
+      }
+    };
+    const noMenu = (e: MouseEvent) => e.preventDefault();
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    el.addEventListener('pointerleave', leave);
+    el.addEventListener('wheel', wheel, { passive: false });
+    el.addEventListener('dblclick', dbl);
+    el.addEventListener('contextmenu', noMenu);
+    return () => {
+      el.removeEventListener('pointerdown', down);
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      el.removeEventListener('pointerleave', leave);
+      el.removeEventListener('wheel', wheel);
+      el.removeEventListener('dblclick', dbl);
+      el.removeEventListener('contextmenu', noMenu);
+    };
+  }, [rig, sketch]);
+
+  // What the cursor may pick changed under it.
+  useEffect(() => setHover(null), [accept, props.activeSketch, props.pickBodies]);
+
+  return (
+    <div ref={wrapRef} className="ss-viewport">
+      <canvas ref={canvasRef} className={active && !['select', 'constraint'].includes(sketch.tool) ? 'drawing' : ''} />
+      <Overlay
+        rig={rig}
+        sketch={sketch}
+        selection={selection}
+        hover={shownHover}
+        planes={planes}
+        handles={!inDialog}
+        originVisible={originVisible || Boolean(active)}
+        arrow={props.arrow}
+        showConstraints={props.showConstraints}
+        onFlip={props.onFlip}
+        onArrowDrag={props.onArrowDrag}
+        onSelectDimension={props.onSelectDimension}
+        onDimensionText={props.onDimensionText}
+      />
+    </div>
+  );
+};

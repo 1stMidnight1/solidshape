@@ -33,7 +33,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ x, y, entries, onClose
   return (
     <div
       ref={ref}
-      className="ss-menu"
+      className={`ss-menu ${entries[0]?.tall ? 'tools' : ''}`}
       style={{ left: Math.max(4, left), top: Math.max(4, top) }}
       onContextMenu={(e) => e.preventDefault()}
     >
@@ -55,9 +55,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ x, y, entries, onClose
             }}
           >
             <span className="ss-menu-label">
-              <span style={{ width: 14, display: 'inline-flex', justifyContent: 'center' }}>
-                {entry.checked ? <Icon name="check" size={13} /> : null}
-              </span>
+              <span className="mark">{entry.icon ? <Icon name={entry.icon} size={18} /> : entry.checked ? <Icon name="check" size={13} /> : null}</span>
               <span>{entry.label}</span>
             </span>
             {entry.shortcut ? <span className="ss-menu-meta">{entry.shortcut}</span> : null}

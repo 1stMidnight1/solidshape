@@ -16,32 +16,32 @@ Generated from the live Onshape Part Studio audit (`docs/onshape-part-studio-aud
 | Sketch | `sketch.create`, `sketch.edit`, `sketch.finish`, `sketch.cancel` | Supported | **Active** | Full 2D sketch workflow |
 | Extrude | `solid.extrude`, `surface.extrude` | Supported | **Active** | Core V1 (`New/Add/Remove/Intersect`, Blind/Symmetric/Draft) |
 | Revolve | `solid.revolve`, `surface.revolve` | Supported | **Active** | Core V1 (`Full` or angle) |
-| Sweep | `solid.sweep`, `surface.sweep` | Supported | Disabled (post-V1) | Backend exists; dialog queued right after MVP |
-| Loft | `solid.loft`, `surface.loft` | Supported | Disabled (post-V1) | Backend exists; multi-profile UI post-MVP |
-| Thicken | `surface.thicken` | Supported | Disabled (post-V1) | Backend exists |
+| Sweep | `solid.sweep`, `surface.sweep` | Supported | **Active** | Dialog as in Onshape; options without a backend are greyed out |
+| Loft | `solid.loft`, `surface.loft` | Supported | **Active** | Dialog as in Onshape; options without a backend are greyed out |
+| Thicken | `surface.thicken` | Supported | **Active** | Dialog as in Onshape; options without a backend are greyed out |
 | Enclose | `solid.boundary_fill` | Partial | Disabled | Closest equivalent is Boundary Fill; verify surface-to-solid semantics |
 | Fillet | `solid.fillet` | Supported | **Active** | Core V1 (`Radius`, edge selection) |
 | Face blend | `surface.blend` / `surface.fillet` | Partial | Hidden | Surface-focused blend; check solid face-blend parity |
 | Chamfer | `solid.chamfer` | Supported | **Active** | Core V1 (`Equal`, `Two distances`, `Distance & angle`) |
-| Draft | `solid.draft` | Supported | Disabled (post-V1) | Backend exists |
+| Draft | `solid.draft` | Supported | **Active** | Dialog as in Onshape; options without a backend are greyed out |
 | Body draft | — | **Unsupported** | Disabled | **GAP:** No direct Onshape-style parting-line body draft command |
-| Rib | `solid.rib` | Supported | Disabled (post-V1) | Backend exists |
+| Rib | `solid.rib` | Supported | **Active** | Dialog as in Onshape; options without a backend are greyed out |
 | Shell | `solid.shell` | Supported | **Active** | Core V1 (remove faces + thickness) |
-| Hole | `solid.hole` | Supported | Disabled (post-V1) | Backend exists (`Simple`, `Counterbore`, `Countersink`) |
+| Hole | `solid.hole` | Supported | **Active** | Dialog as in Onshape; options without a backend are greyed out |
 | External thread | `solid.thread` | Supported | Disabled (post-V1) | Backend exists |
 | Linear pattern | `solid.pattern.rectangular` | Supported | **Active** | Core V1 |
 | Circular pattern | `solid.pattern.circular` | Supported | **Active** | Core V1 |
 | Curve pattern | `solid.pattern.path` | Supported | Disabled (post-V1) | Backend exists |
 | Mirror | `solid.mirror` | Supported | **Active** | Core V1 |
 | Boolean | `solid.combine` | Supported | **Active** | Core V1 (`Union/Subtract/Intersect` + keep tools) |
-| Split | `solid.split_body`, `solid.split_face` | Supported | Disabled (post-V1) | Backend exists |
-| Transform | `solid.move`, `solid.scale` | Supported | Disabled (post-V1) | Backend exists |
+| Split | `solid.split_body`, `solid.split_face` | Supported | **Active** | Dialog as in Onshape; options without a backend are greyed out |
+| Transform | `solid.move`, `solid.scale` | Supported | **Active** | Dialog as in Onshape; options without a backend are greyed out |
 | Wrap | `solid.emboss` | Partial | Disabled | Emboss covers planar/cylindrical wrap subset only |
 | Decal | `canvas.decal` | Supported | Hidden | Sketch/surface decal command exists |
-| Delete part | `solid.remove` | Supported | Disabled (post-V1) | Backend exists |
+| Delete part | `solid.remove` | Supported | **Active** | Dialog as in Onshape; options without a backend are greyed out |
 | Modify fillet | — | **Unsupported** | Disabled | **GAP:** Direct-edit fillet radius recognition/modification not exposed as a standalone command |
-| Delete face | `face.delete` | Supported | Disabled (post-V1) | Backend exists |
-| Move face | `solid.offset_face`, `solid.transform_face` | Supported | Disabled (post-V1) | Backend exists |
+| Delete face | `face.delete` | Supported | **Active** | Dialog as in Onshape; options without a backend are greyed out |
+| Move face | `solid.offset_face`, `solid.transform_face` | Supported | **Active** | Dialog as in Onshape; options without a backend are greyed out |
 | Replace face | `solid.replace_face` | Supported | Disabled (post-V1) | Backend exists |
 | Plane | `construct.plane.*` (`offset`, `midplane`, `at_angle`, `three_points`, `tangent`, `along_path`, etc.) | Supported | **Active** | Core V1 (`Offset` + `Midplane` + `Three points`) |
 | Offset surface / Boundary / Fill / Ruled | `surface.offset`, `surface.boundary`, `surface.patch`, `surface.ruled` | Supported | Hidden | Surface toolbar group queued post-V1 |
@@ -70,14 +70,14 @@ Generated from the live Onshape Part Studio audit (`docs/onshape-part-studio-aud
 | Line / Midpoint line | `sketch.line`, `sketch.line.midpoint` | Supported | **Active** (Line) |
 | Corner / Center / Aligned rectangle | `sketch.rectangle.two_point`, `sketch.rectangle.center`, `sketch.rectangle.three_point` | Supported | **Active** (Corner & Center) |
 | Center / 3-pt circle / Ellipse | `sketch.circle.center`, `sketch.circle.three_point`, `sketch.ellipse` | Supported | **Active** (Center circle) |
-| 3-pt / Tangent / Center arc / Conic | `sketch.arc.three_point`, `sketch.arc.tangent`, `sketch.arc.center_point`, `sketch.conic` | Supported | **Active** (3-pt & Center arc) |
+| 3-pt / Tangent / Center arc / Conic | `sketch.arc.three_point`, `sketch.arc.tangent`, `sketch.arc.center_point`, `sketch.conic` | Supported | **Active** (3-pt arc) |
 | Elliptical arc | — | **Unsupported** | Disabled (**GAP**) |
-| Polygon (Inscribed / Circumscribed) | `sketch.polygon.inscribed`, `sketch.polygon.circumscribed` | Supported | Disabled (post-V1) |
+| Polygon (Inscribed / Circumscribed) | `sketch.polygon.inscribed`, `sketch.polygon.circumscribed` | Supported | **Active** (Inscribed) |
 | Spline / Bezier / Control point | `sketch.spline.fit_point`, `sketch.spline.control_point`, `sketch.spline.control_knots` | Supported | Disabled (post-V1) |
 | Point / Text | `sketch.point`, `sketch.text` | Supported | **Active** (Point) |
 | Use / Intersection | `sketch.project`, `sketch.intersect` | Supported | Disabled (post-V1) |
 | Construction toggle | `sketch.construction` | Supported | **Active** |
-| Fillet / Chamfer / Trim / Extend / Break / Offset | `sketch.fillet`, `sketch.chamfer.*`, `sketch.trim`, `sketch.extend`, `sketch.break`, `sketch.offset` | Supported | **Active** (Trim & Offset) |
+| Fillet / Chamfer / Trim / Extend / Break / Offset | `sketch.fillet`, `sketch.chamfer.*`, `sketch.trim`, `sketch.extend`, `sketch.break`, `sketch.offset` | Supported | Disabled (post-V1) |
 | Slot | `sketch.slot.*` | Supported | Disabled (post-V1) |
 | Mirror / Linear / Circular pattern / Transform | `sketch.mirror`, `sketch.pattern.rectangular`, `sketch.pattern.circular`, `sketch.transform` | Supported | Disabled (post-V1) |
 | DXF / DWG / Image insert | `sketch.insert_dxf`, `sketch.insert_svg`, `canvas.insert` | Partial | Disabled (**GAP:** No native DWG reader) |

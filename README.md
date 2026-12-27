@@ -37,4 +37,5 @@ An Onshape-inspired Part Studio web app (dark mode first, customizable CSS theme
 - [`docs/design-tokens.md`](docs/design-tokens.md) — exact measured Onshape dark-mode colors, dimensions, typography, and `--ss-*` token reference
 - [`docs/onshape-part-studio-audit.md`](docs/onshape-part-studio-audit.md) — full Part Studio UI, toolbar, sketch, menu, and 18-dialog audit
 - [`docs/command-mapping.md`](docs/command-mapping.md) — complete Onshape → SolidCraft command matrix and post-V1 gap list
+- [`docs/five-parts-comparison.md`](docs/five-parts-comparison.md) — five parts built by hand in Onshape and SolidShape, step by step, and what still differs
 - [`docs/tailscale-setup.md`](docs/tailscale-setup.md) — localhost, Tailscale HTTPS, PWA, and laptop control guide

@@ -93,7 +93,7 @@ export const FeatureDialog: React.FC<{ f: FeatureApi }> = ({ f }) => {
             title="Preview opacity"
             onChange={(e) => f.setOpacity(Number(e.target.value) / 100)}
           />
-          {s.editing ? (
+          {f.hasLater ? (
             <button type="button" className={`final ${f.final ? 'on' : ''}`} title="Show the part with every later feature applied" onClick={() => f.setFinal(!f.final)}>
               Final
             </button>

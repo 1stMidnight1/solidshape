@@ -313,8 +313,11 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const error = typeof built === 'string' ? built : preview && preview.ok === false ? preview.error || 'This cannot be built.' : null;
   const invalid = Boolean(session) && (!build || Boolean(error));
 
+  /** Whether anything comes after the feature being edited, so "Final" has something to show. */
+  const hasLater = Boolean(session?.editing && state.timeline.some((t) => t.pos > session.editing!.featurePos));
+
   return {
-    session, def, fields, missing, build, preview, error, invalid, busy, opacity, final,
+    session, hasLater, def, fields, missing, build, preview, error, invalid, busy, opacity, final,
     setOpacity, setFinal, open, edit, close, accept, setValue, pick, removePick, update,
   };
 }

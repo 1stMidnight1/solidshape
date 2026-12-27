@@ -1,0 +1,14 @@
+# Upstream checkouts & local builds
+upstream/
+target/
+node_modules/
+dist/
+*.log
+.DS_Store
+Thumbs.db
+
+# Local Onshape audit screenshots (kept in project folder, excluded from git)
+docs/screenshots/
+
+# Local CAD project saves (default during development)
+projects/

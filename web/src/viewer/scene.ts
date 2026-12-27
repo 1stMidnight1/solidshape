@@ -105,6 +105,8 @@ interface LineOpts {
   late?: boolean;
   /** Only where a preview volume is in front. */
   covered?: boolean;
+  /** Painted onto the background before the parts, so it never tints them. */
+  under?: boolean;
 }
 function fatLines(pos: number[], color: string, o: LineOpts = {}): LineSegments2 | null {
   if (!pos.length) return null;
@@ -160,7 +162,12 @@ function flatFill(geo: THREE.BufferGeometry, color: string, opacity: number, o: 
     })
   );
   if (o.covered) covered(mesh.material);
-  mesh.renderOrder = o.order ?? 3;
+  if (o.under) {
+    // three.js draws everything marked transparent after the solid parts, whatever its order.
+    mesh.material.transparent = false;
+    mesh.material.blending = THREE.CustomBlending;
+  }
+  mesh.renderOrder = o.under ? -1 : o.order ?? 3;
   mesh.frustumCulled = false;
   return mesh;
 }
@@ -559,8 +566,8 @@ export class StudioScene {
       const p = planes.find((x) => x.name === item.id);
       if (!p) return;
       const c = planeCorners(new Basis(p.frame), p.half);
-      if (!hover) this.add(layer, flatFill(quad(c), COLORS.select, style === 'select' ? 0.6 : 0.36, { order: 2 }));
-      this.add(layer, fatLines(chain([...c, c[0]]), color, { width: hover ? 1.8 : 2, order: 6 }));
+      if (!hover) this.add(layer, flatFill(quad(c), COLORS.select, style === 'select' ? 0.52 : 0.2, { under: true }));
+      this.add(layer, fatLines(chain([...c, c[0]]), color, { width: hover ? 1.8 : 2, order: 6, late: true }));
     } else if (item.kind === 'region' || item.kind === 'sketch' || item.kind === 'sketchCurve') {
       const s = sketches.find((x) => x.id === item.sketch);
       if (!s) return;

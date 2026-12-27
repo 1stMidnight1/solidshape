@@ -119,7 +119,11 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
           ctrl.signal
         )
         .then((r) => {
-          if (mine === seq.current && !r.stale) setPreview({ ...r, op: build.op });
+          if (mine !== seq.current || r.stale) return;
+          // The engine still holds the name for the rolled-back part and answers with "Part 1 (2)".
+          const made = own && r.created?.length === 1 ? r.created[0] : null;
+          const bodies = made ? r.bodies?.map((b) => (b.name === made ? { ...b, name: own! } : b)) : r.bodies;
+          setPreview({ ...r, bodies, created: made ? [own!] : r.created, op: build.op });
         })
         .catch((e) => {
           if (mine === seq.current && e?.name !== 'AbortError') setPreview({ ok: false, error: e.message });

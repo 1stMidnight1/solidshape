@@ -2,28 +2,39 @@
 
 # solidshape
 
-An Onshape-inspired Part Studio web UI (dark mode first, customizable CSS theme tokens) powered by the open-source [SolidCraft](https://github.com/tangency-labs/solidcraft) CAD backend (MIT OR Apache-2.0) — built for localhost and remote laptop-to-desktop modeling over Tailscale, with **zero Onshape logos/trademarks** and **zero SolidCraft brand marks** covered by `LICENSE-BRAND`.
+An Onshape-inspired Part Studio web app (dark mode first, customizable CSS theme tokens) powered by the open-source [SolidCraft](https://github.com/tangency-labs/solidcraft) CAD backend (`v0.75.0`, MIT OR Apache-2.0) — built for localhost and remote laptop-to-desktop modeling over Tailscale, with **zero Onshape logos/trademarks** and **zero SolidCraft brand marks**.
 
-## Locked-in Decisions
+## What's Included in V1
 
-- **Architecture:** Split compute & viewport — `solidshape-server` (Rust, embedding SolidCraft's `engine`, `doc`, `kernel`) runs on this Windows desktop; the React/TS + Three.js web UI runs on the client for 60+ fps local orbiting, picking, and hiDPI rendering.
-- **Target:** Localhost + Tailscale PWA-installable web app for v1; optional Tauri desktop wrapper later.
-- **Security:** Bind to loopback + Tailscale interface; expose via `tailscale serve` (HTTPS, no extra app login).
-- **Theme:** Dark mode matching Onshape dark mode first, driven by semantic CSS variables/tokens so a Settings color picker / custom theme editor can be added post-v1.
-- **Units & Input:** Metric defaults (`mm`, `deg`, `g`). Laptop-friendly trackpad gestures and responsive layout alongside classic Onshape mouse bindings.
-- **Storage:** Native SolidCraft document format; save anywhere on disk. Default during development is `projects/` in this repo (git-ignored); installed builds will use a dedicated app projects folder.
-- **Unsupported features:** Gray out or hide for v1, tracked in a full gap list during the audit for case-by-case post-v1 decisions.
-- **Build plan:** Full Onshape Part Studio UI audit (with screenshots in `docs/screenshots/`, git-ignored) **before** implementing the Part Studio core MVP.
+- **Full Onshape Part Studio Dark-Mode Audit** — measured exact colors, typography, layout geometry, toolbar buttons, split-button dropdowns, sketch tools/constraints, view cube menu, context menus, and 18 feature dialogs (local screenshots stored in `docs/screenshots/`, git-ignored).
+- **`solidshape-server`** (`server/`) — Node.js HTTP + WebSocket compute server wrapping a persistent headless **`solidcraft-cli mcp --headless --structured`** B-rep engine session (`v0.75.0`), serving the web app, live WebSocket state/mesh sync, `.sc` native save/open anywhere on disk (default `projects/`), and STEP/STL/3MF/OBJ export.
+- **SolidShape Web App** (`web/`) — Vite + React + TypeScript + Three.js + PWA:
+  - Semantic `--ss-*` CSS design tokens ready for post-V1 custom theme / color picker in Settings.
+  - Exact Part Studio shell: 40px document bar, 40px left rail, 36px feature/sketch toolbar with split-button dropdowns, `Alt+C` / `Ctrl+K` tool search, 200px resizable/collapsible Features tree + rollback bar + Parts list, 32px right rail, 30px tab bar, 3D ViewCube + display menu, bottom-right Measure / Section / Mass Properties pills.
+  - Real 3D B-rep mesh viewport with crisp edge overlay, Top/Front/Right translucent planes, Origin triad, local face/edge/body picking, section clipping plane, and interactive 2D Sketch drawing (Line, Corner/Center Rect, Circle, 3-pt Arc, Point, Construction toggle).
+  - Laptop-friendly navigation: Right-drag or `Alt`+Left-drag orbit, Middle-drag / `Shift`+Left-drag / two-finger horizontal scroll pan, wheel/pinch zoom.
+  - Active V1 draggable 220px feature dialogs: Sketch, Extrude, Revolve, Fillet, Chamfer, Shell, Boolean, Mirror, Linear Pattern, Circular Pattern, Plane, Appearances, Section View, Measure, Mass Properties, Export, Projects (`.sc`).
+  - Unsupported or post-V1 Onshape features grayed out with tooltips matching the full gap list in [`docs/command-mapping.md`](docs/command-mapping.md).
+
+## Quick Start
+
+1. Place `solidcraft-cli.exe` (`v0.75.0`) in `bin/solidcraft-cli-0.75.0-windows-x64/` (already downloaded locally; git-ignored).
+2. Install & build:
+   ```powershell
+   npm --prefix server install
+   npm --prefix web install
+   npm --prefix web run build
+   ```
+3. Run the server (set `$env:SOLIDSHAPE_SAMPLE = "1"` to start with a sample 60×40×12 mm block):
+   ```powershell
+   npm --prefix server start
+   ```
+4. Open **`http://127.0.0.1:4040`** — or share privately over Tailscale with `tailscale serve --bg 4040` (see [`docs/tailscale-setup.md`](docs/tailscale-setup.md)).
 
 ## Docs
 
-- [`docs/architecture.md`](docs/architecture.md) — system design, theme token strategy, backend/frontend contract, and roadmap
-- [`docs/onshape-part-studio-audit.md`](docs/onshape-part-studio-audit.md) — persistent UI audit checklist, dialog specs, and SolidCraft gap list
-- `docs/screenshots/` — reference captures from the logged-in Onshape Part Studio audit
-- `docs/command-mapping.md` — (to be created after audit) UI control → SolidCraft command mapping
-
-## Environment Note
-
-- Installed: `git`, `node`, `npm`, `winget`.
-- To install when starting backend builds: Rust (`rustup`/`cargo`) and Visual Studio C++ Build Tools (this Windows PC is the desktop compute host).
-- Upstream SolidCraft reference commit checked: `1551075095c1dee8473104478e865a814d2ffcb9`.
+- [`docs/architecture.md`](docs/architecture.md) — split compute/viewport architecture, theme token strategy, and delivery phases
+- [`docs/design-tokens.md`](docs/design-tokens.md) — exact measured Onshape dark-mode colors, dimensions, typography, and `--ss-*` token reference
+- [`docs/onshape-part-studio-audit.md`](docs/onshape-part-studio-audit.md) — full Part Studio UI, toolbar, sketch, menu, and 18-dialog audit
+- [`docs/command-mapping.md`](docs/command-mapping.md) — complete Onshape → SolidCraft command matrix and post-V1 gap list
+- [`docs/tailscale-setup.md`](docs/tailscale-setup.md) — localhost, Tailscale HTTPS, PWA, and laptop control guide

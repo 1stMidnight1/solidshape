@@ -1,5 +1,6 @@
-# Upstream checkouts & local builds
+# Upstream checkouts, downloaded binaries & local builds
 upstream/
+bin/
 target/
 node_modules/
 dist/

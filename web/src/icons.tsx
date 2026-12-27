@@ -1,0 +1,189 @@
+import React from 'react';
+
+interface IconProps {
+  name: string;
+  size?: number;
+  className?: string;
+}
+
+/**
+ * Original geometric SVG icons for solidshape (zero Onshape or SolidCraft artwork).
+ */
+export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
+  const s = { width: size, height: size, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, className };
+
+  switch (name) {
+    case 'brand':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
+          <rect width="24" height="24" rx="5" fill="var(--ss-accent-solid)" />
+          <path d="M12 4.5 19.5 8.8v6.4L12 19.5 4.5 15.2V8.8L12 4.5Z" stroke="#fff" strokeWidth="1.7" strokeLinejoin="round" />
+          <path d="M4.5 8.8 12 13l7.5-4.2M12 13v6.5" stroke="#90cef1" strokeWidth="1.5" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'menu':
+      return <svg {...s}><path d="M3 5h14M3 10h14M3 15h14" /></svg>;
+    case 'undo':
+      return <svg {...s}><path d="M7 5 3 9l4 4" /><path d="M3 9h9a4 4 0 0 1 0 8h-2" /></svg>;
+    case 'redo':
+      return <svg {...s}><path d="m13 5 4 4-4 4" /><path d="M17 9H8a4 4 0 0 0 0 8h2" /></svg>;
+    case 'chevronDown':
+      return <svg {...s}><path d="m5.5 7.5 4.5 5 4.5-5" /></svg>;
+    case 'chevronRight':
+      return <svg {...s}><path d="m7.5 5.5 5 4.5-5 4.5" /></svg>;
+    case 'chevronLeft':
+      return <svg {...s}><path d="m12.5 5.5-5 4.5 5 4.5" /></svg>;
+    case 'check':
+      return <svg {...s} strokeWidth={2.2}><path d="m4 10.5 4 4 8-9" /></svg>;
+    case 'x':
+      return <svg {...s} strokeWidth={2}><path d="m5 5 10 10M15 5 5 15" /></svg>;
+    case 'plus':
+      return <svg {...s}><path d="M10 4v12M4 10h12" /></svg>;
+    case 'search':
+      return <svg {...s}><circle cx="9" cy="9" r="5" /><path d="m13 13 4 4" /></svg>;
+    case 'filter':
+      return <svg {...s}><path d="M3 4h14l-5.5 6.5V16l-3-1.5v-4L3 4Z" /></svg>;
+    case 'eye':
+      return <svg {...s}><path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5Z" /><circle cx="10" cy="10" r="2.2" /></svg>;
+    case 'eyeOff':
+      return <svg {...s}><path d="M3 3l14 14M6.5 6.5C4.2 7.8 2 10 2 10s3 5 8 5c1.5 0 2.8-.4 3.9-1M9.2 5.1c.3 0 .5-.1.8-.1 5 0 8 5 8 5s-1 1.7-2.8 3.2" /></svg>;
+    case 'folder':
+      return <svg {...s}><path d="M2.5 5.5h5l1.5 2h8.5v8h-15v-10Z" /></svg>;
+    case 'origin':
+      return <svg {...s}><circle cx="10" cy="10" r="5" strokeOpacity="0.6" /><circle cx="10" cy="10" r="1.8" fill="currentColor" stroke="none" /></svg>;
+    case 'plane':
+      return <svg {...s}><path d="M3 13 7 6h10l-4 7H3Z" fill="currentColor" fillOpacity="0.16" /></svg>;
+    case 'part':
+      return <svg {...s}><path d="M10 3 17 7v6l-7 4-7-4V7l7-4Z" fill="currentColor" fillOpacity="0.18" /><path d="M3 7l7 4 7-4M10 11v6" /></svg>;
+    case 'sketch':
+      return <svg {...s}><rect x="3" y="4" width="14" height="12" rx="1" strokeDasharray="2.2 2" strokeOpacity="0.7" /><path d="m7 13 6-6m0 0h-3m3 0v3" stroke="var(--ss-accent)" /></svg>;
+    case 'extrude':
+      return <svg {...s}><path d="M4 13.5 10 17l6-3.5v-5L10 12 4 8.5v5Z" fill="currentColor" fillOpacity="0.18" /><path d="M4 8.5 10 5l6 3.5L10 12 4 8.5Z" /><path d="M10 2v3.5m0-3.5-2 2m2-2 2 2" stroke="var(--ss-accent)" /></svg>;
+    case 'revolve':
+      return <svg {...s}><path d="M10 3v14" strokeDasharray="2 2" strokeOpacity="0.7" /><path d="M13 6.5a5 5 0 1 1-6 0" /><path d="m14 5.5-1.5 1.5 2 .5" stroke="var(--ss-accent)" /></svg>;
+    case 'sweep':
+      return <svg {...s}><path d="M4 15c0-6 4-9 12-9" stroke="var(--ss-accent)" /><ellipse cx="5" cy="15" rx="2.5" ry="1.8" /><ellipse cx="15.5" cy="6" rx="1.6" ry="2.5" /></svg>;
+    case 'loft':
+      return <svg {...s}><ellipse cx="10" cy="5.5" rx="5.5" ry="2" /><ellipse cx="10" cy="14.5" rx="3.2" ry="1.5" /><path d="M4.5 5.5 6.8 14.5M15.5 5.5l-2.3 9" /></svg>;
+    case 'thicken':
+      return <svg {...s}><path d="M3 12 10 8l7 4-7 4-7-4Z" /><path d="M3 8.5 10 4.5l7 4" stroke="var(--ss-accent)" /><path d="M3 8.5v3.5M17 8.5v3.5M10 4.5V8" /></svg>;
+    case 'fillet':
+      return <svg {...s}><path d="M4 16V9a5 5 0 0 1 5-5h7" stroke="var(--ss-accent)" strokeWidth={1.8} /><path d="M4 16h12V4" strokeOpacity="0.45" /></svg>;
+    case 'chamfer':
+      return <svg {...s}><path d="M4 16V9l5-5h7" stroke="var(--ss-accent)" strokeWidth={1.8} /><path d="M4 16h12V4" strokeOpacity="0.45" /></svg>;
+    case 'draft':
+      return <svg {...s}><path d="M5 16 7 4h6l2 12H5Z" fill="currentColor" fillOpacity="0.16" /></svg>;
+    case 'rib':
+      return <svg {...s}><path d="M3 16h14M4 16V6l10 10" /><path d="M7 16V9" stroke="var(--ss-accent)" /></svg>;
+    case 'shell':
+      return <svg {...s}><rect x="3" y="4" width="14" height="12" rx="1" /><rect x="6" y="7" width="8" height="6" stroke="var(--ss-accent)" /></svg>;
+    case 'hole':
+      return <svg {...s}><rect x="3" y="4" width="14" height="12" rx="1" fill="currentColor" fillOpacity="0.12" /><circle cx="10" cy="10" r="3" stroke="var(--ss-accent)" /></svg>;
+    case 'thread':
+      return <svg {...s}><rect x="6" y="3" width="8" height="14" rx="1" /><path d="m6 6 8 2m-8 2 8 2m-8 2 8 2" stroke="var(--ss-accent)" /></svg>;
+    case 'patternLinear':
+      return <svg {...s}><rect x="3" y="3" width="5" height="5" /><rect x="12" y="3" width="5" height="5" stroke="var(--ss-accent)" /><rect x="3" y="12" width="5" height="5" stroke="var(--ss-accent)" /><rect x="12" y="12" width="5" height="5" stroke="var(--ss-accent)" /></svg>;
+    case 'patternCircular':
+      return <svg {...s}><circle cx="10" cy="4" r="1.8" /><circle cx="15.2" cy="13" r="1.8" stroke="var(--ss-accent)" /><circle cx="4.8" cy="13" r="1.8" stroke="var(--ss-accent)" /><circle cx="10" cy="10.5" r="5.5" strokeDasharray="2 2" strokeOpacity="0.45" /></svg>;
+    case 'mirror':
+      return <svg {...s}><path d="M10 3v14" strokeDasharray="2 2" /><path d="M3 14 7.5 6v8H3Z" /><path d="M17 14 12.5 6v8H17Z" stroke="var(--ss-accent)" /></svg>;
+    case 'boolean':
+      return <svg {...s}><circle cx="8" cy="10" r="5" fill="currentColor" fillOpacity="0.14" /><circle cx="12.5" cy="10" r="5" stroke="var(--ss-accent)" /></svg>;
+    case 'split':
+      return <svg {...s}><rect x="3" y="5" width="14" height="10" rx="1" /><path d="M10 2.5v15" stroke="var(--ss-accent)" strokeWidth={1.7} /></svg>;
+    case 'transform':
+      return <svg {...s}><path d="M10 3v14M3 10h14M10 3l-2 2m2-2 2 2M10 17l-2-2m2 2 2-2M3 10l2-2m-2 2 2 2M17 10l-2-2m2 2-2 2" /></svg>;
+    case 'deletePart':
+      return <svg {...s}><path d="M4 6h12M7 6V4h6v2M6 6l1 11h6l1-11" /></svg>;
+    case 'modifyFillet':
+      return <svg {...s}><path d="M4 15V9a5 5 0 0 1 5-5h6" /><path d="m11 10 4 4m0-4-4 4" stroke="var(--ss-accent)" /></svg>;
+    case 'frame':
+      return <svg {...s}><path d="M3 16V4h12v12M7 16V8h8" /></svg>;
+    case 'sheetMetal':
+      return <svg {...s}><path d="M3 14h6l4-8h4" /><path d="M3 16h7l4-8h3" stroke="var(--ss-accent)" /></svg>;
+    case 'customFeature':
+      return <svg {...s}><rect x="4" y="4" width="12" height="12" rx="2" strokeDasharray="2 2" /><path d="M10 7v6M7 10h6" /></svg>;
+    case 'flip':
+      return <svg {...s}><path d="M4 7h12m0 0-3-3m3 3-3 3M16 13H4m0 0 3-3m-3 3 3 3" /></svg>;
+    case 'measure':
+      return <svg {...s}><path d="M3 13 13 3l4 4L7 17l-4-4Z" /><path d="m8 8 2 2m1-5 2 2m-8 4 2 2" /></svg>;
+    case 'diagnostics':
+      return <svg {...s}><path d="M3 14a7 7 0 0 1 14 0" /><path d="m10 14 4-6" stroke="var(--ss-accent)" /><circle cx="10" cy="14" r="1.2" fill="currentColor" /></svg>;
+    case 'mass':
+      return <svg {...s}><path d="M10 3v14M4 7h12M6 17h8" /><path d="M4 7 2.5 12h3L4 7ZM16 7l-1.5 5h3L16 7Z" /></svg>;
+    case 'cube':
+      return <svg {...s}><path d="M10 3 17 7v6l-7 4-7-4V7l7-4Z" /><path d="M3 7l7 4 7-4M10 11v6" /></svg>;
+    case 'appearance':
+      return <svg {...s}><circle cx="10" cy="10" r="6.5" /><circle cx="7.5" cy="8" r="1" fill="currentColor" /><circle cx="11.5" cy="7.5" r="1" fill="currentColor" /><circle cx="13" cy="11" r="1" fill="currentColor" /></svg>;
+    case 'variable':
+      return <svg {...s}><path d="M6 15c1.5 0 2.5-1.5 3.5-5S11.5 5 13 5M6 8h5" /></svg>;
+    case 'config':
+      return <svg {...s}><rect x="3" y="4" width="14" height="12" rx="1" /><path d="M3 8.5h14M8 8.5V16" /></svg>;
+    case 'script':
+      return <svg {...s}><path d="m7 6-4 4 4 4M13 6l4 4-4 4" /></svg>;
+    case 'history':
+      return <svg {...s}><circle cx="10" cy="10" r="6.5" /><path d="M10 6.5V10l2.5 2" /></svg>;
+    case 'notes':
+      return <svg {...s}><rect x="4" y="3" width="12" height="14" rx="1" /><path d="M7 7h6M7 10h6M7 13h4" /></svg>;
+    case 'comment':
+      return <svg {...s}><path d="M3 4.5h14v9H9l-4 3v-3H3v-9Z" /></svg>;
+    case 'timer':
+      return <svg {...s}><circle cx="10" cy="11" r="6" /><path d="M8 2.5h4M10 5V2.5M10 11l3-2.5" /></svg>;
+    case 'save':
+      return <svg {...s}><path d="M4 3h9l3 3v11H4V3Z" /><path d="M7 3v4h5V3M7 17v-5h6v5" /></svg>;
+    case 'export':
+      return <svg {...s}><path d="M10 3v9m0-9-3 3m3-3 3 3M4 13v4h12v-4" /></svg>;
+    case 'settings':
+      return <svg {...s}><circle cx="10" cy="10" r="2.8" /><path d="M10 3v2M10 15v2M3 10h2M15 10h2M5 5l1.5 1.5M13.5 13.5 15 15M15 5l-1.5 1.5M6.5 13.5 5 15" /></svg>;
+    case 'panelList':
+      return <svg {...s}><path d="M4 5h12M4 10h12M4 15h8" /></svg>;
+    case 'section':
+      return <svg {...s}><path d="M3 10h14" stroke="var(--ss-accent)" strokeDasharray="2.5 2" /><rect x="5" y="4" width="10" height="12" rx="1" /></svg>;
+    case 'line':
+      return <svg {...s}><circle cx="5" cy="15" r="1.4" fill="currentColor" /><circle cx="15" cy="5" r="1.4" fill="currentColor" /><path d="M6 14 14 6" /></svg>;
+    case 'rect':
+      return <svg {...s}><rect x="3.5" y="5" width="13" height="10" /></svg>;
+    case 'rectCenter':
+      return <svg {...s}><rect x="3.5" y="5" width="13" height="10" /><circle cx="10" cy="10" r="1.4" fill="var(--ss-accent)" stroke="none" /></svg>;
+    case 'circle':
+      return <svg {...s}><circle cx="10" cy="10" r="6" /><circle cx="10" cy="10" r="1.2" fill="currentColor" stroke="none" /></svg>;
+    case 'arc':
+      return <svg {...s}><path d="M4 15A9 9 0 0 1 15 4" /><circle cx="4" cy="15" r="1.2" fill="currentColor" /><circle cx="15" cy="4" r="1.2" fill="currentColor" /></svg>;
+    case 'polygon':
+      return <svg {...s}><path d="M10 3 16.5 7v6L10 17l-6.5-4V7L10 3Z" /></svg>;
+    case 'spline':
+      return <svg {...s}><path d="M3 14c3-9 11 1 14-8" /></svg>;
+    case 'point':
+      return <svg {...s}><circle cx="10" cy="10" r="2.2" fill="var(--ss-accent)" stroke="none" /></svg>;
+    case 'construction':
+      return <svg {...s}><path d="M3 10h14" strokeDasharray="2.5 2.5" /></svg>;
+    case 'trim':
+      return <svg {...s}><path d="M4 16 14 4M4 10h12" /><path d="m11 7 4 4" stroke="var(--ss-accent)" /></svg>;
+    case 'offset':
+      return <svg {...s}><path d="M4 14h12M4 9h12" /><path d="M10 14V9m0 0-2 2m2-2 2 2" stroke="var(--ss-accent)" /></svg>;
+    case 'dimension':
+      return <svg {...s}><path d="M4 4v12M16 4v12M4 10h12m-12 0 2.5-2m-2.5 2 2.5 2m9.5-2-2.5-2m2.5 2-2.5 2" stroke="var(--ss-accent)" /></svg>;
+    case 'constraint':
+      return <svg {...s}><circle cx="10" cy="10" r="5.5" /><path d="M6.5 10h7M10 6.5v7" /></svg>;
+    case 'rotateCcw':
+      return <svg {...s}><path d="M5 10a5.5 5.5 0 1 1 2 4.3" /><path d="M4 6.5V10h3.5" /></svg>;
+    case 'rotateCw':
+      return <svg {...s}><path d="M15 10a5.5 5.5 0 1 0-2 4.3" /><path d="M16 6.5V10h-3.5" /></svg>;
+    case 'arrowUp':
+      return <svg {...s}><path d="m6 12 4-4 4 4" /></svg>;
+    case 'arrowDown':
+      return <svg {...s}><path d="m6 8 4 4 4-4" /></svg>;
+    case 'arrowLeft':
+      return <svg {...s}><path d="m12 6-4 4 4 4" /></svg>;
+    case 'arrowRight':
+      return <svg {...s}><path d="m8 6 4 4-4 4" /></svg>;
+    case 'trash':
+      return <svg {...s}><path d="M4 6h12M7 6V4h6v2M6 6l1 11h6l1-11" /></svg>;
+    case 'pause':
+      return <svg {...s}><path d="M7.5 5v10M12.5 5v10" /></svg>;
+    case 'pin':
+      return <svg {...s}><path d="M10 17v-5M6 12h8l-1-3V4H7v5l-1 3Z" /></svg>;
+    default:
+      return <svg {...s}><rect x="4" y="4" width="12" height="12" rx="2" /></svg>;
+  }
+};

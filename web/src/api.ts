@@ -1,0 +1,102 @@
+import type { AppState } from './types';
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers || {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+export const api = {
+  getState: () => requestJson<AppState>('/api/state'),
+  execute: (command: string, params: Record<string, unknown> = {}) =>
+    requestJson<{ result: unknown; state: AppState }>('/api/execute', {
+      method: 'POST',
+      body: JSON.stringify({ command, params }),
+    }),
+  updateMeta: (payload: Record<string, unknown>) =>
+    requestJson<{ state: AppState }>('/api/meta', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  newFile: (name = 'Untitled document', units = 'mm') =>
+    requestJson<{ state: AppState }>('/api/file/new', {
+      method: 'POST',
+      body: JSON.stringify({ name, units }),
+    }),
+  listProjects: (dir?: string) =>
+    requestJson<{
+      dir: string;
+      defaultDir: string;
+      exists: boolean;
+      files: Array<{ name: string; path: string; size: number; modifiedAt: string; ext: string }>;
+    }>(`/api/projects${dir ? `?dir=${encodeURIComponent(dir)}` : ''}`),
+  openFile: (filePath: string) =>
+    requestJson<{ state: AppState }>('/api/file/open', {
+      method: 'POST',
+      body: JSON.stringify({ path: filePath }),
+    }),
+  saveFile: (filePath?: string) =>
+    requestJson<{ path: string; state: AppState }>('/api/file/save', {
+      method: 'POST',
+      body: JSON.stringify({ path: filePath }),
+    }),
+  exportFile: (format: 'step' | 'stl' | '3mf' | 'obj', filePath?: string, quality?: string) =>
+    requestJson<{ ok: boolean; path: string; format: string }>('/api/file/export', {
+      method: 'POST',
+      body: JSON.stringify({ format, path: filePath, quality }),
+    }),
+  measure: (params: Record<string, unknown> = {}) =>
+    requestJson<{ result: unknown }>('/api/measure', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    }),
+  searchCommands: (q: string) =>
+    requestJson<{ commands: unknown }>(`/api/commands?q=${encodeURIComponent(q)}`),
+};
+
+export function connectWebSocket(
+  onState: (state: AppState) => void,
+  onStatus: (connected: boolean) => void
+): () => void {
+  let ws: WebSocket | null = null;
+  let closed = false;
+  let timer: number | undefined;
+
+  const connect = () => {
+    if (closed) return;
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+    ws.onopen = () => onStatus(true);
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'state' && msg.state) onState(msg.state);
+      } catch {
+        // ignore malformed frame
+      }
+    };
+    ws.onclose = () => {
+      onStatus(false);
+      if (!closed) timer = window.setTimeout(connect, 1800);
+    };
+    ws.onerror = () => {
+      onStatus(false);
+    };
+  };
+
+  connect();
+  return () => {
+    closed = true;
+    if (timer) window.clearTimeout(timer);
+    ws?.close();
+  };
+}

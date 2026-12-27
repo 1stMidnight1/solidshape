@@ -1,0 +1,17 @@
+{
+  "name": "solidshape",
+  "short_name": "solidshape",
+  "description": "Onshape-style parametric Part Studio UI powered by SolidCraft",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1c1c1c",
+  "theme_color": "#1c1c1c",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

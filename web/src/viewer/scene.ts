@@ -4,6 +4,7 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import type { Callout, Frame, SelectionItem, SketchCurve, SketchDetail, VisualStyle } from '../types';
 import { findEdge, findFace, ownerFeature, type BodyModel } from './bodyModel';
+import { definedCurves } from './defined';
 import { toThree, type CameraRig } from './rig';
 import { Basis, curvePoints, isDrawn, isImprint, ownRegions, regionGeometry, sketchRegions } from './sketchGeom';
 
@@ -492,9 +493,10 @@ export class StudioScene {
       this.add('active', flatFill(regionGeometry(r, s.basis, 0), '#ffffff', 0.17, { order: 8, through: true }));
     }
     const lines = { free: [] as number[], done: [] as number[], freeDash: [] as number[], doneDash: [] as number[] };
+    const defined = definedCurves(s.detail);
     for (const c of s.detail.curves || []) {
       if (!isDrawn(c)) continue;
-      const k = (c.fully_constrained ? 'done' : 'free') + (c.construction ? 'Dash' : '');
+      const k = (defined.has(String(c.id)) ? 'done' : 'free') + (c.construction ? 'Dash' : '');
       lines[k as keyof typeof lines].push(...chain(curve3(c, s.basis)));
     }
     const o = { order: 9, through: true };

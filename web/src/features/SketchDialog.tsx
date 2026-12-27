@@ -1,0 +1,63 @@
+import React from 'react';
+import { Icon } from '../icons';
+import type { SelectionItem } from '../types';
+import { DialogFrame, SelectBox } from './FeatureDialog';
+
+interface SketchDialogProps {
+  name: string;
+  /** Null while the sketch still waits for a plane. */
+  plane: SelectionItem | null;
+  showConstraints: boolean;
+  onShowConstraints: (on: boolean) => void;
+  onAccept: () => void;
+  onCancel: () => void;
+  onRename: (name: string) => void;
+  /** Lets go of the plane so another one can be picked. */
+  onClearPlane: () => void;
+  /** An existing sketch is open again. */
+  editing?: boolean;
+}
+
+export const SketchDialog: React.FC<SketchDialogProps> = ({ name, plane, showConstraints, onShowConstraints, onAccept, onCancel, onRename, onClearPlane, editing }) => (
+  <DialogFrame title={name} invalid={!plane} canAccept={Boolean(plane)} onAccept={onAccept} onCancel={onCancel} onRename={onRename}
+    footer={
+      <>
+        <span className="spacer" />
+        <span className="ss-dlg-side off" title="Showing the finished part while sketching is planned">
+          <Icon name="sketch" size={16} />
+        </span>
+        {editing ? (
+          <button type="button" className="final" disabled title="Showing later features while sketching is planned">
+            Final
+          </button>
+        ) : null}
+        <span className="help" title="Draw with the tools above. The check mark finishes the sketch.">
+          ?
+        </span>
+      </>
+    }
+  >
+    <div className="ss-dlg-row box">
+      <SelectBox label="Sketch plane" items={plane ? [plane] : []} active={!plane} state={plane ? '' : 'needs'} onRemove={onClearPlane} />
+      <span className="ss-dlg-side" title="Uses the geometry as it is at this point in the feature list">
+        <Icon name="clock" size={17} />
+      </span>
+    </div>
+    <label className="ss-dlg-row check off" title="SolidCraft always imprints the outline of the face">
+      <input type="checkbox" disabled checked={false} readOnly />
+      <span>Disable imprinting</span>
+    </label>
+    <label className="ss-dlg-row check">
+      <input type="checkbox" checked={showConstraints} onChange={(e) => onShowConstraints(e.target.checked)} />
+      <span>Show constraints</span>
+    </label>
+    <label className="ss-dlg-row check off" title="Planned">
+      <input type="checkbox" disabled checked={false} readOnly />
+      <span>Show expressions</span>
+    </label>
+    <label className="ss-dlg-row check off" title="SolidCraft refuses constraints that conflict, so errors show as they happen">
+      <input type="checkbox" disabled checked readOnly />
+      <span>Show errors</span>
+    </label>
+  </DialogFrame>
+);

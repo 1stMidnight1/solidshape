@@ -126,7 +126,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     const hidden = new Set(props.hiddenPlanes);
     return [
       ...['Top', 'Front', 'Right'].filter((n) => !hidden.has(n)).map((n) => ({ name: n, frame: DEFAULT_FRAMES[n], half })),
-      ...props.planes.filter((p) => !p.hidden).map((p) => ({ name: p.name, frame: p.frame, half })),
+      ...props.planes.filter((p) => !p.hidden).map((p) => ({ name: p.name, frame: p.frame, half, faint: p.id < 0 })),
     ];
   }, [props.planes, props.hiddenPlanes, half]);
 

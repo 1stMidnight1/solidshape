@@ -29,6 +29,8 @@ export interface PlaneDraw {
   name: string;
   frame: Frame;
   half: number;
+  /** Not made yet: the plane a dialog is about to add. */
+  faint?: boolean;
 }
 export interface SketchDraw {
   id: number;
@@ -214,11 +216,11 @@ function faceBoundary(m: BodyModel, test: (face: number) => boolean): number[] {
 function labelTexture(text: string): { tex: THREE.CanvasTexture; w: number; h: number } {
   const k = 4;
   const c = document.createElement('canvas');
-  const font = `700 ${17 * k}px "Open Sans", "Segoe UI", Arial, sans-serif`;
+  const font = `600 ${18.5 * k}px "Open Sans", "Segoe UI", Arial, sans-serif`;
   const g = c.getContext('2d')!;
   g.font = font;
   const w = Math.ceil(g.measureText(text).width / k) + 2;
-  const h = 24;
+  const h = 26;
   c.width = w * k;
   c.height = h * k;
   g.font = font;
@@ -276,7 +278,8 @@ export class StudioScene {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private layers: Record<string, THREE.Group> = {};
-  private labels: Array<{ mesh: THREE.Object3D; anchor: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3; w: number; h: number; dx: number; dy: number }> = [];
+  private labels: Array<{ mesh: THREE.Mesh; anchor: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3; w: number; h: number; dx: number; dy: number; /** Name of a plane, dimmed by the planes in front of it. */ shade?: number }> = [];
+  private planeQuads: Array<{ basis: Basis; half: number }> = [];
   private silhouetteModels: Array<{ m: BodyModel; edge: string; order?: number }> = [];
   private ghostModels: Array<{ m: BodyModel; edge: string; order?: number }> = [];
   private markOutlines: Array<{ layer: string; m: BodyModel; test: (f: number) => boolean; color: string; width: number }> = [];
@@ -405,13 +408,14 @@ export class StudioScene {
 
   setPlanes(list: PlaneDraw[], border: string) {
     this.clear('planes');
-    for (const p of list) this.addPlane('planes', p.name, new Basis(p.frame), [-p.half, -p.half, p.half, p.half], border, 0.05);
+    this.planeQuads = list.map((p) => ({ basis: new Basis(p.frame), half: p.half }));
+    for (const p of list) this.addPlane('planes', p.name, new Basis(p.frame), [-p.half, -p.half, p.half, p.half], border, p.faint ? 0.07 : 0.1, 1.7, p.faint ? 0.7 : 1);
   }
 
-  private addPlane(layer: string, label: string, basis: Basis, [x0, y0, x1, y1]: number[], border: string, fill: number, width = 1.5) {
+  private addPlane(layer: string, label: string, basis: Basis, [x0, y0, x1, y1]: number[], border: string, fill: number, width = 1.5, strength = 1) {
     const c = [basis.to3([x0, y1]), basis.to3([x1, y1]), basis.to3([x1, y0]), basis.to3([x0, y0])];
-    if (fill > 0) this.add(layer, flatFill(quad(c), '#ffffff', fill, { order: 1 }));
-    this.add(layer, fatLines(chain([...c, c[0]]), border, { width, order: 4.5, opacity: layer === 'planes' ? 0.46 : 0.55 }));
+    if (fill > 0) this.add(layer, flatFill(quad(c), '#8c8c8c', fill, { order: 1 }));
+    this.add(layer, fatLines(chain([...c, c[0]]), border, { width, order: 4.5, opacity: (layer === 'planes' ? 0.44 : 0.55) * strength }));
     const { tex, w, h } = labelTexture(label);
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
@@ -421,7 +425,7 @@ export class StudioScene {
     mesh.frustumCulled = false;
     mesh.quaternion.setFromRotationMatrix(basis.matrix());
     this.add(layer, mesh);
-    this.labels.push({ mesh, anchor: c[0], x: basis.x, y: basis.y, w, h, dx: 3 + w / 2, dy: -(1 + h / 2) });
+    this.labels.push({ mesh, anchor: c[0], x: basis.x, y: basis.y, w, h, dx: 1.5 + w / 2, dy: 0.5 - h / 2, shade: layer === 'planes' ? strength : undefined });
     this.seen = -1;
   }
 
@@ -566,8 +570,8 @@ export class StudioScene {
       const p = planes.find((x) => x.name === item.id);
       if (!p) return;
       const c = planeCorners(new Basis(p.frame), p.half);
-      if (!hover) this.add(layer, flatFill(quad(c), COLORS.select, style === 'select' ? 0.52 : 0.2, { under: true }));
-      this.add(layer, fatLines(chain([...c, c[0]]), color, { width: hover ? 1.8 : 2, order: 6, late: true }));
+      if (!hover) this.add(layer, flatFill(quad(c), style === 'select' ? '#f09b08' : '#e88800', style === 'select' ? 0.52 : 0.22, { under: true }));
+      this.add(layer, fatLines(chain([...c, c[0]]), color, { width: hover ? 1.8 : 2.5, order: 6, late: true }));
     } else if (item.kind === 'region' || item.kind === 'sketch' || item.kind === 'sketchCurve') {
       const s = sketches.find((x) => x.id === item.sketch);
       if (!s) return;
@@ -640,6 +644,21 @@ export class StudioScene {
     return out;
   }
 
+  /** How many plane squares lie between a point and the eye. */
+  private planesBefore(at: THREE.Vector3): number {
+    const eye = this.rig.viewDir();
+    let n = 0;
+    for (const { basis, half } of this.planeQuads) {
+      const across = eye.dot(basis.n);
+      if (Math.abs(across) < 1e-3) continue;
+      const t = basis.o.clone().sub(at).dot(basis.n) / across;
+      if (t < 1e-3 * half) continue;
+      const [x, y] = basis.to2(at.clone().addScaledVector(eye, t));
+      if (Math.abs(x) <= half && Math.abs(y) <= half) n++;
+    }
+    return n;
+  }
+
   /** Call every animation frame; draws only when something changed. */
   frame() {
     const rig = this.rig;
@@ -659,6 +678,7 @@ export class StudioScene {
       for (const l of this.labels) {
         l.mesh.position.copy(l.anchor).addScaledVector(l.x, l.dx * px).addScaledVector(l.y, l.dy * px);
         l.mesh.scale.set(l.w * px, l.h * px, 1);
+        if (l.shade != null) (l.mesh.material as THREE.MeshBasicMaterial).opacity = l.shade * 0.87 ** this.planesBefore(l.mesh.position);
       }
       for (const g of Object.values(this.layers)) {
         for (const o of g.children) {

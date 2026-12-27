@@ -824,6 +824,7 @@ input[type="text"], input[type="number"] {
 .box + .ss-dlg-row.select:not(.bare):not(.right) { margin-top: 2.5px; }
 .box + .ss-dlg-row.box { margin-top: 5.5px; }
 .box + .ss-dlg-row.check:not(.expand) { height: 28px; margin-top: 2.5px; padding-top: 6px; }
+.box + .ss-dlg-row.check + .ss-dlg-row.check { margin-top: 2px; }
 .ss-dlg-row.select { height: 28px; padding: 0 27px 0 5px; gap: 5px; }
 .ss-dlg-row.select:has(> .ss-dlg-side) { padding-right: 0; }
 .ss-dlg .body > .select:first-child { height: 26px; }

@@ -548,12 +548,13 @@ export const App: React.FC = () => {
   const related = useMemo(() => {
     const features = new Set<number>();
     const bodies = new Set<string>();
+    const planes = new Set(marks.filter((s) => s.kind === 'plane').map((s) => s.id));
     for (const s of marks) {
       if (s.feature != null) features.add(s.feature);
       if (s.body) bodies.add(s.body);
       if (s.kind === 'feature') for (const b of shown.base) if (b.faces.some((f) => ownerFeature(f.name) === s.feature)) bodies.add(b.name);
     }
-    return { features, bodies };
+    return { features, bodies, planes };
   }, [marks, shown.base]);
   const underdefined = useMemo(
     () => new Set(state.sketches.filter((s) => s.detail && !s.detail.fully_constrained && (s.detail.curves || []).some((c) => !c.fixed)).map((s) => Number(s.id))),

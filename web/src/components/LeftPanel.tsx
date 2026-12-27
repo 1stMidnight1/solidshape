@@ -18,7 +18,7 @@ interface LeftPanelProps {
   /** The feature whose dialog is open: an existing one, or a new row that is not in the timeline yet. */
   active: { id: number | null; name: string; icon: string; invalid: boolean } | null;
   /** Features and parts that the current selection belongs to. */
-  related: { features: Set<number>; bodies: Set<string> };
+  related: { features: Set<number>; bodies: Set<string>; planes: Set<string> };
   /** Parts that only exist in the preview so far. */
   coming: Set<string>;
   underdefined: Set<number>;
@@ -138,7 +138,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
   };
   const bar = <div key="bar" className="ss-rollback" title="Drag to roll the part back" onPointerDown={dragBar} />;
 
-  const chosen = (item: SelectionItem) => p.selection.some((s) => s.kind === item.kind && s.id === item.id);
+  const chosen = (item: SelectionItem) => p.selection.some((s) => s.kind === item.kind && s.id === item.id) || (item.kind === 'plane' && p.related.planes.has(item.id));
   const nameCell = (key: string, name: string, commit: (n: string) => void) =>
     renaming?.key === key ? (
       <input

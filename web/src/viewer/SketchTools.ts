@@ -685,7 +685,9 @@ function sizeOf(c: SketchCurve, px: number, placed = false, drawn = false, rim: 
   if (c.center_at && c.radius) {
     const kind = c.type === 'arc' ? 'radius' : 'diameter';
     const shape: DimShape = { kind, c: c.center_at, r: c.radius, value: kind === 'radius' ? c.radius : c.radius * 2 };
-    return { shape, text: add2(c.center_at, rim, -c.radius - (29 + 16 * Math.abs(rim[0])) * px) };
+    // A circle carries it across from the cursor, always straight left, right, above or below.
+    const side: Vec2 = kind === 'radius' ? rim : Math.abs(rim[0]) >= Math.abs(rim[1]) ? [Math.sign(rim[0]) || 1, 0] : [0, Math.sign(rim[1])];
+    return { shape, text: add2(c.center_at, side, -c.radius - (29 + 16 * Math.abs(side[0])) * px) };
   }
   return null;
 }

@@ -2,52 +2,32 @@ import React from 'react';
 import { Icon } from '../icons';
 import type { DialogKind } from '../types';
 
-interface RightRailProps {
-  activeDialog: DialogKind | null;
-  onOpenDialog: (kind: DialogKind) => void;
-}
+const PANELS: Array<{ icon: string; tip: string; kind?: DialogKind }> = [
+  { icon: 'appearance', tip: 'Appearances', kind: 'appearances' },
+  { icon: 'config', tip: 'Configurations (planned: SolidCraft supports them)' },
+  { icon: 'variable', tip: 'Variable table', kind: 'variables' },
+];
+const ANALYSIS: typeof PANELS = [
+  { icon: 'measure', tip: 'Measure', kind: 'measure' },
+  { icon: 'section', tip: 'Section view', kind: 'sectionView' },
+  { icon: 'mass', tip: 'Mass properties', kind: 'massProps' },
+];
 
-export const RightRail: React.FC<RightRailProps> = ({ activeDialog, onOpenDialog }) => (
-  <aside className="ss-right-rail" aria-label="Studio panels">
-    <button
-      type="button"
-      className={`ss-right-rail-btn ${activeDialog === 'appearances' ? 'active' : ''}`}
-      title="Appearances"
-      onClick={() => onOpenDialog('appearances')}
-    >
-      <Icon name="appearance" size={16} />
+/** Panel buttons that float over the right edge of the view, and the measuring ones at the bottom right. */
+export const RightRail: React.FC<{ active: DialogKind | null; onOpen: (kind: DialogKind) => void }> = ({ active, onOpen }) => {
+  const button = (p: (typeof PANELS)[number]) => (
+    <button key={p.icon} type="button" className={p.kind && active === p.kind ? 'active' : ''} title={p.tip} disabled={!p.kind} onClick={() => p.kind && onOpen(p.kind)}>
+      <Icon name={p.icon} size={17} />
     </button>
-    <button
-      type="button"
-      className="ss-right-rail-btn"
-      disabled
-      title="Configurations table — post-V1 (backend supported: config.*)"
-    >
-      <Icon name="config" size={16} />
-    </button>
-    <button
-      type="button"
-      className="ss-right-rail-btn"
-      disabled
-      title="Custom feature scripts — FeatureScript incompatible (SolidCraft uses Rhai/TS/WASM plugins)"
-    >
-      <Icon name="script" size={16} />
-    </button>
-    <button
-      type="button"
-      className="ss-right-rail-btn"
-      disabled
-      title="Model-Based Definition (MBD) — post-V1 gap (RFC 0025)"
-    >
-      <Icon name="cube" size={16} />
-    </button>
-    <button
-      type="button"
-      className={`ss-right-rail-btn ${activeDialog === 'variables' ? 'active' : ''}`}
-      title="Variable Table (Parameters)"
-      onClick={() => onOpenDialog('variables')}
-    >
-      <Icon name="variable" size={16} />
-    </button>
-  </aside>
-);
+  );
+  return (
+    <>
+      <div className="ss-right-rail" aria-label="Panels">
+        {PANELS.map(button)}
+      </div>
+      <div className="ss-analysis" aria-label="Analysis">
+        {ANALYSIS.map(button)}
+      </div>
+    </>
+  );
+};

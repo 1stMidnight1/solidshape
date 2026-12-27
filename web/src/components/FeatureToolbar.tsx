@@ -71,26 +71,26 @@ export const FeatureToolbar: React.FC<FeatureToolbarProps> = ({
         </button>
         <button
           type="button"
-          className="ss-tool-btn"
-          disabled
-          title="Sweep — post-V1 (backend supported: solid.sweep)"
+          className={`ss-tool-btn ${activeDialog === 'sweep' ? 'active' : ''}`}
+          title="Sweep"
+          onClick={() => onOpenDialog('sweep')}
         >
           <Icon name="sweep" size={18} />
         </button>
         <button
           type="button"
-          className="ss-tool-btn"
-          disabled
-          title="Loft — post-V1 (backend supported: solid.loft)"
+          className={`ss-tool-btn ${activeDialog === 'loft' ? 'active' : ''}`}
+          title="Loft"
+          onClick={() => onOpenDialog('loft')}
         >
           <Icon name="loft" size={18} />
         </button>
         <div className="ss-tool-group">
           <button
             type="button"
-            className="ss-tool-btn"
-            disabled
-            title="Thicken — post-V1 (backend supported: surface.thicken)"
+            className={`ss-tool-btn ${activeDialog === 'thicken' ? 'active' : ''}`}
+            title="Thicken"
+            onClick={() => onOpenDialog('thicken')}
           >
             <Icon name="thicken" size={18} />
           </button>
@@ -100,7 +100,7 @@ export const FeatureToolbar: React.FC<FeatureToolbarProps> = ({
             title="More create tools"
             onClick={(e) =>
               showDropdown(e, [
-                { label: 'Thicken', disabled: true, tooltip: 'Backend supported: surface.thicken (post-V1)' },
+                { label: 'Thicken', onClick: () => onOpenDialog('thicken') },
                 { label: 'Enclose', disabled: true, tooltip: 'Partial parity: solid.boundary_fill (post-V1 gap)' },
               ])
             }
@@ -148,9 +148,9 @@ export const FeatureToolbar: React.FC<FeatureToolbarProps> = ({
         <div className="ss-tool-group">
           <button
             type="button"
-            className="ss-tool-btn"
-            disabled
-            title="Draft — post-V1 (backend supported: solid.draft)"
+            className={`ss-tool-btn ${activeDialog === 'draft' ? 'active' : ''}`}
+            title="Draft"
+            onClick={() => onOpenDialog('draft')}
           >
             <Icon name="draft" size={18} />
           </button>
@@ -160,7 +160,7 @@ export const FeatureToolbar: React.FC<FeatureToolbarProps> = ({
             title="More draft tools"
             onClick={(e) =>
               showDropdown(e, [
-                { label: 'Draft', disabled: true, tooltip: 'Backend supported: solid.draft (post-V1)' },
+                { label: 'Draft', onClick: () => onOpenDialog('draft') },
                 { label: 'Body draft', disabled: true, tooltip: 'SolidCraft gap — not available' },
               ])
             }
@@ -169,7 +169,12 @@ export const FeatureToolbar: React.FC<FeatureToolbarProps> = ({
           </button>
         </div>
 
-        <button type="button" className="ss-tool-btn" disabled title="Rib — post-V1 (backend supported: solid.rib)">
+        <button
+          type="button"
+          className={`ss-tool-btn ${activeDialog === 'rib' ? 'active' : ''}`}
+          title="Rib"
+          onClick={() => onOpenDialog('rib')}
+        >
           <Icon name="rib" size={18} />
         </button>
         <button
@@ -180,10 +185,20 @@ export const FeatureToolbar: React.FC<FeatureToolbarProps> = ({
         >
           <Icon name="shell" size={18} />
         </button>
-        <button type="button" className="ss-tool-btn" disabled title="Hole — post-V1 (backend supported: solid.hole)">
+        <button
+          type="button"
+          className={`ss-tool-btn ${activeDialog === 'hole' ? 'active' : ''}`}
+          title="Hole"
+          onClick={() => onOpenDialog('hole')}
+        >
           <Icon name="hole" size={18} />
         </button>
-        <button type="button" className="ss-tool-btn" disabled title="External thread — post-V1 (backend supported: solid.thread)">
+        <button
+          type="button"
+          className="ss-tool-btn"
+          disabled
+          title="External thread — backend supported: solid.thread (post-V1 dialog)"
+        >
           <Icon name="thread" size={18} />
         </button>
 
@@ -235,11 +250,21 @@ export const FeatureToolbar: React.FC<FeatureToolbarProps> = ({
         >
           <Icon name="boolean" size={18} />
         </button>
-        <button type="button" className="ss-tool-btn" disabled title="Split — post-V1 (backend supported: solid.split_body / split_face)">
+        <button
+          type="button"
+          className={`ss-tool-btn ${activeDialog === 'split' ? 'active' : ''}`}
+          title="Split part"
+          onClick={() => onOpenDialog('split')}
+        >
           <Icon name="split" size={18} />
         </button>
         <div className="ss-tool-group">
-          <button type="button" className="ss-tool-btn" disabled title="Transform — post-V1 (backend supported: solid.move / scale)">
+          <button
+            type="button"
+            className={`ss-tool-btn ${activeDialog === 'transform' ? 'active' : ''}`}
+            title="Transform (Move / Rotate / Copy)"
+            onClick={() => onOpenDialog('transform')}
+          >
             <Icon name="transform" size={18} />
           </button>
           <button
@@ -248,7 +273,7 @@ export const FeatureToolbar: React.FC<FeatureToolbarProps> = ({
             title="Transform & wrap tools"
             onClick={(e) =>
               showDropdown(e, [
-                { label: 'Transform', disabled: true, tooltip: 'Backend supported: solid.move (post-V1)' },
+                { label: 'Transform', onClick: () => onOpenDialog('transform') },
                 { label: 'Wrap', disabled: true, tooltip: 'Partial parity: solid.emboss (post-V1 gap)' },
                 { label: 'Decal', disabled: true, tooltip: 'Backend supported: canvas.decal (post-V1)' },
               ])
@@ -257,7 +282,12 @@ export const FeatureToolbar: React.FC<FeatureToolbarProps> = ({
             <Icon name="chevronDown" size={11} />
           </button>
         </div>
-        <button type="button" className="ss-tool-btn" disabled title="Delete part — use right-click menu on Parts list">
+        <button
+          type="button"
+          className={`ss-tool-btn ${activeDialog === 'deletePart' ? 'active' : ''}`}
+          title="Delete part"
+          onClick={() => onOpenDialog('deletePart')}
+        >
           <Icon name="deletePart" size={17} />
         </button>
 
@@ -265,7 +295,12 @@ export const FeatureToolbar: React.FC<FeatureToolbarProps> = ({
 
         {/* Direct edit & Construction */}
         <div className="ss-tool-group">
-          <button type="button" className="ss-tool-btn" disabled title="Modify fillet — SolidCraft gap (not available)">
+          <button
+            type="button"
+            className={`ss-tool-btn ${activeDialog === 'moveFace' ? 'active' : ''}`}
+            title="Move / Offset face"
+            onClick={() => onOpenDialog('moveFace')}
+          >
             <Icon name="modifyFillet" size={17} />
           </button>
           <button
@@ -275,8 +310,8 @@ export const FeatureToolbar: React.FC<FeatureToolbarProps> = ({
             onClick={(e) =>
               showDropdown(e, [
                 { label: 'Modify fillet', disabled: true, tooltip: 'SolidCraft gap — no standalone command' },
-                { label: 'Delete face', disabled: true, tooltip: 'Backend supported: face.delete (post-V1)' },
-                { label: 'Move face', disabled: true, tooltip: 'Backend supported: solid.offset_face (post-V1)' },
+                { label: 'Delete face', onClick: () => onOpenDialog('deleteFace') },
+                { label: 'Move face (Offset)', onClick: () => onOpenDialog('moveFace') },
                 { label: 'Replace face', disabled: true, tooltip: 'Backend supported: solid.replace_face (post-V1)' },
               ])
             }
@@ -297,10 +332,11 @@ export const FeatureToolbar: React.FC<FeatureToolbarProps> = ({
           <button
             type="button"
             className="ss-split-arrow"
-            title="Construction, surfaces & curves"
+            title="Construction, surfaces, curves & variables"
             onClick={(e) =>
               showDropdown(e, [
                 { label: 'Plane', onClick: () => onOpenDialog('plane') },
+                { label: 'Variable', onClick: () => onOpenDialog('variables') },
                 { separator: true, label: '' },
                 { label: 'Offset surface', disabled: true, tooltip: 'Backend supported: surface.offset (post-V1)' },
                 { label: 'Boundary surface', disabled: true, tooltip: 'Backend supported: surface.boundary (post-V1)' },

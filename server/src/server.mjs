@@ -1,14 +1,17 @@
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
+import { classifyBodyGeometry } from './geometry.mjs';
 
 const PORT = Number(process.env.PORT || 4040);
 const HOST = process.env.HOST || '127.0.0.1';
 const ROOT_DIR = path.resolve(import.meta.dirname, '../..');
 const WEB_DIST = path.join(ROOT_DIR, 'web', 'dist');
 const DEFAULT_PROJECTS_DIR = process.env.SOLIDSHAPE_PROJECTS_DIR || path.join(ROOT_DIR, 'projects');
+const TAB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-tabs-'));
 
 fs.mkdirSync(DEFAULT_PROJECTS_DIR, { recursive: true });
 
@@ -30,25 +33,24 @@ const extraAllowPaths = (process.env.SOLIDSHAPE_ALLOW_PATHS || '')
   .split(path.delimiter)
   .map((s) => s.trim())
   .filter(Boolean);
-const allowPaths = [
-  DEFAULT_PROJECTS_DIR,
-  process.env.USERPROFILE,
-  ...extraAllowPaths,
-].filter(Boolean);
+const allowPaths = Array.from(
+  new Set([DEFAULT_PROJECTS_DIR, TAB_CACHE_DIR, process.env.USERPROFILE, ...extraAllowPaths].filter(Boolean))
+);
 const bridge = new SolidCraftBridge(cliPath, allowPaths);
 
 const metaState = {
   hiddenBodies: new Set(),
+  hiddenSketches: new Set(),
+  hiddenPlanes: new Set(),
   isolatedBody: null,
-  bodyColors: {}, // bodyName -> hex
-  bodyOpacity: {}, // bodyName -> 0..1
+  bodyColors: {},
+  bodyOpacity: {},
   displayName: 'Untitled document',
   units: 'mm',
-  tabs: [{ id: 'ps-1', name: 'Part Studio 1', type: 'part-studio' }],
+  tabs: [{ id: 'ps-1', name: 'Part Studio 1', type: 'part-studio', filePath: null }],
   activeTabId: 'ps-1',
   currentFilePath: null,
   defaultProjectsDir: DEFAULT_PROJECTS_DIR,
-  lastSketchId: null,
   sketchColors: {},
 };
 
@@ -61,6 +63,21 @@ function broadcast(payload) {
   }
 }
 
+function tabSnapshotPath(tabId) {
+  return path.join(TAB_CACHE_DIR, `${tabId.replace(/[^a-zA-Z0-9_-]/g, '_')}.sc`);
+}
+
+async function saveActiveTabSnapshot() {
+  const snap = tabSnapshotPath(metaState.activeTabId);
+  try {
+    await bridge.execute('file.save_as', { path: snap, overwrite: true });
+    const tab = metaState.tabs.find((t) => t.id === metaState.activeTabId);
+    if (tab) tab.filePath = snap;
+  } catch {
+    // Empty or transient state — ignore
+  }
+}
+
 async function collectFullState() {
   const design = await bridge.inspect(true);
   const bodyEntries = Array.isArray(design?.bodies) ? design.bodies : [];
@@ -70,6 +87,11 @@ async function collectFullState() {
     if (!name) continue;
     try {
       const snap = await bridge.getBodySnapshot(name);
+      const positions = snap.mesh?.positions || [];
+      const triangles = snap.mesh?.triangles || [];
+      const faces = snap.faces || [];
+      const edges = snap.edges || [];
+      const geo = classifyBodyGeometry(positions, triangles, faces, edges);
       bodySnapshots.push({
         name,
         volumeMm3: b.volume ?? b.volume_mm3 ?? null,
@@ -78,10 +100,13 @@ async function collectFullState() {
         visible: !metaState.hiddenBodies.has(name) && (!metaState.isolatedBody || metaState.isolatedBody === name),
         color: metaState.bodyColors[name] || '#7aa3c4',
         opacity: metaState.bodyOpacity[name] ?? 1,
-        positions: snap.mesh?.positions || [],
-        triangles: snap.mesh?.triangles || [],
-        faces: snap.faces || [],
-        edges: snap.edges || [],
+        positions,
+        triangles,
+        faces,
+        edges,
+        triFaceIds: geo.triFaceIds,
+        edgeSegments: geo.edgeSegments,
+        edgePolylines: geo.edgePolylines,
       });
     } catch {
       bodySnapshots.push({
@@ -96,11 +121,13 @@ async function collectFullState() {
         triangles: [],
         faces: [],
         edges: [],
+        triFaceIds: [],
+        edgeSegments: [],
+        edgePolylines: [],
       });
     }
   }
 
-  // Inspect active sketch (if any) so the 2D sketcher renders exact curves/points/dims
   let activeSketchDetail = null;
   if (design?.active_sketch != null) {
     try {
@@ -110,18 +137,31 @@ async function collectFullState() {
     }
   }
 
-  // Collect lightweight sketch previews for non-active sketches
   const sketchDetails = [];
   const sketches = Array.isArray(design?.sketches) ? design.sketches : [];
   for (const s of sketches) {
     const sid = s.id ?? s.sketch ?? s.feature ?? s.index;
     if (sid == null) continue;
+    let detail = null;
     try {
-      const detail = await bridge.execute('sketch.inspect', { sketch: sid });
-      sketchDetails.push({ ...s, detail });
+      detail = await bridge.execute('sketch.inspect', { sketch: sid });
     } catch {
-      sketchDetails.push({ ...s, detail: null });
+      detail = null;
     }
+    sketchDetails.push({
+      ...s,
+      id: sid,
+      hidden: metaState.hiddenSketches.has(Number(sid)),
+      detail,
+    });
+  }
+
+  let paramsList = [];
+  try {
+    const pr = await bridge.execute('parameters.list', {});
+    if (Array.isArray(pr?.parameters)) paramsList = pr.parameters;
+  } catch {
+    paramsList = Array.isArray(design?.params) ? design.params : [];
   }
 
   let massProperties = null;
@@ -140,7 +180,10 @@ async function collectFullState() {
       backend: 'solidcraft-cli',
     },
     doc: {
-      name: design?.name && design.name !== 'Untitled' ? design.name : metaState.displayName,
+      name:
+        design?.name && design.name !== 'Untitled' && !/^ps-\d+$/.test(design.name)
+          ? design.name
+          : metaState.displayName,
       path: design?.path || metaState.currentFilePath,
       dirty: Boolean(design?.dirty),
       revision: design?.revision ?? 0,
@@ -150,16 +193,19 @@ async function collectFullState() {
       marker: design?.marker ?? 0,
       defaultProjectsDir: metaState.defaultProjectsDir,
     },
-    tabs: metaState.tabs,
+    tabs: metaState.tabs.map((t) => ({ id: t.id, name: t.name, type: t.type })),
     activeTabId: metaState.activeTabId,
     activeSketch: design?.active_sketch ?? null,
     activeSketchDetail,
-    timeline: Array.isArray(design?.timeline) ? design.timeline : [],
+    timeline: (Array.isArray(design?.timeline) ? design.timeline : []).map((item) => ({
+      ...item,
+      hidden: metaState.hiddenSketches.has(Number(item.id ?? item.feature)) || metaState.hiddenPlanes.has(String(item.name)),
+    })),
     sketches: sketchDetails,
     bodies: bodySnapshots,
     isolatedBody: metaState.isolatedBody,
     massProperties,
-    params: Array.isArray(design?.params) ? design.params : [],
+    params: paramsList,
   };
 }
 
@@ -171,7 +217,7 @@ function readJsonBody(req) {
       if (!chunks.length) return resolve({});
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-      } catch (e) {
+      } catch {
         reject(new Error('Invalid JSON body'));
       }
     });
@@ -220,16 +266,26 @@ function listFilesRecursive(dir) {
     .sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
 }
 
-async function seedSampleIfEmpty() {
-  // Check if user wants a blank start; default starts clean with metric units.
+async function seedSampleIfEnabled() {
+  await bridge.execute('document.units', { units: 'mm' }).catch(() => {});
   if (process.env.SOLIDSHAPE_SAMPLE === '1') {
-    await bridge.execute('document.units', { units: 'mm' }).catch(() => {});
     await bridge.execute('sketch.create', { plane: 'XY', name: 'Sketch 1' });
     await bridge.execute('sketch.rectangle.center', { center: [0, 0], corner: [30, 20] });
+    await bridge.execute('sketch.circle.center', { center: [12, 0], radius: 5 });
     await bridge.execute('sketch.finish');
     await bridge.execute('solid.extrude', { distance: 12, name: 'Extrude 1', body_name: 'Part 1' });
-  } else {
-    await bridge.execute('document.units', { units: 'mm' }).catch(() => {});
+    const edgesRes = await bridge.execute('model.edges', { body: 'Part 1' });
+    const edges = edgesRes?.edges || [];
+    const topLeft = edges.find((e) => e.mid && e.mid[0] < -25 && e.mid[2] > 10);
+    if (topLeft) {
+      await bridge.execute('solid.fillet', {
+        edges: [{ body: 'Part 1', index: topLeft.index }],
+        radius: 4,
+        name: 'Fillet 1',
+      }).catch(() => {});
+    }
+    // Hide Sketch 1 automatically like Onshape does after first extrude
+    metaState.hiddenSketches.add(1);
   }
 }
 
@@ -258,6 +314,60 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { commands: result });
     }
 
+    if (pathname === '/api/feature/inspect' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const info = await bridge.runSerial(() => bridge.execute('timeline.inspect', { feature: body.feature }));
+      return sendJson(res, 200, { info });
+    }
+
+    if (pathname === '/api/feature/edit' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const outcome = await bridge.runSerial(async () => {
+        const result = await bridge.execute('timeline.edit', {
+          feature: body.feature,
+          set: body.set || {},
+        });
+        const state = await collectFullState();
+        return { result, state };
+      });
+      broadcast({ type: 'state', state: outcome.state });
+      return sendJson(res, 200, outcome);
+    }
+
+    if (pathname === '/api/parameters' && req.method === 'GET') {
+      const result = await bridge.runSerial(() => bridge.execute('parameters.list', {}));
+      return sendJson(res, 200, result);
+    }
+
+    if (pathname === '/api/parameters' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const outcome = await bridge.runSerial(async () => {
+        let result;
+        if (body.action === 'add') {
+          result = await bridge.execute('parameters.add', {
+            name: body.name,
+            expression: body.expression,
+            comment: body.comment || '',
+          });
+        } else if (body.action === 'change') {
+          result = await bridge.execute('parameters.change', {
+            name: body.name,
+            ...(body.expression != null ? { expression: body.expression } : {}),
+            ...(body.new_name ? { new_name: body.new_name } : {}),
+            ...(body.comment != null ? { comment: body.comment } : {}),
+          });
+        } else if (body.action === 'delete') {
+          result = await bridge.execute('parameters.delete', { name: body.name });
+        } else {
+          throw new Error(`Unknown parameter action: ${body.action}`);
+        }
+        const state = await collectFullState();
+        return { result, state };
+      });
+      broadcast({ type: 'state', state: outcome.state });
+      return sendJson(res, 200, outcome);
+    }
+
     if (pathname === '/api/execute' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const { command, params = {} } = body || {};
@@ -266,8 +376,97 @@ const server = http.createServer(async (req, res) => {
       }
       const outcome = await bridge.runSerial(async () => {
         const result = await bridge.execute(command, params);
+        // Mirror Onshape: when extruding/revolving a sketch, auto-hide that sketch
+        if ((command === 'solid.extrude' || command === 'solid.revolve') && params.sketch != null && !params.face) {
+          metaState.hiddenSketches.add(Number(params.sketch));
+        }
         const state = await collectFullState();
         return { result, state };
+      });
+      broadcast({ type: 'state', state: outcome.state });
+      return sendJson(res, 200, outcome);
+    }
+
+    if (pathname === '/api/tabs/create' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const type = body.type || 'part-studio';
+      const outcome = await bridge.runSerial(async () => {
+        await saveActiveTabSnapshot();
+        const count = metaState.tabs.filter((t) => t.type === type).length + 1;
+        const newTab = {
+          id: `ps-${Date.now()}`,
+          name: body.name || `Part Studio ${count}`,
+          type,
+          filePath: null,
+        };
+        metaState.tabs.push(newTab);
+        metaState.activeTabId = newTab.id;
+        metaState.hiddenBodies.clear();
+        metaState.hiddenSketches.clear();
+        metaState.isolatedBody = null;
+        await bridge.execute('file.new', {});
+        await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
+        return { state: await collectFullState() };
+      });
+      broadcast({ type: 'state', state: outcome.state });
+      return sendJson(res, 200, outcome);
+    }
+
+    if (pathname === '/api/tabs/switch' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const targetId = body.id;
+      const outcome = await bridge.runSerial(async () => {
+        if (targetId === metaState.activeTabId) {
+          return { state: await collectFullState() };
+        }
+        const target = metaState.tabs.find((t) => t.id === targetId);
+        if (!target) throw new Error(`Tab not found: ${targetId}`);
+        await saveActiveTabSnapshot();
+        metaState.activeTabId = target.id;
+        metaState.hiddenBodies.clear();
+        metaState.isolatedBody = null;
+        if (target.filePath && fs.existsSync(target.filePath)) {
+          await bridge.execute('doc.open', { path: target.filePath });
+        } else {
+          await bridge.execute('file.new', {});
+          await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
+        }
+        return { state: await collectFullState() };
+      });
+      broadcast({ type: 'state', state: outcome.state });
+      return sendJson(res, 200, outcome);
+    }
+
+    if (pathname === '/api/tabs/rename' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const tab = metaState.tabs.find((t) => t.id === body.id);
+      if (tab && body.name?.trim()) tab.name = body.name.trim().slice(0, 60);
+      const state = await bridge.runSerial(() => collectFullState());
+      broadcast({ type: 'state', state });
+      return sendJson(res, 200, { state });
+    }
+
+    if (pathname === '/api/tabs/close' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const outcome = await bridge.runSerial(async () => {
+        if (metaState.tabs.length <= 1) throw new Error('Cannot close the last tab');
+        const idx = metaState.tabs.findIndex((t) => t.id === body.id);
+        if (idx === -1) throw new Error('Tab not found');
+        const [removed] = metaState.tabs.splice(idx, 1);
+        if (removed.filePath && fs.existsSync(removed.filePath)) {
+          try { fs.unlinkSync(removed.filePath); } catch {}
+        }
+        if (metaState.activeTabId === body.id) {
+          const next = metaState.tabs[Math.max(0, idx - 1)];
+          metaState.activeTabId = next.id;
+          if (next.filePath && fs.existsSync(next.filePath)) {
+            await bridge.execute('doc.open', { path: next.filePath });
+          } else {
+            await bridge.execute('file.new', {});
+            await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
+          }
+        }
+        return { state: await collectFullState() };
       });
       broadcast({ type: 'state', state: outcome.state });
       return sendJson(res, 200, outcome);
@@ -281,22 +480,28 @@ const server = http.createServer(async (req, res) => {
         if (metaState.hiddenBodies.has(name)) metaState.hiddenBodies.delete(name);
         else metaState.hiddenBodies.add(name);
       }
-      if (body.setBodyVisible && body.setBodyVisible.name) {
+      if (body.toggleHideSketch != null) {
+        const sid = Number(body.toggleHideSketch);
+        if (metaState.hiddenSketches.has(sid)) metaState.hiddenSketches.delete(sid);
+        else metaState.hiddenSketches.add(sid);
+      }
+      if (body.toggleHidePlane != null) {
+        const pname = String(body.toggleHidePlane);
+        if (metaState.hiddenPlanes.has(pname)) metaState.hiddenPlanes.delete(pname);
+        else metaState.hiddenPlanes.add(pname);
+      }
+      if (body.setBodyVisible?.name) {
         const { name, visible } = body.setBodyVisible;
         if (visible) metaState.hiddenBodies.delete(name);
         else metaState.hiddenBodies.add(name);
       }
-      if ('isolatedBody' in body) {
-        metaState.isolatedBody = body.isolatedBody || null;
-      }
+      if ('isolatedBody' in body) metaState.isolatedBody = body.isolatedBody || null;
       if (body.setBodyColor?.name && body.setBodyColor?.color) {
         metaState.bodyColors[body.setBodyColor.name] = body.setBodyColor.color;
       }
       if (body.setBodyOpacity?.name != null && typeof body.setBodyOpacity?.opacity === 'number') {
         metaState.bodyOpacity[body.setBodyOpacity.name] = Math.max(0.05, Math.min(1, body.setBodyOpacity.opacity));
       }
-      if (Array.isArray(body.tabs)) metaState.tabs = body.tabs;
-      if (body.activeTabId) metaState.activeTabId = body.activeTabId;
       const state = await bridge.runSerial(() => collectFullState());
       broadcast({ type: 'state', state });
       return sendJson(res, 200, { state });
@@ -320,6 +525,8 @@ const server = http.createServer(async (req, res) => {
         await bridge.execute('file.new', {});
         await bridge.execute('document.units', { units }).catch(() => {});
         metaState.hiddenBodies.clear();
+        metaState.hiddenSketches.clear();
+        metaState.hiddenPlanes.clear();
         metaState.isolatedBody = null;
         metaState.bodyColors = {};
         metaState.bodyOpacity = {};
@@ -338,6 +545,7 @@ const server = http.createServer(async (req, res) => {
       const outcome = await bridge.runSerial(async () => {
         const res = await bridge.execute('doc.open', { path: filePath });
         metaState.hiddenBodies.clear();
+        metaState.hiddenSketches.clear();
         metaState.isolatedBody = null;
         metaState.currentFilePath = filePath;
         metaState.displayName = path.basename(filePath, path.extname(filePath));
@@ -413,7 +621,6 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { result });
     }
 
-    // Serve built web app
     if (fs.existsSync(WEB_DIST)) {
       let filePath = path.join(WEB_DIST, pathname === '/' ? 'index.html' : pathname);
       if (!filePath.startsWith(WEB_DIST)) {
@@ -451,7 +658,7 @@ async function main() {
     process.exit(1);
   }
   await bridge.start();
-  await bridge.runSerial(() => seedSampleIfEmpty());
+  await bridge.runSerial(() => seedSampleIfEnabled());
   server.listen(PORT, HOST, () => {
     console.log(`[solidshape-server] Listening on http://${HOST}:${PORT}`);
     console.log(`[solidshape-server] SolidCraft CLI: ${cliPath}`);
@@ -459,14 +666,13 @@ async function main() {
   });
 }
 
-process.on('SIGINT', async () => {
+async function shutdown() {
   await bridge.close();
+  try { fs.rmSync(TAB_CACHE_DIR, { recursive: true, force: true }); } catch {}
   process.exit(0);
-});
-process.on('SIGTERM', async () => {
-  await bridge.close();
-  process.exit(0);
-});
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 
 main().catch((err) => {
   console.error('[solidshape-server] Startup failed:', err);

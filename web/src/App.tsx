@@ -10,8 +10,9 @@ import { LeftPanel } from './components/LeftPanel';
 import { BottomBar } from './components/BottomBar';
 import { ViewCube, type CameraPreset } from './components/ViewCube';
 import { Viewport3D, type ViewportHandle } from './components/Viewport3D';
-import { ActiveFeatureDialog, SearchPalette } from './components/FeatureDialogs';
+import { ActiveFeatureDialog, SearchPalette, type EditingFeatureInfo } from './components/FeatureDialogs';
 import { ContextMenu } from './components/ContextMenu';
+import { applyThemeConfig, loadThemeConfig, saveThemeConfig, type SavedThemeConfig } from './themes';
 import type {
   AppState,
   DialogKind,
@@ -50,23 +51,30 @@ const INITIAL_STATE: AppState = {
 };
 
 export const App: React.FC = () => {
+  const [themeConfig, setThemeConfig] = useState<SavedThemeConfig>(() => loadThemeConfig());
+  const [accentHex, setAccentHex] = useState('#68b873');
   const [state, setState] = useState<AppState>(INITIAL_STATE);
   const [wsConnected, setWsConnected] = useState(false);
   const [leftWidth, setLeftWidth] = useState(200);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [planeVis, setPlaneVis] = useState<PlaneVisibility>({ Origin: true, Top: true, Front: true, Right: true });
   const [selectedItems, setSelectedItems] = useState<SelectionItem[]>([]);
+  const [hoverLabel, setHoverLabel] = useState<string | null>(null);
   const [activeDialog, setActiveDialog] = useState<DialogKind | null>(null);
+  const [editingFeature, setEditingFeature] = useState<EditingFeatureInfo | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null);
   const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null);
+
+  // Dimension inline pill (sketch mode)
+  const [dimPrompt, setDimPrompt] = useState<{ entityId: string; x: number; y: number; value: string } | null>(null);
 
   // Viewport settings
   const [yawDeg, setYawDeg] = useState(38);
   const [pitchDeg, setPitchDeg] = useState(28);
   const [perspective, setPerspective] = useState(false);
   const [visualStyle, setVisualStyle] = useState<VisualStyle>('shadedEdges');
-  const [orientNormalOnSketch, setOrientNormalOnSketch] = useState(false);
+  const [orientNormalOnSketch, setOrientNormalOnSketch] = useState(true);
   const [sectionEnabled, setSectionEnabled] = useState(false);
   const [sectionAxis, setSectionAxis] = useState<'x' | 'y' | 'z'>('z');
   const [sectionOffset, setSectionOffset] = useState(10);
@@ -77,6 +85,16 @@ export const App: React.FC = () => {
 
   const viewportRef = useRef<ViewportHandle>(null);
   const toastTimerRef = useRef<number | undefined>(undefined);
+  const pendingAlignSketchRef = useRef(false);
+
+  // Apply theme CSS vars live
+  useEffect(() => {
+    const preset = applyThemeConfig(themeConfig);
+    saveThemeConfig(themeConfig);
+    setAccentHex(themeConfig.customAccent || preset.vars['--ss-accent'] || '#68b873');
+  }, [themeConfig]);
+
+  const themeKey = `${themeConfig.presetId}:${themeConfig.customAccent || ''}`;
 
   const showToast = useCallback((msg: string, error = false) => {
     setToast({ msg, error });
@@ -92,6 +110,16 @@ export const App: React.FC = () => {
     );
   }, [showToast]);
 
+  // Align camera normal to the newly created/edited sketch once server returns its REAL `plane` basis
+  useEffect(() => {
+    if (pendingAlignSketchRef.current && state.activeSketch != null && state.activeSketchDetail) {
+      pendingAlignSketchRef.current = false;
+      if (orientNormalOnSketch) {
+        viewportRef.current?.alignToSketch(state.activeSketchDetail);
+      }
+    }
+  }, [state.activeSketch, state.activeSketchDetail, orientNormalOnSketch]);
+
   const runCommand = useCallback(
     async (command: string, params: Record<string, unknown> = {}, successMsg?: string) => {
       const res = await api.execute(command, params);
@@ -105,21 +133,16 @@ export const App: React.FC = () => {
     setMenu({ x, y, entries });
   }, []);
 
-  const handleOpenDialog = useCallback(
-    (kind: DialogKind) => {
-      setActiveDialog((prev) => (prev === kind ? null : kind));
-      if (kind === 'sketch' && orientNormalOnSketch) {
-        viewportRef.current?.applyPreset('normalTo');
-      }
-    },
-    [orientNormalOnSketch]
-  );
+  const handleOpenDialog = useCallback((kind: DialogKind) => {
+    setEditingFeature(null);
+    setActiveDialog((prev) => (prev === kind ? null : kind));
+  }, []);
 
   const handlePick = useCallback((item: SelectionItem, additive: boolean) => {
     setSelectedItems((prev) => {
       if (!additive) return [item];
-      const exists = prev.some((p) => p.kind === item.kind && p.id === item.id);
-      if (exists) return prev.filter((p) => !(p.kind === item.kind && p.id === item.id));
+      const exists = prev.some((p) => p.kind === item.kind && p.id === item.id && p.body === item.body);
+      if (exists) return prev.filter((p) => !(p.kind === item.kind && p.id === item.id && p.body === item.body));
       return [...prev, item];
     });
   }, []);
@@ -153,6 +176,11 @@ export const App: React.FC = () => {
             radius: r,
             construction: Boolean(payload.construction),
           });
+        } else if (action === 'polygon') {
+          const s = payload.start as [number, number];
+          const e = payload.end as [number, number];
+          const r = Math.max(1, Math.hypot(e[0] - s[0], e[1] - s[1]));
+          await runCommand('sketch.polygon.inscribed', { center: s, radius: r, sides: 6 });
         } else if (action === 'arc3pt') {
           await runCommand('sketch.arc.three_point', {
             start: payload.start,
@@ -170,7 +198,7 @@ export const App: React.FC = () => {
     [runCommand, showToast]
   );
 
-  // Keyboard shortcuts (Onshape parity + laptop-friendly Ctrl+K)
+  // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -186,6 +214,20 @@ export const App: React.FC = () => {
         api.saveFile().then((r) => { setState(r.state); showToast(`Saved ${r.path}`); }).catch((err) => showToast(err.message, true));
         return;
       }
+      if (e.key === 'Escape') {
+        setMenu(null);
+        setSearchOpen(false);
+        setDimPrompt(null);
+        if (state.activeSketch != null && sketchTool !== 'select') {
+          setSketchTool('select');
+        } else if (activeDialog) {
+          setEditingFeature(null);
+          setActiveDialog(null);
+        } else {
+          setSelectedItems([]);
+        }
+        return;
+      }
       if (inInput) return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -199,9 +241,8 @@ export const App: React.FC = () => {
         runCommand('edit.redo').catch((err) => showToast(err.message, true));
         return;
       }
-      if (e.key === 'Escape') {
-        setMenu(null);
-        setSearchOpen(false);
+      if (e.key === ' ') {
+        e.preventDefault();
         setSelectedItems([]);
         return;
       }
@@ -214,7 +255,7 @@ export const App: React.FC = () => {
         viewportRef.current?.applyPreset('normalTo');
         return;
       }
-      if (e.shiftKey && e.key === '&') {
+      if (e.shiftKey && (e.key === '&' || e.key === '7')) {
         viewportRef.current?.applyPreset('iso');
         return;
       }
@@ -233,7 +274,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [state.activeSketch, runCommand, showToast, handleOpenDialog]);
+  }, [state.activeSketch, sketchTool, activeDialog, runCommand, showToast, handleOpenDialog]);
 
   const handlePaletteAction = async (action: string) => {
     if (action === 'fit' || action === 'iso') {
@@ -241,7 +282,7 @@ export const App: React.FC = () => {
     } else if (action === 'demoBox') {
       try {
         await runCommand('solid.box', { length: 40, width: 25, height: 15, body_name: `Part ${state.bodies.length + 1}` }, 'Created 40×25×15 mm test box');
-        setTimeout(() => viewportRef.current?.applyPreset('fit'), 120);
+        setTimeout(() => viewportRef.current?.applyPreset('fit'), 140);
       } catch (e) {
         showToast(e instanceof Error ? e.message : String(e), true);
       }
@@ -259,19 +300,56 @@ export const App: React.FC = () => {
 
   const handleEditFeature = async (item: TimelineItem) => {
     const isSketch = `${item.type || ''} ${item.command || ''} ${item.name}`.toLowerCase().includes('sketch');
+    const fid = item.id ?? item.feature ?? item.name;
     if (isSketch) {
       try {
-        const sid = item.id ?? item.feature ?? 1;
-        await runCommand('sketch.edit', { sketch: sid });
+        pendingAlignSketchRef.current = true;
+        await runCommand('sketch.edit', { sketch: fid });
+        setEditingFeature(null);
         setActiveDialog('sketch');
       } catch (e) {
+        pendingAlignSketchRef.current = false;
         showToast(e instanceof Error ? e.message : String(e), true);
       }
-    } else {
-      showToast(`Feature dialog editing for ${item.name} — use timeline actions or edit parameters`);
+      return;
+    }
+    try {
+      const { info } = await api.inspectFeature(fid);
+      setEditingFeature({ id: fid, name: item.name, raw: info || {} });
+      setActiveDialog('extrude');
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e), true);
     }
   };
 
+  const handleCanvasContextMenu = (x: number, y: number) => {
+    const hasFace = selectedItems.some((s) => s.kind === 'face');
+    const hasEdge = selectedItems.some((s) => s.kind === 'edge');
+    openMenu(x, y, [
+      ...(hasFace
+        ? [
+            { label: 'New sketch on selected face', onClick: () => handleOpenDialog('sketch') },
+            { label: 'Extrude selected face…', onClick: () => handleOpenDialog('extrude') },
+            { separator: true, label: '' },
+          ]
+        : []),
+      ...(hasEdge
+        ? [
+            { label: 'Fillet selected edge…', onClick: () => handleOpenDialog('fillet') },
+            { label: 'Chamfer selected edge…', onClick: () => handleOpenDialog('chamfer') },
+            { separator: true, label: '' },
+          ]
+        : []),
+      { label: 'New sketch…', onClick: () => handleOpenDialog('sketch') },
+      { label: 'Clear selection', shortcut: 'Space', onClick: () => setSelectedItems([]) },
+      { separator: true, label: '' },
+      { label: 'Zoom to fit', shortcut: 'F', onClick: () => viewportRef.current?.applyPreset('fit') },
+      { label: 'Isometric', shortcut: 'Shift+7', onClick: () => viewportRef.current?.applyPreset('iso') },
+      { label: 'Normal to', shortcut: 'N', onClick: () => viewportRef.current?.applyPreset('normalTo') },
+    ]);
+  };
+
+  const allPlanesVisible = planeVis.Top || planeVis.Front || planeVis.Right;
   const selectedBody = selectedItems.find((s) => s.kind === 'body')?.id || selectedItems.find((s) => s.body)?.body || null;
   const selectedPlane = selectedItems.find((s) => s.kind === 'plane')?.id || null;
 
@@ -293,23 +371,24 @@ export const App: React.FC = () => {
           setState(next);
           setSelectedItems([]);
           setActiveDialog(null);
+          setEditingFeature(null);
           showToast('New metric Part Studio created');
         }}
-        onOpenSave={() => setActiveDialog('openSave')}
+        onOpenSave={() => handleOpenDialog('openSave')}
         onSaveQuick={() =>
           api.saveFile().then((r) => { setState(r.state); showToast(`Saved ${r.path}`); }).catch((e) => showToast(e.message, true))
         }
-        onExport={() => setActiveDialog('export')}
-        onDocDetails={() => setActiveDialog('docDetails')}
+        onExport={() => handleOpenDialog('export')}
+        onDocDetails={() => handleOpenDialog('docDetails')}
         onToggleUnits={handleToggleUnits}
-        onToast={(m) => showToast(m)}
+        onOpenSettings={() => handleOpenDialog('settings')}
       />
 
       <div className="ss-body">
         <LeftRail
-          onOpenFiles={() => setActiveDialog('openSave')}
-          onDocDetails={() => setActiveDialog('docDetails')}
-          onOpenMassProps={() => setActiveDialog('massProps')}
+          onOpenFiles={() => handleOpenDialog('openSave')}
+          onDocDetails={() => handleOpenDialog('docDetails')}
+          onOpenMassProps={() => handleOpenDialog('massProps')}
           onToast={(m) => showToast(m)}
         />
 
@@ -326,11 +405,11 @@ export const App: React.FC = () => {
               onRedo={() => runCommand('edit.redo').catch((e) => showToast(e.message, true))}
               onQuickExtrude={async () => {
                 await runCommand('sketch.finish').catch(() => {});
-                setActiveDialog('extrude');
+                handleOpenDialog('extrude');
               }}
               onQuickRevolve={async () => {
                 await runCommand('sketch.finish').catch(() => {});
-                setActiveDialog('revolve');
+                handleOpenDialog('revolve');
               }}
               onConstraint={async (cmd, label) => {
                 try {
@@ -370,40 +449,52 @@ export const App: React.FC = () => {
               selectedPlane={selectedPlane}
               onTogglePlane={(p) => setPlaneVis((prev) => ({ ...prev, [p]: !prev[p] }))}
               onSelectPlane={(p) => handlePick({ kind: 'plane', id: p, label: `${p} plane` }, false)}
+              onNewSketchOnPlane={async (p) => {
+                const scPlane = p === 'Front' ? 'XZ' : p === 'Right' ? 'YZ' : 'XY';
+                pendingAlignSketchRef.current = true;
+                try {
+                  await runCommand('sketch.create', { plane: scPlane, name: `Sketch ${state.sketches.length + 1}` });
+                  setEditingFeature(null);
+                  setActiveDialog('sketch');
+                } catch (e) {
+                  pendingAlignSketchRef.current = false;
+                  showToast(e instanceof Error ? e.message : String(e), true);
+                }
+              }}
               onSelectBody={(name) => handlePick({ kind: 'body', id: name, label: name, body: name }, false)}
               onToggleBodyVisibility={async (name) => {
                 const { state: next } = await api.updateMeta({ toggleHideBody: name });
+                setState(next);
+              }}
+              onToggleSketchVisibility={async (id) => {
+                const { state: next } = await api.updateMeta({ toggleHideSketch: id });
                 setState(next);
               }}
               onIsolateBody={async (name) => {
                 const { state: next } = await api.updateMeta({ isolatedBody: name });
                 setState(next);
               }}
-              onRenameBody={async (name) => {
-                const nextName = window.prompt('Rename part:', name)?.trim();
-                if (!nextName || nextName === name) return;
-                await runCommand('body.rename', { body: name, name: nextName }, `Renamed to ${nextName}`).catch((e) => showToast(e.message, true));
+              onRenameBodyCommit={async (oldName, newName) => {
+                await runCommand('body.rename', { body: oldName, name: newName }, `Renamed to ${newName}`).catch((e) => showToast(e.message, true));
               }}
               onDeleteBody={async (name) => {
                 await runCommand('solid.remove', { bodies: [name] }, `Deleted ${name}`).catch((e) => showToast(e.message, true));
               }}
-              onOpenAppearance={() => setActiveDialog('appearances')}
+              onOpenAppearance={() => handleOpenDialog('appearances')}
               onSuppressFeature={async (item) => {
                 await runCommand('timeline.suppress', { feature: item.id ?? item.feature ?? item.name, suppressed: !item.suppressed }).catch((e) => showToast(e.message, true));
               }}
               onDeleteFeature={async (item) => {
                 await runCommand('timeline.delete', { feature: item.id ?? item.feature ?? item.name }, `Deleted ${item.name}`).catch((e) => showToast(e.message, true));
               }}
-              onRenameFeature={async (item) => {
-                const nextName = window.prompt('Rename feature:', item.name)?.trim();
-                if (!nextName || nextName === item.name) return;
-                await runCommand('timeline.rename', { feature: item.id ?? item.feature ?? item.name, name: nextName }).catch((e) => showToast(e.message, true));
+              onRenameFeatureCommit={async (item, newName) => {
+                await runCommand('timeline.rename', { feature: item.id ?? item.feature ?? item.name, name: newName }).catch((e) => showToast(e.message, true));
               }}
               onRollTo={async (pos) => {
                 await runCommand('timeline.roll_to', { position: pos }).catch((e) => showToast(e.message, true));
               }}
               onEditFeature={handleEditFeature}
-              onExportPart={() => setActiveDialog('export')}
+              onExportPart={() => handleOpenDialog('export')}
               onOpenMenu={openMenu}
               onToast={(m) => showToast(m)}
             />
@@ -424,8 +515,12 @@ export const App: React.FC = () => {
                 sectionAxis={sectionAxis}
                 sectionOffset={sectionOffset}
                 selectedItems={selectedItems}
+                themeKey={themeKey}
                 onPick={handlePick}
+                onHoverChange={setHoverLabel}
+                onCanvasContextMenu={handleCanvasContextMenu}
                 onSketchAction={handleSketchAction}
+                onSketchDimension={(entityId, sx, sy) => setDimPrompt({ entityId, x: sx, y: sy, value: '25' })}
                 onCameraChange={(y, p) => { setYawDeg(y); setPitchDeg(p); }}
               />
 
@@ -436,15 +531,25 @@ export const App: React.FC = () => {
                 visualStyle={visualStyle}
                 sectionEnabled={sectionEnabled}
                 orientNormalOnSketch={orientNormalOnSketch}
+                showPlanes={allPlanesVisible}
+                accentHex={accentHex}
+                onSelectOrientation={(y, p, fit) => viewportRef.current?.setOrientation(y, p, fit)}
                 onPreset={(preset) => viewportRef.current?.applyPreset(preset)}
                 onOrbitDelta={(dy, dp) => viewportRef.current?.orbitDelta(dy, dp)}
                 onTogglePerspective={() => setPerspective((v) => !v)}
                 onSetVisualStyle={setVisualStyle}
                 onToggleSection={() => {
                   setSectionEnabled((v) => !v);
-                  setActiveDialog('sectionView');
+                  handleOpenDialog('sectionView');
                 }}
                 onToggleOrientNormal={() => setOrientNormalOnSketch((v) => !v)}
+                onToggleAllPlanes={() =>
+                  setPlaneVis(
+                    allPlanesVisible
+                      ? { Origin: false, Top: false, Front: false, Right: false }
+                      : { Origin: true, Top: true, Front: true, Right: true }
+                  )
+                }
                 onOpenMenu={openMenu}
               />
 
@@ -453,9 +558,12 @@ export const App: React.FC = () => {
                   kind={activeDialog}
                   state={state}
                   selectedItems={selectedItems}
+                  editingFeature={editingFeature}
                   sectionAxis={sectionAxis}
                   sectionOffset={sectionOffset}
                   sectionEnabled={sectionEnabled}
+                  themeConfig={themeConfig}
+                  onThemeChange={setThemeConfig}
                   onSectionChange={(cfg) => {
                     if (cfg.enabled != null) setSectionEnabled(cfg.enabled);
                     if (cfg.axis) setSectionAxis(cfg.axis);
@@ -463,16 +571,43 @@ export const App: React.FC = () => {
                   }}
                   onRemoveSelection={(idx) => setSelectedItems((prev) => prev.filter((_, i) => i !== idx))}
                   onClearSelection={() => setSelectedItems([])}
-                  onClose={() => setActiveDialog(null)}
+                  onClose={() => { setEditingFeature(null); setActiveDialog(null); }}
                   onRunCommand={runCommand}
                   onStateUpdate={setState}
+                  onSketchCreated={() => { pendingAlignSketchRef.current = true; }}
                   onToast={showToast}
                 />
               ) : null}
 
+              {dimPrompt ? (
+                <div className="ss-dim-pill" style={{ left: Math.max(8, dimPrompt.x - 180), top: Math.max(8, dimPrompt.y - 90) }}>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={dimPrompt.value}
+                    onChange={(e) => setDimPrompt((d) => (d ? { ...d, value: e.target.value } : null))}
+                    onKeyDown={async (e) => {
+                      if (e.key === 'Escape') setDimPrompt(null);
+                      if (e.key === 'Enter') {
+                        const dp = dimPrompt;
+                        setDimPrompt(null);
+                        try {
+                          await runCommand('sketch.dimension', { entities: [dp.entityId], value: `${dp.value}` }, `Dimension ${dp.value} mm`);
+                        } catch (err) {
+                          showToast(err instanceof Error ? err.message : String(err), true);
+                        }
+                      }
+                    }}
+                  />
+                  <span style={{ fontSize: 11, color: 'var(--ss-text-muted)' }}>{state.doc.units}</span>
+                </div>
+              ) : null}
+
               <div className="ss-selection-status">
                 <span>
-                  {selectedItems.length > 0
+                  {hoverLabel
+                    ? hoverLabel
+                    : selectedItems.length > 0
                     ? `Selected: ${selectedItems.map((i) => i.label).join(', ')}`
                     : 'RMB orbit · MMB/Shift+Drag pan · Wheel/Pinch zoom · Alt+C tools'}
                 </span>
@@ -513,18 +648,30 @@ export const App: React.FC = () => {
             tabs={state.tabs}
             activeTabId={state.activeTabId}
             onSelectTab={async (id) => {
-              const { state: next } = await api.updateMeta({ activeTabId: id });
+              const { state: next } = await api.switchTab(id);
               setState(next);
+              setSelectedItems([]);
+              setActiveDialog(null);
             }}
             onAddTab={async (type: TabItem['type']) => {
-              const count = state.tabs.filter((t) => t.type === type).length + 1;
-              const newTab: TabItem = { id: `ps-${Date.now()}`, name: `Part Studio ${count}`, type };
-              const { state: next } = await api.updateMeta({
-                tabs: [...state.tabs, newTab],
-                activeTabId: newTab.id,
-              });
+              const { state: next } = await api.createTab(type);
               setState(next);
-              showToast(`Added ${newTab.name}`);
+              setSelectedItems([]);
+              setActiveDialog(null);
+              showToast(`Created new Part Studio tab`);
+            }}
+            onRenameTab={async (id, name) => {
+              const { state: next } = await api.renameTab(id, name);
+              setState(next);
+            }}
+            onCloseTab={async (id) => {
+              try {
+                const { state: next } = await api.closeTab(id);
+                setState(next);
+                setSelectedItems([]);
+              } catch (e) {
+                showToast(e instanceof Error ? e.message : String(e), true);
+              }
             }}
             onOpenMenu={openMenu}
           />

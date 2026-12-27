@@ -22,6 +22,47 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ command, params }),
     }),
+  inspectFeature: (feature: number | string) =>
+    requestJson<{ info: Record<string, unknown> }>('/api/feature/inspect', {
+      method: 'POST',
+      body: JSON.stringify({ feature }),
+    }),
+  editFeature: (feature: number | string, set: Record<string, unknown>) =>
+    requestJson<{ result: unknown; state: AppState }>('/api/feature/edit', {
+      method: 'POST',
+      body: JSON.stringify({ feature, set }),
+    }),
+  manageParameter: (payload: {
+    action: 'add' | 'change' | 'delete';
+    name: string;
+    expression?: string;
+    new_name?: string;
+    comment?: string;
+  }) =>
+    requestJson<{ result: unknown; state: AppState }>('/api/parameters', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  createTab: (type: 'part-studio' | 'assembly' | 'variable-studio' = 'part-studio', name?: string) =>
+    requestJson<{ state: AppState }>('/api/tabs/create', {
+      method: 'POST',
+      body: JSON.stringify({ type, name }),
+    }),
+  switchTab: (id: string) =>
+    requestJson<{ state: AppState }>('/api/tabs/switch', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
+  renameTab: (id: string, name: string) =>
+    requestJson<{ state: AppState }>('/api/tabs/rename', {
+      method: 'POST',
+      body: JSON.stringify({ id, name }),
+    }),
+  closeTab: (id: string) =>
+    requestJson<{ state: AppState }>('/api/tabs/close', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
   updateMeta: (payload: Record<string, unknown>) =>
     requestJson<{ state: AppState }>('/api/meta', {
       method: 'POST',
@@ -88,9 +129,7 @@ export function connectWebSocket(
       onStatus(false);
       if (!closed) timer = window.setTimeout(connect, 1800);
     };
-    ws.onerror = () => {
-      onStatus(false);
-    };
+    ws.onerror = () => onStatus(false);
   };
 
   connect();

@@ -144,7 +144,12 @@ export const SketchToolbar: React.FC<SketchToolbarProps> = ({
           </button>
         </div>
 
-        <button type="button" className="ss-tool-btn" disabled title="Polygon — post-V1 (backend: sketch.polygon.*)">
+        <button
+          type="button"
+          className={`ss-tool-btn ${tool === 'polygon' ? 'active' : ''}`}
+          title="Inscribed polygon (Hexagon)"
+          onClick={() => onSelectTool(tool === 'polygon' ? 'select' : 'polygon')}
+        >
           <Icon name="polygon" size={17} />
         </button>
         <button type="button" className="ss-tool-btn" disabled title="Spline — post-V1 (backend: sketch.spline.*)">
@@ -181,7 +186,7 @@ export const SketchToolbar: React.FC<SketchToolbarProps> = ({
         <button
           type="button"
           className={`ss-tool-btn ${tool === 'dimension' ? 'active' : ''}`}
-          title="Dimension (D)"
+          title="Dimension (D) — click any sketch curve"
           onClick={() => onSelectTool(tool === 'dimension' ? 'select' : 'dimension')}
         >
           <Icon name="dimension" size={18} />

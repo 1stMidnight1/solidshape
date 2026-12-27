@@ -29,7 +29,7 @@ export const RightRail: React.FC<RightRailProps> = ({ activeDialog, onOpenDialog
       type="button"
       className="ss-right-rail-btn"
       disabled
-      title="Custom feature scripts — FeatureScript not compatible; SolidCraft uses Rhai/TS/WASM plugins"
+      title="Custom feature scripts — FeatureScript incompatible (SolidCraft uses Rhai/TS/WASM plugins)"
     >
       <Icon name="script" size={16} />
     </button>
@@ -43,9 +43,9 @@ export const RightRail: React.FC<RightRailProps> = ({ activeDialog, onOpenDialog
     </button>
     <button
       type="button"
-      className="ss-right-rail-btn"
-      disabled
-      title="Variable Table — post-V1 (backend supported: parameters.*)"
+      className={`ss-right-rail-btn ${activeDialog === 'variables' ? 'active' : ''}`}
+      title="Variable Table (Parameters)"
+      onClick={() => onOpenDialog('variables')}
     >
       <Icon name="variable" size={16} />
     </button>

@@ -16,7 +16,7 @@ interface TopBarProps {
   onExport: () => void;
   onDocDetails: () => void;
   onToggleUnits: () => void;
-  onToast: (msg: string) => void;
+  onOpenSettings: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -33,7 +33,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onExport,
   onDocDetails,
   onToggleUnits,
-  onToast,
+  onOpenSettings,
 }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(docName);
@@ -53,28 +53,13 @@ export const TopBar: React.FC<TopBarProps> = ({
       { separator: true, label: '' },
       { label: 'Rename document', onClick: () => { setDraft(docName); setEditing(true); } },
       { label: 'Document details…', onClick: onDocDetails },
-      {
-        label: `Workspace units: ${units.toUpperCase()}`,
-        tooltip: 'Default is metric (mm, deg, g)',
-        onClick: onToggleUnits,
-      },
+      { label: `Workspace units: ${units.toUpperCase()}`, onClick: onToggleUnits },
       { separator: true, label: '' },
       { label: 'Export STEP / STL / 3MF / OBJ…', onClick: onExport },
-      {
-        label: 'Copy workspace…',
-        disabled: true,
-        tooltip: 'Git/branching workspaces are cloud-only (post-V1 gap)',
-      },
-      {
-        label: 'Switch to view only mode',
-        disabled: true,
-        tooltip: 'Post-V1 feature',
-      },
+      { label: 'Copy workspace…', disabled: true, tooltip: 'Cloud workspace branching (post-V1 gap)' },
+      { label: 'Switch to view only mode', disabled: true, tooltip: 'Post-V1 feature' },
       { separator: true, label: '' },
-      {
-        label: 'Print…',
-        onClick: () => window.print(),
-      },
+      { label: 'Print…', onClick: () => window.print() },
     ]);
   };
 
@@ -120,38 +105,23 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="ss-topbar-right">
         <span
           className="ss-engine-pill"
-          title={connected ? `Connected to SolidCraft v${engineVersion} compute host` : 'Reconnecting to server…'}
+          title={connected ? `Connected to SolidCraft v${engineVersion} compute host (${units})` : 'Reconnecting…'}
         >
           <span className={`ss-dot ${connected ? '' : 'offline'}`} />
-          {connected ? `SolidCraft ${engineVersion} · ${units}` : 'Disconnected'}
+          {units}
         </span>
 
-        <button
-          type="button"
-          className="ss-secondary-btn"
-          title="Save project (.sc)"
-          onClick={onSaveQuick}
-        >
+        <button type="button" className="ss-secondary-btn" title="Save project (.sc)" onClick={onSaveQuick}>
           <Icon name="save" size={14} />
           Save
         </button>
 
-        <button
-          type="button"
-          className="ss-primary-btn"
-          title="Export STEP, STL, 3MF, or OBJ"
-          onClick={onExport}
-        >
+        <button type="button" className="ss-primary-btn" title="Export STEP, STL, 3MF, or OBJ" onClick={onExport}>
           <Icon name="export" size={14} />
           Export
         </button>
 
-        <button
-          type="button"
-          className="ss-icon-btn"
-          title="Settings & custom themes (planned post-V1)"
-          onClick={() => onToast('Custom theme / color picker arrives post-V1 (all CSS tokens are already wired!)')}
-        >
+        <button type="button" className="ss-icon-btn" title="Settings & Themes" onClick={onOpenSettings}>
           <Icon name="settings" size={17} />
         </button>
       </div>

@@ -6,9 +6,10 @@ export interface FaceInfo {
   name: string;
   area?: number;
   centroid?: Vec3;
-  plane_normal?: Vec3;
+  plane_normal?: Vec3 | null;
   point?: Vec3;
   surface_type?: string;
+  cylinder?: { axis: Vec3; origin: Vec3; radius: number };
 }
 
 export interface EdgeInfo {
@@ -18,7 +19,12 @@ export interface EdgeInfo {
   mid?: Vec3;
   start?: Vec3;
   end?: Vec3;
-  points?: Vec3[];
+}
+
+export interface EdgePolyline {
+  index: number;
+  name: string;
+  segments: [Vec3, Vec3][];
 }
 
 export interface BodySnapshot {
@@ -33,6 +39,9 @@ export interface BodySnapshot {
   triangles: [number, number, number][];
   faces: FaceInfo[];
   edges: EdgeInfo[];
+  triFaceIds: number[];
+  edgeSegments: [Vec3, Vec3, number, number][];
+  edgePolylines: EdgePolyline[];
 }
 
 export interface TimelineItem {
@@ -44,6 +53,7 @@ export interface TimelineItem {
   kind?: string;
   command?: string;
   suppressed?: boolean;
+  hidden?: boolean;
   error?: string | null;
   failed?: boolean;
   rolled_back?: boolean;
@@ -54,14 +64,31 @@ export interface SketchCurve {
   type?: string;
   kind?: string;
   construction?: boolean;
-  points?: Vec2[];
-  start?: Vec2;
-  end?: Vec2;
-  center?: Vec2;
+  fixed?: boolean;
+  fully_constrained?: boolean;
+  start_at?: Vec2;
+  end_at?: Vec2;
+  center_at?: Vec2;
   radius?: number;
+  points?: Vec2[];
+  start?: Vec2 | string;
+  end?: Vec2 | string;
+  center?: Vec2 | string;
   p0?: Vec2;
   p1?: Vec2;
   through?: Vec2;
+  [k: string]: unknown;
+}
+
+export interface SketchPoint {
+  id?: number | string;
+  at?: Vec2;
+  world?: Vec3;
+  point?: Vec2;
+  x?: number;
+  y?: number;
+  fixed?: boolean;
+  fully_constrained?: boolean;
   [k: string]: unknown;
 }
 
@@ -69,16 +96,19 @@ export interface SketchDetail {
   id?: number;
   sketch?: number;
   name?: string;
-  plane?: unknown;
+  plane?: { origin?: Vec3; x_dir?: Vec3; y_dir?: Vec3 } | string;
   frame?: { origin?: Vec3; x?: Vec3; y?: Vec3; z?: Vec3; normal?: Vec3 };
   origin?: Vec3;
   x_dir?: Vec3;
   y_dir?: Vec3;
+  dof?: number;
+  planar_dof?: number;
+  fully_constrained?: boolean;
   curves?: SketchCurve[];
-  points?: Array<{ id?: number | string; point?: Vec2; x?: number; y?: number; [k: string]: unknown }>;
-  dimensions?: unknown[];
-  constraints?: unknown[];
-  profiles?: unknown[];
+  points?: SketchPoint[];
+  dimensions?: Array<{ id?: string; value?: number; expression?: string; [k: string]: unknown }>;
+  constraints?: Array<{ id?: string; name?: string; type?: string; [k: string]: unknown }>;
+  failing?: unknown[];
   [k: string]: unknown;
 }
 
@@ -86,8 +116,21 @@ export interface SketchSummary {
   id?: number;
   sketch?: number;
   name?: string;
+  hidden?: boolean;
   detail?: SketchDetail | null;
   [k: string]: unknown;
+}
+
+export interface ParameterItem {
+  name: string;
+  expression: string;
+  value?: number;
+  display_value?: number;
+  unit?: string;
+  comment?: string;
+  error?: string | null;
+  source?: string;
+  favorite?: boolean;
 }
 
 export interface TabItem {
@@ -122,7 +165,7 @@ export interface AppState {
   bodies: BodySnapshot[];
   isolatedBody: string | null;
   massProperties: Record<string, unknown> | null;
-  params: unknown[];
+  params: ParameterItem[];
 }
 
 export type SelectionKind = 'face' | 'edge' | 'body' | 'plane' | 'sketch';
@@ -135,16 +178,28 @@ export interface SelectionItem {
   index?: number;
   normal?: Vec3;
   point?: Vec3;
+  surfaceType?: string;
 }
 
 export type DialogKind =
   | 'sketch'
   | 'extrude'
   | 'revolve'
+  | 'sweep'
+  | 'loft'
+  | 'thicken'
   | 'fillet'
   | 'chamfer'
+  | 'draft'
+  | 'rib'
   | 'shell'
+  | 'hole'
   | 'boolean'
+  | 'split'
+  | 'transform'
+  | 'deletePart'
+  | 'deleteFace'
+  | 'moveFace'
   | 'mirror'
   | 'linearPattern'
   | 'circularPattern'
@@ -155,7 +210,9 @@ export type DialogKind =
   | 'openSave'
   | 'docDetails'
   | 'appearances'
-  | 'sectionView';
+  | 'variables'
+  | 'sectionView'
+  | 'settings';
 
 export type SketchTool =
   | 'select'
@@ -164,6 +221,7 @@ export type SketchTool =
   | 'rectCenter'
   | 'circle'
   | 'arc3pt'
+  | 'polygon'
   | 'point'
   | 'dimension';
 

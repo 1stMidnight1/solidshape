@@ -1,0 +1,418 @@
+/**
+ * Analytic triangle-to-face classifier & exact B-rep edge boundary extractor.
+ *
+ * SolidCraft's `model.mesh` returns positions + triangles without per-triangle
+ * face indices, while `model.faces` returns exact analytic descriptors
+ * (plane_normal + point, cylinder origin/axis/radius, centroid, area) and
+ * `model.edges` returns B-rep edge names (`faceA|faceB`), start/mid/end/length.
+ *
+ * By matching every triangle to its exact analytic B-rep face and grouping
+ * shared-edge components, we get:
+ *   1. Exact per-face triangle sets (true face highlighting, NOT centroid dots)
+ *   2. Exact tangent & fillet boundary edge segments (even at 0° dihedral angle!)
+ *   3. Exact curved edge polylines mapped back to SolidCraft edge indices/names
+ */
+
+function sub(a, b) {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+function dot(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+function cross(a, b) {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+function len(a) {
+  return Math.hypot(a[0], a[1], a[2]);
+}
+function norm(a) {
+  const l = len(a);
+  return l > 1e-12 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 0, 0];
+}
+function dist(a, b) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+function distToLine(p, origin, axisUnit) {
+  const v = sub(p, origin);
+  const t = dot(v, axisUnit);
+  const proj = [v[0] - axisUnit[0] * t, v[1] - axisUnit[1] * t, v[2] - axisUnit[2] * t];
+  return len(proj);
+}
+function radialDir(p, origin, axisUnit) {
+  const v = sub(p, origin);
+  const t = dot(v, axisUnit);
+  return norm([v[0] - axisUnit[0] * t, v[1] - axisUnit[1] * t, v[2] - axisUnit[2] * t]);
+}
+function edgeKey(a, b) {
+  return a < b ? `${a}:${b}` : `${b}:${a}`;
+}
+function quantVertexKey(v) {
+  return `${Math.round(v[0] * 1000)},${Math.round(v[1] * 1000)},${Math.round(v[2] * 1000)}`;
+}
+
+/**
+ * Computes exact per-triangle face IDs and true B-rep boundary edge polylines.
+ */
+export function classifyBodyGeometry(positions, triangles, faces, edges) {
+  const triCount = triangles.length;
+  if (!triCount || !positions.length) {
+    return { triFaceIds: [], edgeSegments: [], edgePolylines: [] };
+  }
+
+  // Build spatial vertex welding so non-indexed / duplicated seam vertices share edges
+  const qMap = new Map();
+  const weldIdx = new Array(positions.length);
+  for (let i = 0; i < positions.length; i++) {
+    const k = quantVertexKey(positions[i]);
+    if (!qMap.has(k)) qMap.set(k, qMap.size);
+    weldIdx[i] = qMap.get(k);
+  }
+
+  // Precompute triangle geometry
+  const triNormal = new Array(triCount);
+  const triCenter = new Array(triCount);
+  const triArea = new Array(triCount);
+  const triVerts = new Array(triCount);
+  const triWeld = new Array(triCount);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const v of positions) {
+    if (v[0] < minX) minX = v[0]; if (v[0] > maxX) maxX = v[0];
+    if (v[1] < minY) minY = v[1]; if (v[1] > maxY) maxY = v[1];
+    if (v[2] < minZ) minZ = v[2]; if (v[2] > maxZ) maxZ = v[2];
+  }
+  const diag = Math.max(1, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ));
+  const planeTol = Math.max(0.015, diag * 4e-4);
+  const cylTol = Math.max(0.06, diag * 2e-3);
+
+  for (let t = 0; t < triCount; t++) {
+    const [i0, i1, i2] = triangles[t];
+    const a = positions[i0];
+    const b = positions[i1];
+    const c = positions[i2];
+    const cr = cross(sub(b, a), sub(c, a));
+    const area = len(cr) * 0.5;
+    triNormal[t] = area > 1e-12 ? norm(cr) : [0, 0, 1];
+    triArea[t] = area;
+    triCenter[t] = [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3];
+    triVerts[t] = [a, b, c];
+    triWeld[t] = [weldIdx[i0], weldIdx[i1], weldIdx[i2]];
+  }
+
+  // Build adjacency map using welded vertices
+  const edgeToTris = new Map();
+  for (let t = 0; t < triCount; t++) {
+    const [w0, w1, w2] = triWeld[t];
+    const [i0, i1, i2] = triangles[t];
+    const pairs = [
+      [w0, w1, i0, i1],
+      [w1, w2, i1, i2],
+      [w2, w0, i2, i0],
+    ];
+    for (const [wa, wb, ia, ib] of pairs) {
+      if (wa === wb) continue;
+      const k = edgeKey(wa, wb);
+      let list = edgeToTris.get(k);
+      if (!list) {
+        list = { tris: [], ia, ib };
+        edgeToTris.set(k, list);
+      }
+      list.tris.push(t);
+    }
+  }
+
+  // Pre-normalize face descriptors
+  const faceList = (faces || []).map((f, idx) => ({
+    idx,
+    faceIndex: f.index ?? idx,
+    name: f.name || `face-${idx}`,
+    type: String(f.surface_type || '').toLowerCase(),
+    normal: f.plane_normal ? norm(f.plane_normal) : null,
+    point: f.point || f.centroid || null,
+    centroid: f.centroid || f.point || null,
+    area: f.area || 0,
+    cylOrigin: f.cylinder?.origin || null,
+    cylAxis: f.cylinder?.axis ? norm(f.cylinder.axis) : null,
+    cylRadius: typeof f.cylinder?.radius === 'number' ? f.cylinder.radius : null,
+  }));
+
+  const faceByName = new Map(faceList.map((f) => [f.name, f]));
+
+  // Score each triangle against exact analytic surface equations
+  const candidateFaces = new Array(triCount);
+  const triFaceIds = new Array(triCount).fill(-1);
+
+  for (let t = 0; t < triCount; t++) {
+    const [a, b, c] = triVerts[t];
+    const n = triNormal[t];
+    const ctr = triCenter[t];
+    const matches = [];
+
+    for (const f of faceList) {
+      if (f.type === 'plane' && f.normal && f.point) {
+        const da = Math.abs(dot(sub(a, f.point), f.normal));
+        const db = Math.abs(dot(sub(b, f.point), f.normal));
+        const dc = Math.abs(dot(sub(c, f.point), f.normal));
+        const maxD = Math.max(da, db, dc);
+        if (maxD <= planeTol) {
+          const nd = Math.abs(dot(n, f.normal));
+          if (nd > 0.96) {
+            // Favor matching outward normal sign and closer centroid
+            const alignBonus = dot(n, f.normal) > 0 ? 0 : 0.5;
+            const cDist = f.centroid ? dist(ctr, f.centroid) : 0;
+            matches.push({ f, score: maxD * 100 + alignBonus + cDist * 0.001, kind: 'plane' });
+          }
+        }
+      } else if (f.type === 'cylinder' && f.cylOrigin && f.cylAxis && f.cylRadius != null) {
+        const da = Math.abs(distToLine(a, f.cylOrigin, f.cylAxis) - f.cylRadius);
+        const db = Math.abs(distToLine(b, f.cylOrigin, f.cylAxis) - f.cylRadius);
+        const dc = Math.abs(distToLine(c, f.cylOrigin, f.cylAxis) - f.cylRadius);
+        const maxD = Math.max(da, db, dc);
+        const tol = Math.max(cylTol, f.cylRadius * 0.03);
+        if (maxD <= tol) {
+          const nDotAxis = Math.abs(dot(n, f.cylAxis));
+          if (nDotAxis < 0.35) {
+            // Check radial alignment with triangle normal (reject planar end-caps & unrelated rings)
+            const rDir = radialDir(ctr, f.cylOrigin, f.cylAxis);
+            if (Math.abs(dot(n, rDir)) > 0.72) {
+              const cDist = f.centroid ? dist(ctr, f.centroid) : 0;
+              matches.push({ f, score: maxD * 100 + cDist * 0.001, kind: 'cylinder' });
+            }
+          }
+        }
+      }
+    }
+
+    candidateFaces[t] = matches;
+    if (matches.length === 1) {
+      triFaceIds[t] = matches[0].f.faceIndex;
+    } else if (matches.length > 1) {
+      matches.sort((x, y) => x.score - y.score);
+      // Prefer exact plane over cylinder when chorded vertices happen to brush a fillet seam
+      const exactPlane = matches.find((m) => m.kind === 'plane');
+      triFaceIds[t] = (exactPlane && exactPlane.score < matches[0].score + 2 ? exactPlane : matches[0]).f.faceIndex;
+    }
+  }
+
+  // Build triangle-to-triangle adjacency for smooth component smoothing & unclassified faces
+  const triAdj = Array.from({ length: triCount }, () => []);
+  for (const entry of edgeToTris.values()) {
+    if (entry.tris.length === 2) {
+      const [t0, t1] = entry.tris;
+      triAdj[t0].push(t1);
+      triAdj[t1].push(t0);
+    }
+  }
+
+  // Smoothly resolve coplanar/coaxial ties by matching connected components to closest face centroid
+  const faceById = new Map(faceList.map((f) => [f.faceIndex, f]));
+  const hasMultipleCoplanar = (f) => {
+    if (f.type !== 'plane' || !f.normal || !f.point) return false;
+    let cnt = 0;
+    for (const o of faceList) {
+      if (o.type === 'plane' && o.normal && o.point && Math.abs(dot(f.normal, o.normal)) > 0.999) {
+        if (Math.abs(dot(sub(o.point, f.point), f.normal)) <= planeTol * 2) cnt++;
+      }
+    }
+    return cnt > 1;
+  };
+
+  // Flood-fill unclassified triangles (e.g. cone, torus, sphere, NURBS) using smooth dihedral angle (< 28°)
+  const visited = new Uint8Array(triCount);
+  for (let start = 0; start < triCount; start++) {
+    if (triFaceIds[start] !== -1 || visited[start]) continue;
+    const queue = [start];
+    const comp = [];
+    visited[start] = 1;
+    let cx = 0, cy = 0, cz = 0;
+    while (queue.length) {
+      const t = queue.pop();
+      comp.push(t);
+      cx += triCenter[t][0]; cy += triCenter[t][1]; cz += triCenter[t][2];
+      for (const nb of triAdj[t]) {
+        if (triFaceIds[nb] === -1 && !visited[nb] && dot(triNormal[t], triNormal[nb]) > 0.88) {
+          visited[nb] = 1;
+          queue.push(nb);
+        }
+      }
+    }
+    const compCenter = [cx / comp.length, cy / comp.length, cz / comp.length];
+    let bestFace = null;
+    let bestD = Infinity;
+    for (const f of faceList) {
+      if (f.type === 'plane' || f.type === 'cylinder') continue;
+      const d = f.centroid ? dist(compCenter, f.centroid) : Infinity;
+      if (d < bestD) { bestD = d; bestFace = f; }
+    }
+    if (!bestFace) {
+      for (const f of faceList) {
+        const d = f.centroid ? dist(compCenter, f.centroid) : Infinity;
+        if (d < bestD) { bestD = d; bestFace = f; }
+      }
+    }
+    if (bestFace) {
+      for (const t of comp) triFaceIds[t] = bestFace.faceIndex;
+    }
+  }
+
+  // Re-check coplanar/ambiguous faces: keep candidate closest to neighbor consensus / centroid
+  for (let pass = 0; pass < 2; pass++) {
+    for (let t = 0; t < triCount; t++) {
+      const cands = candidateFaces[t];
+      if (!cands || cands.length <= 1) continue;
+      const curF = faceById.get(triFaceIds[t]);
+      if (!curF || !hasMultipleCoplanar(curF)) continue;
+      const votes = new Map();
+      for (const nb of triAdj[t]) {
+        const fid = triFaceIds[nb];
+        if (cands.some((m) => m.f.faceIndex === fid)) {
+          votes.set(fid, (votes.get(fid) || 0) + 1);
+        }
+      }
+      let best = triFaceIds[t];
+      let bestV = votes.get(best) || 0;
+      for (const [fid, v] of votes.entries()) {
+        if (v > bestV) { best = fid; bestV = v; }
+      }
+      triFaceIds[t] = best;
+    }
+  }
+
+  // Extract TRUE B-rep edge segments (includes 0° tangent fillet seams & circular rims!)
+  const edgeSegments = []; // flat pairs [[p0, p1, fA, fB], ...]
+  const segByPairKey = new Map();
+
+  for (const entry of edgeToTris.values()) {
+    const p0 = positions[entry.ia];
+    const p1 = positions[entry.ib];
+    if (!p0 || !p1) continue;
+
+    let emit = false;
+    let fA = -1;
+    let fB = -1;
+    if (entry.tris.length === 1) {
+      emit = true;
+      fA = triFaceIds[entry.tris[0]];
+    } else if (entry.tris.length >= 2) {
+      fA = triFaceIds[entry.tris[0]];
+      fB = triFaceIds[entry.tris[1]];
+      if (fA !== fB) {
+        emit = true;
+      } else if (fA === -1 && dot(triNormal[entry.tris[0]], triNormal[entry.tris[1]]) < 0.85) {
+        emit = true;
+      }
+    }
+
+    if (!emit) continue;
+    edgeSegments.push([p0, p1, fA, fB]);
+
+    if (fA !== -1 && fB !== -1) {
+      const pk = edgeKey(fA, fB);
+      let arr = segByPairKey.get(pk);
+      if (!arr) { arr = []; segByPairKey.set(pk, arr); }
+      arr.push([p0, p1]);
+    } else if (fA !== -1) {
+      const pk = `s:${fA}`;
+      let arr = segByPairKey.get(pk);
+      if (!arr) { arr = []; segByPairKey.set(pk, arr); }
+      arr.push([p0, p1]);
+    }
+  }
+
+function splitTopLevelPipe(str) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === '(') depth++;
+    else if (ch === ')' && depth > 0) depth--;
+    else if (ch === '|' && depth === 0) {
+      parts.push(str.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(str.slice(start));
+  return parts;
+}
+
+  // Map each SolidCraft B-rep edge to its exact list of 3D boundary segments
+  const edgePolylines = (edges || []).map((e) => {
+    const parts = splitTopLevelPipe(String(e.name || ''));
+    let segs = [];
+    if (parts.length === 2) {
+      const fa = faceByName.get(parts[0]);
+      const fb = faceByName.get(parts[1]);
+      if (fa && fb) {
+        const candidates = segByPairKey.get(edgeKey(fa.faceIndex, fb.faceIndex)) || [];
+        if (candidates.length > 0 && e.mid) {
+          // If multiple disjoint edges share the same face pair, cluster segments connected nearest e.mid
+          segs = filterClosestSegments(candidates, e.mid, e.length);
+        } else {
+          segs = candidates;
+        }
+      }
+    } else if (parts.length === 1 && e.start && e.end) {
+      // Seam edge (e.g. cylinder seam `F2:side:c1`)
+      segs = [[e.start, e.end]];
+    }
+    if (!segs.length && e.start && e.end && dist(e.start, e.end) > 1e-4) {
+      segs = [[e.start, e.end]];
+    }
+    return { index: e.index, name: e.name, segments: segs };
+  });
+
+  // Pack face triangle arrays efficiently (grouped by face index for fast Three.js highlighting)
+  return { triFaceIds, edgeSegments, edgePolylines };
+}
+
+function filterClosestSegments(segs, midPt, expectedLen) {
+  if (segs.length <= 2) return segs;
+  // Total length of candidates vs expected B-rep edge length
+  let totalLen = 0;
+  for (const [a, b] of segs) totalLen += dist(a, b);
+  if (!expectedLen || totalLen <= expectedLen * 1.25 + 0.5) return segs;
+
+  // Group segments into connected components by vertex proximity
+  const adj = new Map();
+  const vKey = (v) => quantVertexKey(v);
+  for (let i = 0; i < segs.length; i++) {
+    const k0 = vKey(segs[i][0]);
+    const k1 = vKey(segs[i][1]);
+    if (!adj.has(k0)) adj.set(k0, []);
+    if (!adj.has(k1)) adj.set(k1, []);
+    adj.get(k0).push(i);
+    adj.get(k1).push(i);
+  }
+  const seen = new Uint8Array(segs.length);
+  let bestComp = segs;
+  let bestDist = Infinity;
+  for (let i = 0; i < segs.length; i++) {
+    if (seen[i]) continue;
+    const q = [i];
+    const comp = [];
+    seen[i] = 1;
+    let dMin = Infinity;
+    while (q.length) {
+      const idx = q.pop();
+      comp.push(segs[idx]);
+      const segMid = [
+        (segs[idx][0][0] + segs[idx][1][0]) * 0.5,
+        (segs[idx][0][1] + segs[idx][1][1]) * 0.5,
+        (segs[idx][0][2] + segs[idx][1][2]) * 0.5,
+      ];
+      const dm = dist(segMid, midPt);
+      if (dm < dMin) dMin = dm;
+      for (const vk of [vKey(segs[idx][0]), vKey(segs[idx][1])]) {
+        for (const ni of adj.get(vk) || []) {
+          if (!seen[ni]) { seen[ni] = 1; q.push(ni); }
+        }
+      }
+    }
+    if (dMin < bestDist) { bestDist = dMin; bestComp = comp; }
+  }
+  return bestComp;
+}

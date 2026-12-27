@@ -1,5 +1,9 @@
 /**
- * Analytic triangle-to-face classifier & exact B-rep edge boundary extractor.
+ * Triangle-to-face mapping & exact B-rep edge boundary extractor.
+ *
+ * The mesh lists its triangles face after face, in the order of `model.faces`. Areas and
+ * perimeters say where one face ends and the next begins (`splitByOrder`). When that does not
+ * add up, each triangle is matched to a face by its shape instead, as described below.
  *
  * SolidCraft's `model.mesh` returns positions + triangles without per-triangle
  * face indices, while `model.faces` returns exact analytic descriptors
@@ -52,6 +56,59 @@ function edgeKey(a, b) {
 }
 function quantVertexKey(v) {
   return `${Math.round(v[0] * 1000)},${Math.round(v[1] * 1000)},${Math.round(v[2] * 1000)}`;
+}
+
+/**
+ * Cuts the triangle list into one run per face. A run ends where its area and its outline both
+ * fit the face. Null when some face does not fit: the mesh is then not in face order.
+ */
+function splitByOrder(triArea, triWeld, weldPos, faces, edges) {
+  const n = triArea.length;
+  const list = [...(faces || [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+  if (!list.length || list.some((f) => !(f.area > 0))) return null;
+  const outline = new Map(list.map((f) => [f.name, 0]));
+  for (const e of edges || []) {
+    const parts = splitTopLevelPipe(String(e.name || ''));
+    if (parts.length !== 2 || parts[0] === parts[1]) continue;
+    for (const p of parts) if (outline.has(p)) outline.set(p, outline.get(p) + (e.length || 0));
+  }
+  const ids = new Array(n);
+  let at = 0;
+  for (let i = 0; i < list.length; i++) {
+    const f = list[i];
+    const want = outline.get(f.name) || 0;
+    const seen = new Set();
+    let area = 0;
+    let around = 0;
+    let best = null;
+    let spare = 3;
+    for (let t = at; t < n; t++) {
+      area += triArea[t];
+      const w = triWeld[t];
+      for (let k = 0; k < 3; k++) {
+        const a = w[k];
+        const b = w[(k + 1) % 3];
+        if (a === b) continue;
+        const key = edgeKey(a, b);
+        const l = dist(weldPos[a], weldPos[b]);
+        if (seen.delete(key)) around -= l;
+        else {
+          seen.add(key);
+          around += l;
+        }
+      }
+      const off = Math.abs(area / f.area - 1);
+      if (off < 0.12) {
+        const miss = Math.abs(around - want) / Math.max(want, Math.sqrt(f.area)) + off * 0.2;
+        if (!best || miss < best.miss) best = { t, miss };
+      }
+      if (area > f.area * 1.12 && spare-- <= 0) break;
+    }
+    if (!best || best.miss > 0.08) return null;
+    if (i === list.length - 1 && best.t !== n - 1) return null;
+    while (at <= best.t) ids[at++] = f.index ?? i;
+  }
+  return ids;
 }
 
 /**
@@ -143,9 +200,12 @@ export function classifyBodyGeometry(positions, triangles, faces, edges) {
 
   // Score each triangle against exact analytic surface equations
   const candidateFaces = new Array(triCount);
-  const triFaceIds = new Array(triCount).fill(-1);
+  const weldPos = [];
+  for (let i = 0; i < positions.length; i++) weldPos[weldIdx[i]] ??= positions[i];
+  const inOrder = splitByOrder(triArea, triWeld, weldPos, faces, edges);
+  const triFaceIds = inOrder ?? new Array(triCount).fill(-1);
 
-  for (let t = 0; t < triCount; t++) {
+  for (let t = 0; t < triCount && !inOrder; t++) {
     const [a, b, c] = triVerts[t];
     const n = triNormal[t];
     const ctr = triCenter[t];
@@ -322,23 +382,6 @@ export function classifyBodyGeometry(positions, triangles, faces, edges) {
     }
   }
 
-function splitTopLevelPipe(str) {
-  const parts = [];
-  let depth = 0;
-  let start = 0;
-  for (let i = 0; i < str.length; i++) {
-    const ch = str[i];
-    if (ch === '(') depth++;
-    else if (ch === ')' && depth > 0) depth--;
-    else if (ch === '|' && depth === 0) {
-      parts.push(str.slice(start, i));
-      start = i + 1;
-    }
-  }
-  parts.push(str.slice(start));
-  return parts;
-}
-
   // Map each SolidCraft B-rep edge to its exact list of 3D boundary segments
   const edgePolylines = (edges || []).map((e) => {
     const parts = splitTopLevelPipe(String(e.name || ''));
@@ -367,6 +410,23 @@ function splitTopLevelPipe(str) {
 
   // Pack face triangle arrays efficiently (grouped by face index for fast Three.js highlighting)
   return { triFaceIds, edgeSegments, edgePolylines };
+}
+
+function splitTopLevelPipe(str) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === '(') depth++;
+    else if (ch === ')' && depth > 0) depth--;
+    else if (ch === '|' && depth === 0) {
+      parts.push(str.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(str.slice(start));
+  return parts;
 }
 
 function filterClosestSegments(segs, midPt, expectedLen) {

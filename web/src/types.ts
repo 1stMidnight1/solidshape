@@ -1,6 +1,20 @@
 export type Vec3 = [number, number, number];
 export type Vec2 = [number, number];
 
+/** A plane in model space: where sketches and construction planes live. */
+export interface Frame {
+  origin: Vec3;
+  x_dir: Vec3;
+  y_dir: Vec3;
+}
+
+export interface PlaneItem {
+  id: number;
+  name: string;
+  frame: Frame;
+  hidden: boolean;
+}
+
 export interface FaceInfo {
   index: number;
   name: string;
@@ -33,7 +47,8 @@ export interface BodySnapshot {
   areaMm2: number | null;
   bounds: unknown;
   visible: boolean;
-  color: string;
+  /** Null: the theme's part colour. */
+  color: string | null;
   opacity: number;
   positions: Vec3[];
   triangles: [number, number, number][];
@@ -45,7 +60,7 @@ export interface BodySnapshot {
 }
 
 export interface TimelineItem {
-  id?: number;
+  id: number;
   index?: number;
   feature?: number;
   name: string;
@@ -57,9 +72,25 @@ export interface TimelineItem {
   error?: string | null;
   failed?: boolean;
   rolled_back?: boolean;
+  /** 1-based position in the engine's timeline. */
+  pos: number;
+  /** A helper sketch the engine made for a face-based feature; not shown. */
+  auto?: boolean;
+  parents?: string[];
+  parentIds?: number[];
+  ui?: FeatureUi | null;
+}
+
+/** What a feature dialog held when it was accepted. Stored per feature so editing reopens it as it was. */
+export interface FeatureUi {
+  kind: DialogKind;
+  values: Record<string, unknown>;
+  sels: Record<string, SelectionItem[]>;
 }
 
 export interface SketchCurve {
+  /** Added by the engine to hold a shape together; never shown. */
+  helper?: boolean;
   id?: number | string;
   type?: string;
   kind?: string;
@@ -71,9 +102,10 @@ export interface SketchCurve {
   center_at?: Vec2;
   radius?: number;
   points?: Vec2[];
-  start?: Vec2 | string;
-  end?: Vec2 | string;
-  center?: Vec2 | string;
+  start?: string;
+  end?: string;
+  center?: string;
+  link?: string | null;
   p0?: Vec2;
   p1?: Vec2;
   through?: Vec2;
@@ -96,7 +128,10 @@ export interface SketchDetail {
   id?: number;
   sketch?: number;
   name?: string;
-  plane?: { origin?: Vec3; x_dir?: Vec3; y_dir?: Vec3 } | string;
+  plane?: Frame | string;
+  world_plane?: Frame;
+  glyphs?: Array<{ id: string; at: Vec2; name: string; dimension: boolean; failing: boolean }>;
+  dimText?: Record<string, Vec2>;
   frame?: { origin?: Vec3; x?: Vec3; y?: Vec3; z?: Vec3; normal?: Vec3 };
   origin?: Vec3;
   x_dir?: Vec3;
@@ -163,22 +198,57 @@ export interface AppState {
   timeline: TimelineItem[];
   sketches: SketchSummary[];
   bodies: BodySnapshot[];
+  planes: PlaneItem[];
+  hiddenPlanes: string[];
   isolatedBody: string | null;
   massProperties: Record<string, unknown> | null;
   params: ParameterItem[];
 }
 
-export type SelectionKind = 'face' | 'edge' | 'body' | 'plane' | 'sketch';
+export type SelectionKind =
+  | 'face'
+  | 'edge'
+  | 'vertex'
+  | 'body'
+  | 'plane'
+  | 'origin'
+  | 'region'
+  | 'sketch'
+  | 'sketchCurve'
+  | 'sketchPoint'
+  | 'feature';
 
 export interface SelectionItem {
   kind: SelectionKind;
+  /** Unique within its kind. */
   id: string;
   label: string;
   body?: string;
   index?: number;
   normal?: Vec3;
+  /** A model point that picks this entity. */
   point?: Vec3;
   surfaceType?: string;
+  /** Straight edges and sketch lines. */
+  dir?: Vec3;
+  /** Cylindrical faces and circular edges. */
+  axis?: { origin: Vec3; dir: Vec3 };
+  sketch?: number;
+  /** Curve or point id inside `sketch`. */
+  ref?: string;
+  regionKey?: string;
+  regionPoint?: Vec2;
+  feature?: number;
+}
+
+/** What a selection box takes. */
+export interface Accept {
+  kinds: SelectionKind[];
+  planar?: boolean;
+  /** Edges and curves must be straight. */
+  straight?: boolean;
+  /** Only things with an axis: straight or circular edges, cylindrical faces, sketch lines. */
+  axial?: boolean;
 }
 
 export type DialogKind =
@@ -223,20 +293,17 @@ export type SketchTool =
   | 'arc3pt'
   | 'polygon'
   | 'point'
-  | 'dimension';
+  | 'dimension'
+  | 'constraint';
 
 export type VisualStyle = 'shadedEdges' | 'shaded' | 'wireframe';
-
-export interface PlaneVisibility {
-  Origin: boolean;
-  Top: boolean;
-  Front: boolean;
-  Right: boolean;
-}
 
 export interface MenuEntry {
   id?: string;
   label: string;
+  icon?: string;
+  /** Rows of a toolbar menu are taller. */
+  tall?: boolean;
   shortcut?: string;
   disabled?: boolean;
   checked?: boolean;
@@ -249,27 +316,37 @@ export interface MenuEntry {
 export interface PreviewRequest {
   command: string;
   params: Record<string, unknown>;
-  editingFeatureId?: number | string | null;
-  editingPosition?: number | null;
+  editing?: { id: number; position: number } | null;
   finalPreview?: boolean;
+  /** Same shape as its own body: the translucent tool volume of Add, Remove and Intersect. */
+  ghost?: { command: string; params: Record<string, unknown> } | null;
 }
 
 export interface PreviewResponse {
   ok?: boolean;
   stale?: boolean;
   bodies?: BodySnapshot[] | null;
+  ghostBodies?: BodySnapshot[];
+  feature?: number | null;
+  created?: string[];
   error?: string | null;
   warning?: string | null;
-  editingFeatureId?: number | string | null;
-  finalPreview?: boolean;
-}
-
-export interface PreviewArrow {
-  origin: Vec3;
-  dir: Vec3;
-  length?: number;
+  /** What the request that produced this did; set by the client. */
+  op?: PreviewOp;
 }
 
 export type PreviewOp = 'new' | 'add' | 'remove' | 'intersect' | 'modify';
 
-export type SelectionFilter = 'any' | 'face' | 'edge' | 'plane' | 'faceOrPlane';
+/** The outlined arrow at the end of an extrude, offset or fillet. */
+/** A note with a leader, lying in a plane and keeping its size on screen. */
+export interface Callout {
+  text: string;
+  frame: Frame;
+  at: Vec2;
+  /** Radius of what it points at. */
+  r: number;
+}
+export interface PreviewArrow {
+  origin: Vec3;
+  dir: Vec3;
+}

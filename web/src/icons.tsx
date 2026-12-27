@@ -183,6 +183,32 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M7.5 5v10M12.5 5v10" /></svg>;
     case 'pin':
       return <svg {...s}><path d="M10 17v-5M6 12h8l-1-3V4H7v5l-1 3Z" /></svg>;
+    case 'flipArrow':
+      return <svg {...s}><path d="M4.6 9.4 10.6 3.4M7.4 3.2h3.4v3.4" opacity={0.45} strokeWidth={1.3} /><path d="M17.5 2.5 7.5 12.5" strokeWidth={2.2} /><path d="M2.6 17.4 4.6 8.8 11.2 15.4Z" fill="currentColor" stroke="none" /></svg>;
+    case 'reorder':
+      return <svg {...s}><path d="M6 16V3.4M2.8 6.8 6 3.4l3.2 3.4M14 4v12.6M10.8 13.2 14 16.6l3.2-3.4" strokeWidth={1.4} /></svg>;
+    case 'flipTurn':
+      return <svg {...s}><path d="M13.6 15.2A6.4 6.4 0 1 1 12.8 4.2" strokeWidth={2.2} /><path d="M11.6 1.2 17.4 5l-5.4 3.4Z" fill="currentColor" stroke="none" /><path d="M16.6 7.6a6.4 6.4 0 0 1-.6 5" opacity={0.45} /></svg>;
+    case 'clock':
+      return <svg {...s}><circle cx="10" cy="10" r="6.5" /><path d="M10 10V3.5A6.5 6.5 0 0 1 16.5 10Z" fill="currentColor" stroke="none" /></svg>;
+    case 'tolerance':
+      return <svg {...s}><path d="M10 3v6M7 6h6M7 10.8h6" /><path d="M3 13v4M17 13v4M3 15h14" stroke="var(--ss-accent)" /></svg>;
+    case 'errorDot':
+      return <svg {...s}><circle cx="10" cy="10" r="8" fill="#d9484f" stroke="none" /><path d="M10 5.5v5M10 13.8v.4" stroke="#fff" strokeWidth={2.2} /></svg>;
+    case 'planeSolid':
+      return <svg {...s}><path d="M3 4.5h6.5v6H17v6H3Z" fill="currentColor" stroke="none" fillOpacity="0.85" /></svg>;
+    case 'folderAdd':
+      return <svg {...s}><path d="M2.5 5.5h5l1.5 2h8.5v8h-15v-10Z" /><path d="M10 9.4v4.2M7.9 11.5h4.2" stroke="var(--ss-accent)" /></svg>;
+    case 'listToggle':
+      return <svg {...s}><path d="m3 4.5 1.6 1.6L6.2 4.5M9 5.3h8M10.5 10H17M10.5 14.7H17M4.6 7.5v7.2h3.2M4.6 10h3.2" /></svg>;
+    case 'text':
+      return <svg {...s}><path d="M5 16 10 4l5 12M6.8 12h6.4" /></svg>;
+    case 'project':
+      return <svg {...s}><path d="M4 6.5 10 3l6 3.5v7L10 17l-6-3.5Z" fill="currentColor" fillOpacity="0.2" /><path d="M10 10v7M4 6.5l6 3.5 6-3.5" stroke="var(--ss-accent)" /></svg>;
+    case 'sketchFillet':
+      return <svg {...s}><path d="M4 16V10a6 6 0 0 1 6-6h6" stroke="var(--ss-accent)" /><path d="M4 10V4h6" strokeDasharray="2 2" strokeOpacity="0.7" /></svg>;
+    case 'dxf':
+      return <svg {...s}><path d="M5 3h7l3.5 3.5V17H5Z" /><path d="M7.5 12.5 10 9l2.5 3.5" stroke="var(--ss-accent)" /></svg>;
     default:
       return <svg {...s}><rect x="4" y="4" width="12" height="12" rx="2" /></svg>;
   }

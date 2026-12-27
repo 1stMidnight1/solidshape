@@ -12,6 +12,7 @@ const ROOT_DIR = path.resolve(import.meta.dirname, '../..');
 const WEB_DIST = path.join(ROOT_DIR, 'web', 'dist');
 const DEFAULT_PROJECTS_DIR = process.env.SOLIDSHAPE_PROJECTS_DIR || path.join(ROOT_DIR, 'projects');
 const TAB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-tabs-'));
+const PREVIEW_SYNC_FILE = path.join(TAB_CACHE_DIR, '_preview_sync.sc');
 
 fs.mkdirSync(DEFAULT_PROJECTS_DIR, { recursive: true });
 
@@ -36,7 +37,12 @@ const extraAllowPaths = (process.env.SOLIDSHAPE_ALLOW_PATHS || '')
 const allowPaths = Array.from(
   new Set([DEFAULT_PROJECTS_DIR, TAB_CACHE_DIR, process.env.USERPROFILE, ...extraAllowPaths].filter(Boolean))
 );
+
+// Primary authoritative session + isolated warm preview worker
 const bridge = new SolidCraftBridge(cliPath, allowPaths);
+const previewBridge = new SolidCraftBridge(cliPath, allowPaths);
+let syncedPreviewKey = null;
+let previewSeq = 0;
 
 const metaState = {
   hiddenBodies: new Set(),
@@ -51,7 +57,6 @@ const metaState = {
   activeTabId: 'ps-1',
   currentFilePath: null,
   defaultProjectsDir: DEFAULT_PROJECTS_DIR,
-  sketchColors: {},
 };
 
 const wsClients = new Set();
@@ -74,30 +79,33 @@ async function saveActiveTabSnapshot() {
     const tab = metaState.tabs.find((t) => t.id === metaState.activeTabId);
     if (tab) tab.filePath = snap;
   } catch {
-    // Empty or transient state — ignore
+    // empty/transient state
   }
 }
 
-async function collectFullState() {
-  const design = await bridge.inspect(true);
+async function snapshotBodiesFrom(targetBridge, includeHidden = false) {
+  const design = await targetBridge.inspect(true);
   const bodyEntries = Array.isArray(design?.bodies) ? design.bodies : [];
-  const bodySnapshots = [];
+  const bodies = [];
   for (const b of bodyEntries) {
     const name = typeof b === 'string' ? b : b.name;
     if (!name) continue;
     try {
-      const snap = await bridge.getBodySnapshot(name);
+      const snap = await targetBridge.getBodySnapshot(name);
       const positions = snap.mesh?.positions || [];
       const triangles = snap.mesh?.triangles || [];
       const faces = snap.faces || [];
       const edges = snap.edges || [];
       const geo = classifyBodyGeometry(positions, triangles, faces, edges);
-      bodySnapshots.push({
+      const visible = includeHidden
+        ? true
+        : !metaState.hiddenBodies.has(name) && (!metaState.isolatedBody || metaState.isolatedBody === name);
+      bodies.push({
         name,
         volumeMm3: b.volume ?? b.volume_mm3 ?? null,
         areaMm2: b.surface_area ?? b.area_mm2 ?? null,
         bounds: b.bounds ?? b.bbox ?? null,
-        visible: !metaState.hiddenBodies.has(name) && (!metaState.isolatedBody || metaState.isolatedBody === name),
+        visible,
         color: metaState.bodyColors[name] || '#7aa3c4',
         opacity: metaState.bodyOpacity[name] ?? 1,
         positions,
@@ -109,7 +117,7 @@ async function collectFullState() {
         edgePolylines: geo.edgePolylines,
       });
     } catch {
-      bodySnapshots.push({
+      bodies.push({
         name,
         volumeMm3: null,
         areaMm2: null,
@@ -127,6 +135,11 @@ async function collectFullState() {
       });
     }
   }
+  return { design, bodies };
+}
+
+async function collectFullState() {
+  const { design, bodies: bodySnapshots } = await snapshotBodiesFrom(bridge, false);
 
   let activeSketchDetail = null;
   if (design?.active_sketch != null) {
@@ -181,7 +194,7 @@ async function collectFullState() {
     },
     doc: {
       name:
-        design?.name && design.name !== 'Untitled' && !/^ps-\d+$/.test(design.name)
+        design?.name && design.name !== 'Untitled' && !/^ps-\d+$/.test(design.name) && design.name !== '_preview_sync'
           ? design.name
           : metaState.displayName,
       path: design?.path || metaState.currentFilePath,
@@ -207,6 +220,63 @@ async function collectFullState() {
     massProperties,
     params: paramsList,
   };
+}
+
+/**
+ * Computes a TRUE live SolidCraft B-rep preview on an isolated preview worker
+ * without ever touching the user's real document, undo stack, or dirty flag.
+ */
+async function computePreview({ command, params = {}, editingFeatureId = null, editingPosition = null, finalPreview = false }) {
+  const mySeq = ++previewSeq;
+  // Serialize snapshot read from main bridge
+  const mainDesign = await bridge.runSerial(async () => {
+    const d = await bridge.inspect(false);
+    const revKey = `${metaState.activeTabId}:${d?.revision ?? 0}:${d?.active_sketch ?? 'none'}`;
+    if (revKey !== syncedPreviewKey) {
+      // Save main session snapshot (if inside an active sketch, temporarily note it cleanly)
+      await bridge.execute('file.save_as', { path: PREVIEW_SYNC_FILE, overwrite: true });
+      syncedPreviewKey = revKey;
+    }
+    return { d, revKey };
+  });
+
+  if (mySeq !== previewSeq) return { stale: true };
+
+  return previewBridge.runSerial(async () => {
+    if (mySeq !== previewSeq) return { stale: true };
+    await previewBridge.ensureReady();
+    // Always open clean snapshot so prior previews never stack
+    await previewBridge.execute('doc.open', { path: PREVIEW_SYNC_FILE });
+
+    let result = null;
+    if (editingFeatureId != null) {
+      result = await previewBridge.execute('timeline.redefine', {
+        feature: editingFeatureId,
+        command,
+        params,
+      });
+      if (!finalPreview && editingPosition != null) {
+        await previewBridge.execute('timeline.roll_to', { position: editingPosition }).catch(() => {});
+      }
+    } else {
+      // If main document has an active sketch open, finish it inside preview worker first if needed
+      const pd = await previewBridge.inspect(false);
+      if (pd?.active_sketch != null && (command === 'solid.extrude' || command === 'solid.revolve')) {
+        await previewBridge.execute('sketch.finish', {}).catch(() => {});
+      }
+      result = await previewBridge.execute(command, params);
+    }
+
+    const { bodies } = await snapshotBodiesFrom(previewBridge, true);
+    return {
+      ok: true,
+      bodies,
+      result,
+      warning: result?.warning || null,
+      editingFeatureId,
+      finalPreview,
+    };
+  });
 }
 
 function readJsonBody(req) {
@@ -284,7 +354,6 @@ async function seedSampleIfEnabled() {
         name: 'Fillet 1',
       }).catch(() => {});
     }
-    // Hide Sketch 1 automatically like Onshape does after first extrude
     metaState.hiddenSketches.add(1);
   }
 }
@@ -298,6 +367,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         engineConnected: bridge.ready,
+        previewConnected: previewBridge.ready,
         cliFound: Boolean(cliPath),
         defaultProjectsDir: DEFAULT_PROJECTS_DIR,
       });
@@ -314,10 +384,45 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { commands: result });
     }
 
+    if (pathname === '/api/preview' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      if (!body?.command) return sendJson(res, 400, { error: 'Missing preview command' });
+      try {
+        const preview = await computePreview(body);
+        return sendJson(res, 200, preview);
+      } catch (err) {
+        return sendJson(res, 200, { ok: false, error: err?.message || String(err), bodies: null });
+      }
+    }
+
     if (pathname === '/api/feature/inspect' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const info = await bridge.runSerial(() => bridge.execute('timeline.inspect', { feature: body.feature }));
-      return sendJson(res, 200, { info });
+      const data = await bridge.runSerial(async () => {
+        const info = await bridge.execute('timeline.inspect', { feature: body.feature });
+        const d = await bridge.inspect(false);
+        const idx = (d?.timeline || []).findIndex((t) => (t.id ?? t.feature) === info?.id || t.name === info?.name);
+        return { info, position: idx >= 0 ? idx + 1 : null };
+      });
+      return sendJson(res, 200, data);
+    }
+
+    if (pathname === '/api/feature/redefine' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const outcome = await bridge.runSerial(async () => {
+        const result = await bridge.execute('timeline.redefine', {
+          feature: body.feature,
+          command: body.command,
+          params: body.params || {},
+        });
+        if (body.name) {
+          await bridge.execute('timeline.rename', { feature: body.feature, name: body.name }).catch(() => {});
+        }
+        syncedPreviewKey = null;
+        const state = await collectFullState();
+        return { result, state };
+      });
+      broadcast({ type: 'state', state: outcome.state });
+      return sendJson(res, 200, outcome);
     }
 
     if (pathname === '/api/feature/edit' && req.method === 'POST') {
@@ -327,6 +432,7 @@ const server = http.createServer(async (req, res) => {
           feature: body.feature,
           set: body.set || {},
         });
+        syncedPreviewKey = null;
         const state = await collectFullState();
         return { result, state };
       });
@@ -361,6 +467,7 @@ const server = http.createServer(async (req, res) => {
         } else {
           throw new Error(`Unknown parameter action: ${body.action}`);
         }
+        syncedPreviewKey = null;
         const state = await collectFullState();
         return { result, state };
       });
@@ -376,10 +483,10 @@ const server = http.createServer(async (req, res) => {
       }
       const outcome = await bridge.runSerial(async () => {
         const result = await bridge.execute(command, params);
-        // Mirror Onshape: when extruding/revolving a sketch, auto-hide that sketch
-        if ((command === 'solid.extrude' || command === 'solid.revolve') && params.sketch != null && !params.face) {
+        if ((command === 'solid.extrude' || command === 'solid.revolve') && params.sketch != null && !params.face && !params.faces) {
           metaState.hiddenSketches.add(Number(params.sketch));
         }
+        syncedPreviewKey = null;
         const state = await collectFullState();
         return { result, state };
       });
@@ -393,12 +500,7 @@ const server = http.createServer(async (req, res) => {
       const outcome = await bridge.runSerial(async () => {
         await saveActiveTabSnapshot();
         const count = metaState.tabs.filter((t) => t.type === type).length + 1;
-        const newTab = {
-          id: `ps-${Date.now()}`,
-          name: body.name || `Part Studio ${count}`,
-          type,
-          filePath: null,
-        };
+        const newTab = { id: `ps-${Date.now()}`, name: body.name || `Part Studio ${count}`, type, filePath: null };
         metaState.tabs.push(newTab);
         metaState.activeTabId = newTab.id;
         metaState.hiddenBodies.clear();
@@ -406,6 +508,7 @@ const server = http.createServer(async (req, res) => {
         metaState.isolatedBody = null;
         await bridge.execute('file.new', {});
         await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
+        syncedPreviewKey = null;
         return { state: await collectFullState() };
       });
       broadcast({ type: 'state', state: outcome.state });
@@ -416,9 +519,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const targetId = body.id;
       const outcome = await bridge.runSerial(async () => {
-        if (targetId === metaState.activeTabId) {
-          return { state: await collectFullState() };
-        }
+        if (targetId === metaState.activeTabId) return { state: await collectFullState() };
         const target = metaState.tabs.find((t) => t.id === targetId);
         if (!target) throw new Error(`Tab not found: ${targetId}`);
         await saveActiveTabSnapshot();
@@ -431,6 +532,7 @@ const server = http.createServer(async (req, res) => {
           await bridge.execute('file.new', {});
           await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
         }
+        syncedPreviewKey = null;
         return { state: await collectFullState() };
       });
       broadcast({ type: 'state', state: outcome.state });
@@ -466,6 +568,7 @@ const server = http.createServer(async (req, res) => {
             await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
           }
         }
+        syncedPreviewKey = null;
         return { state: await collectFullState() };
       });
       broadcast({ type: 'state', state: outcome.state });
@@ -533,6 +636,7 @@ const server = http.createServer(async (req, res) => {
         metaState.displayName = body.name || 'Untitled document';
         metaState.currentFilePath = null;
         metaState.units = units;
+        syncedPreviewKey = null;
         return { state: await collectFullState() };
       });
       broadcast({ type: 'state', state: outcome.state });
@@ -549,6 +653,7 @@ const server = http.createServer(async (req, res) => {
         metaState.isolatedBody = null;
         metaState.currentFilePath = filePath;
         metaState.displayName = path.basename(filePath, path.extname(filePath));
+        syncedPreviewKey = null;
         return { result: res, state: await collectFullState() };
       });
       broadcast({ type: 'state', state: outcome.state });
@@ -583,10 +688,7 @@ const server = http.createServer(async (req, res) => {
       };
       const entry = cmdMap[format];
       if (!entry) return sendJson(res, 400, { error: `Unsupported export format: ${format}` });
-      const target = safeResolveProjectPath(
-        body.path || `${metaState.displayName}${entry.ext}`,
-        entry.ext
-      );
+      const target = safeResolveProjectPath(body.path || `${metaState.displayName}${entry.ext}`, entry.ext);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       const result = await bridge.runSerial(() =>
         bridge.execute(entry.cmd, {
@@ -600,13 +702,9 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/file/download' && req.method === 'GET') {
       const target = url.searchParams.get('path');
-      if (!target || !fs.existsSync(target)) {
-        return sendJson(res, 404, { error: 'File not found' });
-      }
+      if (!target || !fs.existsSync(target)) return sendJson(res, 404, { error: 'File not found' });
       const allowedExt = /\.(sc|solidcraft|json|step|stp|stl|3mf|obj)$/i;
-      if (!allowedExt.test(target)) {
-        return sendJson(res, 403, { error: 'Disallowed file extension' });
-      }
+      if (!allowedExt.test(target)) return sendJson(res, 403, { error: 'Disallowed file extension' });
       const resolved = path.resolve(target);
       res.writeHead(200, {
         'Content-Type': 'application/octet-stream',
@@ -623,9 +721,7 @@ const server = http.createServer(async (req, res) => {
 
     if (fs.existsSync(WEB_DIST)) {
       let filePath = path.join(WEB_DIST, pathname === '/' ? 'index.html' : pathname);
-      if (!filePath.startsWith(WEB_DIST)) {
-        return sendJson(res, 403, { error: 'Forbidden' });
-      }
+      if (!filePath.startsWith(WEB_DIST)) return sendJson(res, 403, { error: 'Forbidden' });
       if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
         filePath = path.join(WEB_DIST, 'index.html');
       }
@@ -657,17 +753,16 @@ async function main() {
     console.error('[solidshape-server] ERROR: solidcraft-cli not found in bin/');
     process.exit(1);
   }
-  await bridge.start();
+  await Promise.all([bridge.start(), previewBridge.start()]);
   await bridge.runSerial(() => seedSampleIfEnabled());
   server.listen(PORT, HOST, () => {
     console.log(`[solidshape-server] Listening on http://${HOST}:${PORT}`);
-    console.log(`[solidshape-server] SolidCraft CLI: ${cliPath}`);
-    console.log(`[solidshape-server] Default projects dir: ${DEFAULT_PROJECTS_DIR}`);
+    console.log(`[solidshape-server] Dual SolidCraft workers active (main + isolated preview)`);
   });
 }
 
 async function shutdown() {
-  await bridge.close();
+  await Promise.all([bridge.close(), previewBridge.close()]);
   try { fs.rmSync(TAB_CACHE_DIR, { recursive: true, force: true }); } catch {}
   process.exit(0);
 }

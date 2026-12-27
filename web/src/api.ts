@@ -1,4 +1,4 @@
-import type { AppState } from './types';
+import type { AppState, PreviewRequest, PreviewResponse } from './types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -23,14 +23,30 @@ export const api = {
       body: JSON.stringify({ command, params }),
     }),
   inspectFeature: (feature: number | string) =>
-    requestJson<{ info: Record<string, unknown> }>('/api/feature/inspect', {
+    requestJson<{ info: Record<string, unknown>; position: number | null }>('/api/feature/inspect', {
       method: 'POST',
       body: JSON.stringify({ feature }),
+    }),
+  redefineFeature: (payload: {
+    feature: number | string;
+    command: string;
+    params: Record<string, unknown>;
+    name?: string;
+  }) =>
+    requestJson<{ result: unknown; state: AppState }>('/api/feature/redefine', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
   editFeature: (feature: number | string, set: Record<string, unknown>) =>
     requestJson<{ result: unknown; state: AppState }>('/api/feature/edit', {
       method: 'POST',
       body: JSON.stringify({ feature, set }),
+    }),
+  previewFeature: (payload: PreviewRequest, signal?: AbortSignal) =>
+    requestJson<PreviewResponse>('/api/preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
     }),
   manageParameter: (payload: {
     action: 'add' | 'change' | 'delete';

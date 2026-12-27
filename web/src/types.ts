@@ -245,3 +245,31 @@ export interface MenuEntry {
   tooltip?: string;
   onClick?: () => void;
 }
+
+export interface PreviewRequest {
+  command: string;
+  params: Record<string, unknown>;
+  editingFeatureId?: number | string | null;
+  editingPosition?: number | null;
+  finalPreview?: boolean;
+}
+
+export interface PreviewResponse {
+  ok?: boolean;
+  stale?: boolean;
+  bodies?: BodySnapshot[] | null;
+  error?: string | null;
+  warning?: string | null;
+  editingFeatureId?: number | string | null;
+  finalPreview?: boolean;
+}
+
+export interface PreviewArrow {
+  origin: Vec3;
+  dir: Vec3;
+  length?: number;
+}
+
+export type PreviewOp = 'new' | 'add' | 'remove' | 'intersect' | 'modify';
+
+export type SelectionFilter = 'any' | 'face' | 'edge' | 'plane' | 'faceOrPlane';

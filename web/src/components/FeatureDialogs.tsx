@@ -1,14 +1,53 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import { FeatureDialog } from './FeatureDialog';
 import { api } from '../api';
 import { THEME_PRESETS, type SavedThemeConfig } from '../themes';
-import type { AppState, DialogKind, SelectionItem } from '../types';
+import type {
+  AppState,
+  BodySnapshot,
+  DialogKind,
+  PreviewArrow,
+  PreviewOp,
+  PreviewRequest,
+  SelectionItem,
+  SketchDetail,
+  Vec3,
+} from '../types';
 
 export interface EditingFeatureInfo {
   id: number | string;
   name: string;
+  type: string;
+  position: number | null;
   raw: Record<string, unknown>;
+}
+
+export function detectDialogKindFromFeature(rawType: string, name = ''): DialogKind | null {
+  const k = `${rawType} ${name}`.toLowerCase();
+  if (k.includes('sketch')) return 'sketch';
+  if (k.includes('extrude')) return 'extrude';
+  if (k.includes('revolve')) return 'revolve';
+  if (k.includes('sweep')) return 'sweep';
+  if (k.includes('loft')) return 'loft';
+  if (k.includes('thicken')) return 'thicken';
+  if (k.includes('fillet')) return 'fillet';
+  if (k.includes('chamfer')) return 'chamfer';
+  if (k.includes('draft')) return 'draft';
+  if (k.includes('rib')) return 'rib';
+  if (k.includes('shell')) return 'shell';
+  if (k.includes('hole')) return 'hole';
+  if (k.includes('combine') || k.includes('bool')) return 'boolean';
+  if (k.includes('split')) return 'split';
+  if (k.includes('move_face') || k.includes('offset_face')) return 'moveFace';
+  if (k.includes('delete_face') || k.includes('face_delete')) return 'deleteFace';
+  if (k.includes('move') || k.includes('transform')) return 'transform';
+  if (k.includes('remove')) return 'deletePart';
+  if (k.includes('mirror')) return 'mirror';
+  if (k.includes('circular')) return 'circularPattern';
+  if (k.includes('pattern') || k.includes('rectangular') || k.includes('linear')) return 'linearPattern';
+  if (k.includes('plane')) return 'plane';
+  return null;
 }
 
 interface ActiveDialogProps {
@@ -20,6 +59,13 @@ interface ActiveDialogProps {
   sectionOffset: number;
   sectionEnabled: boolean;
   themeConfig: SavedThemeConfig;
+  previewOpacity: number;
+  finalPreview: boolean;
+  previewError?: string | null;
+  previewWarning?: string | null;
+  onPreviewOpacityChange: (v: number) => void;
+  onFinalPreviewChange: (v: boolean) => void;
+  onPreviewRequest: (req: PreviewRequest | null, arrow: PreviewArrow | null, op: PreviewOp) => void;
   onThemeChange: (cfg: SavedThemeConfig) => void;
   onSectionChange: (cfg: { enabled?: boolean; axis?: 'x' | 'y' | 'z'; offset?: number }) => void;
   onRemoveSelection: (idx: number) => void;
@@ -37,21 +83,32 @@ const ACCENT_SWATCHES = ['#68b873', '#35a854', '#92b372', '#4db6ac', '#3e94ff', 
 const SelectionBox: React.FC<{
   label: string;
   items: SelectionItem[];
+  fallbackChips?: string[];
   active?: boolean;
   emptyText?: string;
   onRemove: (idx: number) => void;
-}> = ({ label, items, active = true, emptyText = 'Click in viewport…', onRemove }) => (
+  onClearFallback?: () => void;
+}> = ({ label, items, fallbackChips = [], active = true, emptyText = 'Click in viewport…', onRemove, onClearFallback }) => (
   <div className={`ss-sel-box ${active ? 'active' : ''}`}>
     <div className="ss-sel-label">{label}</div>
-    {items.length === 0 ? (
+    {items.length === 0 && fallbackChips.length === 0 ? (
       <div className="ss-sel-empty">{emptyText}</div>
     ) : (
-      items.map((item, idx) => (
-        <div key={`${item.kind}-${item.id}-${idx}`} className="ss-sel-chip">
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
-          <button type="button" onClick={() => onRemove(idx)}>×</button>
-        </div>
-      ))
+      <>
+        {items.map((item, idx) => (
+          <div key={`${item.kind}-${item.id}-${idx}`} className="ss-sel-chip">
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
+            <button type="button" onClick={() => onRemove(idx)}>×</button>
+          </div>
+        ))}
+        {items.length === 0 &&
+          fallbackChips.map((lbl, idx) => (
+            <div key={`orig-${idx}`} className="ss-sel-chip">
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{lbl}</span>
+              {onClearFallback ? <button type="button" onClick={onClearFallback}>×</button> : null}
+            </div>
+          ))}
+      </>
     )}
   </div>
 );
@@ -77,11 +134,118 @@ function mapPlaneToSC(name: string): string {
   return 'XY';
 }
 
+function mapSCToPlane(name: unknown): string {
+  const s = String(name || 'XY').toUpperCase();
+  if (s === 'XZ' || s.includes('FRONT')) return 'Front';
+  if (s === 'YZ' || s.includes('RIGHT')) return 'Right';
+  return 'Top';
+}
+
 function mapOpToSC(op: string): string {
   if (op === 'add') return 'join';
   if (op === 'remove') return 'cut';
   if (op === 'intersect') return 'intersect';
   return 'new_body';
+}
+
+function mapSCToOp(op: unknown): 'new' | 'add' | 'remove' | 'intersect' {
+  const s = String(op || '').toLowerCase();
+  if (s === 'join' || s === 'add') return 'add';
+  if (s === 'cut' || s === 'remove') return 'remove';
+  if (s === 'intersect') return 'intersect';
+  return 'new';
+}
+
+function expandFacesAndEdges(
+  items: SelectionItem[],
+  bodies: BodySnapshot[]
+): Array<{ body: string; index: number } | Vec3> {
+  const out: Array<{ body: string; index: number } | Vec3> = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (item.kind === 'edge') {
+      if (item.body != null && item.index != null) {
+        const key = `${item.body}:${item.index}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push({ body: item.body, index: item.index });
+        }
+      } else if (item.point) {
+        out.push(item.point);
+      }
+    } else if (item.kind === 'face' && item.body != null && item.index != null) {
+      const body = bodies.find((b) => b.name === item.body);
+      if (!body) continue;
+      const faceEdgeIdxs = new Set<number>();
+      for (const seg of body.edgeSegments || []) {
+        const fA = seg[2];
+        const fB = seg[3];
+        if (fA === item.index || fB === item.index) {
+          // Match segment back to its polyline index
+          for (const poly of body.edgePolylines || []) {
+            if (faceEdgeIdxs.has(poly.index)) continue;
+            if (poly.segments.some(([a, b]) =>
+              Math.hypot(a[0] - seg[0][0], a[1] - seg[0][1], a[2] - seg[0][2]) < 1e-3 &&
+              Math.hypot(b[0] - seg[1][0], b[1] - seg[1][1], b[2] - seg[1][2]) < 1e-3
+            )) {
+              faceEdgeIdxs.add(poly.index);
+              break;
+            }
+          }
+        }
+      }
+      for (const idx of faceEdgeIdxs) {
+        const key = `${body.name}:${idx}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push({ body: body.name, index: idx });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function getSketchNormalAndOrigin(detail: SketchDetail | null | undefined): { origin: Vec3; normal: Vec3 } | null {
+  if (!detail) return null;
+  if (detail.plane && typeof detail.plane === 'object' && detail.plane.origin && detail.plane.x_dir && detail.plane.y_dir) {
+    const x = detail.plane.x_dir;
+    const y = detail.plane.y_dir;
+    const nx = x[1] * y[2] - x[2] * y[1];
+    const ny = x[2] * y[0] - x[0] * y[2];
+    const nz = x[0] * y[1] - x[1] * y[0];
+    const len = Math.hypot(nx, ny, nz) || 1;
+    // Center origin on sketch bounding box if curves exist
+    let ox = detail.plane.origin[0];
+    let oy = detail.plane.origin[1];
+    let oz = detail.plane.origin[2];
+    const pts: Array<[number, number]> = [];
+    for (const c of detail.curves || []) {
+      if (c.start_at) pts.push(c.start_at);
+      if (c.end_at) pts.push(c.end_at);
+      if (c.center_at) pts.push(c.center_at);
+    }
+    if (pts.length > 0) {
+      const avgU = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+      const avgV = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+      ox += x[0] * avgU + y[0] * avgV;
+      oy += x[1] * avgU + y[1] * avgV;
+      oz += x[2] * avgU + y[2] * avgV;
+    }
+    return { origin: [ox, oy, oz], normal: [nx / len, ny / len, nz / len] };
+  }
+  const lbl = String(detail.plane || 'XY').toUpperCase();
+  if (lbl.includes('XZ') || lbl.includes('FRONT')) return { origin: [0, 0, 0], normal: [0, 1, 0] };
+  if (lbl.includes('YZ') || lbl.includes('RIGHT')) return { origin: [0, 0, 0], normal: [1, 0, 0] };
+  return { origin: [0, 0, 0], normal: [0, 0, 1] };
+}
+
+function getNumericInput(raw: Record<string, unknown> | undefined, labelMatch: string): string | null {
+  const inputs = Array.isArray(raw?.inputs)
+    ? (raw!.inputs as Array<{ label?: string; expression?: string }>)
+    : [];
+  const hit = inputs.find((i) => String(i.label || '').toLowerCase().includes(labelMatch.toLowerCase()));
+  return hit?.expression ?? null;
 }
 
 export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
@@ -93,6 +257,13 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
   sectionOffset,
   sectionEnabled,
   themeConfig,
+  previewOpacity,
+  finalPreview,
+  previewError,
+  previewWarning,
+  onPreviewOpacityChange,
+  onFinalPreviewChange,
+  onPreviewRequest,
   onThemeChange,
   onSectionChange,
   onRemoveSelection,
@@ -117,10 +288,20 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
   const [useStartOffset, setUseStartOffset] = useState(false);
   const [symmetric, setSymmetric] = useState(false);
   const [flip, setFlip] = useState(false);
+  const [autoFlippedForRemove, setAutoFlippedForRemove] = useState(false);
   const [draftEnabled, setDraftEnabled] = useState(false);
   const [draftAngle, setDraftAngle] = useState('3');
   const [secondEnd, setSecondEnd] = useState(false);
   const [depth2, setDepth2] = useState('10');
+  const [mergeAll, setMergeAll] = useState(true);
+
+  // Original references kept when editing an existing feature (until user clears/replaces them)
+  const [origSketchId, setOrigSketchId] = useState<number | null>(null);
+  const [origEdges, setOrigEdges] = useState<Array<Vec3 | { body: string; index: number }> | null>(null);
+  const [origEdgeLabels, setOrigEdgeLabels] = useState<string[]>([]);
+  const [origFaces, setOrigFaces] = useState<Array<Vec3 | string> | null>(null);
+  const [origFaceLabels, setOrigFaceLabels] = useState<string[]>([]);
+  const [origBody, setOrigBody] = useState<string | null>(null);
 
   // Revolve
   const [revolveAngle, setRevolveAngle] = useState('360');
@@ -184,45 +365,198 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
   const [varName, setVarName] = useState('');
   const [varExpr, setVarExpr] = useState('10 mm');
 
-  // Feature Edit param inputs from `timeline.inspect`
-  const editInputs = Array.isArray(editingFeature?.raw?.inputs)
-    ? (editingFeature!.raw.inputs as Array<{ label: string; param: string; expression: string; unit?: string }>)
-    : [];
-  const [editValues, setEditValues] = useState<Record<string, string>>({});
+  const previewTimerRef = useRef<number | undefined>(undefined);
 
+  // Initialize dialog fields — unified for BOTH creation AND editing!
   useEffect(() => {
     setError(null);
+    setAutoFlippedForRemove(false);
+    setOrigSketchId(null);
+    setOrigEdges(null);
+    setOrigEdgeLabels([]);
+    setOrigFaces(null);
+    setOrigFaceLabels([]);
+    setOrigBody(null);
+
     if (editingFeature) {
+      const raw = editingFeature.raw || {};
+      const def = (raw.definition || {}) as Record<string, any>;
+      const pickNames = (raw.pick_names || {}) as Record<string, any>;
       setTitle(editingFeature.name);
-      const map: Record<string, string> = {};
-      for (const inp of editInputs) map[inp.param] = inp.expression;
-      setEditValues(map);
+
+      if (kind === 'extrude') {
+        const ext = (def.extent || {}) as Record<string, any>;
+        const op = mapSCToOp(def.operation);
+        setOpTab(op);
+        setModeTab(def.thin ? 'thin' : 'solid');
+        setThinThick(String(def.thickness ?? 2));
+        setEndType(ext.through_all ? 'through_all' : ext.to_next ? 'to_next' : 'blind');
+        setDepth(String(ext.distance ?? getNumericInput(raw, 'Distance') ?? 25));
+        setSymmetric(ext.direction === 'symmetric');
+        setFlip(ext.direction === 'negative');
+        setSecondEnd(ext.distance2 != null);
+        setDepth2(String(ext.distance2 ?? 10));
+        setUseStartOffset(def.start_offset != null && Number(def.start_offset) !== 0);
+        setStartOffset(String(def.start_offset ?? 0));
+        setDraftEnabled(def.taper != null && Number(def.taper) !== 0);
+        setDraftAngle(String(def.taper ?? 3));
+        if (def.sketch != null) setOrigSketchId(Number(def.sketch));
+        if (Array.isArray(def.body_names) && def.body_names[0]) setOrigBody(String(def.body_names[0]));
+        if (Array.isArray(pickNames.face_names) && pickNames.face_names.length) {
+          setOrigFaceLabels(pickNames.face_names.map((n: string) => `Face (${n})`));
+        } else if (def.sketch != null) {
+          setOrigFaceLabels([`Sketch #${def.sketch}`]);
+        }
+        return;
+      }
+
+      if (kind === 'fillet') {
+        setRadius(String(def.radius ?? getNumericInput(raw, 'Radius') ?? 2));
+        setTangentChain(def.tangent_chain !== false);
+        setAllowOverflow(def.overflow !== 'rolling_ball');
+        setSmoothCorners(Boolean(def.smooth));
+        if (Array.isArray(def.edges)) setOrigEdges(def.edges);
+        if (Array.isArray(pickNames.edge_names) && pickNames.edge_names.length) {
+          setOrigEdgeLabels(pickNames.edge_names.map((n: string) => `Edge (${n})`));
+        } else if (Array.isArray(def.edges)) {
+          setOrigEdgeLabels(def.edges.map((_: unknown, idx: number) => `Edge ${idx + 1}`));
+        }
+        return;
+      }
+
+      if (kind === 'chamfer') {
+        setChamferDist(String(def.distance ?? getNumericInput(raw, 'Distance') ?? 2));
+        setChamferDist2(String(def.distance2 ?? 2));
+        setChamferAngle(String(def.angle ?? 45));
+        setChamferMode(def.distance2 != null ? 'two' : def.angle != null ? 'angle' : 'equal');
+        setTangentChain(def.tangent_chain !== false);
+        setFlip(Boolean(def.flip));
+        if (Array.isArray(def.edges)) setOrigEdges(def.edges);
+        if (Array.isArray(pickNames.edge_names) && pickNames.edge_names.length) {
+          setOrigEdgeLabels(pickNames.edge_names.map((n: string) => `Edge (${n})`));
+        } else if (Array.isArray(def.edges)) {
+          setOrigEdgeLabels(def.edges.map((_: unknown, idx: number) => `Edge ${idx + 1}`));
+        }
+        return;
+      }
+
+      if (kind === 'shell') {
+        setShellThick(String(def.thickness ?? getNumericInput(raw, 'Thickness') ?? 2));
+        setShellHollow(Array.isArray(def.faces) && def.faces.length === 0);
+        if (def.body) setOrigBody(String(def.body));
+        if (Array.isArray(def.faces)) setOrigFaces(def.faces);
+        if (Array.isArray(pickNames.face_names) && pickNames.face_names.length) {
+          setOrigFaceLabels(pickNames.face_names.map((n: string) => `Face (${n})`));
+        }
+        return;
+      }
+
+      if (kind === 'revolve') {
+        setOpTab(mapSCToOp(def.operation));
+        const ang = Number(def.angle ?? getNumericInput(raw, 'Angle') ?? 360);
+        setFullRevolve(Math.abs(ang - 360) < 0.01);
+        setRevolveAngle(String(ang));
+        if (def.axis) setAxisChoice(String(def.axis));
+        if (def.sketch != null) {
+          setOrigSketchId(Number(def.sketch));
+          setOrigFaceLabels([`Sketch #${def.sketch}`]);
+        }
+        return;
+      }
+
+      if (kind === 'plane') {
+        setPlaneOffset(String(def.plane?.distance ?? getNumericInput(raw, 'Offset') ?? 25));
+        if (def.plane?.base?.name) setPlaneName(mapSCToPlane(def.plane.base.name));
+        return;
+      }
+
+      if (kind === 'mirror') {
+        setMirrorCombine(Boolean(def.combine));
+        if (def.plane) setMirrorPlane(mapSCToPlane(def.plane));
+        if (Array.isArray(def.bodies) && def.bodies[0]) setTargetBody(String(def.bodies[0]));
+        return;
+      }
+
+      if (kind === 'linearPattern') {
+        setPatSpacing(String(def.spacing1 ?? getNumericInput(raw, 'Spacing') ?? 25));
+        setPatCount(String(def.count1 ?? getNumericInput(raw, 'Count') ?? 3));
+        if (Array.isArray(def.bodies) && def.bodies[0]) setTargetBody(String(def.bodies[0]));
+        return;
+      }
+
+      if (kind === 'circularPattern') {
+        setRevolveAngle(String(def.angle ?? 360));
+        setPatCount(String(def.count ?? 3));
+        if (def.axis) setAxisChoice(String(def.axis));
+        if (Array.isArray(def.bodies) && def.bodies[0]) setTargetBody(String(def.bodies[0]));
+        return;
+      }
+
+      if (kind === 'boolean') {
+        if (def.operation) setBoolOp(def.operation);
+        if (def.target) setTargetBody(String(def.target));
+        if (Array.isArray(def.tools) && def.tools[0]) setToolBody(String(def.tools[0]));
+        setKeepTools(Boolean(def.keep_tools));
+        return;
+      }
+
+      if (kind === 'transform') {
+        if (Array.isArray(def.translate)) {
+          setTxX(String(def.translate[0] ?? 0));
+          setTxY(String(def.translate[1] ?? 0));
+          setTxZ(String(def.translate[2] ?? 0));
+        }
+        setTxCopy(Boolean(def.copy));
+        if (Array.isArray(def.bodies) && def.bodies[0]) setTargetBody(String(def.bodies[0]));
+        return;
+      }
+
+      if (kind === 'hole') {
+        setHoleDia(String(def.diameter ?? getNumericInput(raw, 'Diameter') ?? 6));
+        setHoleDepth(String(def.depth ?? getNumericInput(raw, 'Depth') ?? 15));
+        return;
+      }
+
+      if (kind === 'draft') {
+        setDraftFaceAngle(String(def.angle ?? getNumericInput(raw, 'Angle') ?? 5));
+        return;
+      }
+
+      if (kind === 'moveFace') {
+        const d = Number(def.distance ?? getNumericInput(raw, 'Distance') ?? 5);
+        setMoveDist(String(Math.abs(d)));
+        setFlip(d < 0);
+        return;
+      }
       return;
     }
 
+    const countKind = (match: string) =>
+      state.timeline.filter((t) => `${t.type || ''} ${t.command || ''} ${t.name}`.toLowerCase().includes(match)).length + 1;
+
     const defaults: Record<DialogKind, string> = {
       sketch: state.activeSketch ? `Sketch ${state.activeSketch}` : `Sketch ${state.sketches.length + 1}`,
-      extrude: `Extrude ${state.timeline.length + 1}`,
-      revolve: `Revolve ${state.timeline.length + 1}`,
-      sweep: `Sweep ${state.timeline.length + 1}`,
-      loft: `Loft ${state.timeline.length + 1}`,
-      thicken: `Thicken ${state.timeline.length + 1}`,
-      fillet: `Fillet ${state.timeline.length + 1}`,
-      chamfer: `Chamfer ${state.timeline.length + 1}`,
-      draft: `Draft ${state.timeline.length + 1}`,
-      rib: `Rib ${state.timeline.length + 1}`,
-      shell: `Shell ${state.timeline.length + 1}`,
-      hole: `Hole ${state.timeline.length + 1}`,
-      boolean: `Boolean ${state.timeline.length + 1}`,
-      split: `Split ${state.timeline.length + 1}`,
-      transform: `Transform ${state.timeline.length + 1}`,
-      deletePart: `Delete part ${state.timeline.length + 1}`,
-      deleteFace: `Delete face ${state.timeline.length + 1}`,
-      moveFace: `Move face ${state.timeline.length + 1}`,
-      mirror: `Mirror ${state.timeline.length + 1}`,
-      linearPattern: `Linear pattern ${state.timeline.length + 1}`,
-      circularPattern: `Circular pattern ${state.timeline.length + 1}`,
-      plane: `Plane ${state.timeline.length + 1}`,
+      extrude: `Extrude ${countKind('extrude')}`,
+      revolve: `Revolve ${countKind('revolve')}`,
+      sweep: `Sweep ${countKind('sweep')}`,
+      loft: `Loft ${countKind('loft')}`,
+      thicken: `Thicken ${countKind('thicken')}`,
+      fillet: `Fillet ${countKind('fillet')}`,
+      chamfer: `Chamfer ${countKind('chamfer')}`,
+      draft: `Draft ${countKind('draft')}`,
+      rib: `Rib ${countKind('rib')}`,
+      shell: `Shell ${countKind('shell')}`,
+      hole: `Hole ${countKind('hole')}`,
+      boolean: `Boolean ${countKind('bool') + countKind('combine') - 1}`,
+      split: `Split ${countKind('split')}`,
+      transform: `Transform ${countKind('move') + countKind('transform') - 1}`,
+      deletePart: `Delete part ${countKind('remove')}`,
+      deleteFace: `Delete face ${countKind('delete_face')}`,
+      moveFace: `Move face ${countKind('offset_face')}`,
+      mirror: `Mirror ${countKind('mirror')}`,
+      linearPattern: `Linear pattern ${countKind('rectangular') + countKind('linear') - 1}`,
+      circularPattern: `Circular pattern ${countKind('circular')}`,
+      plane: `Plane ${countKind('plane')}`,
       measure: 'Measure',
       massProps: 'Mass properties',
       export: 'Export',
@@ -235,11 +569,17 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
     };
     setTitle(defaults[kind]);
 
-    // Default to Add if part faces are selected on Extrude!
-    if (kind === 'extrude' && selectedItems.some((i) => i.kind === 'face')) {
-      setOpTab('add');
-    } else if (kind === 'extrude') {
-      setOpTab('new');
+    if (kind === 'extrude') {
+      const hasFace = selectedItems.some((i) => i.kind === 'face');
+      setOpTab(hasFace ? 'add' : 'new');
+      setFlip(false);
+      setSymmetric(false);
+      setSecondEnd(false);
+      setDraftEnabled(false);
+      setUseStartOffset(false);
+      setEndType('blind');
+      setModeTab('solid');
+      setDepth('25');
     }
 
     if (state.bodies[0]) {
@@ -263,6 +603,386 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
     }
   }, [kind, editingFeature]);
 
+  const selPlane = useMemo(() => selectedItems.find((s) => s.kind === 'plane'), [selectedItems]);
+  const selFaces = useMemo(() => selectedItems.filter((s) => s.kind === 'face'), [selectedItems]);
+  const selEdges = useMemo(() => selectedItems.filter((s) => s.kind === 'edge'), [selectedItems]);
+  const selBodies = useMemo(() => selectedItems.filter((s) => s.kind === 'body'), [selectedItems]);
+  const selSketches = useMemo(() => selectedItems.filter((s) => s.kind === 'sketch'), [selectedItems]);
+
+  const resolvedEdges = useMemo(
+    () => expandFacesAndEdges(selectedItems, state.bodies),
+    [selectedItems, state.bodies]
+  );
+  const effectiveEdges = resolvedEdges.length > 0 ? resolvedEdges : (origEdges || []);
+
+  const latestSketch = state.sketches[state.sketches.length - 1];
+  const latestSketchId = latestSketch?.id ?? latestSketch?.sketch ?? null;
+  const targetSketchId = selSketches[0]?.index ?? origSketchId ?? latestSketchId;
+  const targetSketchDetail = useMemo(() => {
+    if (state.activeSketchDetail && state.activeSketch != null && targetSketchId === state.activeSketch) {
+      return state.activeSketchDetail;
+    }
+    const found = state.sketches.find((s) => (s.id ?? s.sketch) === targetSketchId);
+    return found?.detail || state.activeSketchDetail || null;
+  }, [state.activeSketch, state.activeSketchDetail, state.sketches, targetSketchId]);
+
+  // Compute current live preview command payload for ALL modeling features!
+  const previewSpec = useMemo<{
+    command: string;
+    params: Record<string, unknown>;
+    op: PreviewOp;
+    arrow: PreviewArrow | null;
+  } | null>(() => {
+    if (kind === 'extrude') {
+      const hasFace = selFaces.length > 0;
+      if (!hasFace && targetSketchId == null) return null;
+      const distVal = Math.max(0.01, Math.abs(Number(depth) || 25));
+      const params: Record<string, unknown> = {
+        operation: mapOpToSC(opTab),
+        name: title || 'Extrude',
+        direction: symmetric ? 'symmetric' : flip ? 'negative' : 'positive',
+      };
+      if (endType === 'through_all') params.through_all = true;
+      else if (endType === 'to_next') params.to_next = true;
+      else params.distance = distVal;
+      if (secondEnd && endType === 'blind') params.distance2 = Math.max(0.01, Number(depth2) || 10);
+      if (useStartOffset) params.start_offset = Number(startOffset) || 0;
+      if (draftEnabled) params.taper = Number(draftAngle) || 0;
+      if (modeTab === 'thin') {
+        params.thin = true;
+        params.thickness = Math.max(0.1, Number(thinThick) || 2);
+      }
+      if (opTab === 'new') {
+        params.body_name = editingFeature && origBody ? origBody : `Part ${state.bodies.length + 1}`;
+      }
+      if (hasFace) {
+        const pts = selFaces.map((f) => f.point).filter(Boolean);
+        if (pts.length === 1) {
+          params.face = pts[0];
+          if (selFaces[0].body) params.face_body = selFaces[0].body;
+        } else if (pts.length > 1) {
+          params.faces = pts;
+          if (selFaces[0].body) params.face_body = selFaces[0].body;
+        }
+      } else if (targetSketchId != null) {
+        params.sketch = targetSketchId;
+      }
+
+      // 3D arrow origin + direction
+      let arrow: PreviewArrow | null = null;
+      const arrowLen = Math.max(14, Math.min(46, distVal));
+      if (hasFace && selFaces[0].point && selFaces[0].normal) {
+        const n = selFaces[0].normal;
+        const sign = flip ? -1 : 1;
+        arrow = {
+          origin: selFaces[0].point,
+          dir: [n[0] * sign, n[1] * sign, n[2] * sign],
+          length: arrowLen,
+        };
+      } else {
+        const basis = getSketchNormalAndOrigin(targetSketchDetail);
+        if (basis) {
+          const sign = flip ? -1 : 1;
+          arrow = {
+            origin: basis.origin,
+            dir: [basis.normal[0] * sign, basis.normal[1] * sign, basis.normal[2] * sign],
+            length: arrowLen,
+          };
+        }
+      }
+      return {
+        command: modeTab === 'surface' ? 'surface.extrude' : 'solid.extrude',
+        params,
+        op: opTab,
+        arrow,
+      };
+    }
+
+    if (kind === 'revolve') {
+      const facePick = selFaces[0];
+      if (!facePick && targetSketchId == null) return null;
+      const params: Record<string, unknown> = {
+        axis: axisChoice,
+        angle: fullRevolve ? 360 : Number(revolveAngle) || 180,
+        operation: mapOpToSC(opTab),
+        name: title || 'Revolve',
+        ...(symmetric ? { symmetric: true } : {}),
+      };
+      if (facePick?.point) {
+        params.face = facePick.point;
+        if (facePick.body) params.face_body = facePick.body;
+      } else if (targetSketchId != null) {
+        params.sketch = targetSketchId;
+      }
+      return { command: modeTab === 'surface' ? 'surface.revolve' : 'solid.revolve', params, op: opTab, arrow: null };
+    }
+
+    if (kind === 'fillet') {
+      if (effectiveEdges.length === 0) return null;
+      const r = Number(radius);
+      if (!Number.isFinite(r) || r <= 0) return null;
+      return {
+        command: 'solid.fillet',
+        params: {
+          edges: effectiveEdges,
+          radius: r,
+          tangent_chain: tangentChain,
+          overflow: allowOverflow ? 'keep_edges' : 'rolling_ball',
+          smooth: smoothCorners,
+          name: title || 'Fillet',
+        },
+        op: 'modify',
+        arrow: null,
+      };
+    }
+
+    if (kind === 'chamfer') {
+      if (effectiveEdges.length === 0) return null;
+      const d = Number(chamferDist);
+      if (!Number.isFinite(d) || d <= 0) return null;
+      return {
+        command: 'solid.chamfer',
+        params: {
+          edges: effectiveEdges,
+          distance: d,
+          ...(chamferMode === 'two' ? { distance2: Number(chamferDist2) || d } : {}),
+          ...(chamferMode === 'angle' ? { angle: Number(chamferAngle) || 45 } : {}),
+          tangent_chain: tangentChain,
+          flip,
+          name: title || 'Chamfer',
+        },
+        op: 'modify',
+        arrow: null,
+      };
+    }
+
+    if (kind === 'shell') {
+      const facesArg = shellHollow
+        ? []
+        : selFaces.length > 0
+        ? selFaces.map((f) => f.id)
+        : origFaces || [];
+      if (!shellHollow && facesArg.length === 0) return null;
+      const t = Number(shellThick);
+      if (!Number.isFinite(t) || t <= 0) return null;
+      return {
+        command: 'solid.shell',
+        params: {
+          faces: facesArg,
+          thickness: t,
+          body: selFaces[0]?.body || origBody || state.bodies[0]?.name,
+          name: title || 'Shell',
+        },
+        op: 'modify',
+        arrow: null,
+      };
+    }
+
+    if (kind === 'draft') {
+      if (selFaces.length === 0) return null;
+      return {
+        command: 'solid.draft',
+        params: {
+          faces: selFaces.map((f) => f.id),
+          neutral: mapPlaneToSC(planeName),
+          angle: Number(draftFaceAngle) || 5,
+          body: selFaces[0]?.body || state.bodies[0]?.name,
+          name: title || 'Draft',
+        },
+        op: 'modify',
+        arrow: null,
+      };
+    }
+
+    if (kind === 'hole') {
+      const facePick = selFaces[0];
+      if (!facePick?.point) return null;
+      const params: Record<string, unknown> = {
+        position: facePick.point,
+        body: facePick.body,
+        diameter: Number(holeDia) || 6,
+        depth: Number(holeDepth) || 15,
+        name: title || 'Hole',
+      };
+      if (holeType === 'counterbore') {
+        params.cb_diameter = Number(cbDia) || 10;
+        params.cb_depth = Number(cbDepth) || 4;
+      } else if (holeType === 'countersink') {
+        params.cs_diameter = Number(csDia) || 11;
+        params.cs_angle = Number(csAngle) || 90;
+      }
+      return { command: 'solid.hole', params, op: 'remove', arrow: null };
+    }
+
+    if (kind === 'boolean' && targetBody && toolBody && targetBody !== toolBody) {
+      return {
+        command: 'solid.combine',
+        params: { target: targetBody, tools: [toolBody], operation: boolOp, keep_tools: keepTools, name: title || 'Boolean' },
+        op: boolOp === 'cut' ? 'remove' : boolOp === 'intersect' ? 'intersect' : 'add',
+        arrow: null,
+      };
+    }
+
+    if (kind === 'split' && targetBody) {
+      return {
+        command: 'solid.split_body',
+        params: { body: targetBody, plane: mapPlaneToSC(splitPlane), name: title || 'Split' },
+        op: 'modify',
+        arrow: null,
+      };
+    }
+
+    if (kind === 'transform' && targetBody) {
+      return {
+        command: 'solid.move',
+        params: {
+          bodies: [targetBody],
+          translate: [Number(txX) || 0, Number(txY) || 0, Number(txZ) || 0],
+          copy: txCopy,
+          name: title || 'Transform',
+        },
+        op: 'modify',
+        arrow: null,
+      };
+    }
+
+    if (kind === 'mirror' && targetBody) {
+      const planeParam = selFaces[0]?.point ? { face: selFaces[0].point } : mapPlaneToSC(mirrorPlane);
+      return {
+        command: 'solid.mirror',
+        params: { bodies: [targetBody], plane: planeParam, combine: mirrorCombine, name: title || 'Mirror' },
+        op: mirrorCombine ? 'add' : 'new',
+        arrow: null,
+      };
+    }
+
+    if (kind === 'linearPattern' && targetBody) {
+      const dir = patDir === 'x' ? [1, 0, 0] : patDir === 'y' ? [0, 1, 0] : [0, 0, 1];
+      return {
+        command: 'solid.pattern.rectangular',
+        params: {
+          bodies: [targetBody],
+          dir1: dir,
+          spacing1: Number(patSpacing) || 25,
+          count1: Math.max(2, Number(patCount) || 2),
+          name: title || 'Pattern',
+        },
+        op: 'new',
+        arrow: null,
+      };
+    }
+
+    if (kind === 'circularPattern' && targetBody) {
+      return {
+        command: 'solid.pattern.circular',
+        params: {
+          bodies: [targetBody],
+          axis: axisChoice,
+          count: Math.max(2, Number(patCount) || 3),
+          angle: Number(revolveAngle) || 360,
+          name: title || 'Circular pattern',
+        },
+        op: 'new',
+        arrow: null,
+      };
+    }
+
+    if (kind === 'moveFace' && selFaces.length > 0) {
+      return {
+        command: 'solid.offset_face',
+        params: {
+          faces: selFaces.map((f) => f.id),
+          distance: flip ? -Math.abs(Number(moveDist) || 5) : Math.abs(Number(moveDist) || 5),
+          body: selFaces[0]?.body,
+          name: title || 'Move face',
+        },
+        op: 'modify',
+        arrow: null,
+      };
+    }
+
+    if (kind === 'deleteFace' && selFaces.length > 0) {
+      return {
+        command: 'face.delete',
+        params: { faces: selFaces.map((f) => f.id), body: selFaces[0]?.body, heal: true, name: title || 'Delete face' },
+        op: 'modify',
+        arrow: null,
+      };
+    }
+
+    return null;
+  }, [
+    kind, title, opTab, modeTab, endType, depth, depth2, secondEnd, useStartOffset, startOffset,
+    draftEnabled, draftAngle, thinThick, symmetric, flip, selFaces, targetSketchId, targetSketchDetail,
+    editingFeature, origBody, state.bodies, axisChoice, fullRevolve, revolveAngle,
+    effectiveEdges, radius, tangentChain, allowOverflow, smoothCorners,
+    chamferDist, chamferDist2, chamferAngle, chamferMode,
+    shellHollow, shellThick, origFaces, planeName, draftFaceAngle,
+    holeDia, holeDepth, holeType, cbDia, cbDepth, csDia, csAngle,
+    targetBody, toolBody, boolOp, keepTools, splitPlane, txX, txY, txZ, txCopy,
+    mirrorPlane, mirrorCombine, patDir, patSpacing, patCount, moveDist,
+  ]);
+
+  // Stable JSON key prevents redundant /api/preview loops on unrelated state re-renders!
+  const previewKey = useMemo(() => {
+    if (!previewSpec) return '';
+    return JSON.stringify({
+      command: previewSpec.command,
+      params: previewSpec.params,
+      editingFeatureId: editingFeature?.id ?? null,
+      editingPosition: editingFeature?.position ?? null,
+      finalPreview,
+    });
+  }, [previewSpec, editingFeature?.id, editingFeature?.position, finalPreview]);
+
+  const previewSpecRef = useRef(previewSpec);
+  previewSpecRef.current = previewSpec;
+  const onPreviewRequestRef = useRef(onPreviewRequest);
+  onPreviewRequestRef.current = onPreviewRequest;
+
+  // Debounced live preview trigger — fires ONLY when actual feature params change!
+  useEffect(() => {
+    if (previewTimerRef.current) window.clearTimeout(previewTimerRef.current);
+    const spec = previewSpecRef.current;
+    if (!previewKey || !spec) {
+      onPreviewRequestRef.current(null, null, 'new');
+      return;
+    }
+    previewTimerRef.current = window.setTimeout(() => {
+      const latestSpec = previewSpecRef.current;
+      if (!latestSpec) return;
+      onPreviewRequestRef.current(
+        {
+          command: latestSpec.command,
+          params: latestSpec.params,
+          editingFeatureId: editingFeature?.id ?? null,
+          editingPosition: editingFeature?.position ?? null,
+          finalPreview,
+        },
+        latestSpec.arrow,
+        latestSpec.op
+      );
+    }, 140);
+    return () => {
+      if (previewTimerRef.current) window.clearTimeout(previewTimerRef.current);
+    };
+  }, [previewKey, editingFeature?.id, editingFeature?.position, finalPreview]);
+
+  const commitCommand = async (command: string, params: Record<string, unknown>, createMsg: string) => {
+    if (editingFeature) {
+      const res = await api.redefineFeature({
+        feature: editingFeature.id,
+        command,
+        params,
+        name: title,
+      });
+      onStateUpdate(res.state);
+      onToast(`Updated ${title}`);
+    } else {
+      await onRunCommand(command, params, createMsg);
+    }
+  };
+
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     setError(null);
@@ -275,72 +995,38 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
     }
   };
 
-  const selPlane = selectedItems.find((s) => s.kind === 'plane');
-  const selFaces = selectedItems.filter((s) => s.kind === 'face');
-  const selEdges = selectedItems.filter((s) => s.kind === 'edge');
-  const selBodies = selectedItems.filter((s) => s.kind === 'body');
-  const edgeRefs = selEdges.map((e) =>
-    e.body != null && e.index != null ? { body: e.body, index: e.index } : e.point || e.id
-  );
-
   const previewFooter = (
-    <>
-      <input type="range" min={10} max={100} defaultValue={100} title="Preview opacity" />
-      <span style={{ fontSize: 11, color: 'var(--ss-text-secondary)' }}>Final</span>
-    </>
+    <div className="ss-preview-footer">
+      <input
+        type="range"
+        min={15}
+        max={100}
+        value={Math.round(previewOpacity * 100)}
+        title={`Preview opacity: ${Math.round(previewOpacity * 100)}%`}
+        onChange={(e) => onPreviewOpacityChange(Number(e.target.value) / 100)}
+      />
+      <label className="ss-final-toggle" title="Show downstream features in preview (Onshape Final toggle)">
+        <input
+          type="checkbox"
+          checked={finalPreview}
+          onChange={(e) => onFinalPreviewChange(e.target.checked)}
+        />
+        <span>Final</span>
+      </label>
+    </div>
   );
 
-  // Generic Live Feature Editor (double-click any timeline item!)
-  if (editingFeature) {
-    return (
-      <FeatureDialog
-        title={`Edit: ${title}`}
-        error={error}
-        confirmDisabled={busy}
-        onTitleChange={setTitle}
-        onConfirm={() =>
-          run(async () => {
-            if (title !== editingFeature.name) {
-              await onRunCommand('timeline.rename', { feature: editingFeature.id, name: title });
-            }
-            for (const inp of editInputs) {
-              const nextVal = editValues[inp.param];
-              if (nextVal != null && nextVal !== inp.expression) {
-                const res = await api.manageParameter({ action: 'change', name: inp.param, expression: nextVal });
-                onStateUpdate(res.state);
-              }
-            }
-            onToast(`Updated ${title}`);
-            onClose();
-          })
-        }
-        onCancel={onClose}
-        footer={previewFooter}
-      >
-        {editInputs.length === 0 ? (
-          <div style={{ fontSize: 11, color: 'var(--ss-text-muted)' }}>
-            No editable scalar inputs reported by <code>timeline.inspect</code>. Rename above or delete/suppress in the tree.
-          </div>
-        ) : (
-          editInputs.map((inp) => (
-            <NumField
-              key={inp.param}
-              label={inp.label}
-              value={editValues[inp.param] ?? inp.expression}
-              unit={inp.unit || ''}
-              onChange={(v) => setEditValues((prev) => ({ ...prev, [inp.param]: v }))}
-            />
-          ))
-        )}
-      </FeatureDialog>
-    );
-  }
+  const previewBanner =
+    previewError ? (
+      <div className="ss-error-banner" style={{ fontSize: 10.5 }}>Preview: {previewError}</div>
+    ) : previewWarning ? (
+      <div className="ss-warning-banner">{previewWarning}</div>
+    ) : null;
 
   // ==================== SKETCH ====================
   if (kind === 'sketch') {
     const isEditing = state.activeSketch != null;
     const facePick = selFaces[0];
-    const activePlaneLabel = facePick ? facePick.label : selPlane ? selPlane.label : `${planeName} plane`;
     const dof = state.activeSketchDetail?.fully_constrained
       ? 'Fully constrained'
       : state.activeSketchDetail?.dof != null
@@ -359,7 +1045,6 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
               await onRunCommand('sketch.finish', {}, 'Sketch finished');
               onClose();
             } else {
-              // Real SolidCraft schema: face pick uses `{ plane: { face: [x, y, z] } }` (NO `body` inside `plane`!)
               const planeParam = facePick?.point
                 ? { face: facePick.point }
                 : mapPlaneToSC(selPlane?.id || planeName);
@@ -378,7 +1063,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         footer={
           <>
             <span className="ss-sketch-badge">{title}</span>
-            <span style={{ fontSize: 11, color: 'var(--ss-text-secondary)' }}>{dof || 'Final'}</span>
+            <span style={{ fontSize: 11, color: 'var(--ss-text-secondary)' }}>{dof || 'Select plane'}</span>
           </>
         }
       >
@@ -387,7 +1072,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
             <SelectionBox
               label="Sketch plane"
               items={facePick ? [facePick] : selPlane ? [selPlane] : []}
-              emptyText={`Default: ${activePlaneLabel} (or click any part face)`}
+              emptyText="Select a plane or planar face…"
               onRemove={onRemoveSelection}
             />
             {!facePick ? (
@@ -420,33 +1105,42 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
     );
   }
 
-  // ==================== EXTRUDE (SKETCH & FACE FIXED!) ====================
+  // ==================== EXTRUDE ====================
   if (kind === 'extrude') {
-    const latestSketch = state.sketches[state.sketches.length - 1];
-    const sketchId = latestSketch?.id ?? latestSketch?.sketch;
-    const isFaceExtrude = selFaces.length > 0;
+    const canConfirm = selFaces.length > 0 || targetSketchId != null;
+    const handleOpSwitch = (o: 'new' | 'add' | 'remove' | 'intersect') => {
+      setOpTab(o);
+      if (!editingFeature) {
+        if (o === 'remove' && !flip) {
+          setFlip(true);
+          setAutoFlippedForRemove(true);
+        } else if (o !== 'remove' && autoFlippedForRemove) {
+          setFlip(false);
+          setAutoFlippedForRemove(false);
+        }
+      }
+    };
 
     return (
       <FeatureDialog
         title={title}
         error={error}
-        confirmDisabled={busy}
+        confirmDisabled={busy || !canConfirm}
         onTitleChange={setTitle}
         onConfirm={() =>
           run(async () => {
-            if (state.activeSketch != null) await onRunCommand('sketch.finish', {});
-
+            if (!editingFeature && state.activeSketch != null) {
+              await onRunCommand('sketch.finish', {});
+            }
             const distVal = Math.max(0.01, Math.abs(Number(depth) || 25));
             const params: Record<string, unknown> = {
               operation: mapOpToSC(opTab),
               name: title,
               direction: symmetric ? 'symmetric' : flip ? 'negative' : 'positive',
             };
-
             if (endType === 'through_all') params.through_all = true;
             else if (endType === 'to_next') params.to_next = true;
             else params.distance = distVal;
-
             if (secondEnd && endType === 'blind') params.distance2 = Math.max(0.01, Number(depth2) || 10);
             if (useStartOffset) params.start_offset = Number(startOffset) || 0;
             if (draftEnabled) params.taper = Number(draftAngle) || 0;
@@ -454,10 +1148,10 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
               params.thin = true;
               params.thickness = Math.max(0.1, Number(thinThick) || 2);
             }
-            if (opTab === 'new') params.body_name = `Part ${state.bodies.length + 1}`;
-
-            // MUTUALLY EXCLUSIVE: face vs sketch (SolidCraft errors if both are supplied!)
-            if (isFaceExtrude) {
+            if (opTab === 'new') {
+              params.body_name = editingFeature && origBody ? origBody : `Part ${state.bodies.length + 1}`;
+            }
+            if (selFaces.length > 0) {
               const pts = selFaces.map((f) => f.point).filter(Boolean);
               if (pts.length === 1) {
                 params.face = pts[0];
@@ -466,12 +1160,11 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
                 params.faces = pts;
                 if (selFaces[0].body) params.face_body = selFaces[0].body;
               }
-            } else if (sketchId != null) {
-              params.sketch = sketchId;
+            } else if (targetSketchId != null) {
+              params.sketch = targetSketchId;
             }
-
             const cmd = modeTab === 'surface' ? 'surface.extrude' : 'solid.extrude';
-            await onRunCommand(cmd, params, `Created ${title}`);
+            await commitCommand(cmd, params, `Created ${title}`);
             onClearSelection();
             onClose();
           })
@@ -479,6 +1172,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
+        {previewBanner}
         <div className="ss-dialog-tabs">
           <button type="button" className={`ss-dialog-tab ${modeTab === 'solid' ? 'active' : ''}`} onClick={() => setModeTab('solid')}>Solid</button>
           <button type="button" className={`ss-dialog-tab ${modeTab === 'surface' ? 'active' : ''}`} onClick={() => setModeTab('surface')}>Surface</button>
@@ -487,7 +1181,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
 
         <div className="ss-segmented">
           {(['new', 'add', 'remove', 'intersect'] as const).map((o) => (
-            <button key={o} type="button" className={`ss-seg-btn ${opTab === o ? 'active' : ''}`} onClick={() => setOpTab(o)}>
+            <button key={o} type="button" className={`ss-seg-btn ${opTab === o ? 'active' : ''}`} onClick={() => handleOpSwitch(o)}>
               {o[0].toUpperCase() + o.slice(1)}
             </button>
           ))}
@@ -496,8 +1190,10 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         <SelectionBox
           label="Faces and sketch regions to extrude"
           items={selFaces}
-          emptyText={sketchId != null ? `Latest sketch (#${sketchId}) — or click planar face` : 'Click a planar face or create a sketch'}
+          fallbackChips={origFaceLabels.length ? origFaceLabels : targetSketchId != null ? [`Sketch #${targetSketchId}`] : []}
+          emptyText="Click a planar face or create a sketch"
           onRemove={onRemoveSelection}
+          onClearFallback={() => { setOrigSketchId(null); setOrigFaceLabels([]); }}
         />
 
         {modeTab === 'thin' ? <NumField label="Wall thickness" value={thinThick} unit={state.doc.units} onChange={setThinThick} /> : null}
@@ -508,7 +1204,12 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
             <option value="through_all">Through all</option>
             <option value="to_next">Up to next</option>
           </select>
-          <button type="button" className="ss-flip-btn" title={flip ? 'Direction: flipped' : 'Flip direction'} onClick={() => setFlip((v) => !v)}>
+          <button
+            type="button"
+            className={`ss-flip-btn ${flip ? 'active' : ''}`}
+            title={flip ? 'Opposite direction (active)' : 'Opposite direction'}
+            onClick={() => { setFlip((v) => !v); setAutoFlippedForRemove(false); }}
+          >
             <Icon name="flip" size={13} />
           </button>
         </div>
@@ -537,24 +1238,39 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
           <span>Second end position</span>
         </label>
         {secondEnd ? <NumField label="Depth 2" value={depth2} unit={state.doc.units} onChange={setDepth2} /> : null}
+
+        {opTab !== 'new' ? (
+          <div style={{ borderTop: '1px solid var(--ss-border-subtle)', paddingTop: 6, display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <label className="ss-check-row">
+              <input type="checkbox" checked={mergeAll} onChange={(e) => setMergeAll(e.target.checked)} />
+              <span>Merge with all</span>
+            </label>
+            {!mergeAll ? (
+              <div className="ss-sel-box" style={{ minHeight: 28 }}>
+                <div className="ss-sel-label">Merge scope</div>
+                <div className="ss-sel-chip">
+                  <span>{state.bodies[0]?.name || 'Part 1'}</span>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </FeatureDialog>
     );
   }
 
   // ==================== REVOLVE ====================
   if (kind === 'revolve') {
-    const latestSketch = state.sketches[state.sketches.length - 1];
-    const sketchId = latestSketch?.id ?? latestSketch?.sketch;
     const facePick = selFaces[0];
     return (
       <FeatureDialog
         title={title}
         error={error}
-        confirmDisabled={busy}
+        confirmDisabled={busy || (!facePick && targetSketchId == null)}
         onTitleChange={setTitle}
         onConfirm={() =>
           run(async () => {
-            if (state.activeSketch != null) await onRunCommand('sketch.finish', {});
+            if (!editingFeature && state.activeSketch != null) await onRunCommand('sketch.finish', {});
             const params: Record<string, unknown> = {
               axis: axisChoice,
               angle: fullRevolve ? 360 : Number(revolveAngle) || 180,
@@ -565,10 +1281,10 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
             if (facePick?.point) {
               params.face = facePick.point;
               if (facePick.body) params.face_body = facePick.body;
-            } else if (sketchId != null) {
-              params.sketch = sketchId;
+            } else if (targetSketchId != null) {
+              params.sketch = targetSketchId;
             }
-            await onRunCommand(modeTab === 'surface' ? 'surface.revolve' : 'solid.revolve', params, `Created ${title}`);
+            await commitCommand(modeTab === 'surface' ? 'surface.revolve' : 'solid.revolve', params, `Created ${title}`);
             onClearSelection();
             onClose();
           })
@@ -576,6 +1292,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
+        {previewBanner}
         <div className="ss-dialog-tabs">
           <button type="button" className={`ss-dialog-tab ${modeTab === 'solid' ? 'active' : ''}`} onClick={() => setModeTab('solid')}>Solid</button>
           <button type="button" className={`ss-dialog-tab ${modeTab === 'surface' ? 'active' : ''}`} onClick={() => setModeTab('surface')}>Surface</button>
@@ -590,7 +1307,8 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         <SelectionBox
           label="Faces and sketch regions"
           items={selFaces}
-          emptyText={sketchId != null ? `Latest sketch (#${sketchId})` : 'Select a planar face or sketch'}
+          fallbackChips={origFaceLabels.length ? origFaceLabels : targetSketchId != null ? [`Sketch #${targetSketchId}`] : []}
+          emptyText="Select a planar face or sketch"
           onRemove={onRemoveSelection}
         />
         <div className="ss-field-row">
@@ -630,7 +1348,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onTitleChange={setTitle}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand(
+            await commitCommand(
               'solid.sweep',
               {
                 ...(s1 != null ? { sketch: s1 } : {}),
@@ -671,7 +1389,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onTitleChange={setTitle}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand(
+            await commitCommand(
               'solid.loft',
               { sections: ids.map((id) => ({ sketch: id })), operation: mapOpToSC(opTab), name: title },
               `Created ${title}`
@@ -699,7 +1417,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onTitleChange={setTitle}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand(
+            await commitCommand(
               'surface.thicken',
               { bodies: [targetBody], thickness: Number(thickenVal) || 2, symmetric, name: title },
               `Created ${title}`
@@ -725,20 +1443,21 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
     );
   }
 
-  // ==================== FILLET ====================
+  // ==================== FILLET (ACCEPTS FACES & EDGES!) ====================
   if (kind === 'fillet') {
+    const entityChips = [...selEdges, ...selFaces];
     return (
       <FeatureDialog
         title={title}
         error={error}
-        confirmDisabled={busy || edgeRefs.length === 0}
+        confirmDisabled={busy || effectiveEdges.length === 0}
         onTitleChange={setTitle}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand(
+            await commitCommand(
               'solid.fillet',
               {
-                edges: edgeRefs,
+                edges: effectiveEdges,
                 radius: Number(radius) || 2,
                 tangent_chain: tangentChain,
                 overflow: allowOverflow ? 'keep_edges' : 'rolling_ball',
@@ -754,11 +1473,24 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
+        {previewBanner}
         <div className="ss-dialog-tabs">
           <button type="button" className="ss-dialog-tab active">Edge</button>
           <button type="button" className="ss-dialog-tab" disabled title="Full round fillet (post-V1)">Full round</button>
         </div>
-        <SelectionBox label="Entities to fillet" items={selEdges} emptyText="Click part edges…" onRemove={onRemoveSelection} />
+        <SelectionBox
+          label="Entities to fillet"
+          items={entityChips}
+          fallbackChips={origEdgeLabels}
+          emptyText="Click edges or faces…"
+          onRemove={(idx) => {
+            const target = entityChips[idx];
+            if (!target) return;
+            const origIdx = selectedItems.indexOf(target);
+            if (origIdx >= 0) onRemoveSelection(origIdx);
+          }}
+          onClearFallback={() => { setOrigEdges(null); setOrigEdgeLabels([]); }}
+        />
         <label className="ss-check-row">
           <input type="checkbox" checked={tangentChain} onChange={(e) => setTangentChain(e.target.checked)} />
           <span>Tangent propagation</span>
@@ -776,20 +1508,21 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
     );
   }
 
-  // ==================== CHAMFER ====================
+  // ==================== CHAMFER (ACCEPTS FACES & EDGES!) ====================
   if (kind === 'chamfer') {
+    const entityChips = [...selEdges, ...selFaces];
     return (
       <FeatureDialog
         title={title}
         error={error}
-        confirmDisabled={busy || edgeRefs.length === 0}
+        confirmDisabled={busy || effectiveEdges.length === 0}
         onTitleChange={setTitle}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand(
+            await commitCommand(
               'solid.chamfer',
               {
-                edges: edgeRefs,
+                edges: effectiveEdges,
                 distance: Number(chamferDist) || 2,
                 ...(chamferMode === 'two' ? { distance2: Number(chamferDist2) || 2 } : {}),
                 ...(chamferMode === 'angle' ? { angle: Number(chamferAngle) || 45 } : {}),
@@ -806,7 +1539,20 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
-        <SelectionBox label="Entities to chamfer" items={selEdges} emptyText="Click part edges…" onRemove={onRemoveSelection} />
+        {previewBanner}
+        <SelectionBox
+          label="Entities to chamfer"
+          items={entityChips}
+          fallbackChips={origEdgeLabels}
+          emptyText="Click edges or faces…"
+          onRemove={(idx) => {
+            const target = entityChips[idx];
+            if (!target) return;
+            const origIdx = selectedItems.indexOf(target);
+            if (origIdx >= 0) onRemoveSelection(origIdx);
+          }}
+          onClearFallback={() => { setOrigEdges(null); setOrigEdgeLabels([]); }}
+        />
         <div className="ss-field-row">
           <span className="ss-field-label">Type</span>
           <select className="ss-select" value={chamferMode} onChange={(e) => setChamferMode(e.target.value as typeof chamferMode)}>
@@ -840,7 +1586,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onTitleChange={setTitle}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand(
+            await commitCommand(
               'solid.draft',
               {
                 faces: selFaces.map((f) => f.id),
@@ -858,6 +1604,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
+        {previewBanner}
         <div className="ss-field-row">
           <span className="ss-field-label">Neutral plane</span>
           <select className="ss-select" value={planeName} onChange={(e) => setPlaneName(e.target.value)}>
@@ -874,8 +1621,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
 
   // ==================== RIB ====================
   if (kind === 'rib') {
-    const latestSketch = state.sketches[state.sketches.length - 1];
-    const sid = latestSketch?.id ?? latestSketch?.sketch;
+    const latestSid = latestSketch?.id ?? latestSketch?.sketch;
     return (
       <FeatureDialog
         title={title}
@@ -884,9 +1630,9 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onTitleChange={setTitle}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand(
+            await commitCommand(
               'solid.rib',
-              { thickness: Number(ribThick) || 2.5, curves: [], ...(sid != null ? { sketch: sid } : {}), name: title },
+              { thickness: Number(ribThick) || 2.5, curves: [], ...(latestSid != null ? { sketch: latestSid } : {}), name: title },
               `Created ${title}`
             );
             onClose();
@@ -897,7 +1643,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
       >
         <NumField label="Thickness" value={ribThick} unit={state.doc.units} onChange={setRibThick} />
         <div style={{ fontSize: 11, color: 'var(--ss-text-muted)' }}>
-          Uses curves from the latest open-profile sketch (#{sid ?? '?'}).
+          Uses curves from the latest open-profile sketch (#{latestSid ?? '?'}).
         </div>
       </FeatureDialog>
     );
@@ -905,20 +1651,21 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
 
   // ==================== SHELL ====================
   if (kind === 'shell') {
+    const effectiveFaces = selFaces.length > 0 ? selFaces.map((f) => f.id) : (origFaces || []);
     return (
       <FeatureDialog
         title={title}
         error={error}
-        confirmDisabled={busy || (!shellHollow && selFaces.length === 0)}
+        confirmDisabled={busy || (!shellHollow && effectiveFaces.length === 0)}
         onTitleChange={setTitle}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand(
+            await commitCommand(
               'solid.shell',
               {
-                faces: shellHollow ? [] : selFaces.map((f) => f.id),
+                faces: shellHollow ? [] : effectiveFaces,
                 thickness: Number(shellThick) || 2,
-                body: selFaces[0]?.body || state.bodies[0]?.name,
+                body: selFaces[0]?.body || origBody || state.bodies[0]?.name,
                 name: title,
               },
               `Applied ${title}`
@@ -930,12 +1677,20 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
+        {previewBanner}
         <label className="ss-check-row">
           <input type="checkbox" checked={shellHollow} onChange={(e) => setShellHollow(e.target.checked)} />
           <span>Hollow (no open faces)</span>
         </label>
         {!shellHollow ? (
-          <SelectionBox label="Faces to remove" items={selFaces} emptyText="Click faces to open…" onRemove={onRemoveSelection} />
+          <SelectionBox
+            label="Faces to remove"
+            items={selFaces}
+            fallbackChips={origFaceLabels}
+            emptyText="Click faces to open…"
+            onRemove={onRemoveSelection}
+            onClearFallback={() => { setOrigFaces(null); setOrigFaceLabels([]); }}
+          />
         ) : null}
         <NumField label="Shell thickness" value={shellThick} unit={state.doc.units} onChange={setShellThick} />
       </FeatureDialog>
@@ -967,7 +1722,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
               params.cs_diameter = Number(csDia) || 11;
               params.cs_angle = Number(csAngle) || 90;
             }
-            await onRunCommand('solid.hole', params, `Created ${title}`);
+            await commitCommand('solid.hole', params, `Created ${title}`);
             onClearSelection();
             onClose();
           })
@@ -975,6 +1730,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
+        {previewBanner}
         <div className="ss-segmented">
           <button type="button" className={`ss-seg-btn ${holeType === 'simple' ? 'active' : ''}`} onClick={() => setHoleType('simple')}>Simple</button>
           <button type="button" className={`ss-seg-btn ${holeType === 'counterbore' ? 'active' : ''}`} onClick={() => setHoleType('counterbore')}>C-bore</button>
@@ -1009,7 +1765,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onTitleChange={setTitle}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand(
+            await commitCommand(
               'solid.combine',
               { target: targetBody, tools: [toolBody], operation: boolOp, keep_tools: keepTools, name: title },
               `Applied ${title}`
@@ -1020,6 +1776,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
+        {previewBanner}
         <div className="ss-segmented">
           <button type="button" className={`ss-seg-btn ${boolOp === 'join' ? 'active' : ''}`} onClick={() => setBoolOp('join')}>Union</button>
           <button type="button" className={`ss-seg-btn ${boolOp === 'cut' ? 'active' : ''}`} onClick={() => setBoolOp('cut')}>Subtract</button>
@@ -1055,7 +1812,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onTitleChange={setTitle}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand(
+            await commitCommand(
               'solid.split_body',
               { body: targetBody, plane: mapPlaneToSC(splitPlane), name: title },
               `Split ${targetBody}`
@@ -1066,6 +1823,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
+        {previewBanner}
         <div className="ss-field-row">
           <span className="ss-field-label">Part</span>
           <select className="ss-select" value={targetBody} onChange={(e) => setTargetBody(e.target.value)}>
@@ -1094,7 +1852,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onTitleChange={setTitle}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand(
+            await commitCommand(
               'solid.move',
               {
                 bodies: [targetBody],
@@ -1110,6 +1868,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
+        {previewBanner}
         <div className="ss-field-row">
           <span className="ss-field-label">Part</span>
           <select className="ss-select" value={targetBody} onChange={(e) => setTargetBody(e.target.value)}>
@@ -1137,7 +1896,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         confirmDisabled={busy || names.length === 0}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand('solid.remove', { bodies: names, name: title }, `Deleted ${names.join(', ')}`);
+            await commitCommand('solid.remove', { bodies: names, name: title }, `Deleted ${names.join(', ')}`);
             onClearSelection();
             onClose();
           })
@@ -1162,7 +1921,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         confirmDisabled={busy || selFaces.length === 0}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand(
+            await commitCommand(
               'face.delete',
               { faces: selFaces.map((f) => f.id), body: selFaces[0]?.body, heal: true, name: title },
               `Applied ${title}`
@@ -1174,6 +1933,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
+        {previewBanner}
         <SelectionBox label="Faces to delete" items={selFaces} emptyText="Click faces…" onRemove={onRemoveSelection} />
       </FeatureDialog>
     );
@@ -1187,7 +1947,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         confirmDisabled={busy || selFaces.length === 0}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand(
+            await commitCommand(
               'solid.offset_face',
               {
                 faces: selFaces.map((f) => f.id),
@@ -1204,10 +1964,11 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
+        {previewBanner}
         <SelectionBox label="Faces to offset" items={selFaces} emptyText="Click faces…" onRemove={onRemoveSelection} />
         <div className="ss-field-row">
           <NumField label="Offset" value={moveDist} unit={state.doc.units} onChange={setMoveDist} />
-          <button type="button" className="ss-flip-btn" title="Flip direction" onClick={() => setFlip((v) => !v)}>
+          <button type="button" className={`ss-flip-btn ${flip ? 'active' : ''}`} title="Flip direction" onClick={() => setFlip((v) => !v)}>
             <Icon name="flip" size={13} />
           </button>
         </div>
@@ -1226,7 +1987,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onConfirm={() =>
           run(async () => {
             const planeParam = selFaces[0]?.point ? { face: selFaces[0].point } : mapPlaneToSC(mirrorPlane);
-            await onRunCommand(
+            await commitCommand(
               'solid.mirror',
               { bodies: [targetBody], plane: planeParam, combine: mirrorCombine, name: title },
               `Mirrored ${targetBody}`
@@ -1238,6 +1999,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
+        {previewBanner}
         <div className="ss-field-row">
           <span className="ss-field-label">Part</span>
           <select className="ss-select" value={targetBody} onChange={(e) => setTargetBody(e.target.value)}>
@@ -1271,7 +2033,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onConfirm={() =>
           run(async () => {
             const dir = patDir === 'x' ? [1, 0, 0] : patDir === 'y' ? [0, 1, 0] : [0, 0, 1];
-            await onRunCommand(
+            await commitCommand(
               'solid.pattern.rectangular',
               { bodies: [targetBody], dir1: dir, spacing1: Number(patSpacing) || 25, count1: Math.max(2, Number(patCount) || 2), name: title },
               `Created ${title}`
@@ -1282,6 +2044,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
+        {previewBanner}
         <div className="ss-field-row">
           <span className="ss-field-label">Part</span>
           <select className="ss-select" value={targetBody} onChange={(e) => setTargetBody(e.target.value)}>
@@ -1311,7 +2074,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onTitleChange={setTitle}
         onConfirm={() =>
           run(async () => {
-            await onRunCommand(
+            await commitCommand(
               'solid.pattern.circular',
               { bodies: [targetBody], axis: axisChoice, count: Math.max(2, Number(patCount) || 3), angle: Number(revolveAngle) || 360, name: title },
               `Created ${title}`
@@ -1322,6 +2085,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onCancel={onClose}
         footer={previewFooter}
       >
+        {previewBanner}
         <div className="ss-field-row">
           <span className="ss-field-label">Part</span>
           <select className="ss-select" value={targetBody} onChange={(e) => setTargetBody(e.target.value)}>
@@ -1353,7 +2117,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         onConfirm={() =>
           run(async () => {
             const base = selFaces[0]?.point ? { face: selFaces[0].point } : mapPlaneToSC(planeName);
-            await onRunCommand(
+            await commitCommand(
               'construct.plane.offset',
               { base, offset: Number(planeOffset) || 25, reverse: flip, name: title },
               `Created ${title}`
@@ -1393,21 +2157,8 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
     return (
       <FeatureDialog title="Variable table (x)" wide hideConfirm error={error} onCancel={onClose}>
         <div className="ss-field-row" style={{ gap: 4 }}>
-          <input
-            type="text"
-            className="ss-filter-input"
-            placeholder="name"
-            value={varName}
-            onChange={(e) => setVarName(e.target.value)}
-            style={{ width: 90 }}
-          />
-          <input
-            type="text"
-            className="ss-filter-input"
-            placeholder="e.g. 25 mm"
-            value={varExpr}
-            onChange={(e) => setVarExpr(e.target.value)}
-          />
+          <input type="text" className="ss-filter-input" placeholder="name" value={varName} onChange={(e) => setVarName(e.target.value)} style={{ width: 90 }} />
+          <input type="text" className="ss-filter-input" placeholder="e.g. 25 mm" value={varExpr} onChange={(e) => setVarExpr(e.target.value)} />
           <button
             type="button"
             className="ss-primary-btn"
@@ -1490,7 +2241,6 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
             </button>
           ))}
         </div>
-
         <div style={{ fontSize: 11, color: 'var(--ss-text-secondary)', fontWeight: 600, marginTop: 4 }}>Custom accent color</div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           {ACCENT_SWATCHES.map((hex) => (
@@ -1498,10 +2248,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
               key={hex}
               type="button"
               style={{
-                width: 22,
-                height: 22,
-                borderRadius: 3,
-                background: hex,
+                width: 22, height: 22, borderRadius: 3, background: hex,
                 border: themeConfig.customAccent === hex ? '2px solid #fff' : '1px solid var(--ss-border)',
                 cursor: 'pointer',
               }}
@@ -1619,14 +2366,7 @@ export const ActiveFeatureDialog: React.FC<ActiveDialogProps> = ({
         <div className="ss-field-row">
           <span className="ss-field-label">Offset ({sectionOffset} mm)</span>
         </div>
-        <input
-          type="range"
-          min={-80}
-          max={80}
-          step={1}
-          value={sectionOffset}
-          onChange={(e) => onSectionChange({ offset: Number(e.target.value) })}
-        />
+        <input type="range" min={-80} max={80} step={1} value={sectionOffset} onChange={(e) => onSectionChange({ offset: Number(e.target.value) })} />
       </FeatureDialog>
     );
   }

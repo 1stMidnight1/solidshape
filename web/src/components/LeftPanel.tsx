@@ -13,7 +13,10 @@ interface LeftPanelProps {
   isolatedBody: string | null;
   planeVisibility: PlaneVisibility;
   selectedBody: string | null;
+  owningPart?: string | null;
   selectedPlane: string | null;
+  editingRollPos?: number | null;
+  finalPreview?: boolean;
   onTogglePlane: (plane: keyof PlaneVisibility) => void;
   onSelectPlane: (plane: string) => void;
   onNewSketchOnPlane: (plane: string) => void;
@@ -67,7 +70,10 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
   isolatedBody,
   planeVisibility,
   selectedBody,
+  owningPart = null,
   selectedPlane,
+  editingRollPos = null,
+  finalPreview = false,
   onTogglePlane,
   onSelectPlane,
   onNewSketchOnPlane,
@@ -238,7 +244,9 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
           const fid = item.id ?? item.feature;
           const key = `feat-${fid ?? item.name}-${idx}`;
           const pos = idx + 1;
-          const rolledBack = item.rolled_back || (marker > 0 && pos > marker && marker < timeline.length);
+          const rolledByEdit = editingRollPos != null && !finalPreview && pos > editingRollPos;
+          const rolledBack = item.rolled_back || rolledByEdit || (marker > 0 && pos > marker && marker < timeline.length);
+          const isEditingThis = editingRollPos != null && pos === editingRollPos;
           const isSketch = `${item.type || ''} ${item.command || ''} ${item.name}`.toLowerCase().includes('sketch');
           const openFeatureMenu = (e: React.MouseEvent) => {
             e.preventDefault();
@@ -265,7 +273,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
           return (
             <React.Fragment key={key}>
               <div
-                className={`ss-tree-row ${item.suppressed ? 'suppressed' : ''} ${item.hidden ? 'hidden-item' : ''} ${rolledBack ? 'rolled-back' : ''} ${item.failed || item.error ? 'error' : ''}`}
+                className={`ss-tree-row ${isEditingThis ? 'selected' : ''} ${item.suppressed ? 'suppressed' : ''} ${item.hidden ? 'hidden-item' : ''} ${rolledBack ? 'rolled-back' : ''} ${item.failed || item.error ? 'error' : ''}`}
                 title={item.error || `${item.name} (double-click to edit, right-click for menu)`}
                 onDoubleClick={() => onEditFeature(item)}
                 onContextMenu={openFeatureMenu}
@@ -309,7 +317,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
                   </button>
                 ) : null}
               </div>
-              {marker === pos && marker < timeline.length ? (
+              {(editingRollPos != null && !finalPreview ? editingRollPos === pos : marker === pos && marker < timeline.length) ? (
                 <div className="ss-rollback-bar" title="Rollback bar (right-click any feature → Roll to here, or top pause icon to roll to end)" />
               ) : null}
             </React.Fragment>
@@ -377,7 +385,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
                 return (
                   <div
                     key={key}
-                    className={`ss-tree-row indent ${!body.visible ? 'hidden-item' : ''} ${selectedBody === body.name ? 'selected' : ''}`}
+                    className={`ss-tree-row indent ${!body.visible ? 'hidden-item' : ''} ${selectedBody === body.name ? 'selected' : owningPart === body.name ? 'owning-outline' : ''}`}
                     onClick={() => onSelectBody(body.name)}
                     onContextMenu={openPartMenu}
                   >

@@ -1,0 +1,710 @@
+import type { SketchCurve, SketchDetail, SketchTool, Vec2 } from '../types';
+import type { CameraRig } from './rig';
+import {
+  Basis,
+  add2,
+  arcSweep,
+  closestOnCurve,
+  dist2,
+  dot2,
+  fmt,
+  isImprint,
+  lineAngle,
+  linePair,
+  norm2,
+  pointLine,
+  sub2,
+  type DimShape,
+} from './sketchGeom';
+
+export interface SketchHost {
+  run(command: string, params: Record<string, unknown>): Promise<{ result: Record<string, any>; detail: SketchDetail | null }>;
+  error(message: string): void;
+  setTool(tool: SketchTool): void;
+}
+
+/** Where the next click lands and what it attaches to. */
+export interface Snap {
+  at: Vec2;
+  /** What the engine gets: an existing point, a point on a curve, or plain coordinates. */
+  ref: string | Vec2;
+  /** Existing sketch point. */
+  point?: string;
+  kind: 'free' | 'point' | 'mid' | 'curve';
+  /** Level or plumb with the previous point. */
+  h?: boolean;
+  v?: boolean;
+  /** Lined up with some other point, which gets a constraint. */
+  alignX?: string;
+  alignY?: string;
+  guides: Array<[Vec2, Vec2]>;
+  /** The engine's name for the point once it exists. */
+  made?: string;
+}
+
+/** A size box offered right after drawing. */
+export interface PendingDim {
+  curve: string;
+  /** Drawn with the line tool. */
+  drawn?: boolean;
+  /** Where a circle was grabbed, seen from its centre; the size goes on the other side. */
+  rim?: Vec2;
+  /** Curve that takes the size over once the one before it is set. */
+  then?: string;
+}
+
+export interface DimPick {
+  ref: string;
+  at?: Vec2;
+  line?: [Vec2, Vec2];
+  curve?: SketchCurve;
+}
+export interface DimPlan {
+  shape: DimShape;
+  entities: string[];
+  orientation?: 'aligned' | 'horizontal' | 'vertical';
+}
+
+export type ValueBox =
+  | { mode: 'pending' }
+  | { mode: 'new'; plan: DimPlan; at: Vec2; value: string }
+  | { mode: 'edit'; param: string; at: Vec2; value: string; id: string };
+
+const POINT_PX = 9;
+const CURVE_PX = 7;
+const LEVEL_PX = 6;
+
+/**
+ * The sketcher's state machine: what has been clicked, what the cursor snaps to, which size box is open.
+ * Drawing it is the overlay's job.
+ */
+export class SketchTools {
+  detail: SketchDetail | null = null;
+  basis: Basis | null = null;
+  tool: SketchTool = 'select';
+  construction = false;
+  points: Snap[] = [];
+  snap: Snap | null = null;
+  pending: PendingDim[] = [];
+  /** Where the last click was, while the cursor still rests there. */
+  rested: { x: number; y: number } | null = null;
+  /** Text being typed into the current size box; null shows the measured size. */
+  typed: string | null = null;
+  picks: DimPick[] = [];
+  cursor: Vec2 | null = null;
+  hoverRef: string | null = null;
+  box: ValueBox | null = null;
+  textDrag: { id: string; at: Vec2 } | null = null;
+  private woken: string[] = [];
+  private queue: Promise<void> = Promise.resolve();
+  /** Commands on their way to the server. */
+  busy = 0;
+  private listeners = new Set<() => void>();
+  version = 0;
+
+  constructor(readonly rig: CameraRig, private host: SketchHost) {}
+
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  };
+  emit() {
+    this.version++;
+    for (const fn of this.listeners) fn();
+  }
+
+  get px() {
+    return 1 / this.rig.pose.ppm;
+  }
+
+  setContext(detail: SketchDetail | null, basis: Basis | null) {
+    const other = (detail?.id ?? detail?.sketch) !== (this.detail?.id ?? this.detail?.sketch);
+    this.detail = detail;
+    this.basis = basis;
+    if (!detail || other) this.reset();
+    this.emit();
+  }
+
+  setTool(tool: SketchTool) {
+    if (tool === this.tool) return;
+    this.tool = tool;
+    this.reset();
+    this.emit();
+  }
+
+  reset() {
+    this.points = [];
+    this.snap = null;
+    this.pending = [];
+    this.typed = null;
+    this.picks = [];
+    this.box = null;
+    this.hoverRef = null;
+    this.woken = [];
+  }
+
+  private enqueue(job: () => Promise<void>) {
+    this.busy++;
+    this.queue = this.queue
+      .then(job)
+      .catch((e) => {
+        this.points = [];
+        this.pending = [];
+        this.host.error(e instanceof Error ? e.message : String(e));
+        this.emit();
+      })
+      .finally(() => {
+        this.busy--;
+      });
+    return this.queue;
+  }
+  idle() {
+    return this.queue;
+  }
+
+  curve(id: string): SketchCurve | null {
+    return (this.detail?.curves || []).find((c) => c.id === id) ?? null;
+  }
+  pointAt(id: string): Vec2 | null {
+    if (id === 'origin') return [0, 0];
+    const p = (this.detail?.points || []).find((q) => q.id === id)?.at;
+    if (p) return p;
+    const [c, end] = id.split('.');
+    const curve = this.curve(c);
+    return (end === 'start' ? curve?.start_at : end === 'end' ? curve?.end_at : end === 'center' ? curve?.center_at : null) ?? null;
+  }
+
+  private screen(p: Vec2) {
+    return this.rig.project(this.basis!.to3(p));
+  }
+
+  /* -------------------------------------------------------------- snapping */
+
+  private findSnap(x: number, y: number): Snap | null {
+    if (!this.basis || !this.detail) return null;
+    const hit = this.basis.hit(this.rig.ray(x, y).ray);
+    if (!hit) return null;
+    const d = (p: Vec2) => {
+      const s = this.screen(p);
+      return Math.hypot(s.x - x, s.y - y);
+    };
+    const last = this.points[this.points.length - 1];
+    const from = last ? this.where(last) : null;
+
+    let best: { d: number; snap: Snap } | null = null;
+    const offer = (at: Vec2, snap: Omit<Snap, 'at' | 'guides'>, reach: number) => {
+      const r = d(at);
+      if (r <= reach && (!best || r < best.d)) best = { d: r, snap: { ...snap, at, guides: [] } };
+    };
+    offer([0, 0], { ref: 'origin', point: 'origin', kind: 'point' }, POINT_PX);
+    for (const p of this.detail.points || []) {
+      if (p.at && String(p.id) !== 'origin') offer(p.at, { ref: String(p.id), point: String(p.id), kind: 'point' }, POINT_PX);
+    }
+    if (best) {
+      const s = (best as { snap: Snap }).snap;
+      this.woken = [...this.woken.filter((w) => w !== s.point), s.point!].slice(-4);
+      if (from && this.tool === 'line') {
+        s.h = Math.abs(s.at[1] - from[1]) < 1e-6;
+        s.v = Math.abs(s.at[0] - from[0]) < 1e-6;
+      }
+      return s;
+    }
+    for (const c of this.detail.curves || []) {
+      const l = !c.helper && linePair(c);
+      if (l) offer([(l[0][0] + l[1][0]) / 2, (l[0][1] + l[1][1]) / 2], { ref: `mid:${c.id}`, kind: 'mid' }, POINT_PX);
+    }
+    if (best) return (best as { snap: Snap }).snap;
+    for (const c of this.detail.curves || []) {
+      const q = !c.helper && closestOnCurve(c, hit);
+      if (q) offer(q.at, { ref: `on:${c.id}:${q.at[0]},${q.at[1]}`, kind: 'curve' }, CURVE_PX);
+    }
+    if (best) return (best as { snap: Snap }).snap;
+
+    const at: Vec2 = [...hit];
+    const snap: Snap = { at, ref: at, kind: 'free', guides: [] };
+    const reach = LEVEL_PX * this.px;
+    if (from && this.tool === 'line') {
+      if (Math.abs(at[1] - from[1]) < reach) {
+        at[1] = from[1];
+        snap.h = true;
+      } else if (Math.abs(at[0] - from[0]) < reach) {
+        at[0] = from[0];
+        snap.v = true;
+      }
+    }
+    if (this.tool !== 'circle' || !from) {
+      const refs = new Set(this.woken);
+      const first = this.points[0]?.made ?? this.points[0]?.point;
+      if (first) refs.add(first);
+      if (last) refs.delete(last.made ?? last.point ?? '');
+      for (const ref of refs) {
+        const p = this.pointAt(ref);
+        if (!p) continue;
+        if (!snap.v && !snap.alignX && Math.abs(at[0] - p[0]) < reach) {
+          at[0] = p[0];
+          snap.alignX = ref;
+          snap.guides.push([p, at]);
+        } else if (!snap.h && !snap.alignY && Math.abs(at[1] - p[1]) < reach) {
+          at[1] = p[1];
+          snap.alignY = ref;
+          snap.guides.push([p, at]);
+        }
+      }
+    }
+    return snap;
+  }
+
+  /** Where a clicked point is now: sizing the previous line may have moved it. */
+  where(s: Snap): Vec2 {
+    const id = s.made ?? s.point;
+    return (id && this.pointAt(id)) || s.at;
+  }
+
+  move(x: number, y: number) {
+    if (!this.basis) return;
+    this.cursor = this.basis.hit(this.rig.ray(x, y).ray);
+    if (this.box) return;
+    if (this.rested && Math.hypot(x - this.rested.x, y - this.rested.y) < 3) return;
+    this.rested = null;
+    if (this.tool === 'dimension') this.hoverRef = this.entityAt(x, y)?.ref ?? null;
+    else if (this.tool !== 'select' && this.tool !== 'constraint') this.snap = this.findSnap(x, y);
+    this.emit();
+  }
+
+  leave() {
+    this.snap = null;
+    this.cursor = null;
+    this.hoverRef = null;
+    this.emit();
+  }
+
+  /* -------------------------------------------------------------- drawing */
+
+  click(x: number, y: number) {
+    if (!this.basis || !this.detail) return;
+    if (this.box) {
+      this.box = null;
+      this.picks = [];
+      this.emit();
+      return;
+    }
+    if (this.tool === 'dimension') {
+      this.clickDimension(x, y);
+      this.emit();
+      return;
+    }
+    const s = this.findSnap(x, y);
+    if (!s) return;
+    if (this.pending.length && this.tool !== 'line') this.points = [];
+    this.pending = [];
+    this.typed = null;
+    // Nothing follows the cursor until it moves again.
+    this.snap = null;
+    this.rested = { x, y };
+    const prev = this.points[this.points.length - 1];
+    if (prev && dist2(this.where(prev), s.at) < this.px * 0.5) {
+      this.points = [];
+      this.emit();
+      return;
+    }
+    const pts = [...this.points, s];
+    this.points = pts;
+    const construction = this.construction || undefined;
+    switch (this.tool) {
+      case 'line':
+        if (pts.length > 1) void this.enqueue(() => this.addLine(pts[0], pts[pts.length - 2], s, construction));
+        break;
+      case 'rectCenter':
+      case 'rectCorner':
+        if (pts.length === 2) void this.enqueue(() => this.addRect(pts[0].at, s.at, construction));
+        break;
+      case 'circle':
+        if (pts.length === 2) void this.enqueue(() => this.addCircle(pts[0], s, construction));
+        break;
+      case 'polygon':
+        if (pts.length === 2) {
+          void this.enqueue(async () => {
+            const v = sub2(s.at, pts[0].at);
+            await this.host.run('sketch.polygon.inscribed', {
+              center: pts[0].at,
+              radius: dist2(pts[0].at, s.at),
+              sides: 6,
+              angle: (Math.atan2(v[1], v[0]) * 180) / Math.PI,
+            });
+            this.done();
+          });
+        }
+        break;
+      case 'arc3pt':
+        if (pts.length === 3) {
+          void this.enqueue(async () => {
+            const { result } = await this.host.run('sketch.arc.three_point', {
+              start: pts[0].point ?? pts[0].at,
+              end: pts[1].point ?? pts[1].at,
+              through: s.at,
+              construction,
+            });
+            this.done(result.created?.curves);
+          });
+        }
+        break;
+      case 'point':
+        void this.enqueue(async () => {
+          const { result } = await this.host.run('sketch.point', { point: s.kind === 'free' ? s.at : s.ref });
+          await this.align(s, result.created?.points?.[0] ?? result.point);
+          this.points = [];
+          this.emit();
+        });
+        this.points = [];
+        break;
+    }
+    this.emit();
+  }
+
+  private done(sized: string[] = []) {
+    this.points = [];
+    this.pending = sized.slice(0, 1).map((curve) => ({ curve }));
+    this.emit();
+  }
+
+  /** Points lined up on a guide keep that alignment. Already implied ones are refused, which is fine. */
+  private async align(s: Snap, made: string | undefined) {
+    if (!made) return;
+    if (s.alignX) await this.host.run('sketch.constraint.vertical', { points: [s.alignX, made] }).catch(() => {});
+    if (s.alignY) await this.host.run('sketch.constraint.horizontal', { points: [s.alignY, made] }).catch(() => {});
+  }
+
+  private async addLine(first: Snap, from: Snap, to: Snap, construction?: boolean) {
+    const start = from.made ?? (from.kind === 'free' ? from.at : from.ref);
+    if (!to.point && to.kind === 'free') {
+      // The start may have moved since the click: keep a level line level.
+      const now = this.where(from);
+      if (to.h) to.at[1] = now[1];
+      if (to.v) to.at[0] = now[0];
+    }
+    const { result } = await this.host.run('sketch.line', {
+      points: [start, to.kind === 'free' ? to.at : to.ref],
+      infer: true,
+      construction,
+    });
+    const id: string = result.created?.curves?.[0];
+    if (!from.made) from.made = from.point ?? `${id}.start`;
+    to.made = to.point ?? `${id}.end`;
+    if (!to.point) await this.align(to, to.made);
+    const closed = to.point != null && to.point === (first.made ?? first.point);
+    if (this.points[this.points.length - 1] === to) {
+      if (closed) this.points = [];
+      this.pending = [{ curve: id, drawn: true }];
+    }
+    this.emit();
+  }
+
+  private async addRect(a: Vec2, b: Vec2, construction?: boolean) {
+    const center = this.tool === 'rectCenter';
+    const { result, detail } = await this.host.run(
+      center ? 'sketch.rectangle.center' : 'sketch.rectangle.two_point',
+      center ? { center: a, corner: b, construction } : { p0: a, p1: b, construction }
+    );
+    const made = new Set<string>(result.created?.curves || []);
+    const lines = (detail?.curves || []).filter((c) => made.has(String(c.id)) && linePair(c) && (construction || !c.construction));
+    const level = lines.filter((c) => Math.abs(c.start_at![1] - c.end_at![1]) < 1e-6).sort((p, q) => p.start_at![1] - q.start_at![1]);
+    const plumb = lines.filter((c) => Math.abs(c.start_at![0] - c.end_at![0]) < 1e-6).sort((p, q) => p.start_at![0] - q.start_at![0]);
+    this.points = [];
+    this.pending = [level[0], plumb[0]].filter(Boolean).map((c) => ({ curve: String(c.id) }));
+    // A corner rectangle keeps its height on the far side once the width is set.
+    if (!center && plumb.length === 2 && this.pending[1]) this.pending[1].then = String(plumb[1].id);
+    this.emit();
+  }
+
+  private async addCircle(c: Snap, rim: Snap, construction?: boolean) {
+    const { result } = await this.host.run('sketch.circle.center', {
+      center: c.kind === 'free' || c.point === 'origin' ? c.at : c.ref,
+      radius: dist2(c.at, rim.at),
+      construction,
+    });
+    const id = result.created?.curves?.[0];
+    if (c.kind === 'free') await this.align(c, `${id}.center`);
+    this.done([id]);
+    if (this.pending[0]) this.pending[0].rim = norm2(sub2(rim.at, c.at));
+  }
+
+  /** The curve being drawn right now, as curves the overlay can trace. */
+  draft(): SketchCurve[] {
+    const p = this.points;
+    const cur = this.snap?.at;
+    if (!p.length || !cur) return [];
+    const a = this.where(p[p.length - 1]);
+    const line = (s: Vec2, e: Vec2): SketchCurve => ({ type: 'line', start_at: s, end_at: e });
+    switch (this.tool) {
+      case 'line':
+        return [line(a, cur)];
+      case 'rectCorner':
+      case 'rectCenter': {
+        const o = this.tool === 'rectCorner' ? a : ([2 * a[0] - cur[0], 2 * a[1] - cur[1]] as Vec2);
+        const [x0, x1] = [Math.min(o[0], cur[0]), Math.max(o[0], cur[0])];
+        const [y0, y1] = [Math.min(o[1], cur[1]), Math.max(o[1], cur[1])];
+        return [line([x0, y0], [x1, y0]), line([x0, y0], [x0, y1]), line([x1, y0], [x1, y1]), line([x0, y1], [x1, y1])];
+      }
+      case 'circle':
+        return [{ type: 'circle', center_at: a, radius: dist2(a, cur) }];
+      case 'polygon': {
+        const r = dist2(a, cur);
+        const a0 = Math.atan2(cur[1] - a[1], cur[0] - a[0]);
+        const v = Array.from({ length: 6 }, (_, i): Vec2 => [a[0] + r * Math.cos(a0 + (i * Math.PI) / 3), a[1] + r * Math.sin(a0 + (i * Math.PI) / 3)]);
+        return v.map((q, i) => line(q, v[(i + 1) % 6]));
+      }
+      case 'arc3pt': {
+        if (p.length === 1) return [line(a, cur)];
+        const arc = arcThrough(p[0].at, cur, p[1].at);
+        return arc ? [arc] : [line(p[0].at, p[1].at)];
+      }
+      default:
+        return [];
+    }
+  }
+
+  /** Sizes shown while drawing, before anything is committed. */
+  draftDims(): Array<{ shape: DimShape; text: Vec2 }> {
+    const count = ({ line: 1, rectCorner: 2, rectCenter: 2, circle: 1 } as Partial<Record<SketchTool, number>>)[this.tool] ?? 0;
+    // Right after the first click the curve has no size yet, so nothing to show.
+    return this.draft()
+      .slice(0, count)
+      .map((c) => sizeOf(c, this.px, false, this.tool === 'line', this.snap ? norm2(sub2(this.snap.at, this.where(this.points[0]))) : undefined))
+      .filter((d): d is { shape: DimShape; text: Vec2 } => d != null && d.shape.value > 1e-6);
+  }
+
+  pendingDims(): Array<{ curve: string; shape: DimShape; text: Vec2 }> {
+    return this.pending.flatMap(({ curve, drawn, rim }) => {
+      const c = this.curve(curve);
+      const s = c && sizeOf(c, this.px, drawn, drawn, rim);
+      return s ? [{ curve, ...s }] : [];
+    });
+  }
+
+  /** Enter in a size box: applies it and moves on to the next one. */
+  applyPending() {
+    const cur = this.pending[0];
+    if (!cur) return;
+    const size = this.pendingDims()[0];
+    const value = this.typed ?? (size ? fmt(size.shape.value) : '');
+    this.typed = null;
+    this.pending = this.pending.slice(1).map((d) => (d.then ? { curve: d.then } : d));
+    this.emit();
+    void this.enqueue(async () => {
+      const c = this.curve(cur.curve);
+      if (!c || !value.trim()) return;
+      const size = Number(value.trim().replace(/ ?mm$/, ''));
+      const far = sizeOf(c.type === 'circle' && size > 0 ? { ...c, radius: size / 2 } : c, this.px, true, cur.drawn, cur.rim);
+      await this.host.run('sketch.dimension', { entities: [cur.curve], value: withUnit(value), text_at: far?.text });
+    });
+  }
+
+  /* -------------------------------------------------------------- dimension tool */
+
+  /** Sketch geometry under the cursor that a dimension can hold on to. */
+  entityAt(x: number, y: number): DimPick | null {
+    if (!this.basis || !this.detail) return null;
+    const hit = this.basis.hit(this.rig.ray(x, y).ray);
+    if (!hit) return null;
+    const d = (p: Vec2) => {
+      const s = this.screen(p);
+      return Math.hypot(s.x - x, s.y - y);
+    };
+    if (d([0, 0]) < POINT_PX) return { ref: 'origin', at: [0, 0] };
+    let best: { d: number; pick: DimPick } | null = null;
+    for (const p of this.detail.points || []) {
+      if (!p.at) continue;
+      const r = d(p.at);
+      if (r < POINT_PX && (!best || r < best.d)) best = { d: r, pick: { ref: String(p.id), at: p.at } };
+    }
+    if (best) return (best as { pick: DimPick }).pick;
+    for (const c of this.detail.curves || []) {
+      const q = !c.helper && closestOnCurve(c, hit);
+      if (!q) continue;
+      const r = d(q.at) + (isImprint(c) ? 0.5 : 0);
+      if (r < CURVE_PX && (!best || r < best.d)) best = { d: r, pick: { ref: String(c.id), line: linePair(c) ?? undefined, curve: c } };
+    }
+    return best ? (best as { pick: DimPick }).pick : null;
+  }
+
+  plan(picks: DimPick[], text: Vec2 | null): DimPlan | null {
+    if (!text) return null;
+    const [a, b] = picks;
+    if (!a) return null;
+    if (!b) {
+      if (a.line) return this.spanPlan(a.line[0], a.line[1], text, [a.ref]);
+      const c = a.curve;
+      if (c?.center_at && c.radius) {
+        const kind = c.type === 'circle' ? 'diameter' : 'radius';
+        return { shape: { kind, c: c.center_at, r: c.radius, value: kind === 'diameter' ? c.radius * 2 : c.radius }, entities: [a.ref] };
+      }
+      return null;
+    }
+    const pt = (p: DimPick): { at: Vec2; ref: string } | null =>
+      p.at ? { at: p.at, ref: p.ref } : p.curve?.center_at ? { at: p.curve.center_at, ref: `${p.ref}.center` } : null;
+    if (a.line && b.line) {
+      const u = norm2(sub2(a.line[1], a.line[0]));
+      const v = norm2(sub2(b.line[1], b.line[0]));
+      const entities = [a.ref, b.ref];
+      if (Math.abs(u[0] * v[1] - u[1] * v[0]) < 1e-6) return { shape: pointLine(b.line[0], a.line), entities };
+      const shape = lineAngle(a.line, b.line);
+      return shape && { shape, entities };
+    }
+    const line = a.line ? a : b.line ? b : null;
+    const other = line ? pt(line === a ? b : a) : null;
+    if (line && other) return { shape: pointLine(other.at, line.line!), entities: [other.ref, line.ref] };
+    const p = pt(a);
+    const q = pt(b);
+    return p && q ? this.spanPlan(p.at, q.at, text, [p.ref, q.ref]) : null;
+  }
+
+  /** Beside the pair the dimension is vertical, above or below it horizontal, otherwise along it. */
+  private spanPlan(p: Vec2, q: Vec2, text: Vec2, entities: string[]): DimPlan {
+    const d = sub2(q, p);
+    const flat = Math.abs(d[1]) < 1e-6;
+    const plumb = Math.abs(d[0]) < 1e-6;
+    const inX = text[0] > Math.min(p[0], q[0]) && text[0] < Math.max(p[0], q[0]);
+    const inY = text[1] > Math.min(p[1], q[1]) && text[1] < Math.max(p[1], q[1]);
+    if (!flat && !plumb && inX !== inY) {
+      const u: Vec2 = inX ? [1, 0] : [0, 1];
+      return {
+        shape: { kind: 'linear', a: p, b: q, u, value: Math.abs(dot2(d, u)) },
+        entities,
+        orientation: inX ? 'horizontal' : 'vertical',
+      };
+    }
+    return { shape: { kind: 'linear', a: p, b: q, u: norm2(d), value: dist2(p, q) }, entities };
+  }
+
+  private clickDimension(x: number, y: number) {
+    const e = this.entityAt(x, y);
+    const at = this.basis!.hit(this.rig.ray(x, y).ray);
+    if (e && this.picks.length < 2 && !this.picks.some((p) => p.ref === e.ref)) {
+      this.picks = [...this.picks, e];
+      this.rested = { x, y };
+      return;
+    }
+    const plan = this.plan(this.picks, at);
+    if (plan && at) this.box = { mode: 'new', plan, at, value: `${fmt(plan.shape.value, 5)} ${plan.shape.kind === 'angle' ? 'deg' : 'mm'}` };
+    else if (!e) this.picks = [];
+  }
+
+  editDimension(k: Record<string, any>, at: Vec2) {
+    this.box = { mode: 'edit', id: String(k.id), param: String(k.param), at, value: String(k.expression ?? `${fmt(k.value, 5)} mm`) };
+    this.emit();
+  }
+
+  acceptBox(value: string) {
+    const box = this.box;
+    if (!box || box.mode === 'pending') return;
+    void this.enqueue(async () => {
+      const angle = box.mode === 'new' && box.plan.shape.kind === 'angle';
+      if (box.mode === 'new') {
+        await this.host.run('sketch.dimension', {
+          entities: box.plan.entities,
+          value: withUnit(value, angle ? 'deg' : 'mm'),
+          orientation: box.plan.orientation,
+          text_at: box.at,
+        });
+      } else {
+        await this.host.run('parameters.change', { name: box.param, expression: withUnit(value) });
+      }
+    });
+    this.box = null;
+    this.picks = [];
+    this.emit();
+  }
+  closeBox() {
+    this.box = null;
+    this.picks = [];
+    this.emit();
+  }
+
+  /* -------------------------------------------------------------- keys */
+
+  /** Returns true when the key was the sketcher's to handle. */
+  key(e: KeyboardEvent): boolean {
+    if (!this.detail || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (e.key === 'Escape') {
+      if (this.box || this.pending.length || this.points.length || this.picks.length) {
+        this.box = null;
+        this.pending = [];
+        this.typed = null;
+        this.points = [];
+        this.picks = [];
+        this.emit();
+        return true;
+      }
+      if (this.tool !== 'select') {
+        this.host.setTool('select');
+        return true;
+      }
+      return false;
+    }
+    if (this.pending.length) {
+      // The box takes over once it has the focus; until then its text arrives here.
+      if (this.typed == null ? /^[0-9.(\-]$/.test(e.key) : e.key.length === 1) {
+        this.typed = (this.typed ?? '') + e.key;
+        this.emit();
+        return true;
+      }
+      if (e.key === 'Enter') {
+        this.applyPending();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  drag(entity: string, from: Vec2, to: Vec2) {
+    return this.enqueue(async () => {
+      await this.host.run('sketch.drag', { entity, from, to });
+    });
+  }
+}
+
+/**
+ * Size of a freshly drawn curve and where its text goes; a placed dimension sits a little further out.
+ * Lines drawn one by one carry it on the left of the way they were drawn.
+ */
+function sizeOf(c: SketchCurve, px: number, placed = false, drawn = false, rim: Vec2 = [1, 0]): { shape: DimShape; text: Vec2 } | null {
+  const l = linePair(c);
+  if (l) {
+    const u = norm2(sub2(l[1], l[0]));
+    let n: Vec2 = [u[1], -u[0]];
+    // Otherwise below a level line, left of an upright one.
+    if (drawn) n = [-u[1], u[0]];
+    else if (n[1] > 0.7 || (Math.abs(n[1]) <= 0.7 && n[0] > 0)) n = [-n[0], -n[1]];
+    const mid: Vec2 = [(l[0][0] + l[1][0]) / 2, (l[0][1] + l[1][1]) / 2];
+    const beside = Math.abs(n[0]);
+    const off = placed ? 26 + 15 * beside : 22 + 14 * beside;
+    return { shape: { kind: 'linear', a: l[0], b: l[1], u, value: dist2(l[0], l[1]) }, text: add2(mid, n, off * px) };
+  }
+  if (c.center_at && c.radius) {
+    const kind = c.type === 'arc' ? 'radius' : 'diameter';
+    const shape: DimShape = { kind, c: c.center_at, r: c.radius, value: kind === 'radius' ? c.radius : c.radius * 2 };
+    return { shape, text: add2(c.center_at, rim, -c.radius - (29 + 16 * Math.abs(rim[0])) * px) };
+  }
+  return null;
+}
+
+function arcThrough(a: Vec2, m: Vec2, b: Vec2): SketchCurve | null {
+  const d = 2 * (a[0] * (m[1] - b[1]) + m[0] * (b[1] - a[1]) + b[0] * (a[1] - m[1]));
+  if (Math.abs(d) < 1e-9) return null;
+  const s = (p: Vec2) => p[0] * p[0] + p[1] * p[1];
+  const c: Vec2 = [
+    (s(a) * (m[1] - b[1]) + s(m) * (b[1] - a[1]) + s(b) * (a[1] - m[1])) / d,
+    (s(a) * (b[0] - m[0]) + s(m) * (a[0] - b[0]) + s(b) * (m[0] - a[0])) / d,
+  ];
+  const arc: SketchCurve = { type: 'arc', center_at: c, radius: dist2(c, a), start_at: a, end_at: b };
+  const { a0, sweep } = arcSweep(arc);
+  const am = (Math.atan2(m[1] - c[1], m[0] - c[0]) - a0 + Math.PI * 4) % (Math.PI * 2);
+  return am < sweep ? arc : { ...arc, start_at: b, end_at: a };
+}
+
+export function withUnit(text: string, unit = 'mm'): string {
+  const t = text.trim().replace(/^#/, '');
+  return /^[-+]?[\d.]+$/.test(t) ? `${t} ${unit}` : t;
+}

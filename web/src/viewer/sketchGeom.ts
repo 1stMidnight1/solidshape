@@ -1,0 +1,507 @@
+import * as THREE from 'three';
+import type { Frame, SketchCurve, SketchDetail, Vec2, Vec3 } from '../types';
+import { toThree } from './rig';
+
+export const sub2 = (a: Vec2, b: Vec2): Vec2 => [a[0] - b[0], a[1] - b[1]];
+export const add2 = (a: Vec2, b: Vec2, k = 1): Vec2 => [a[0] + b[0] * k, a[1] + b[1] * k];
+export const dot2 = (a: Vec2, b: Vec2) => a[0] * b[0] + a[1] * b[1];
+export const len2 = (a: Vec2) => Math.hypot(a[0], a[1]);
+export const dist2 = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+export const norm2 = (a: Vec2): Vec2 => {
+  const l = len2(a) || 1;
+  return [a[0] / l, a[1] / l];
+};
+
+/** A sketch or plane frame ready for three.js. */
+export class Basis {
+  readonly o: THREE.Vector3;
+  readonly x: THREE.Vector3;
+  readonly y: THREE.Vector3;
+  readonly n: THREE.Vector3;
+  constructor(frame: Frame) {
+    this.o = toThree(frame.origin);
+    this.x = toThree(frame.x_dir).normalize();
+    this.y = toThree(frame.y_dir).normalize();
+    this.n = new THREE.Vector3().crossVectors(this.x, this.y).normalize();
+  }
+  to3(p: Vec2, lift = 0): THREE.Vector3 {
+    return this.o.clone().addScaledVector(this.x, p[0]).addScaledVector(this.y, p[1]).addScaledVector(this.n, lift);
+  }
+  to2(p: THREE.Vector3): Vec2 {
+    const r = p.clone().sub(this.o);
+    return [r.dot(this.x), r.dot(this.y)];
+  }
+  hit(ray: THREE.Ray): Vec2 | null {
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(this.n, this.o);
+    const p = ray.intersectPlane(plane, new THREE.Vector3());
+    return p ? this.to2(p) : null;
+  }
+  matrix(lift = 0): THREE.Matrix4 {
+    return new THREE.Matrix4()
+      .makeBasis(this.x, this.y, this.n)
+      .setPosition(this.o.clone().addScaledVector(this.n, lift));
+  }
+}
+
+export const DEFAULT_FRAMES: Record<string, Frame> = {
+  Top: { origin: [0, 0, 0], x_dir: [1, 0, 0], y_dir: [0, 1, 0] },
+  Front: { origin: [0, 0, 0], x_dir: [1, 0, 0], y_dir: [0, 0, 1] },
+  Right: { origin: [0, 0, 0], x_dir: [0, 1, 0], y_dir: [0, 0, 1] },
+};
+
+export function frameNormal(f: Frame): Vec3 {
+  const [a, b] = [f.x_dir, f.y_dir];
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+
+export function sketchFrame(detail: SketchDetail | null | undefined): Frame | null {
+  const p = detail?.world_plane ?? detail?.plane;
+  if (p && typeof p === 'object' && p.origin && p.x_dir && p.y_dir) return p as Frame;
+  return null;
+}
+
+/** Curves that belong to the drawing. Imprinted face outlines come in as linked, fixed curves. */
+export const isImprint = (c: SketchCurve) => Boolean(c.link) && Boolean(c.fixed);
+/** Drawn by hand: neither imprinted nor added by the engine to hold a shape together. */
+export const isDrawn = (c: SketchCurve) => !c.helper && !isImprint(c);
+
+export function arcSweep(c: SketchCurve): { a0: number; sweep: number } {
+  const [cx, cy] = c.center_at!;
+  const a0 = Math.atan2(c.start_at![1] - cy, c.start_at![0] - cx);
+  const a1 = Math.atan2(c.end_at![1] - cy, c.end_at![0] - cx);
+  let sweep = a1 - a0;
+  while (sweep <= 1e-9) sweep += Math.PI * 2;
+  return { a0, sweep };
+}
+
+export function curvePoints(c: SketchCurve): Vec2[] {
+  if (c.type === 'circle' && c.center_at && c.radius) {
+    const n = 96;
+    return Array.from({ length: n + 1 }, (_, i) => {
+      const a = ((i % n) / n) * Math.PI * 2;
+      return [c.center_at![0] + Math.cos(a) * c.radius!, c.center_at![1] + Math.sin(a) * c.radius!] as Vec2;
+    });
+  }
+  if (c.type === 'arc' && c.center_at && c.start_at && c.end_at && c.radius) {
+    const { a0, sweep } = arcSweep(c);
+    const n = Math.max(8, Math.ceil((sweep / (Math.PI * 2)) * 96));
+    const pts = Array.from({ length: n + 1 }, (_, i) => {
+      const a = a0 + (sweep * i) / n;
+      return [c.center_at![0] + Math.cos(a) * c.radius!, c.center_at![1] + Math.sin(a) * c.radius!] as Vec2;
+    });
+    pts[0] = c.start_at;
+    pts[n] = c.end_at;
+    return pts;
+  }
+  if (Array.isArray(c.points) && c.points.length >= 2 && Array.isArray(c.points[0])) return c.points as Vec2[];
+  if (c.start_at && c.end_at) return [c.start_at, c.end_at];
+  return [];
+}
+
+export interface Region {
+  outer: Vec2[];
+  holes: Vec2[][];
+  /** Curves on the outer boundary, sorted: identifies the region while the sketch changes size. */
+  key: string;
+  /** A point strictly inside. */
+  point: Vec2;
+  area: number;
+}
+
+const signedArea = (p: Vec2[]) => {
+  let a = 0;
+  for (let i = 0; i < p.length; i++) {
+    const q = p[(i + 1) % p.length];
+    a += p[i][0] * q[1] - q[0] * p[i][1];
+  }
+  return a / 2;
+};
+
+export function insidePolygon(p: Vec2, poly: Vec2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+export const insideRegion = (p: Vec2, r: Region) => insidePolygon(p, r.outer) && !r.holes.some((h) => insidePolygon(p, h));
+
+const regionCache = new WeakMap<SketchDetail, Region[]>();
+
+/**
+ * Every bounded region the sketch's curves divide the plane into: split all curves where they cross,
+ * walk the faces of the resulting planar graph, then give each face the loops lying inside it as holes.
+ */
+export function sketchRegions(detail: SketchDetail | null | undefined): Region[] {
+  if (!detail) return [];
+  const cached = regionCache.get(detail);
+  if (cached) return cached;
+
+  const segs: Array<{ a: Vec2; b: Vec2; id: string; cuts: number[] }> = [];
+  for (const c of detail.curves || []) {
+    if (c.construction) continue;
+    const pts = curvePoints(c);
+    for (let i = 0; i + 1 < pts.length; i++) {
+      if (dist2(pts[i], pts[i + 1]) > 1e-7) segs.push({ a: pts[i], b: pts[i + 1], id: String(c.id), cuts: [0, 1] });
+    }
+  }
+  const EPS = 1e-6;
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    const d = sub2(s.b, s.a);
+    const l = len2(d);
+    for (let j = i + 1; j < segs.length; j++) {
+      const t = segs[j];
+      if (Math.max(s.a[0], s.b[0]) < Math.min(t.a[0], t.b[0]) - EPS || Math.min(s.a[0], s.b[0]) > Math.max(t.a[0], t.b[0]) + EPS) continue;
+      if (Math.max(s.a[1], s.b[1]) < Math.min(t.a[1], t.b[1]) - EPS || Math.min(s.a[1], s.b[1]) > Math.max(t.a[1], t.b[1]) + EPS) continue;
+      const e = sub2(t.b, t.a);
+      const m = len2(e);
+      const w = sub2(t.a, s.a);
+      const det = d[0] * e[1] - d[1] * e[0];
+      if (Math.abs(det) > 1e-9 * l * m) {
+        const u = (w[0] * e[1] - w[1] * e[0]) / det;
+        const v = (w[0] * d[1] - w[1] * d[0]) / det;
+        if (u > -EPS / l && u < 1 + EPS / l && v > -EPS / m && v < 1 + EPS / m) {
+          s.cuts.push(Math.min(1, Math.max(0, u)));
+          t.cuts.push(Math.min(1, Math.max(0, v)));
+        }
+      } else if (Math.abs(w[0] * d[1] - w[1] * d[0]) / l < EPS) {
+        for (const p of [t.a, t.b]) {
+          const u = dot2(sub2(p, s.a), d) / (l * l);
+          if (u > 0 && u < 1) s.cuts.push(u);
+        }
+        for (const p of [s.a, s.b]) {
+          const v = dot2(sub2(p, t.a), e) / (m * m);
+          if (v > 0 && v < 1) t.cuts.push(v);
+        }
+      }
+    }
+  }
+
+  const verts: Vec2[] = [];
+  const index = new Map<string, number>();
+  const vid = (p: Vec2) => {
+    const gx = Math.round(p[0] * 1e4);
+    const gy = Math.round(p[1] * 1e4);
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++) {
+        const hit = index.get(`${gx + dx},${gy + dy}`);
+        if (hit != null) return hit;
+      }
+    index.set(`${gx},${gy}`, verts.length);
+    return verts.push(p) - 1;
+  };
+  const edges = new Map<string, { a: number; b: number; ids: Set<string> }>();
+  for (const s of segs) {
+    const cuts = [...s.cuts].sort((a, b) => a - b);
+    let prev = vid(s.a);
+    for (const u of cuts.slice(1)) {
+      const next = vid([s.a[0] + (s.b[0] - s.a[0]) * u, s.a[1] + (s.b[1] - s.a[1]) * u]);
+      if (next === prev) continue;
+      const k = prev < next ? `${prev}:${next}` : `${next}:${prev}`;
+      const have = edges.get(k);
+      if (have) have.ids.add(s.id);
+      else edges.set(k, { a: prev, b: next, ids: new Set([s.id]) });
+      prev = next;
+    }
+  }
+
+  // Dangling ends bound nothing.
+  const degree = new Map<number, number>();
+  for (const e of edges.values()) for (const v of [e.a, e.b]) degree.set(v, (degree.get(v) || 0) + 1);
+  for (let again = true; again; ) {
+    again = false;
+    for (const [k, e] of edges) {
+      if (degree.get(e.a) === 1 || degree.get(e.b) === 1) {
+        edges.delete(k);
+        degree.set(e.a, degree.get(e.a)! - 1);
+        degree.set(e.b, degree.get(e.b)! - 1);
+        again = true;
+      }
+    }
+  }
+
+  const out = new Map<number, Array<{ to: number; ang: number; ids: Set<string> }>>();
+  const link = (a: number, b: number, ids: Set<string>) => {
+    const list = out.get(a) || [];
+    list.push({ to: b, ang: Math.atan2(verts[b][1] - verts[a][1], verts[b][0] - verts[a][0]), ids });
+    out.set(a, list);
+  };
+  for (const e of edges.values()) {
+    link(e.a, e.b, e.ids);
+    link(e.b, e.a, e.ids);
+  }
+  for (const list of out.values()) list.sort((a, b) => a.ang - b.ang);
+
+  const used = new Set<string>();
+  const loops: Array<{ pts: Vec2[]; ids: Set<string>; area: number }> = [];
+  for (const [start, list] of out) {
+    for (const first of list) {
+      if (used.has(`${start}>${first.to}`)) continue;
+      const pts: Vec2[] = [];
+      const ids = new Set<string>();
+      let from = start;
+      let step = first;
+      for (let guard = 0; guard < 100000; guard++) {
+        used.add(`${from}>${step.to}`);
+        pts.push(verts[from]);
+        step.ids.forEach((id) => ids.add(id));
+        const next = out.get(step.to)!;
+        const back = next.findIndex((n) => n.to === from);
+        const turn = next[(back - 1 + next.length) % next.length];
+        from = step.to;
+        step = turn;
+        if (from === start && step.to === first.to) break;
+      }
+      loops.push({ pts, ids, area: signedArea(pts) });
+    }
+  }
+
+  const bounded = loops.filter((l) => l.area > 1e-6);
+  const outers = loops.filter((l) => l.area < -1e-6);
+  const holesOf = new Map<(typeof loops)[number], Vec2[][]>();
+  for (const h of outers) {
+    let best: (typeof loops)[number] | null = null;
+    for (const b of bounded) {
+      if (b.area <= -h.area + 1e-6 || (best && b.area >= best.area)) continue;
+      if (h.pts.every((p) => insidePolygon(p, b.pts))) best = b;
+    }
+    if (best) holesOf.set(best, [...(holesOf.get(best) || []), [...h.pts].reverse()]);
+  }
+
+  const seen = new Map<string, number>();
+  const regions = bounded.map((b) => {
+    const holes = holesOf.get(b) || [];
+    const base = [...b.ids].sort().join('+');
+    const nth = seen.get(base) || 0;
+    seen.set(base, nth + 1);
+    return {
+      outer: b.pts,
+      holes,
+      key: nth ? `${base}#${nth}` : base,
+      point: interiorPoint(b.pts, holes),
+      area: b.area - holes.reduce((s, h) => s + Math.abs(signedArea(h)), 0),
+    };
+  });
+  regionCache.set(detail, regions);
+  return regions;
+}
+
+/** "Faces of Sketch 2": what was drawn, not what is left over of the face it was drawn on. */
+export function ownRegions(detail: SketchDetail | null | undefined): Region[] {
+  const drawn = new Set((detail?.curves || []).filter(isDrawn).map((c) => String(c.id)));
+  return sketchRegions(detail).filter((r) => r.key.split('#')[0].split('+').some((id) => drawn.has(id)));
+}
+
+export function triangulate(outer: Vec2[], holes: Vec2[][]): { pts: Vec2[]; tris: number[][] } {
+  const v = (p: Vec2) => new THREE.Vector2(p[0], p[1]);
+  const tris = THREE.ShapeUtils.triangulateShape(outer.map(v), holes.map((h) => h.map(v)));
+  return { pts: [...outer, ...holes.flat()], tris };
+}
+
+function interiorPoint(outer: Vec2[], holes: Vec2[][]): Vec2 {
+  const { pts, tris } = triangulate(outer, holes);
+  let best: Vec2 = outer[0];
+  let area = -1;
+  for (const [i, j, k] of tris) {
+    const a = Math.abs(signedArea([pts[i], pts[j], pts[k]]));
+    if (a > area) {
+      area = a;
+      best = [(pts[i][0] + pts[j][0] + pts[k][0]) / 3, (pts[i][1] + pts[j][1] + pts[k][1]) / 3];
+    }
+  }
+  return best;
+}
+
+export function regionGeometry(r: Region, basis: Basis, lift: number): THREE.BufferGeometry {
+  const { pts, tris } = triangulate(r.outer, r.holes);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pts.flatMap((p) => basis.to3(p, lift).toArray()), 3));
+  g.setIndex(tris.flat());
+  return g;
+}
+
+export function closestOnCurve(c: SketchCurve, p: Vec2): { at: Vec2; d: number } | null {
+  if (c.type === 'circle' && c.center_at && c.radius) {
+    const v = norm2(sub2(p, c.center_at));
+    const at = add2(c.center_at, v, c.radius);
+    return { at, d: dist2(at, p) };
+  }
+  const pts = curvePoints(c);
+  let best: { at: Vec2; d: number } | null = null;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const e = sub2(pts[i + 1], pts[i]);
+    const u = Math.max(0, Math.min(1, dot2(sub2(p, pts[i]), e) / (dot2(e, e) || 1)));
+    const at = add2(pts[i], e, u);
+    const d = dist2(at, p);
+    if (!best || d < best.d) best = { at, d };
+  }
+  return best;
+}
+
+/** Trims a length to at most three decimals, the way Onshape shows one. */
+export const fmt = (v: number, digits = 3) => {
+  const s = v.toFixed(digits).replace(/\.?0+$/, '');
+  return s === '-0' ? '0' : s;
+};
+
+/* ---------------------------------------------------------------- dimensions */
+
+/** What a dimension measures, resolved to sketch coordinates. */
+export type DimShape =
+  | { kind: 'linear'; a: Vec2; b: Vec2; /** measuring direction */ u: Vec2; value: number }
+  | { kind: 'diameter' | 'radius'; c: Vec2; r: number; value: number }
+  | { kind: 'angle'; at: Vec2; d0: Vec2; d1: Vec2; value: number };
+
+export interface DimGraphics {
+  lines: Array<[Vec2, Vec2]>;
+  arcs: Array<{ c: Vec2; r: number; a0: number; a1: number }>;
+  arrows: Array<{ at: Vec2; dir: Vec2 }>;
+  text: Vec2;
+  label: string;
+}
+
+export function linePair(c: SketchCurve): [Vec2, Vec2] | null {
+  return c.type === 'line' && c.start_at && c.end_at ? [c.start_at, c.end_at] : null;
+}
+
+export function dimShape(detail: SketchDetail, k: Record<string, unknown>): DimShape | null {
+  const pt = (i: unknown): Vec2 | null => (typeof i === 'number' ? detail.points?.[i]?.at ?? null : null);
+  const cv = (i: unknown): SketchCurve | null => (typeof i === 'number' ? detail.curves?.[i] ?? null : null);
+  const value = Number(k.value);
+  const line = cv(k.l) && linePair(cv(k.l)!);
+  switch (k.type) {
+    case 'length':
+      return line ? { kind: 'linear', a: line[0], b: line[1], u: norm2(sub2(line[1], line[0])), value } : null;
+    case 'distance_x':
+    case 'distance_y':
+    case 'distance': {
+      const a = pt(k.p);
+      const b = pt(k.q);
+      if (!a || !b) return null;
+      const u: Vec2 = k.type === 'distance_x' ? [1, 0] : k.type === 'distance_y' ? [0, 1] : norm2(sub2(b, a));
+      return { kind: 'linear', a, b, u, value };
+    }
+    case 'point_line_distance': {
+      const p = pt(k.p);
+      return p && line ? pointLine(p, line, value) : null;
+    }
+    case 'diameter':
+    case 'radius': {
+      const c = cv(k.c ?? k.a ?? k.l);
+      return c?.center_at && c.radius ? { kind: k.type as 'diameter' | 'radius', c: c.center_at, r: c.radius, value } : null;
+    }
+    default: {
+      const other = cv(k.m) && linePair(cv(k.m)!);
+      if (line && other) {
+        if (String(k.type).includes('angle')) return lineAngle(line, other, value);
+        return pointLine(other[0], line, value);
+      }
+      return null;
+    }
+  }
+}
+
+export function pointLine(p: Vec2, line: [Vec2, Vec2], value?: number): DimShape {
+  const e = norm2(sub2(line[1], line[0]));
+  const foot = add2(line[0], e, dot2(sub2(p, line[0]), e));
+  const d = dist2(p, foot);
+  const u: Vec2 = d > 1e-9 ? norm2(sub2(foot, p)) : [-e[1], e[0]];
+  return { kind: 'linear', a: p, b: foot, u, value: value ?? d };
+}
+
+export function lineAngle(l: [Vec2, Vec2], m: [Vec2, Vec2], value?: number): DimShape | null {
+  const d = sub2(l[1], l[0]);
+  const e = sub2(m[1], m[0]);
+  const det = d[0] * e[1] - d[1] * e[0];
+  if (Math.abs(det) < 1e-9) return null;
+  const w = sub2(m[0], l[0]);
+  const at = add2(l[0], d, (w[0] * e[1] - w[1] * e[0]) / det);
+  const away = (a: Vec2, b: Vec2) => norm2(sub2(dist2(a, at) > dist2(b, at) ? a : b, at));
+  const d0 = away(...l);
+  const d1 = away(...m);
+  return { kind: 'angle', at, d0, d1, value: value ?? (Math.acos(Math.max(-1, Math.min(1, dot2(d0, d1)))) * 180) / Math.PI };
+}
+
+/** Where a dimension's text goes when nobody placed it: outside the drawing, 45 px off the entity. */
+export function defaultDimText(detail: SketchDetail | null, s: DimShape, px: number): Vec2 {
+  if (s.kind === 'linear') {
+    const own = (detail?.curves || []).filter((c) => isDrawn(c) && !c.construction).flatMap(curvePoints);
+    const mid: Vec2 = [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2];
+    const n: Vec2 = [-s.u[1], s.u[0]];
+    const c: Vec2 = own.length ? [own.reduce((t, p) => t + p[0], 0) / own.length, own.reduce((t, p) => t + p[1], 0) / own.length] : [0, 0];
+    const lean = dot2(sub2(mid, c), n);
+    // On the drawing's own axis there is no outside: go below, or left.
+    const side = Math.abs(lean) > px ? Math.sign(lean) : n[1] < -0.5 || n[0] < -0.5 ? 1 : -1;
+    const hs = [dot2(s.a, n), dot2(s.b, n)];
+    const h = side > 0 ? Math.max(...hs) : Math.min(...hs);
+    return add2(add2(mid, n, h - dot2(mid, n)), n, side * (Math.abs(s.u[1]) > 0.7 ? 41 : 26) * px);
+  }
+  if (s.kind === 'angle') return add2(s.at, norm2(add2(s.d0, s.d1)), 60 * px);
+  return [s.c[0] - s.r - 48 * px, s.c[1]];
+}
+
+/** Lays a dimension out in sketch coordinates. `px` is one CSS pixel in millimetres. */
+export function dimGraphics(s: DimShape, text: Vec2, px: number, label?: string): DimGraphics {
+  const v = fmt(s.value);
+  const g: DimGraphics = {
+    lines: [],
+    arcs: [],
+    arrows: [],
+    text,
+    label: label ?? (s.kind === 'diameter' ? `Ø${v}` : s.kind === 'radius' ? `R${v}` : s.kind === 'angle' ? `${v}°` : v),
+  };
+  if (s.kind === 'linear') {
+    const n: Vec2 = [-s.u[1], s.u[0]];
+    const h = dot2(text, n);
+    const foot = (p: Vec2) => add2(p, n, h - dot2(p, n));
+    const A = foot(s.a);
+    const B = foot(s.b);
+    for (const [p, q] of [[s.a, A], [s.b, B]] as Array<[Vec2, Vec2]>) {
+      const d = dist2(p, q);
+      if (d > 5 * px) {
+        const w = norm2(sub2(q, p));
+        g.lines.push([add2(p, w, 4 * px), add2(q, w, 5 * px)]);
+      }
+    }
+    const ta = dot2(A, s.u);
+    const tb = dot2(B, s.u);
+    const lo = Math.min(ta, tb);
+    const hi = Math.max(ta, tb);
+    const tt = dot2(text, s.u);
+    const at = (t: number): Vec2 => add2(A, s.u, t - ta);
+    const half = (Math.abs(s.u[0]) * (g.label.length * 4.9 + 5) + Math.abs(s.u[1]) * 13) * px;
+    const roomy = hi - lo > 32 * px || tt < lo || tt > hi;
+    const span: Array<[number, number]> = [];
+    if (tt > lo && tt < hi) span.push([lo, tt - half], [tt + half, hi]);
+    else if (tt <= lo) span.push([tt + half, hi]);
+    else span.push([lo, tt - half]);
+    for (const [p, q] of span) if (q > p) g.lines.push([at(p), at(q)]);
+    const out = roomy ? 1 : -1;
+    g.arrows.push({ at: at(lo), dir: [-s.u[0] * out, -s.u[1] * out] }, { at: at(hi), dir: [s.u[0] * out, s.u[1] * out] });
+    if (!roomy) g.lines.push([at(lo - 18 * px), at(lo)], [at(hi), at(hi + 18 * px)]);
+  } else if (s.kind === 'angle') {
+    const r = Math.max(12 * px, dist2(text, s.at));
+    let a0 = Math.atan2(s.d0[1], s.d0[0]);
+    let a1 = Math.atan2(s.d1[1], s.d1[0]);
+    if (((a1 - a0 + Math.PI * 4) % (Math.PI * 2)) > Math.PI) [a0, a1] = [a1, a0];
+    while (a1 < a0) a1 += Math.PI * 2;
+    g.arcs.push({ c: s.at, r, a0, a1 });
+  } else {
+    const w = sub2(text, s.c);
+    const d = len2(w);
+    const dir: Vec2 = d > 1e-9 ? norm2(w) : [1, 0];
+    const rim = add2(s.c, dir, s.r);
+    const pad = (Math.abs(dir[0]) * (g.label.length * 4 + 10) + Math.abs(dir[1]) * 11 + 4) * px;
+    if (d > s.r) {
+      if (d - pad > s.r) g.lines.push([rim, add2(s.c, dir, d - pad)]);
+      g.arrows.push({ at: rim, dir: [-dir[0], -dir[1]] });
+    } else {
+      g.lines.push([add2(s.c, dir, d + pad), rim]);
+      g.arrows.push({ at: rim, dir });
+    }
+  }
+  return g;
+}

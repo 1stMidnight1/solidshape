@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { WebSocketServer } from 'ws';
 import { SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { classifyBodyGeometry } from './geometry.mjs';
@@ -78,22 +79,31 @@ function tm() {
   return activeTab().meta;
 }
 
-const UI_METADATA_KEY = 'solidshape_ui';
+/**
+ * The studio's own data in a .sc file. The engine keeps another tool's data only as an object under
+ * a reverse-DNS key, of at most 64 KiB.
+ */
+const UI_METADATA_KEY = 'app.solidshape.ui';
 /** The other part studios of a document, listed in the file that was saved. */
-const STUDIOS_METADATA_KEY = 'solidshape_studios';
+const STUDIOS_METADATA_KEY = 'app.solidshape.studios';
+const METADATA_LIMIT = 60_000;
 
-function serializeTabMeta(meta) {
-  return JSON.stringify({
+function packTabMeta(meta) {
+  const data = {
     ...meta,
     hiddenBodies: [...meta.hiddenBodies],
     hiddenSketches: [...meta.hiddenSketches],
     hiddenPlanes: [...meta.hiddenPlanes],
-  });
+  };
+  const text = JSON.stringify(data);
+  // A studio with a great many features outgrows the limit as plain values.
+  return Buffer.byteLength(text) < METADATA_LIMIT ? data : { deflated: zlib.deflateSync(text).toString('base64') };
 }
-function deserializeTabMeta(text) {
+function unpackTabMeta(saved) {
   const meta = freshTabMeta();
+  if (!saved || typeof saved !== 'object') return meta;
   try {
-    const raw = JSON.parse(text);
+    const raw = saved.deflated ? JSON.parse(zlib.inflateSync(Buffer.from(saved.deflated, 'base64')).toString()) : saved;
     return {
       ...meta,
       ...raw,
@@ -101,7 +111,8 @@ function deserializeTabMeta(text) {
       hiddenSketches: new Set((raw.hiddenSketches || []).map(Number)),
       hiddenPlanes: new Set(raw.hiddenPlanes || []),
     };
-  } catch {
+  } catch (err) {
+    console.warn('[Studio data] could not be read:', err.message);
     return meta;
   }
 }
@@ -122,17 +133,15 @@ function tabSnapshotPath(tabId) {
 async function saveActiveTabSnapshot() {
   const snap = tabSnapshotPath(metaState.activeTabId);
   const tab = activeTab();
-  try {
-    const design = await bridge.inspect(false);
-    tab.unsaved ||= isChanged(tab, design);
-    await bridge
-      .execute('document.metadata.set', { values: { [UI_METADATA_KEY]: serializeTabMeta(tab.meta) } })
-      .catch(() => {});
-    await bridge.execute('file.save_as', { path: snap, overwrite: true });
-    tab.filePath = snap;
-  } catch {
-    // empty/transient state
-  }
+  tab.unsaved ||= isChanged(tab, await bridge.inspect(false));
+  await bridge.execute('document.metadata.set', { values: { [UI_METADATA_KEY]: packTabMeta(tab.meta) } });
+  await bridge.execute('file.save_as', { path: snap, overwrite: true });
+  tab.filePath = snap;
+}
+
+/** What is hidden, coloured and named is in the saved file too, so changing it leaves the file behind. */
+function touchDocument() {
+  if (metaState.currentFilePath) activeTab().unsaved = true;
 }
 
 function isChanged(tab, design) {
@@ -179,11 +188,9 @@ async function saveDocument(target) {
     else s.file = '';
     delete s.from;
   }
-  await bridge
-    .execute('document.metadata.set', {
-      values: { [UI_METADATA_KEY]: serializeTabMeta(tm()), [STUDIOS_METADATA_KEY]: JSON.stringify(studios) },
-    })
-    .catch(() => {});
+  await bridge.execute('document.metadata.set', {
+    values: { [UI_METADATA_KEY]: packTabMeta(tm()), [STUDIOS_METADATA_KEY]: { list: studios } },
+  });
   const res = await bridge.execute('file.save_as', { path: target, overwrite: true });
   for (const t of metaState.tabs) t.unsaved = false;
   activeTab().savedRevision = (await bridge.inspect(false))?.revision ?? null;
@@ -194,12 +201,8 @@ async function saveDocument(target) {
 async function openDocument(filePath) {
   const res = await bridge.execute('doc.open', { path: filePath });
   const saved = (await bridge.execute('document.metadata', {}).catch(() => null))?.metadata ?? {};
-  let studios = null;
-  try {
-    studios = JSON.parse(saved[STUDIOS_METADATA_KEY]);
-  } catch {
-    // A file from somewhere else, or with one studio only.
-  }
+  // A file from somewhere else has no list.
+  let studios = saved[STUDIOS_METADATA_KEY]?.list;
   if (!Array.isArray(studios) || studios.filter((s) => s?.file === null).length !== 1) {
     studios = [{ name: 'Part Studio 1', file: null }];
   }
@@ -210,7 +213,7 @@ async function openDocument(filePath) {
     const tab = { id: `ps-${stamp}-${i}`, name: String(s.name || `Part Studio ${i + 1}`), type: 'part-studio', filePath: null, meta: freshTabMeta() };
     tabs.push(tab);
     if (s.file === null) {
-      if (saved[UI_METADATA_KEY]) tab.meta = deserializeTabMeta(saved[UI_METADATA_KEY]);
+      tab.meta = unpackTabMeta(saved[UI_METADATA_KEY]);
       metaState.activeTabId = tab.id;
     } else if (s.file) {
       const from = path.join(studiosFolder(filePath), path.basename(s.file));
@@ -241,8 +244,7 @@ async function readPendingMeta(tab) {
   if (!tab.metaPending) return;
   tab.metaPending = false;
   const saved = await bridge.execute('document.metadata', {}).catch(() => null);
-  const text = saved?.metadata?.[UI_METADATA_KEY];
-  if (text) tab.meta = deserializeTabMeta(text);
+  tab.meta = unpackTabMeta(saved?.metadata?.[UI_METADATA_KEY]);
 }
 
 async function snapshotBodiesFrom(targetBridge, includeHidden = false) {
@@ -379,6 +381,9 @@ function markHelpers(detail, sketchId) {
 
 async function collectFullState() {
   const { design, bodies: bodySnapshots } = await snapshotBodiesFrom(bridge, false);
+  // Asked first: reading the planes below syncs the preview file, which moves the revision on.
+  // That sync saves the document too, so the engine's own dirty flag says nothing here.
+  const dirty = isChanged(activeTab(), design) || metaState.tabs.some((t) => t.unsaved);
   const timeline = await annotateTimeline(Array.isArray(design?.timeline) ? design.timeline : []);
   const autoIds = new Set(timeline.filter((t) => t.auto).map((t) => t.id));
   const planeItems = timeline.filter((t) => t.kind === 'construction_plane' && !t.rolled_back && !t.error);
@@ -448,13 +453,10 @@ async function collectFullState() {
       backend: 'solidcraft-cli',
     },
     doc: {
-      name:
-        design?.name && design.name !== 'Untitled' && !/^ps-\d+$/.test(design.name) && design.name !== '_preview_sync'
-          ? design.name
-          : metaState.displayName,
+      // The engine names a design after the last file it wrote, which may be a working copy.
+      name: metaState.displayName,
       path: metaState.currentFilePath,
-      // The preview sync saves the document too, so the engine's own dirty flag says nothing here.
-      dirty: isChanged(activeTab(), design) || metaState.tabs.some((t) => t.unsaved),
+      dirty,
       revision: design?.revision ?? 0,
       units: design?.units || metaState.units,
       undo: design?.undo ?? 0,
@@ -482,7 +484,11 @@ async function syncPreviewFile() {
   const d = await bridge.inspect(false);
   const revKey = `${metaState.activeTabId}:${d?.revision ?? 0}:${d?.active_sketch ?? 'none'}`;
   if (revKey !== syncedPreviewKey) {
+    const tab = activeTab();
+    const changed = isChanged(tab, d);
     await bridge.execute('file.save_as', { path: PREVIEW_SYNC_FILE, overwrite: true });
+    // The first save under another name counts as a revision of its own.
+    if (!changed) tab.savedRevision = (await bridge.inspect(false))?.revision ?? null;
     syncedPreviewKey = revKey;
   }
   return d;
@@ -770,7 +776,8 @@ const server = http.createServer(async (req, res) => {
         let result = await bridge.execute(command, params);
         // Saving stores the studio's own data in the file as one design-properties step; undo skips over it.
         if (command === 'edit.undo' && /propert|metadata/i.test(String(result?.undone || ''))) {
-          result = await bridge.execute(command, params);
+          // With nothing before the save there is nothing left to undo.
+          result = await bridge.execute(command, params).catch(() => result);
         }
         if (body.ui) {
           const id = result?.feature ?? result?.sketch;
@@ -813,6 +820,7 @@ const server = http.createServer(async (req, res) => {
         // Onshape puts the new tab right after the one you were on.
         metaState.tabs.splice(metaState.tabs.findIndex((t) => t.id === metaState.activeTabId) + 1, 0, newTab);
         metaState.activeTabId = newTab.id;
+        touchDocument();
         await bridge.execute('file.new', {});
         await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
         syncedPreviewKey = null;
@@ -842,7 +850,10 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/tabs/rename' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const tab = metaState.tabs.find((t) => t.id === body.id);
-      if (tab && body.name?.trim()) tab.name = body.name.trim().slice(0, 60);
+      if (tab && body.name?.trim()) {
+        tab.name = body.name.trim().slice(0, 60);
+        touchDocument();
+      }
       const state = await bridge.runSerial(() => collectFullState());
       broadcast({ type: 'state', state });
       return sendJson(res, 200, { state });
@@ -909,6 +920,7 @@ const server = http.createServer(async (req, res) => {
       if (body.setBodyOpacity?.name != null && typeof body.setBodyOpacity?.opacity === 'number') {
         tm().bodyOpacity[body.setBodyOpacity.name] = Math.max(0.05, Math.min(1, body.setBodyOpacity.opacity));
       }
+      if (Object.keys(body).some((k) => k !== 'displayName')) touchDocument();
       const state = await bridge.runSerial(() => collectFullState());
       broadcast({ type: 'state', state });
       return sendJson(res, 200, { state });

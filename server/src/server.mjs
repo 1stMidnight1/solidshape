@@ -383,6 +383,7 @@ async function noteState() {
     t: Date.now(),
     name: metaState.displayName,
     path: metaState.currentFilePath,
+    fileTime: metaState.fileTime,
     units: metaState.units,
     dirty: !metaState.currentFilePath || isChanged(tab, await bridge.inspect(false)) || metaState.tabs.some((t) => t.unsaved),
     active: metaState.tabs.indexOf(tab),
@@ -499,7 +500,7 @@ async function carryOn() {
   await loadStudios(now);
   metaState.displayName = now.name;
   metaState.currentFilePath = now.path;
-  metaState.fileTime = now.path ? fs.statSync(now.path, { throwIfNoEntry: false })?.mtimeMs ?? null : null;
+  metaState.fileTime = now.fileTime ?? null;
   for (const t of metaState.tabs) t.unsaved = now.dirty;
 }
 /** At the start: the last document comes back, unless it already failed to twice. */
@@ -532,7 +533,7 @@ bridge.onLost = async () => {
     for (const t of metaState.tabs) t.unsaved = unsaved;
   }
   broadcast({ type: 'state', state: await collectFullState() });
-  broadcast({ type: 'notice', text: 'The CAD engine stopped and was started again. The document is as it was before the last change.' });
+  broadcast({ type: 'notice', text: 'The CAD engine stopped and was started again. Your document is back; only the very last change may be missing.' });
 };
 previewBridge.onLost = async () => {
   syncedPreviewKey = null;
@@ -2053,6 +2054,12 @@ const server = http.createServer(async (req, res) => {
       });
       broadcast({ type: 'state', state: outcome.state });
       return sendJson(res, 200, outcome);
+    }
+
+    if (pathname === '/api/history/forget' && req.method === 'POST') {
+      const { doc } = await readJsonBody(req);
+      if (history.loose().some((d) => d.doc === doc)) fs.rmSync(history.folder(doc), { recursive: true, force: true });
+      return sendJson(res, 200, { loose: history.loose() });
     }
 
     // Brings back a document that was closed with unsaved work.

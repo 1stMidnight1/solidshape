@@ -1332,3 +1332,7 @@ button.ss-probe-row.on { background: var(--ss-accent-select); }
 .ss-viewing button { flex: none; }
 .ss-main-col.viewing .ss-tools { opacity: 0.4; pointer-events: none; }
 .viewing .ss-bubble { top: 58px; }
+.ss-file-list > div { display: flex; }
+.ss-file-list > div > button:first-child { flex: 1; min-width: 0; }
+.ss-file-list > div > .drop { flex: none; width: 26px; padding: 0; justify-content: center; opacity: 0.6; }
+.ss-file-list > div > .drop:hover { opacity: 1; }

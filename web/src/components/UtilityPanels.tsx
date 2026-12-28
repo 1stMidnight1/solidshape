@@ -295,8 +295,8 @@ const Projects: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onClo
           <div className="ss-panel-head">Not saved</div>
           <div className="ss-file-list">
             {loose.map((d) => (
+              <div key={d.doc}>
               <button
-                key={d.doc}
                 type="button"
                 title={d.path ?? 'Never saved to a file'}
                 onClick={() =>
@@ -311,6 +311,17 @@ const Projects: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onClo
                 <span>{d.name}</span>
                 <small>{when(d.t)}</small>
               </button>
+              <button
+                type="button"
+                className="drop"
+                title="Delete for good"
+                onClick={() => {
+                  if (window.confirm(`Delete the unsaved work in “${d.name}” from ${when(d.t)}? This cannot be undone.`)) void run(async () => setLoose((await api.forget(d.doc)).loose));
+                }}
+              >
+                <Icon name="x" size={12} />
+              </button>
+              </div>
             ))}
           </div>
           <div className="ss-panel-head">Files</div>

@@ -107,6 +107,8 @@ export const api = {
   restoreHistory: (id: number) => requestJson<{ state: AppState }>('/api/history/restore', { method: 'POST', body: JSON.stringify({ id }) }),
   /** Opens a document that was left with work that is in no file. */
   recover: (doc: string) => requestJson<{ state: AppState }>('/api/history/recover', { method: 'POST', body: JSON.stringify({ doc }) }),
+  /** Drops such a document for good. */
+  forget: (doc: string) => requestJson<Pick<HistoryList, 'loose'>>('/api/history/forget', { method: 'POST', body: JSON.stringify({ doc }) }),
   setPrefs: (prefs: { autoSave: boolean }) => requestJson<{ autoSave: boolean }>('/api/prefs', { method: 'POST', body: JSON.stringify(prefs) }),
   newFile: (name = 'Untitled document', units = 'mm') =>
     requestJson<{ state: AppState }>('/api/file/new', {

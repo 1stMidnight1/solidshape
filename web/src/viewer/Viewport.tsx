@@ -15,11 +15,11 @@ import type {
   Vec3,
   VisualStyle,
 } from '../types';
-import { bodyModel, findFace } from './bodyModel';
+import { bodyModel, findEdge, findFace, ownerFeature } from './bodyModel';
 import { Overlay } from './Overlay';
-import { hitFace, pickAt, type PickWorld } from './pick';
+import { hitFace, pickAll, pickAt, type PickWorld } from './pick';
 import { VIEWS, toThree, uprightView, type CameraRig, type StandardView } from './rig';
-import { StudioScene, wiresOf, type Mark, type PlaneDraw, type SceneTheme, type SketchDraw } from './scene';
+import { StudioScene, planeCorners, wiresOf, type Cut, type Mark, type PlaneDraw, type SceneTheme, type SketchDraw } from './scene';
 import { brings, draws, type SketchTools } from './SketchTools';
 import { Basis, DEFAULT_FRAMES, curvePoints, frameNormal, isImprint, sketchFrame } from './sketchGeom';
 
@@ -36,7 +36,15 @@ export interface ViewportHandle {
   view(q: THREE.Quaternion): void;
   standard(view: StandardView): void;
   fit(): void;
-  normalTo(): void;
+  normalTo(item?: SelectionItem): void;
+  /** Zooms to these things only. */
+  zoomTo(items: SelectionItem[]): void;
+  /** The next drag draws the box to zoom to. */
+  zoomWindow(): void;
+  /** Everything under a point of the window, what is hidden behind something else included. */
+  under(x: number, y: number): SelectionItem[];
+  /** Where the cursor is in the window, while it is over the view. */
+  cursor(): { x: number; y: number } | null;
 }
 
 interface ViewportProps {
@@ -59,7 +67,7 @@ interface ViewportProps {
   activeSketch: SketchDetail | null;
   theme: SceneTheme;
   visualStyle: VisualStyle;
-  section: { axis: 'x' | 'y' | 'z'; offset: number } | null;
+  cut: Cut;
   selection: SelectionItem[];
   /** Hovered in the feature list. */
   listHover: SelectionItem | null;
@@ -73,7 +81,8 @@ interface ViewportProps {
   loose?: { ends: Array<{ at: Vec2; curve: string }>; at: number } | null;
   onPick: (item: SelectionItem) => void;
   onEmpty: () => void;
-  onContextMenu: (x: number, y: number) => void;
+  /** `item` is what lies under the cursor. */
+  onContextMenu: (x: number, y: number, item: SelectionItem | null) => void;
   onFlip: () => void;
   onArrowDrag: (deltaMm: number, done: boolean) => void;
   onSelectDimension: (id: string) => void;
@@ -83,7 +92,7 @@ interface ViewportProps {
 const PLANE_HALF = 75;
 
 export const Viewport: React.FC<ViewportProps> = (props) => {
-  const { rig, sketch, theme, visualStyle, selection, accept, inDialog } = props;
+  const { rig, sketch, theme, visualStyle, selection, accept, inDialog, cut } = props;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<StudioScene | null>(null);
@@ -139,12 +148,6 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     ];
   }, [props.planes, props.hiddenPlanes, half]);
 
-  const clip = useMemo(() => {
-    if (!props.section) return null;
-    const d = toThree(props.section.axis === 'x' ? [-1, 0, 0] : props.section.axis === 'y' ? [0, -1, 0] : [0, 0, -1]);
-    return new THREE.Plane(d, props.section.offset);
-  }, [props.section]);
-
   const originVisible = !props.hiddenPlanes.includes('Origin');
   const world: PickWorld = {
     rig,
@@ -153,7 +156,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     sketches: active ? [active] : sketches,
     timeline: props.timeline,
     originVisible: originVisible || Boolean(active),
-    clip,
+    cut,
   };
 
   // Handlers read the latest props through this, so the listeners are attached once.
@@ -175,12 +178,51 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     return [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z));
   };
 
+  /** Points that enclose what is selected. */
+  const pointsOf = (items: SelectionItem[]): THREE.Vector3[] =>
+    items.flatMap((s) => {
+      if (s.kind === 'body') return models.filter((m) => m.snap.name === s.body).flatMap((m) => m.verts.length > 3 ? m.verts : [m.box.min, m.box.max]);
+      const faces = (m: (typeof models)[number], test: (f: number) => boolean) => {
+        const pos = m.geometry.getAttribute('position');
+        return m.faceOf.flatMap((f, i) => (test(f) ? [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(pos, i * 3 + k)) : []));
+      };
+      if (s.kind === 'face') {
+        const f = findFace(models, s);
+        return f ? faces(f.m, (x) => x === f.face) : [];
+      }
+      if (s.kind === 'edge') return findEdge(models, s)?.e.segs ?? [];
+      const plane = s.kind === 'plane' && planes.find((p) => p.name === s.id);
+      if (plane) return planeCorners(new Basis(plane.frame), plane.half);
+      const drawn = allSketches.find((x) => x.id === (s.sketch ?? s.feature));
+      const curves = (drawn?.detail.curves || []).filter((c) => s.kind !== 'sketchCurve' || String(c.id) === s.ref).flatMap((c) => curvePoints(c).map((p) => drawn!.basis.to3(p)));
+      if (s.kind === 'feature') return [...models.flatMap((m) => faces(m, (f) => ownerFeature(m.faces.get(f)?.name) === s.feature)), ...curves];
+      if (s.point && !drawn) return [toThree(s.point)];
+      return [...curves, ...(drawn && s.kind !== 'sketchCurve' ? wiresOf(drawn).flatMap((w) => w.pts) : []), ...(s.point ? [toThree(s.point)] : [])];
+    });
+
   useImperativeHandle(props.handle, () => ({
+    zoomTo: (items) => {
+      const pts = pointsOf(items);
+      if (!pts.length) return;
+      const pose = rig.fitPose(pts, rig.pose.q);
+      // A point has no size to fill the view with.
+      const small = pts.every((p) => p.distanceTo(pts[0]) < 1e-6);
+      rig.animateTo({ ...pose, ppm: small ? rig.pose.ppm : pose.ppm * 0.8 });
+    },
+    zoomWindow: () => {
+      framing.current = true;
+      canvasRef.current!.style.cursor = 'zoom-in';
+    },
+    under: (x, y) => {
+      const r = canvasRef.current!.getBoundingClientRect();
+      return pickAll({ ...world, sketches: allSketches.filter((s) => s === active || props.shownSketches.has(s.id)) }, x - r.left, y - r.top);
+    },
+    cursor: () => over.current,
     view: (q) => rig.animateTo(rig.fitPose(corners(), q)),
     standard: (view) => rig.animateTo(rig.fitPose(corners(), VIEWS[view]())),
     fit: () => rig.animateTo(rig.fitPose(corners(), rig.pose.q)),
-    normalTo: () => {
-      const s = selection.find((x) => x.kind === 'face' || x.kind === 'plane');
+    normalTo: (item) => {
+      const s = item ?? selection.find((x) => ['face', 'plane', 'region', 'sketch'].includes(x.kind));
       if (s?.kind === 'face') {
         const f = findFace(models, s);
         const info = f?.m.faces.get(f.face);
@@ -193,7 +235,8 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         rig.animateTo({ q: uprightView(frameNormal(sketchFrame(active.detail)!)), target: active.basis.to3(middle) });
         return;
       }
-      const frame = planes.find((p) => p.name === s?.id)?.frame;
+      const drawn = s && (s.kind === 'region' || s.kind === 'sketch') ? finished.find((x) => x.id === s.sketch) : undefined;
+      const frame = drawn ? sketchFrame(drawn.detail) : planes.find((p) => p.name === s?.id)?.frame;
       if (!frame) return;
       rig.animateTo({ q: uprightView(frameNormal(frame)), target: toThree(frame.origin) });
     },
@@ -235,13 +278,13 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
-    scene.clip = clip;
+    scene.cut = cut;
     scene.setBodies(
       props.bodies.filter((b) => b.triangles.length).map((b) => ({ m: bodyModel(b), color: b.color || theme.part, opacity: b.opacity ?? 1 })),
       visualStyle,
       theme.edge
     );
-  }, [props.bodies, visualStyle, theme, clip, ready]);
+  }, [props.bodies, visualStyle, theme, cut, ready]);
   useEffect(() => sceneRef.current?.setPlanes(planes, theme.planeBorder), [planes, theme, ready]);
   useEffect(() => sceneRef.current?.setSketches(sketches), [sketches, ready]);
   useEffect(() => sceneRef.current?.setWires(props.wires || []), [props.wires, ready]);
@@ -268,7 +311,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         .map((g) => ({ m: bodyModel(g.snap), color: g.color || g.snap.color || theme.part, opacity: g.opacity, edge: theme.edge, cut: g.cut })),
       profiles
     );
-  }, [props.ghosts, profiles, theme, clip, ready]);
+  }, [props.ghosts, profiles, theme, cut, ready]);
   useEffect(() => {
     const faint = props.ghosts.some((g) => g.cut);
     const marks: Mark[] = selection.map((item) => ({ item, style: inDialog ? 'dialog' : 'select', faint }));
@@ -285,6 +328,10 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
 
   /** Hover work is done once per frame, on the latest cursor position. */
   const cursor = useRef<{ x: number; y: number } | null>(null);
+  const over = useRef<{ x: number; y: number } | null>(null);
+  /** Waiting for, or drawing, a box to zoom to. */
+  const framing = useRef(false);
+  const [frame, setFrame] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const pump = useRef<() => void>(() => {});
   const same = (a: SelectionItem | null, b: SelectionItem | null) => a === b || (a != null && b != null && a.kind === b.kind && a.id === b.id);
   const drawing = () => Boolean(live.current.active) && !['select', 'constraint'].includes(sketch.tool) && !brings(sketch.tool);
@@ -329,7 +376,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   useEffect(() => {
     const el = canvasRef.current!;
     const touches = new Map<number, { x: number; y: number }>();
-    let press: { x: number; y: number; button: number; mode: 'none' | 'orbit' | 'pan' | 'draw' | 'drag'; moved: boolean; pivot: THREE.Vector3; entity?: string; id: string } | null = null;
+    let press: { x: number; y: number; button: number; mode: 'none' | 'orbit' | 'pan' | 'draw' | 'drag' | 'frame'; moved: boolean; pivot: THREE.Vector3; entity?: string; id: string } | null = null;
     let last = { x: 0, y: 0 };
     let dragging = false;
     let dragFrom: Vec2 | null = null;
@@ -340,7 +387,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     };
     const pivotAt = (p: { x: number; y: number }) => {
       const { world: w } = live.current;
-      const hit = hitFace(rig.ray(p.x, p.y).ray, w.models, w.clip);
+      const hit = hitFace(rig.ray(p.x, p.y).ray, w.models, w.cut);
       if (hit) return hit.at;
       const box = new THREE.Box3();
       for (const m of w.models) box.union(m.box);
@@ -355,6 +402,8 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       const mode =
         e.pointerType === 'touch'
           ? 'orbit'
+          : framing.current && e.button === 0
+          ? 'frame'
           : e.button === 2
           ? e.ctrlKey || e.shiftKey
             ? 'pan'
@@ -377,6 +426,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     };
     const move = (e: PointerEvent) => {
       const p = at(e);
+      over.current = { x: e.clientX, y: e.clientY };
       if (touches.size === 2 && touches.has(e.pointerId)) {
         const [a, b] = [...touches.values()];
         const before = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
@@ -396,7 +446,8 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       if (!press.moved && Math.hypot(p.x - press.x, p.y - press.y) < 4) return;
       const first = !press.moved;
       press.moved = true;
-      if (press.mode === 'orbit') rig.orbitAbout(press.pivot, p.x - last.x, p.y - last.y);
+      if (press.mode === 'frame') setFrame({ x0: press.x, y0: press.y, x1: p.x, y1: p.y });
+      else if (press.mode === 'orbit') rig.orbitAbout(press.pivot, p.x - last.x, p.y - last.y);
       else if (press.mode === 'pan') rig.pan(p.x - last.x, p.y - last.y);
       else if (press.mode === 'draw') {
         if (sketch.tool === 'trim') {
@@ -425,6 +476,18 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       const was = press;
       press = null;
       if (!was) return;
+      if (was.mode === 'frame') {
+        framing.current = false;
+        el.style.cursor = '';
+        setFrame(null);
+        const [w, h] = [Math.abs(p.x - was.x), Math.abs(p.y - was.y)];
+        if (w < 5 || h < 5) return;
+        const k = Math.min(rig.width / w, rig.height / h);
+        const { q, target, ppm } = rig.pose;
+        const side = new THREE.Vector3(((was.x + p.x) / 2 - rig.width / 2) / ppm, (rig.height / 2 - (was.y + p.y) / 2) / ppm, 0).applyQuaternion(q);
+        rig.animateTo({ target: target.clone().add(side), ppm: Math.min(4000, ppm * k) });
+        return;
+      }
       if (was.mode === 'draw' && was.moved && sketch.tool === 'trim') {
         sketch.trimEnd();
         return;
@@ -442,7 +505,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       }
       if (was.moved) return;
       if (was.button === 2) {
-        live.current.props.onContextMenu(e.clientX, e.clientY);
+        live.current.props.onContextMenu(e.clientX, e.clientY, drawing() ? null : pick(p.x, p.y));
         return;
       }
       if (was.button !== 0) return;
@@ -459,6 +522,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       cursor.current = p;
     };
     const leave = () => {
+      over.current = null;
       cursor.current = null;
       if (live.current.hover) setHover(null);
       if (drawing()) sketch.leave();
@@ -501,6 +565,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   return (
     <div ref={wrapRef} className="ss-viewport">
       <canvas ref={canvasRef} className={active && (sketch.tool === 'dimension' || draws(sketch.tool)) ? 'drawing' : ''} />
+      {frame ? <div className="ss-frame" style={{ left: Math.min(frame.x0, frame.x1), top: Math.min(frame.y0, frame.y1), width: Math.abs(frame.x1 - frame.x0), height: Math.abs(frame.y1 - frame.y0) }} /> : null}
       <Overlay
         rig={rig}
         sketch={sketch}

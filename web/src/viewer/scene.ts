@@ -48,13 +48,24 @@ export interface Mark {
   faint?: boolean;
 }
 
+/** What a section view cuts away: everything behind one of the planes, but not the parts in `free`. */
+export interface Cut {
+  planes: THREE.Plane[];
+  free: Set<string>;
+  /** Shows where the part that is gone was. */
+  ghost: boolean;
+}
+export const NO_CUT: Cut = { planes: [], free: new Set(), ghost: false };
+const NONE: THREE.Plane[] = [];
+export const cutsOf = (cut: Cut, m: BodyModel) => (cut.free.has(m.snap.name) ? NONE : cut.planes);
+
 const raw = (hex: string) => new THREE.Color().setStyle(hex, THREE.LinearSRGBColorSpace);
 
 /** Canvas width over height, shared by every shaded material. */
 const ASPECT = { value: 1.5 };
 
 /** Part shading as sampled from Onshape: a light fixed to the camera, up and to the right. */
-function shaded(base: string, opacity: number, clip: THREE.Plane | null, soft = 0): THREE.ShaderMaterial {
+function shaded(base: string, opacity: number, clip: THREE.Plane[], soft = 0): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { base: { value: raw(base) }, opacity: { value: opacity }, aspect: ASPECT, soft: { value: soft } },
     vertexShader: `
@@ -92,9 +103,91 @@ function shaded(base: string, opacity: number, clip: THREE.Plane | null, soft = 
     polygonOffset: true,
     polygonOffsetFactor: 1.5,
     polygonOffsetUnits: 2,
-    clipping: Boolean(clip),
-    clippingPlanes: clip ? [clip] : [],
+    clipping: clip.length > 0,
+    clippingPlanes: clip,
   });
+}
+
+/** Millimetres between the lines that hatch a cut face; follows the zoom. */
+const GRAIN = { value: 1 };
+
+/** Where a plane goes through a body, as pairs of points. */
+function slice(m: BodyModel, plane: THREE.Plane): number[] {
+  const P = m.geometry.getAttribute('position').array;
+  const { x, y, z } = plane.normal;
+  const out: number[] = [];
+  for (let t = 0; t < P.length; t += 9) {
+    const d = [0, 3, 6].map((k) => x * P[t + k] + y * P[t + k + 1] + z * P[t + k + 2] + plane.constant || 1e-9);
+    if (d[0] > 0 === d[1] > 0 && d[1] > 0 === d[2] > 0) continue;
+    for (let k = 0; k < 3; k++) {
+      const j = (k + 1) % 3;
+      if (d[k] > 0 === d[j] > 0) continue;
+      const u = d[k] / (d[k] - d[j]);
+      for (let c = 0; c < 3; c++) out.push(P[t + k * 3 + c] + (P[t + j * 3 + c] - P[t + k * 3 + c]) * u);
+    }
+  }
+  return out;
+}
+
+/**
+ * Closes a body where a section plane goes through it. Triangles from one point to every piece of the
+ * outline flip a stencil bit, which leaves it set just inside; the plane is then painted there.
+ */
+function cap(outline: number[], plane: THREE.Plane, others: THREE.Plane[], color: string, order: number): THREE.Mesh[] {
+  const fan: number[] = [];
+  for (let i = 0; i < outline.length; i += 6) fan.push(outline[0], outline[1], outline[2], ...outline.slice(i, i + 6));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(fan, 3));
+  const count = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilWriteMask: 2, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.InvertStencilOp }));
+  count.renderOrder = order;
+
+  const box = new THREE.Box3().setFromArray(outline);
+  const half = box.getSize(new THREE.Vector3()).length() / 2 + 1;
+  const mid = plane.projectPoint(box.getCenter(new THREE.Vector3()), new THREE.Vector3());
+  const paint = new THREE.Mesh(
+    new THREE.PlaneGeometry(half * 2, half * 2),
+    new THREE.ShaderMaterial({
+      uniforms: { base: { value: raw(color) }, grain: GRAIN },
+      vertexShader: `
+        #include <clipping_planes_pars_vertex>
+        varying vec2 vAt;
+        void main() {
+          #include <begin_vertex>
+          #include <project_vertex>
+          #include <clipping_planes_vertex>
+          vAt = position.xy;
+        }`,
+      fragmentShader: `
+        uniform vec3 base;
+        uniform float grain;
+        varying vec2 vAt;
+        #include <clipping_planes_pars_fragment>
+        void main() {
+          #include <clipping_planes_fragment>
+          float v = (vAt.x + vAt.y) / grain;
+          float w = fwidth(v);
+          float line = 1.0 - smoothstep(w * 0.4, w * 1.4, abs(fract(v) - 0.5));
+          vec3 c = mix(base, vec3(0.83, 0.73, 0.55), 0.55);
+          gl_FragColor = vec4(mix(c, c * 0.62, line), 1.0);
+        }`,
+      side: THREE.DoubleSide,
+      clipping: others.length > 0,
+      clippingPlanes: others,
+      stencilWrite: true,
+      stencilRef: 2,
+      stencilFuncMask: 2,
+      stencilWriteMask: 2,
+      stencilFunc: THREE.EqualStencilFunc,
+      stencilFail: THREE.ZeroStencilOp,
+      stencilZFail: THREE.ZeroStencilOp,
+      stencilZPass: THREE.ZeroStencilOp,
+    })
+  );
+  paint.position.copy(mid);
+  paint.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), plane.normal);
+  paint.renderOrder = order + 0.001;
+  for (const o of [count, paint]) o.frustumCulled = false;
+  return [count, paint];
 }
 
 interface LineOpts {
@@ -103,7 +196,7 @@ interface LineOpts {
   through?: boolean;
   dashed?: boolean;
   order?: number;
-  clip?: THREE.Plane | null;
+  clip?: THREE.Plane[];
   /** Drawn after the see-through planes, which would tint it otherwise. */
   late?: boolean;
   /** Only where a preview volume is in front. */
@@ -126,7 +219,7 @@ function fatLines(pos: number[], color: string, o: LineOpts = {}): LineSegments2
     dashed: Boolean(o.dashed),
     dashSize: 6,
     gapSize: 4,
-    clippingPlanes: o.clip ? [o.clip] : [],
+    clippingPlanes: o.clip ?? [],
   });
   if (o.covered) covered(mat);
   const line = new LineSegments2(geo, mat);
@@ -161,7 +254,7 @@ function flatFill(geo: THREE.BufferGeometry, color: string, opacity: number, o: 
       side: THREE.DoubleSide,
       depthWrite: false,
       depthTest: !o.through,
-      clippingPlanes: o.clip ? [o.clip] : [],
+      clippingPlanes: o.clip ?? [],
     })
   );
   if (o.covered) covered(mesh.material);
@@ -290,7 +383,7 @@ export class StudioScene {
   private lastQ = new THREE.Quaternion(9, 9, 9, 9);
   private lastPersp = false;
   dirty = true;
-  clip: THREE.Plane | null = null;
+  cut: Cut = NO_CUT;
 
   constructor(canvas: HTMLCanvasElement, private rig: CameraRig) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
@@ -345,7 +438,7 @@ export class StudioScene {
     this.silhouetteModels = [];
     for (const { m, color, opacity } of list) {
       if (style !== 'wireframe') {
-        const mesh = new THREE.Mesh(m.geometry, shaded(color, opacity, this.clip));
+        const mesh = new THREE.Mesh(m.geometry, shaded(color, opacity, cutsOf(this.cut, m)));
         mesh.userData.shared = true;
         mesh.frustumCulled = false;
         mesh.renderOrder = opacity < 1 ? 2 : 0;
@@ -353,12 +446,33 @@ export class StudioScene {
       }
       if (style !== 'shaded') {
         const line = style === 'wireframe' ? color : edge;
-        this.add('bodies', lift(fatLines(m.outline, line, { clip: this.clip, order: 4, opacity: opacity < 1 ? Math.max(0.35, opacity) : 1 })));
+        this.add('bodies', lift(fatLines(m.outline, line, { clip: cutsOf(this.cut, m), order: 4, opacity: opacity < 1 ? Math.max(0.35, opacity) : 1 })));
         this.silhouetteModels.push({ m, edge: line });
       }
-      if (style !== 'wireframe') this.add('bodies', lift(fatLines(m.threads, edge, { clip: this.clip, order: 4, width: 1, opacity: 0.5 * opacity })));
+      if (style !== 'wireframe') this.add('bodies', lift(fatLines(m.threads, edge, { clip: cutsOf(this.cut, m), order: 4, width: 1, opacity: 0.5 * opacity })));
     }
+    if (this.cut.planes.length) this.addCaps(list, style, edge);
     this.lastQ.set(9, 9, 9, 9);
+  }
+
+  private addCaps(list: Array<{ m: BodyModel; color: string; opacity: number }>, style: VisualStyle, edge: string) {
+    let order = -0.9;
+    for (const { m, color } of list) {
+      const cuts = cutsOf(this.cut, m);
+      for (const plane of cuts) {
+        const others = cuts.filter((o) => o !== plane);
+        const line = slice(m, plane);
+        if (line.length) {
+          // An open surface has no inside to close.
+          if (m.snap.volumeMm3 != null && style !== 'wireframe') this.add('bodies', ...cap(line, plane, others, color, (order += 0.002)));
+          this.add('bodies', lift(fatLines(line, edge, { width: 1.9, order: 4.1, clip: others })));
+        }
+        if (this.cut.ghost) {
+          const gone = plane.clone().negate();
+          this.add('bodies', fatLines(m.outline, '#e09a3c', { width: 1, order: 4.2, clip: [gone], opacity: 0.75 }));
+        }
+      }
+    }
   }
 
   /**
@@ -388,7 +502,7 @@ export class StudioScene {
         if (pass === 'ends' && !part) continue;
         // The walls of a tool volume read denser than its ends: two of them lie behind each other.
         const solid = part && pass === 'walls' && !cut ? 1 - (1 - opacity) ** 1.7 : opacity;
-        const mesh = new THREE.Mesh(part ?? m.geometry, shaded(color, solid, this.clip));
+        const mesh = new THREE.Mesh(part ?? m.geometry, shaded(color, solid, cutsOf(this.cut, m)));
         mesh.userData.shared = !part;
         mesh.material.transparent = true;
         mesh.material.colorWrite = pass !== 'depth';
@@ -405,7 +519,7 @@ export class StudioScene {
         mesh.renderOrder = pass === 'depth' ? 6 : pass === 'walls' ? 6.5 : 6.8;
         this.add('ghosts', mesh);
       }
-      this.add('ghosts', lift(fatLines(m.outline, edge, { order: 6.55, clip: this.clip, opacity: 0.8 })));
+      this.add('ghosts', lift(fatLines(m.outline, edge, { order: 6.55, clip: cutsOf(this.cut, m), opacity: 0.8 })));
       this.ghostModels.push({ m, edge, order: 6.55 });
     }
   }
@@ -556,7 +670,7 @@ export class StudioScene {
     this.clear(`${layer}Turn`);
     for (const o of this.markOutlines) {
       if (o.layer !== layer) continue;
-      this.add(`${layer}Turn`, fatLines(this.turnLines(o.m, o.test), o.color, { width: o.width, order: 12, through: true, clip: this.clip }));
+      this.add(`${layer}Turn`, fatLines(this.turnLines(o.m, o.test), o.color, { width: o.width, order: 12, through: true, clip: cutsOf(this.cut, o.m) }));
     }
   }
 
@@ -565,7 +679,7 @@ export class StudioScene {
     if (style === 'select' || style === 'dialog') {
       const g = faceGeometry(m, test);
       if (g) {
-        const mat = shaded(COLORS.select, style === 'select' ? 0.86 : 0.24, this.clip, 0.33);
+        const mat = shaded(COLORS.select, style === 'select' ? 0.86 : 0.24, cutsOf(this.cut, m), 0.33);
         mat.polygonOffsetFactor = 0.5;
         mat.polygonOffsetUnits = 1;
         mat.depthWrite = false;
@@ -576,7 +690,7 @@ export class StudioScene {
       }
     }
     const width = style === 'hover' ? 1.8 : 2.2;
-    this.add(layer, fatLines(faceBoundary(m, test), color, { width, order: 12, through: true, clip: this.clip }));
+    this.add(layer, fatLines(faceBoundary(m, test), color, { width, order: 12, through: true, clip: cutsOf(this.cut, m) }));
     this.markOutlines.push({ layer, m, test, color, width });
   }
 
@@ -589,7 +703,7 @@ export class StudioScene {
     } else if (item.kind === 'edge') {
       const e = findEdge(models, item);
       if (e) {
-        this.add(layer, fatLines(e.e.segs.flatMap((p) => p.toArray()), color, { width: hover ? 2.6 : 3.4, order: 12, through: true, clip: this.clip }));
+        this.add(layer, fatLines(e.e.segs.flatMap((p) => p.toArray()), color, { width: hover ? 2.6 : 3.4, order: 12, through: true, clip: cutsOf(this.cut, e.m) }));
       }
     } else if ((item.kind === 'vertex' || (item.kind === 'sketchPoint' && item.sketch !== this.activeId) || item.kind === 'origin') && item.point) {
       const dot = new THREE.Points(
@@ -602,7 +716,7 @@ export class StudioScene {
     } else if (item.kind === 'body') {
       const m = models.find((x) => x.snap.name === item.body);
       if (!m) return;
-      if (hover || style === 'outline') this.add(layer, fatLines(m.outline, color, { width: 1.8, order: 12, clip: this.clip }));
+      if (hover || style === 'outline') this.add(layer, fatLines(m.outline, color, { width: 1.8, order: 12, clip: cutsOf(this.cut, m) }));
       else this.addFaces(layer, m, () => true, style);
     } else if (item.kind === 'feature') {
       for (const m of models) {
@@ -648,7 +762,7 @@ export class StudioScene {
   private updateSilhouettes() {
     this.clear('silhouette');
     for (const { m, edge, order } of [...this.silhouetteModels, ...this.ghostModels]) {
-      this.add('silhouette', lift(fatLines(this.turnLines(m), edge, { order: order ?? 4, clip: this.clip, opacity: order ? 0.8 : 1 })));
+      this.add('silhouette', lift(fatLines(this.turnLines(m), edge, { order: order ?? 4, clip: cutsOf(this.cut, m), opacity: order ? 0.8 : 1 })));
     }
     this.updateMarkOutlines('marks');
     this.updateMarkOutlines('hover');
@@ -716,6 +830,7 @@ export class StudioScene {
         this.updateSilhouettes();
       }
       const px = 1 / rig.pose.ppm;
+      GRAIN.value = 2 ** Math.round(Math.log2(11 * px));
       const toward = rig.viewDir().multiplyScalar(1.6 * px + 0.03);
       for (const g of [this.layers.bodies, this.layers.ghosts, this.layers.silhouette, this.layers.sketches]) {
         for (const o of g.children) if (o.userData.lift) o.position.copy(toward);

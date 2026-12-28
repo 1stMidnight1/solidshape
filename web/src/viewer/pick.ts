@@ -3,9 +3,9 @@ import type { Accept, SelectionItem, SelectionKind, TimelineItem, Vec3 } from '.
 import { bodyItem, edgeItem, faceItem, featureName, vertexItem, type BodyModel } from './bodyModel';
 import type { CameraRig } from './rig';
 import { toCad, toThree } from './rig';
-import type { PlaneDraw, SketchDraw } from './scene';
-import { planeCorners, wiresOf } from './scene';
-import { Basis, closestOnCurve, hiddenPoints, insideRegion, isDrawn, linePair, norm2, sketchRegions, sub2 } from './sketchGeom';
+import type { Cut, PlaneDraw, SketchDraw } from './scene';
+import { cutsOf, planeCorners, wiresOf } from './scene';
+import { Basis, closestOnCurve, curvePoints, hiddenPoints, insideRegion, isDrawn, linePair, norm2, sketchRegions, sub2 } from './sketchGeom';
 
 export interface PickWorld {
   rig: CameraRig;
@@ -14,7 +14,7 @@ export interface PickWorld {
   sketches: SketchDraw[];
   timeline: TimelineItem[];
   originVisible: boolean;
-  clip: THREE.Plane | null;
+  cut: Cut;
 }
 
 export const ORIGIN_ITEM: SelectionItem = { kind: 'origin', id: 'Origin', label: 'Origin', point: [0, 0, 0] };
@@ -27,25 +27,33 @@ export interface FaceHit {
   face: number;
   at: THREE.Vector3;
   t: number;
+  /** The inside of a part that a section view cut open: it covers what lies behind, but is no face. */
+  inside?: boolean;
 }
 
-export function hitFace(ray: THREE.Ray, models: BodyModel[], clip: THREE.Plane | null): FaceHit | null {
+export function hitFace(ray: THREE.Ray, models: BodyModel[], cut: Cut): FaceHit | null {
   let best: FaceHit | null = null;
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
   const c = new THREE.Vector3();
   const out = new THREE.Vector3();
+  const n = new THREE.Vector3();
   for (const m of models) {
     if (!ray.intersectsBox(m.box)) continue;
+    const cuts = cutsOf(cut, m);
+    // How far along the ray the last of the planes lets something be seen.
+    const open = cuts.length && m.snap.volumeMm3 != null ? Math.max(...cuts.map((p) => (p.normal.dot(ray.direction) > 1e-9 ? -p.distanceToPoint(ray.origin) / p.normal.dot(ray.direction) : -Infinity))) : 0;
     const pos = m.geometry.getAttribute('position');
     for (let i = 0; i < m.faceOf.length; i++) {
       a.fromBufferAttribute(pos, i * 3);
       b.fromBufferAttribute(pos, i * 3 + 1);
       c.fromBufferAttribute(pos, i * 3 + 2);
       if (!ray.intersectTriangle(a, b, c, false, out)) continue;
-      if (clip && clip.distanceToPoint(out) < 0) continue;
+      if (cuts.some((p) => p.distanceToPoint(out) < 0)) continue;
       const t = out.clone().sub(ray.origin).dot(ray.direction);
-      if (!best || t < best.t) best = { m, face: m.faceOf[i], at: out.clone(), t };
+      if (best && t >= best.t) continue;
+      best = { m, face: m.faceOf[i], at: out.clone(), t };
+      if (open && n.crossVectors(b.sub(a), c.sub(a)).dot(ray.direction) > 0) best = { m, face: -1, at: ray.at(open, new THREE.Vector3()), t: open, inside: true };
     }
   }
   return best;
@@ -71,10 +79,9 @@ export function throughAll(p: THREE.Vector3, normal: THREE.Vector3, models: Body
 
 /** Nothing nearer to the eye covers this model point. */
 export function isVisible(w: PickWorld, p: THREE.Vector3): boolean {
-  if (w.clip && w.clip.distanceToPoint(p) < -1e-6) return false;
   const s = w.rig.project(p);
   const ray = w.rig.ray(s.x, s.y).ray;
-  const hit = hitFace(ray, w.models, w.clip);
+  const hit = hitFace(ray, w.models, w.cut);
   if (!hit) return true;
   const t = p.clone().sub(ray.origin).dot(ray.direction);
   return hit.t > t - Math.max(0.02, 1.5 / w.rig.pose.ppm);
@@ -190,7 +197,8 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
       }
     }
   }
-  if (want('vertex')) for (const m of w.models) for (const v of m.verts) near(v, () => vertexItem(m, v));
+  const gone = (m: BodyModel, p: THREE.Vector3) => cutsOf(w.cut, m).some((c) => c.distanceToPoint(p) < -1e-6);
+  if (want('vertex')) for (const m of w.models) for (const v of m.verts) if (!gone(m, v)) near(v, () => vertexItem(m, v));
   if (best) return (best as { item: () => SelectionItem }).item();
 
   // Edges and sketch curves
@@ -206,7 +214,7 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
           const r = segDistance(x, y, rig.project(e.segs[i]), rig.project(e.segs[i + 1]));
           if (r.d < CURVE_PX && (!hit || r.d < hit.d)) hit = { d: r.d, p: e.segs[i].clone().lerp(e.segs[i + 1], r.u) };
         }
-        if (hit) lines.push({ ...hit, item: () => edgeItem(m, e, w.timeline) });
+        if (hit && !gone(m, hit.p)) lines.push({ ...hit, item: () => edgeItem(m, e, w.timeline) });
       }
     }
   }
@@ -240,9 +248,9 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
 
   // Faces and sketch regions
   const ray = rig.ray(x, y).ray;
-  const face = hitFace(ray, w.models, w.clip);
+  const face = hitFace(ray, w.models, w.cut);
   let surface: { t: number; item: SelectionItem } | null = null;
-  if (face) {
+  if (face && !face.inside) {
     const info = face.m.faces.get(face.face);
     if (want('face')) {
       const planar = info?.surface_type === 'plane';
@@ -292,6 +300,69 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
     if (plane && !(face && !kinds)) return planeItem(plane.name);
   }
   return null;
+}
+
+/** Everything under the cursor, nearest first, whether or not something covers it. */
+export function pickAll(w: PickWorld, x: number, y: number): SelectionItem[] {
+  const { rig } = w;
+  const ray = rig.ray(x, y).ray;
+  const found: Array<{ t: number; item: SelectionItem }> = [];
+  const at = (p: THREE.Vector3) => p.clone().sub(ray.origin).dot(ray.direction);
+  const close = (p: THREE.Vector3, px: number) => {
+    const s = rig.project(p);
+    return Math.hypot(s.x - x, s.y - y) < px;
+  };
+  const along = (pts: THREE.Vector3[], step: number) => {
+    let hit: { d: number; p: THREE.Vector3 } | null = null;
+    for (let i = 0; i + 1 < pts.length; i += step) {
+      const r = segDistance(x, y, rig.project(pts[i]), rig.project(pts[i + 1]));
+      if (r.d < CURVE_PX && (!hit || r.d < hit.d)) hit = { d: r.d, p: pts[i].clone().lerp(pts[i + 1], r.u) };
+    }
+    return hit?.p;
+  };
+  const [a, b, c, out] = [0, 1, 2, 3].map(() => new THREE.Vector3());
+  for (const m of w.models) {
+    const cuts = cutsOf(w.cut, m);
+    const gone = (p: THREE.Vector3) => cuts.some((k) => k.distanceToPoint(p) < -1e-6);
+    const pos = m.geometry.getAttribute('position');
+    const faces = new Map<number, THREE.Vector3>();
+    for (let i = 0; i < m.faceOf.length; i++) {
+      a.fromBufferAttribute(pos, i * 3);
+      b.fromBufferAttribute(pos, i * 3 + 1);
+      c.fromBufferAttribute(pos, i * 3 + 2);
+      if (!ray.intersectTriangle(a, b, c, false, out) || gone(out)) continue;
+      const old = faces.get(m.faceOf[i]);
+      if (!old || at(out) < at(old)) faces.set(m.faceOf[i], out.clone());
+    }
+    for (const [f, p] of faces) found.push({ t: at(p), item: faceItem(m, f, w.timeline, p) });
+    if (faces.size) found.push({ t: Math.min(...[...faces.values()].map(at)) + 1e-3, item: bodyItem(m.snap.name) });
+    for (const e of m.edges) {
+      const p = along(e.segs, 2);
+      if (p && !gone(p)) found.push({ t: at(p) - 0.01, item: edgeItem(m, e, w.timeline) });
+    }
+    for (const v of m.verts) if (close(v, POINT_PX) && !gone(v)) found.push({ t: at(v) - 0.02, item: vertexItem(m, v) });
+  }
+  for (const s of w.sketches) {
+    for (const k of s.detail.curves || []) {
+      const p = isDrawn(k) && along(curvePoints(k).map((q) => s.basis.to3(q)), 1);
+      if (p) found.push({ t: at(p) - 0.01, item: sketchCurveItem(s, String(k.id)) });
+    }
+    for (const k of wiresOf(s)) {
+      const p = along(k.pts, 1);
+      if (p) found.push({ t: at(p) - 0.01, item: sketchCurveItem(s, k.id, p) });
+    }
+    const on = s.basis.hit(ray);
+    const r = on && sketchRegions(s.detail).find((k) => insideRegion(on, k));
+    if (r) found.push({ t: at(s.basis.to3(on!)) - 0.005, item: regionItem(s, r.key, r.point) });
+  }
+  for (const p of w.planes) {
+    const basis = new Basis(p.frame);
+    const on = basis.hit(ray);
+    const edge = planeCorners(basis, p.half).map((v) => rig.project(v)).some((v, i, all) => segDistance(x, y, v, all[(i + 1) % 4]).d < 4);
+    if ((on && Math.abs(on[0]) <= p.half && Math.abs(on[1]) <= p.half) || edge) found.push({ t: on ? at(basis.to3(on)) : 0, item: planeItem(p.name) });
+  }
+  if (w.originVisible && close(new THREE.Vector3(), POINT_PX)) found.push({ t: at(new THREE.Vector3()), item: ORIGIN_ITEM });
+  return found.sort((p, q) => p.t - q.t).map((f) => f.item);
 }
 
 export const planeItem = (name: string): SelectionItem => ({

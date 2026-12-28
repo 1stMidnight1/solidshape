@@ -300,6 +300,22 @@ export class SketchTools {
     this.emit();
   }
 
+  /** Turns a line under way into a tangent arc or back; the arc hands over to a line again when it is done. */
+  switchLine(): boolean {
+    const to = this.tool === 'line' ? 'arcTangent' : this.tool === 'arcTangent' ? 'line' : null;
+    if (!to) return false;
+    const last = this.points[this.points.length - 1];
+    this.tool = to;
+    this.reset();
+    if (last) this.points = [last];
+    this.chained = to === 'arcTangent' && Boolean(last);
+    this.host.setTool(to);
+    this.emit();
+    return true;
+  }
+  /** An arc drawn in the middle of a chain of lines. */
+  private chained = false;
+
   reset() {
     this.points = [];
     this.snap = null;
@@ -722,8 +738,14 @@ export class SketchTools {
             const { result } = await this.run('sketch.arc.tangent', { start: from.ref, end: s.point ?? s.at });
             const id = result.created?.curves?.[0];
             if (!s.point) await this.attach(s, this.freeEndOf(id, s.at));
+            const on = this.chained;
             this.done([id]);
             this.pending = this.pending.map((p) => ({ ...p, middle: true }));
+            if (on) {
+              const end = s.point ?? this.freeEndOf(id, s.at);
+              this.switchLine();
+              this.points = [{ ...s, point: end ?? undefined }];
+            }
             this.emit();
           });
         }

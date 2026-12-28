@@ -213,6 +213,11 @@ export interface TabItem {
   key: string;
   name: string;
   type: 'part-studio' | 'assembly' | 'variable-studio' | 'drawing';
+  /** Its variables, as they were when it was last open. */
+  vars: Array<{ name: string; expression: string; unit?: string }>;
+  /** Keys of the tabs it takes parts or variables from. */
+  from: string[];
+  configs: Array<{ id: number; name: string }>;
 }
 
 /** A picture on a plane or a face. */
@@ -287,8 +292,15 @@ export interface AppState {
   /** Keys of inserted Variable Studios -> the variables that came from them. */
   uses: Record<string, string[]>;
   composites: CompositePart[];
+  configs: ConfigTable;
   /** What the Properties dialog holds, by part; '' is the Part Studio. */
   props: Record<string, PropertyValues>;
+}
+export interface ConfigTable {
+  /** Name of the row that is on screen. */
+  active: string | null;
+  columns: Array<{ key: string; label: string; param?: string; feature?: number }>;
+  rows: Array<{ id: number; name: string; values: Record<string, string> }>;
 }
 /** Parts that are listed and exported as one. */
 export interface CompositePart {
@@ -420,6 +432,7 @@ export type DialogKind =
   | 'jog'
   | 'cornerBreak'
   | 'compositePart'
+  | 'derived'
   | 'measure'
   | 'massProps'
   | 'times'
@@ -430,6 +443,7 @@ export type DialogKind =
   | 'docDetails'
   | 'appearances'
   | 'variables'
+  | 'configurations'
   | 'sectionView'
 
 

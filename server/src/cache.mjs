@@ -58,6 +58,8 @@ export function noteWrite(bridge, command, params) {
   else {
     l.fresh = true;
     for (const id of [params?.feature, params?.sketch, l.open]) if (typeof id === 'number') l.touched.add(id);
+    // Parts that came from another design are built anew, and it is not said which feature that is.
+    if (command.startsWith('component.')) for (const id of l.last.keys()) l.touched.add(id);
   }
 }
 function watch(l, design) {
@@ -148,7 +150,7 @@ const KEEP = 12;
 export const forgetBrowser = (id) => browsers.delete(id);
 
 /** Fields of a state that are sent only when they change. */
-export const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites'];
+export const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites', 'configs'];
 
 /** The shapes in an answer or a message. */
 function shapesIn(data) {

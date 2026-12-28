@@ -19,9 +19,7 @@ Every option and tool that is greyed out in SolidShape, checked against SolidCra
 | 3 | Make joint | Joins two flanges that meet at a corner: butt, partial or full overlap (`sheet.corner_join`) | Build it, for corners between flanges only |
 | 4 | Sheet metal loft | Turns a finished surface or solid into sheet metal (`sheet.convert`); each bend needs its real radius | Offer "Convert a loft surface" and test how well round-to-square ducts unfold |
 | 5 | Cut list | A bill of materials that counts equal members (`assembly.bom`) | Build a table panel with length, profile and count |
-| 6 | Derived | Inserts another `.sc` design as a component (`component.insert_design`) | Offer it for whole Part Studios; picking single parts or sketches is not possible |
 | 8 | Tag, Query variable | Named selections (`named_selection.*`), which are lists and not live queries | Leave out until you miss them |
-| 9 | Configurations | Tables of parameter values and suppressed features (`config.*`) | Build it after the assemblies question is settled |
 | 10 | Assemblies, drawings | Both exist and are large | Decide as separate projects |
 
 ### Options in dialogs
@@ -85,6 +83,8 @@ These stay checked or unchecked, and the tooltip says why.
 |---|---|
 | Material library | Your own materials with a name and a density, in Assign material and in the menu for new tabs. They are kept with SolidShape's settings, for every document |
 | Variable Studio | A tab with variables that other studios insert in their variable table. SolidCraft keeps variables in each design, so SolidShape copies them and brings them up to date when a studio is opened |
+| Derived | Parts of another Part Studio of the document, with other values for its variables if you like. It takes all solid parts of the studio; sketches, surfaces and single parts cannot be chosen. The parts follow the studio they come from when this one is opened |
+| Configurations | A table of configurations with a value for each variable and a check mark for each feature that not all of them have. The one on screen is chosen above the feature list, and a derived part can use any of them. Lists and check boxes as inputs of their own, as in Onshape, are not there |
 | Composite part | The whole tool, open and closed. It only exists in SolidShape's parts list, so undo does not reach it |
 | Extrude | Direction, also at an angle to the sketch; start and second end on any entity |
 | Sweep | Lock profile faces |

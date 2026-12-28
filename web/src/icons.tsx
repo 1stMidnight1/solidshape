@@ -107,6 +107,8 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M10 3v14M3 10h14M10 3l-2 2m2-2 2 2M10 17l-2-2m2 2 2-2M3 10l2-2m-2 2 2 2M17 10l-2-2m2 2-2 2" /></svg>;
     case 'compositePart':
       return <svg {...s}><path d="M5 2.8H2.8v14.4H5M15 2.8h2.2v14.4H15" /><path d="M10 4.5 13.4 6.3v3.6L10 11.7 6.6 9.9V6.3ZM6.6 6.3 10 8.1l3.4-1.8M10 8.1v3.6" /><path d="M7 15h6" /></svg>;
+    case 'derived':
+      return <svg {...s}><path d="M3 4.5h6v6H3Z" /><path d="M11 9.5h6v6h-6Z" stroke="var(--ss-accent)" /><path d="M6 13v2.5h2.4M7 13.8l1.6 1.7L7 17.2" /></svg>;
     case 'deletePart':
       return <svg {...s}><path d="M4 6h12M7 6V4h6v2M6 6l1 11h6l1-11" /></svg>;
     case 'modifyFillet':

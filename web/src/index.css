@@ -1118,6 +1118,19 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-variables td .ss-input { width: 100%; }
 .ss-variables tr:not(.new) .ss-input:not(:focus):not(:hover) { background: none; border-color: transparent; }
 
+.ss-configs { max-height: 50vh; margin: 0 -2px 8px; overflow: auto; }
+.ss-configs table { width: 100%; border-collapse: collapse; }
+.ss-configs th { padding: 4px; color: var(--ss-text-secondary); font-size: 11.5px; font-weight: 600; text-align: left; white-space: nowrap; }
+.ss-configs th .cap { display: flex; align-items: center; gap: 3px; }
+.ss-configs td { padding: 2px 3px; border-top: 1px solid var(--ss-border-subtle); }
+.ss-configs tr.on td { background: var(--ss-bg-tint-active); }
+.ss-configs input[type='radio'] { accent-color: var(--ss-accent); }
+.ss-configs td .ss-input { width: 100%; min-width: 74px; }
+.ss-configs tr .ss-input:not(:focus):not(:hover):not(:placeholder-shown) { background: none; border-color: transparent; }
+.ss-tree .config { display: flex; align-items: center; gap: 6px; padding: 0 10px 6px; }
+.ss-tree .config button { display: flex; padding: 2px; background: none; border: none; color: var(--ss-text-primary); cursor: pointer; }
+.ss-tree .config select { flex: 1; min-width: 0; }
+
 /* ==================== Bottom Tab Bar ==================== */
 .ss-tabbar {
   display: flex;

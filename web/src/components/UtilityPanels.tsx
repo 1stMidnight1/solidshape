@@ -5,6 +5,7 @@ import { followAll } from '../features/follow';
 import { DialogFrame } from '../features/FeatureDialog';
 import type { AppState, DialogKind, HistoryList, SelectionItem } from '../types';
 import { when } from './HistoryPanel';
+import { Configurations } from './Configurations';
 import { ownVariables, resultOf } from './VariableStudio';
 
 const PART_SWATCHES = ['#8cb8d4', '#7fa898', '#c4a47a', '#b97f7f', '#9a8fc0', '#a8a8a8', '#d4c46a', '#6fb07a', '#5a7fa8', '#e0e0e0'];
@@ -23,6 +24,8 @@ export const UtilityPanel: React.FC<UtilityPanelProps> = (props) => {
   switch (props.kind) {
     case 'variables':
       return <Variables {...props} />;
+    case 'configurations':
+      return <Configurations state={props.state} run={(command, params) => api.execute(command, params).catch((e) => (props.onNotice(e instanceof Error ? e.message : String(e), true), Promise.reject(e)))} onClose={props.onClose} />;
     case 'appearances':
       return <Appearances {...props} />;
     case 'openSave':

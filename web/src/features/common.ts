@@ -31,7 +31,7 @@ export type Field =
   | { t: 'tabs'; key: string; options: Option[]; tight?: boolean }
   | { t: 'box'; key: string; label: string; accept: Accept; max?: number; optional?: boolean; clock?: boolean; flip?: string; whole?: boolean; off?: string; /** Items as expandable rows in an order that can be changed; the caption of what is inside one. */ list?: string }
   | { t: 'select'; key: string; options: Option[]; label?: string; flip?: string; /** Caption above a full-width list. */ stack?: boolean; /** Caption right-aligned next to a fixed-width list. */ right?: boolean; /** A drawing instead of a caption. */ icon?: string }
-  | { t: 'num'; key: string; label: string; unit?: 'mm' | 'deg' | ''; flip?: string; turn?: boolean; plusMinus?: boolean; /** A drawing instead of the caption, which becomes its tooltip. */ icon?: string; off?: string }
+  | { t: 'num'; key: string; label: string; unit?: 'mm' | 'deg' | ''; flip?: string; turn?: boolean; plusMinus?: boolean; /** A drawing instead of the caption, which becomes its tooltip. */ icon?: string; off?: string; /** Shown until something is typed. */ preset?: string }
   | { t: 'text'; key: string; label: string; off?: string }
   | { t: 'file'; key: string; label: string; types: string }
   | { t: 'group'; key: string; label: string; kids: Field[] }

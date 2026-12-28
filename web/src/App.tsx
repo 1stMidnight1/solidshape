@@ -56,7 +56,7 @@ const EMPTY: AppState = {
   seq: 0,
   engine: { connected: false, version: '', backend: 'solidcraft-cli' },
   doc: { name: 'Untitled document', path: null, dirty: false, revision: 0, units: 'mm', undo: 0, redo: 0, marker: 0, defaultProjectsDir: '' },
-  tabs: [{ id: 'ps-1', key: '', name: 'Part Studio 1', type: 'part-studio' }],
+  tabs: [{ id: 'ps-1', key: '', name: 'Part Studio 1', type: 'part-studio', vars: [], from: [], configs: [] }],
   activeTabId: 'ps-1',
   activeSketch: null,
   activeSketchDetail: null,
@@ -70,12 +70,13 @@ const EMPTY: AppState = {
   params: [],
   props: {},
   composites: [],
+  configs: { active: null, columns: [], rows: [] },
   uses: {},
 };
 
 /** Groups of shortcuts that also mean something in a table. */
 const TABLE_KEYS = /^(Commands|Document|Tabs)$/;
-const UTILITY: DialogKind[] = ['measure', 'massProps', 'openSave', 'docDetails', 'appearances', 'variables', 'sectionView', 'times'];
+const UTILITY: DialogKind[] = ['measure', 'massProps', 'openSave', 'docDetails', 'appearances', 'variables', 'configurations', 'sectionView', 'times'];
 /** Panels that let the model be clicked while they are open. */
 const CORNER: DialogKind[] = ['measure', 'massProps'];
 const SHAPE_FILES = '.step,.stp,.stl,.3mf,.obj';
@@ -123,6 +124,7 @@ function mergeState(prev: AppState, next: AppState): AppState {
     images: keep(prev.images, next.images),
     props: keep(prev.props, next.props),
     composites: keep(prev.composites, next.composites),
+    configs: keep(prev.configs, next.configs),
     uses: keep(prev.uses, next.uses),
     tabs: keep(prev.tabs, next.tabs),
     activeSketchDetail,
@@ -840,6 +842,7 @@ export const App: React.FC = () => {
       case 'docDetails':
       case 'massProps':
       case 'variables':
+      case 'configurations':
       case 'appearances':
       case 'times':
         void open(id);
@@ -962,6 +965,7 @@ export const App: React.FC = () => {
     edit: (t) => void edit(t),
     rename: setRenaming,
     suppress: (features, suppressed) => void run('timeline.suppress', { features, suppressed }).catch(fail),
+    configure: (feature) => void run('config.configure', { features: [feature] }).then(() => setUtility('configurations'), fail),
     remove: (features) => {
       if (!features.length) return;
       setSelection([]);
@@ -1407,6 +1411,9 @@ export const App: React.FC = () => {
               onRenameFeature={(t, name) => run('timeline.rename', { feature: t.id, name }).catch(fail)}
               onRenameBody={(name, next) => run('body.rename', { body: name, name: next }).catch(fail)}
               composites={state.composites}
+              configs={state.configs}
+              onConfig={(row) => void run('config.activate', { row }).catch(fail)}
+              onConfigs={() => void open('configurations')}
               onSelectAll={(items) => {
                 if (inSketch || waiting) return;
                 const have = session ? session.sels[session.focus ?? ''] ?? [] : selection;

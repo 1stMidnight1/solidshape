@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { steady } from '../steady';
 import { Icon } from '../icons';
 import { FEATURES } from '../features/defs';
-import type { BodySnapshot, CompositePart, FolderItem, SelectionItem, TimelineItem } from '../types';
+import type { BodySnapshot, CompositePart, ConfigTable, FolderItem, SelectionItem, TimelineItem } from '../types';
 import { bodyItem } from '../viewer/bodyModel';
 import { ORIGIN_ITEM, planeItem } from '../viewer/pick';
 
@@ -16,6 +16,9 @@ interface LeftPanelProps {
   folders: FolderItem[];
   bodies: Row[];
   composites: CompositePart[];
+  configs: ConfigTable;
+  onConfig: (row: string) => void;
+  onConfigs: () => void;
   isolated: string[] | null;
   hiddenPlanes: string[];
   selection: SelectionItem[];
@@ -489,6 +492,21 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
           </button>
         </span>
       </div>
+
+      {p.configs.rows.length ? (
+        <div className="config">
+          <button type="button" title="Configurations" onClick={p.onConfigs}>
+            <Icon name="config" size={15} />
+          </button>
+          <select className="ss-input" aria-label="Configuration" value={p.configs.active ?? ''} onChange={(e) => p.onConfig(e.target.value)}>
+            {p.configs.rows.map((r) => (
+              <option key={r.id} value={r.name}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
 
       <div className="rows" ref={listRef} onPointerLeave={() => p.onHover(null)}>
         <div className="row group" onClick={() => setOpen(!open)}>

@@ -1,4 +1,4 @@
-import type { Accept, Callout, DialogKind, SelectionItem, Vec3 } from '../types';
+import type { Accept, Callout, DialogKind, SelectionItem, TabItem, Vec3 } from '../types';
 import { bodyModel } from '../viewer/bodyModel';
 import { throughAll } from '../viewer/pick';
 import { toCad } from '../viewer/rig';
@@ -160,6 +160,14 @@ function slanted(v: Values, s: Sels, c: Ctx, p: Profile, d: Vec3): Build | strin
   };
   if (v.body !== 'solid') return walls(v, s, c, 'surface.sweep', params, show);
   return { command: 'solid.sweep', params: { ...params, ...operation(v, s, c) }, op: opOf(v), consumes: p.consumes, ...show };
+}
+
+/** The studios that parts can be taken from: not from one that has parts of this one. */
+function sources(c: Ctx) {
+  const { tabs, activeTabId } = c.state;
+  const here = tabs.find((t) => t.id === activeTabId)!.key;
+  const uses = (t: TabItem): boolean => t.from.some((k) => k === here || tabs.some((x) => x.key === k && uses(x)));
+  return tabs.filter((t) => t.key !== here && (t.type === 'part-studio' || t.type === 'assembly') && !uses(t));
 }
 
 export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
@@ -1095,6 +1103,29 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const taken = v.closed && c.state.composites.find((x) => x.closed && x.id !== v.id && x.bodies.some((n) => bodies.includes(n)));
       if (taken) return `${taken.bodies.find((n: string) => bodies.includes(n))} is already in ${taken.name}, which is closed.`;
       return { command: '', params: {}, op: 'modify', consumes: [], keep: { id: v.id ?? undefined, closed: v.closed, bodies } };
+    },
+  },
+
+  derived: {
+    title: 'Derived',
+    icon: 'derived',
+    defaults: { studio: '', config: '' },
+    adapt: (v, _s, c) => (!v.studio && sources(c).length === 1 ? { studio: sources(c)[0].key } : {}),
+    fields: (v, _s, c) => {
+      const from = sources(c);
+      const { vars = [], configs = [] } = from.find((t) => t.key === v.studio) ?? {};
+      return [
+        { t: 'select', key: 'studio', label: 'Part Studio', stack: true, options: from.length ? from.map((t) => ({ id: t.key, label: t.name })) : [{ id: '', label: 'There is no other Part Studio' }] },
+        ...(configs.length ? [{ t: 'select', key: 'config', label: 'Configuration', options: [{ id: '', label: 'The one shown there' }, ...configs.map((r) => ({ id: String(r.id), label: r.name }))] } as Field] : []),
+        ...(vars.length ? [{ t: 'group', key: 'vars', label: 'Variables', kids: vars.map((x) => ({ t: 'num', key: `set:${x.name}`, label: `#${x.name}`, unit: /deg|rad/.test(x.unit ?? '') ? 'deg' : x.unit ? 'mm' : '', preset: x.expression })) } as Field] : []),
+      ];
+    },
+    build: (v, _s, c) => {
+      const from = sources(c).find((t) => t.key === v.studio);
+      if (!from) return v.studio ? 'This Part Studio was deleted.' : null;
+      const own = from.vars.filter((x) => v[`set:${x.name}`] != null && v[`set:${x.name}`] !== x.expression).map((x) => [x.name, v[`set:${x.name}`]]);
+      const config = from.configs.find((r) => String(r.id) === v.config) ?? null;
+      return { command: 'component.insert_design', params: { path: `@studio:${from.key}`, ...(config ? { configuration: config.id } : {}), ...(own.length ? { parameters: Object.fromEntries(own) } : {}) }, op: 'new', consumes: [] };
     },
   },
 

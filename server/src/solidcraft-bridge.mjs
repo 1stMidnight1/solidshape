@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { loaded } from './cache.mjs';
 
 const DEFAULT_CLI_CANDIDATES = [
   process.env.SOLIDCRAFT_CLI,
@@ -31,6 +32,8 @@ export class SolidCraftBridge {
     this.ready = false;
     this.lastError = null;
     this.queue = Promise.resolve();
+    /** Which design is in the engine, see `marksOf`. */
+    this.loaded = null;
     /** The engine went away by itself; `onLost` brings its document back before anything else runs. */
     this.lost = false;
     this.onLost = null;
@@ -46,6 +49,7 @@ export class SolidCraftBridge {
     for (const dir of this.allowPaths) {
       args.push('--allow-path', dir);
     }
+    this.loaded = loaded();
     this.proc = spawn(this.cliPath, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
@@ -175,7 +179,9 @@ export class SolidCraftBridge {
   }
 
   async execute(commandId, params = {}, timeoutMs = 120000) {
-    return this.callTool('call_command', { id: commandId, params }, timeoutMs);
+    const result = await this.callTool('call_command', { id: commandId, params }, timeoutMs);
+    if (commandId === 'doc.open' || commandId === 'file.new') this.loaded = loaded(params.path);
+    return result;
   }
 
   async inspect(measure = true) {
@@ -190,9 +196,13 @@ export class SolidCraftBridge {
     return this.callTool('find_commands', { query, limit: 200 });
   }
 
-  async getBodySnapshot(bodyName) {
+  /** `large` gives the mesh of a part the engine finds too big to hand over directly. */
+  async getBodySnapshot(bodyName, large = null) {
     const [mesh, faces, edges] = await Promise.all([
-      this.execute('model.mesh', { body: bodyName }),
+      this.execute('model.mesh', { body: bodyName }).catch((e) => {
+        if (large && /budget|exceeds/i.test(e.message)) return large(this, bodyName);
+        throw e;
+      }),
       this.execute('model.faces', { body: bodyName }),
       this.execute('model.edges', { body: bodyName }),
     ]);

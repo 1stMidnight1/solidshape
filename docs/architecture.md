@@ -96,6 +96,18 @@ Some Onshape options have no single SolidCraft command. The dialog's `build` the
 
 A feature whose values were measured from other geometry (`follow.ts`, `isWorkedOut`) is built again when something above it changes.
 
+## What is read and sent
+
+After a change only what is new is read from the engine and sent to the browser (`server/src/cache.mjs`):
+
+- **Marks.** The engine's timeline notes how long each feature took to build. That number is new when the feature is built again and comes back with undo. Marks of the features behind a part, along with its size, area and centre, tell whether the part still is the one read before. A file does not keep the times, so the marks are remembered per file.
+- **Shapes.** The triangles, edges and faces of a part are a `Shape`: written to JSON once, and in a state only a number. Details of sketches work the same way. Up to 150 million characters are kept, those not used longest go first.
+- **Browsers.** Each window has an id (`X-Browser`, or `?browser=` on the WebSocket). An answer adds `shapes` with only the ones that window lacks; `unpack` in `web/src/api.ts` puts them back, and asks `/api/shapes` for any it is missing. The window that made a change gets the state in its answer, the others over the WebSocket. `seq` keeps an older state from replacing a newer one.
+- **Previews** measure only parts the document does not have yet.
+- **Large parts.** `model.mesh` refuses more than 16,384 triangles; those parts are read from an STL file instead.
+- **Remote clients** get answers and app files compressed. The computer itself gets them as they are, which is faster there. `x-forwarded-for` tells clients behind `tailscale serve` from local ones.
+- **In the viewport** a part that did not change keeps its geometry on the graphics card, and picking tests boxes of 64 triangles before the triangles themselves.
+
 ## Host and client
 
 The top bar shows the computer that runs the CAD engine (host) and the one with the browser (client), from `/api/devices`. The client's settings popup holds what belongs to this browser: colors, keyboard shortcuts, units and view. The host's popup is a placeholder.

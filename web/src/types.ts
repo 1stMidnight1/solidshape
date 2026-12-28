@@ -246,6 +246,8 @@ export interface HistoryList {
 }
 
 export interface AppState {
+  /** Goes up with every state the server sends. */
+  seq: number;
   engine: {
     connected: boolean;
     version: string;

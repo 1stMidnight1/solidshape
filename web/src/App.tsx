@@ -52,6 +52,7 @@ import { Basis, DEFAULT_FRAMES, frameNormal, isDrawn, setLength, sketchFrame } f
 import { NO_CUT, type Cut, type SceneTheme } from './viewer/scene';
 
 const EMPTY: AppState = {
+  seq: 0,
   engine: { connected: false, version: '', backend: 'solidcraft-cli' },
   doc: { name: 'Untitled document', path: null, dirty: false, revision: 0, units: 'mm', undo: 0, redo: 0, marker: 0, defaultProjectsDir: '' },
   tabs: [{ id: 'ps-1', name: 'Part Studio 1', type: 'part-studio' }],
@@ -84,20 +85,40 @@ const readable = (e: unknown) => {
 };
 const versionOf = (s: AppState) => `${s.activeTabId}:${s.doc.revision}`;
 
-/** Every reply carries the whole model. Keep what did not change, so nothing is rebuilt or redrawn for it. */
 /** Tools of a sketch that a key or the search can start. */
 const SKETCH_TOOLS = new Set(['line', 'lineMid', 'rectCorner', 'rectCenter', 'rectAligned', 'polygon', 'polygonOuter', 'slot', 'point', 'text', 'circle', 'circle3', 'ellipse', 'arc3pt', 'arcTangent', 'arcCenter', 'arcElliptical', 'conic', 'spline', 'bezier', 'splinePoint', 'dimension', 'trim', 'extend', 'offset', 'sketchFillet', 'sketchChamfer', 'patternLinear', 'patternCircular', 'use', 'intersect']);
 
 const READ_ONLY = 'This is an older state of the document. Restore it to change it.';
 
+/** Two descriptions of the same thing. What is large comes from the server once and stays the same object. */
+const alike = <T extends object>(a: T, b: T) => {
+  const keys = Object.keys(b) as Array<keyof T>;
+  return keys.length === Object.keys(a).length && keys.every((k) => a[k] === b[k] || (k === 'bounds' && JSON.stringify(a[k]) === JSON.stringify(b[k])));
+};
+const keepList = <T extends object>(prev: T[], next: T[], id: (x: T) => unknown): T[] => {
+  const was = new Map(prev.map((x) => [id(x), x]));
+  const list = next.map((x) => {
+    const a = was.get(id(x));
+    return a && alike(a, x) ? a : x;
+  });
+  return list.length === prev.length && list.every((x, i) => x === prev[i]) ? prev : list;
+};
+
+/** Every reply describes the whole model. Keep what did not change, so nothing is rebuilt or redrawn for it. */
 function mergeState(prev: AppState, next: AppState): AppState {
-  const keep = <T,>(a: T | undefined, b: T): T => (a !== undefined && JSON.stringify(a) === JSON.stringify(b) ? a : b);
-  const bodies = next.bodies.map((b) => keep(prev.bodies.find((x) => x.name === b.name && x.triangles.length === b.triangles.length), b));
+  // An answer and a message can overtake each other.
+  if (next.seq < prev.seq) return prev;
+  const keep = <T,>(a: T | undefined, b: T): T => (a === b || (a !== undefined && JSON.stringify(a) === JSON.stringify(b)) ? (a as T) : b);
+  const activeSketchDetail = keep(prev.activeSketchDetail, next.activeSketchDetail);
+  const sketches = next.sketches.map((s) => (s.detail && s.detail === next.activeSketchDetail ? { ...s, detail: activeSketchDetail } : s));
   return {
     ...next,
-    bodies: bodies.length === prev.bodies.length && bodies.every((b, i) => b === prev.bodies[i]) ? prev.bodies : bodies,
-    sketches: keep(prev.sketches, next.sketches),
-    activeSketchDetail: keep(prev.activeSketchDetail, next.activeSketchDetail),
+    bodies: keepList(prev.bodies, next.bodies, (b) => b.name),
+    sketches: keepList(prev.sketches, sketches, (s) => s.id),
+    images: keep(prev.images, next.images),
+    props: keep(prev.props, next.props),
+    tabs: keep(prev.tabs, next.tabs),
+    activeSketchDetail,
     timeline: keep(prev.timeline, next.timeline),
     planes: keep(prev.planes, next.planes),
     hiddenPlanes: keep(prev.hiddenPlanes, next.hiddenPlanes),

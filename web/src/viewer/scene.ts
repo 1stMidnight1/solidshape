@@ -423,6 +423,17 @@ export class StudioScene {
     return g;
   }
 
+  /** Shapes of parts on the graphics card. */
+  private loaded = new Set<THREE.BufferGeometry>();
+
+  /** Lets go of the shapes that nothing on screen uses any more. */
+  private tidy() {
+    const used = new Set<THREE.BufferGeometry>();
+    for (const name of ['bodies', 'ghosts']) for (const o of this.layers[name].children) if (o.userData.shared) used.add((o as THREE.Mesh).geometry);
+    for (const g of this.loaded) if (!used.has(g)) g.dispose();
+    this.loaded = used;
+  }
+
   private add(layer: string, ...objs: Array<THREE.Object3D | null>) {
     for (const o of objs) if (o) this.layers[layer].add(o);
     this.dirty = true;
@@ -453,6 +464,7 @@ export class StudioScene {
       if (style !== 'wireframe') this.add('bodies', lift(fatLines(m.threads, edge, { clip: cutsOf(this.cut, m), order: 4, width: 1, opacity: 0.5 * opacity })));
     }
     if (this.cut.planes.length) this.addCaps(list, style, edge);
+    this.tidy();
     this.lastQ.set(9, 9, 9, 9);
   }
 
@@ -523,6 +535,7 @@ export class StudioScene {
       this.add('ghosts', lift(fatLines(m.outline, edge, { order: 6.55, clip: cutsOf(this.cut, m), opacity: 0.8 })));
       this.ghostModels.push({ m, edge, order: 6.55 });
     }
+    this.tidy();
   }
 
   setPlanes(list: PlaneDraw[], border: string) {

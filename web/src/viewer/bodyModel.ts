@@ -18,6 +18,8 @@ export interface BodyModel {
   geometry: THREE.BufferGeometry;
   /** Face index of each triangle. */
   faceOf: number[];
+  /** The space each run of `RUN` triangles takes up, so that a ray skips most of them. */
+  runs: THREE.Box3[];
   faces: Map<number, FaceInfo>;
   edges: EdgeModel[];
   /** Every visible edge as segment pairs. */
@@ -25,6 +27,31 @@ export interface BodyModel {
   threads: number[];
   verts: THREE.Vector3[];
   box: THREE.Box3;
+}
+
+const RUN = 64;
+
+/** Calls `each` with the corners of every triangle near the ray; the corners are only good until the next call. */
+export function nearRay(m: BodyModel, ray: THREE.Ray, each: (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, i: number) => void) {
+  const pos = m.geometry.getAttribute('position');
+  const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  m.runs.forEach((box, r) => {
+    if (!ray.intersectsBox(box)) return;
+    const end = Math.min(m.faceOf.length, (r + 1) * RUN);
+    for (let i = r * RUN; i < end; i++) {
+      a.fromBufferAttribute(pos, i * 3);
+      b.fromBufferAttribute(pos, i * 3 + 1);
+      c.fromBufferAttribute(pos, i * 3 + 2);
+      each(a, b, c, i);
+    }
+  });
+}
+
+/** Boxes a hair larger than the triangles in them, since a flat one is easily missed. */
+function runBoxes(pos: number[]): THREE.Box3[] {
+  const out: THREE.Box3[] = [];
+  for (let i = 0; i < pos.length; i += RUN * 9) out.push(new THREE.Box3().setFromArray(pos.slice(i, i + RUN * 9)).expandByScalar(1e-3));
+  return out;
 }
 
 export function splitTopLevel(name: string): string[] {
@@ -69,10 +96,18 @@ function threadLine(t: NonNullable<BodySnapshot['threads']>[number]): number[] {
 }
 
 const cache = new WeakMap<BodySnapshot, BodyModel>();
+/** By its points: another name or colour leaves the shape as it is. */
+const byShape = new WeakMap<Vec3[], BodyModel>();
 
 export function bodyModel(snap: BodySnapshot): BodyModel {
   const hit = cache.get(snap);
   if (hit) return hit;
+  const twin = byShape.get(snap.positions);
+  if (twin && twin.snap.faces === snap.faces) {
+    const m = { ...twin, snap };
+    cache.set(snap, m);
+    return m;
+  }
 
   const P = snap.positions.map(toThree);
   const faces = new Map(snap.faces.map((f) => [f.index, f]));
@@ -156,6 +191,7 @@ export function bodyModel(snap: BodySnapshot): BodyModel {
     threads: (snap.threads || []).flatMap(threadLine),
     geometry,
     faceOf,
+    runs: runBoxes(pos),
     faces,
     edges,
     outline: snap.edgeSegments.flatMap(([a, b]) => [...toThree(a).toArray(), ...toThree(b).toArray()]),
@@ -163,6 +199,7 @@ export function bodyModel(snap: BodySnapshot): BodyModel {
     box: new THREE.Box3().setFromPoints(P),
   };
   cache.set(snap, model);
+  byShape.set(snap.positions, model);
   return model;
 }
 

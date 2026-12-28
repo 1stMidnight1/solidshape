@@ -238,11 +238,12 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
       );
     case 'text':
       return (
-        <label className={`ss-dlg-row num ${x.off ? 'off' : ''}`} title={x.off}>
+        <label className={`ss-dlg-row num text ${x.off ? 'off' : ''}`} title={x.off}>
           <span className="lbl">{x.label}</span>
           <input
             type="text"
             className="ss-num"
+            placeholder={x.hint}
             defaultValue={String(v[x.key] ?? '')}
             disabled={Boolean(x.off)}
             onChange={(e) => f.setValue(x.key, e.target.value)}

@@ -34,7 +34,7 @@ export type Field =
   | { t: 'num'; key: string; label: string; unit?: 'mm' | 'deg' | ''; flip?: string; turn?: boolean; plusMinus?: boolean; /** A drawing instead of the caption, which becomes its tooltip. */ icon?: string; off?: string; /** Shown until something is typed. */ preset?: string }
   /** Two buttons for how one mate connector sits on another: turned over, and turned round by quarters. */
   | { t: 'facing'; key: string; quarter: string }
-  | { t: 'text'; key: string; label: string; off?: string }
+  | { t: 'text'; key: string; label: string; hint?: string; off?: string }
   | { t: 'file'; key: string; label: string; types: string }
   | { t: 'group'; key: string; label: string; kids: Field[] }
   | { t: 'check'; key: string; label: string; off?: string; kids?: Field[]; expand?: boolean };

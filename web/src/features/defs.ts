@@ -601,7 +601,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         t: 'check', key: 'variable', label: 'Variable fillet', expand: true,
         kids: [
           { t: 'num', key: 'endRadius', label: 'End radius', unit: 'mm', flip: 'varFlip' },
-          { t: 'text', key: 'mids', label: 'Points on edges (position: radius)' },
+          { t: 'text', key: 'mids', label: 'Points on edges', hint: 'Position: radius, such as 0.5: 3 mm' },
           { t: 'check', key: 'transition', label: 'Smooth transition' },
         ],
       },

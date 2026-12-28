@@ -987,6 +987,10 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-dlg-group .ss-dlg-row.num { height: 25px; padding-right: 0; }
 .ss-dlg-group .ss-num { flex: none; width: 79px; margin-left: auto; }
 .ss-dlg-row.num.off .ss-num { color: var(--ss-text-disabled); }
+/* A list typed as text needs the whole width: its label goes above it. */
+.ss-dlg-row.num.text { flex-direction: column; align-items: stretch; gap: 0; height: 47px; padding-right: 27px; }
+.ss-dlg-row.num.text .ss-num { flex: none; width: 100%; text-align: left; }
+.ss-dlg-row.num.text .ss-num::placeholder { color: var(--ss-text-disabled); }
 .ss-dlg-error, .ss-dlg-warn { margin: 6px 5px; padding: 5px 7px; background: var(--ss-error-bg); font-size: 12px; user-select: text; }
 .ss-dlg-warn { background: #5a4418; }
 

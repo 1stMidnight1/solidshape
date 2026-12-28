@@ -167,6 +167,24 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M10 3v14M4 7h12M6 17h8" /><path d="M4 7 2.5 12h3L4 7ZM16 7l-1.5 5h3L16 7Z" /></svg>;
     case 'assembly':
       return <svg {...s}><path d="M10 2.5 13.5 4.5v4L10 10.5 6.5 8.5v-4ZM6.5 4.5 10 6.5l3.5-2M10 6.5v4" /><path d="M3 12.5h5V17H3ZM12 12.5h5V17h-5Z" /></svg>;
+    case 'viewInsert':
+      return <svg {...s}><path d="M3 3.500h14v13H3Z" strokeOpacity="0.6" /><path d="M6 7h4.500v6H6Z" stroke="var(--ss-accent)" /><path d="M14 8v4M12 10h4" /></svg>;
+    case 'viewProjected':
+      return <svg {...s}><path d="M3 11h6v6H3Z" /><path d="M3 3h6v5H3ZM12 11h5v6h-5Z" stroke="var(--ss-accent)" strokeDasharray="2.200 1.800" /></svg>;
+    case 'viewAuxiliary':
+      return <svg {...s}><path d="M3 17V8l6 5v4Z" /><path d="m7 6.500 4-4.500 6 5-4 4.500Z" stroke="var(--ss-accent)" /></svg>;
+    case 'viewDetail':
+      return <svg {...s}><circle cx="6" cy="13.500" r="3" /><circle cx="13" cy="7" r="4.500" stroke="var(--ss-accent)" /><path d="M8.200 11.500 9.500 10M11 7.500h4M13 5.500v3.500" /></svg>;
+    case 'note':
+      return <svg {...s}><path d="M2.500 16.500 7 11h3" stroke="var(--ss-accent)" /><path d="m2.500 16.500.7-2.700M2.500 16.500l2.700-.8" stroke="var(--ss-accent)" /><path d="m10.500 13 3.250-9L17 13M11.700 10h4.200" /></svg>;
+    case 'centerMark':
+      return <svg {...s}><circle cx="10" cy="10" r="5" strokeOpacity="0.7" /><path d="M10 2v5M10 9v2M10 13v5M2 10h5M9 10h2M13 10h5" stroke="var(--ss-accent)" strokeWidth={1.300} /></svg>;
+    case 'centerLine':
+      return <svg {...s}><path d="M4 3.500v13M16 3.500v13" /><path d="M10 2v5M10 9v2M10 13v5" stroke="var(--ss-accent)" /></svg>;
+    case 'balloon':
+      return <svg {...s}><circle cx="12.500" cy="7" r="4.500" stroke="var(--ss-accent)" /><path d="M9.300 10.200 3 16.500M3 16.500l.5-2.800M3 16.500l2.800-.5M12 5.500l1-.7v4.400" /></svg>;
+    case 'sheetAdd':
+      return <svg {...s}><path d="M11 16.500H3v-13h14V9" /><path d="M15 12v6M12 15h6" stroke="var(--ss-accent)" /></svg>;
     case 'drawing':
       return <svg {...s}><path d="M3 3.5h14v13H3Z" /><path d="M5.5 6h5v4h-5ZM13 6h1.5M13 8h1.5M10.5 13.5H17M10.5 13.5v3" /></svg>;
     case 'cube':

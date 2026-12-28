@@ -1,4 +1,4 @@
-import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, TabItem } from './types';
+import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, TabItem, Vec2 } from './types';
 
 /** Names this window to the server, which then sends only what the window does not have yet. */
 const BROWSER = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -176,6 +176,16 @@ export const api = {
   /** Puts a tab of the document, or another instance like `occurrence`, into the open assembly. */
   insertInstance: (what: { studio: string; configuration?: number } | { occurrence: number }) =>
     requestJson<{ result: Record<string, any>; state: AppState }>('/api/assembly/insert', { method: 'POST', body: JSON.stringify(what) }),
+  /** A new tab with a drawing of another one. */
+  createDrawing: (what: { source: string; configuration?: number; template: string; projection: string; views: boolean }) => requestJson<{ state: AppState }>('/api/drawing/create', { method: 'POST', body: JSON.stringify(what) }),
+  /** Turns to a sheet. */
+  drawingSheet: (sheet: string) => requestJson<{ state: AppState }>('/api/drawing/sheet', { method: 'POST', body: JSON.stringify({ sheet }) }),
+  /** The dimension that clicks on lines and corners mean, and what it looks like with its text at `at`. */
+  drawingMeasure: (what: { sheet: string; picks: unknown[]; at: Vec2 | null; band: number }) =>
+    requestJson<{ params: Record<string, unknown>; text: string; layout: DimensionLayout | null }>('/api/drawing/measure', { method: 'POST', body: JSON.stringify(what) }),
+  /** The edge or outline that is drawn at a point. */
+  drawingLine: (what: { sheet: string; at: Vec2; band: number }) => requestJson<{ line: { view: string; edge?: Record<string, unknown>; face?: Record<string, unknown> } | null }>('/api/drawing/line', { method: 'POST', body: JSON.stringify(what) }),
+  exportDrawing: (what: { name: string; format: string; sheet?: string; dpi: number }) => requestJson<{ path: string; name: string }>('/api/drawing/export', { method: 'POST', body: JSON.stringify(what) }),
   updateMeta: (payload: Record<string, unknown>) =>
     requestJson<{ state: AppState }>('/api/meta', {
       method: 'POST',
@@ -235,6 +245,13 @@ export const api = {
     requestJson<{ commands: unknown }>(`/api/commands?q=${encodeURIComponent(q)}`),
 };
 
+/** Where the lines of a dimension lie on paper. */
+export interface DimensionLayout {
+  extension_lines?: Vec2[][];
+  dimension_lines?: Vec2[][];
+  arrows?: Array<{ tip: Vec2; points: Vec2 }>;
+  text_boxes?: Vec2[][];
+}
 export interface OwnMaterial {
   name: string;
   /** g/cm³ */
@@ -320,6 +337,14 @@ export function download(name: string, text: string) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+/** Brings a file that the server wrote to the computer the browser runs on. */
+export function save(file: { path: string; name: string }) {
+  const a = document.createElement('a');
+  a.href = `/api/file/download?path=${encodeURIComponent(file.path)}`;
+  a.download = file.name;
+  a.click();
 }
 
 /** Lets the user choose a file. */

@@ -97,7 +97,7 @@ const MENU_ICONS: Record<string, string> = {
   Transform: 'transform',
 };
 
-interface Shared {
+export interface Shared {
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -274,6 +274,38 @@ const AssemblyToolbarView: React.FC<
   );
 };
 export const AssemblyToolbar = steady(AssemblyToolbarView);
+
+/** `onTool` gets the id of a shortcut. */
+export const DrawingToolbar = steady<Shared & { tool: string | null; off: boolean; onTool: (id: string) => void }>((p) => {
+  const tool = (id: string, icon: string, tip: string, name = id): Tool => ({ icon, tip: tipOf(tip, id), active: p.tool === name, off: p.off, run: () => p.onTool(id) });
+  return (
+    <Toolbar
+      name="Drawing tools"
+      onOpenMenu={p.onOpenMenu}
+      onSearch={p.onSearch}
+      tools={[
+        ...history(p),
+        { ...(tool('insertView', 'viewInsert', 'Insert view') as Exclude<Tool, '|'>), label: 'View' },
+        '|',
+        tool('projectedView', 'viewProjected', 'Projected view'),
+        tool('auxiliaryView', 'viewAuxiliary', 'Auxiliary view'),
+        tool('sectionView', 'section', 'Section view'),
+        tool('detailView', 'viewDetail', 'Detail view'),
+        '|',
+        tool('drawDimension', 'dimension', 'Dimension', 'dimension'),
+        tool('note', 'note', 'Note'),
+        tool('centerMark', 'centerMark', 'Center mark'),
+        tool('centerLine', 'centerLine', 'Center line'),
+        tool('balloon', 'balloon', 'Balloon'),
+        '|',
+        tool('partsList', 'bom', 'Parts list'),
+        '|',
+        tool('addSheet', 'sheetAdd', 'Add sheet'),
+        tool('sheetProperties', 'notes', 'Sheet properties'),
+      ]}
+    />
+  );
+});
 
 export interface ConstraintTool {
   command: string;

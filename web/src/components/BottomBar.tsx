@@ -17,6 +17,8 @@ interface BottomBarProps {
   onDuplicateTab: (id: string) => void;
   onImport: () => void;
   onMaterials: () => void;
+  /** A drawing of the tab with this key, or of one that is still to be chosen. */
+  onDraw: (key: string | null) => void;
   onOpenMenu: (x: number, y: number, entries: MenuEntry[]) => void;
 }
 
@@ -32,6 +34,7 @@ const BottomBarView: React.FC<BottomBarProps> = ({
   onDuplicateTab,
   onImport,
   onMaterials,
+  onDraw,
   onOpenMenu,
 }) => {
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -50,7 +53,7 @@ const BottomBarView: React.FC<BottomBarProps> = ({
       { label: 'Create Part Studio', icon: 'cube', onClick: () => onAddTab('part-studio') },
       { label: 'Create Assembly', icon: 'assembly', onClick: () => onAddTab('assembly') },
       { label: 'Create Variable Studio', icon: 'variable', onClick: () => onAddTab('variable-studio') },
-      off('Create Drawing…', 'notes', 'Planned: SolidCraft supports drawings'),
+      { label: 'Create Drawing…', icon: 'drawing', onClick: () => onDraw(null) },
       off('Create folder', 'folder', 'Not available'),
       { separator: true, label: '' },
       { label: 'Import…', icon: 'export', tooltip: 'STEP, STL, 3MF or OBJ, into a new Part Studio', onClick: onImport },
@@ -74,7 +77,8 @@ const BottomBarView: React.FC<BottomBarProps> = ({
           }}
           onContextMenu={(e) => {
             e.preventDefault();
-            onOpenMenu(e.clientX, e.clientY - 105, [
+            const drawable = tab.type === 'part-studio' || tab.type === 'assembly';
+            onOpenMenu(e.clientX, e.clientY - (drawable ? 131 : 105), [
               {
                 label: 'Rename',
                 onClick: () => {
@@ -83,7 +87,8 @@ const BottomBarView: React.FC<BottomBarProps> = ({
                 },
               },
               { label: 'Properties…', onClick: () => onTabProperties(tab.id) },
-              { label: 'Export…', onClick: () => onExportTab(tab.id) },
+              { label: 'Export…', disabled: tab.type === 'variable-studio', onClick: () => onExportTab(tab.id) },
+              ...(drawable ? [{ label: `Create drawing of ${tab.name}…`, onClick: () => onDraw(tab.key) }] : []),
               { label: 'Duplicate', onClick: () => onDuplicateTab(tab.id) },
               {
                 label: 'Delete',

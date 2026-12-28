@@ -1,17 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, type DimensionLayout as Layout } from '../api';
 import type { DrawingState, SheetObject } from '../types';
 
 type P2 = [number, number];
 export type SheetTool = 'insertView' | 'projectedView' | 'auxiliaryView' | 'sectionView' | 'detailView' | 'dimension' | 'note' | 'centerMark' | 'centerLine' | 'balloon';
 /** A click on a line, or on the corner where two of them meet. */
 export type Pick = { at: P2 } | { corner: [P2, P2] };
-interface Layout {
-  extension_lines?: P2[][];
-  dimension_lines?: P2[][];
-  arrows?: Array<{ tip: P2; points: P2 }>;
-  text_boxes?: P2[][];
-}
 export interface SheetHandle {
   fit: () => void;
   zoom: (by: number) => void;
@@ -299,10 +293,7 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
     let u: P2 = [(b[0] - a[0]) / n, (b[1] - a[1]) / n];
     if (Math.abs(u[0]) < 0.09) u = [0, Math.sign(u[1]) || 1];
     else if (Math.abs(u[1]) < 0.09) u = [Math.sign(u[0]), 0];
-    const reach = (s: number) => {
-      const spans = [0, 1].map((k) => (Math.abs(u[k]) < 1e-9 ? Infinity : (((u[k] * s > 0 ? view.max[k] : view.min[k]) - a[k]) * s) / (u[k] * s) / 1));
-      return Math.min(...spans.map((x) => Math.abs(x))) + 5;
-    };
+    const reach = (s: number) => Math.min(...[0, 1].map((k) => (Math.abs(u[k]) < 1e-9 ? Infinity : Math.abs(((u[k] * s > 0 ? view.max[k] : view.min[k]) - a[k]) / u[k])))) + 5;
     const [f, t] = [reach(-1), reach(1)];
     return [
       [a[0] - u[0] * f, a[1] - u[1] * f],
@@ -486,7 +477,6 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
   const [slid, setSlid] = useState<P2 | null>(null);
 
   const down = (e: React.PointerEvent) => {
-    if ((e.target as Element).closest('.ss-dlg')) return;
     const q = paperAt(e);
     const pan = e.button !== 0 || e.shiftKey;
     const o = tool || pan ? null : objectAt(e, q);

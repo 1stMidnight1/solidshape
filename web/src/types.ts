@@ -297,8 +297,41 @@ export interface AppState {
   composites: CompositePart[];
   configs: ConfigTable;
   assembly: AssemblyState | null;
+  drawing: DrawingState | null;
   /** What the Properties dialog holds, by part; '' is the Part Studio. */
   props: Record<string, PropertyValues>;
+}
+/** A drawing with one of its sheets. Places are in millimetres on paper, from the lower left corner. */
+export interface DrawingState {
+  id: string;
+  projection: string;
+  tangentEdges: string;
+  /** The sheet that is shown. */
+  sheet: string;
+  sheets: SheetInfo[];
+  objects: SheetObject[];
+  /** The sheet as SolidCraft draws it; none while a view cannot be drawn, and why. */
+  svg: string | null;
+  refused: string | null;
+}
+export interface SheetInfo {
+  id: string;
+  name: string;
+  size: Vec2;
+  scale: string | null;
+  /** Texts of the title block. */
+  cells: Array<{ name: string; text: string; own: boolean }>;
+  tables: string[];
+  views: Array<{ id: string; kind: string; label: string; parent?: string; side?: string; holds: string[]; why: string | null }>;
+}
+export interface SheetObject {
+  id: string;
+  /** What the picture calls it. */
+  n: string;
+  kind: string;
+  min: Vec2;
+  max: Vec2;
+  why: string | null;
 }
 /** What an assembly is made of. */
 export interface AssemblyState {

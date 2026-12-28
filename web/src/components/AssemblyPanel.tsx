@@ -42,7 +42,7 @@ interface AssemblyPanelProps {
 }
 
 /** A name that becomes a text box while it is changed. */
-const Name: React.FC<{ name: string; edited: string; editing: boolean; onDone: () => void; onCommit: (n: string) => Promise<unknown> }> = ({ name, edited, editing, onDone, onCommit }) => {
+export const Name: React.FC<{ name: string; edited: string; editing: boolean; onDone: () => void; onCommit: (n: string) => Promise<unknown> }> = ({ name, edited, editing, onDone, onCommit }) => {
   const [said, setSaid] = useState<string | null>(null);
   const dropped = useRef(false);
   if (!editing) return <span className="name">{said ?? name}</span>;

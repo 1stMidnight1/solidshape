@@ -182,6 +182,7 @@ export function instanceMenu(picked: InstanceItem[], state: AppState, a: Actions
     item(grounded ? 'Unground' : 'Ground', () => a.ground(picked.map((o) => o.id), !grounded), { shortcut: keyOf('ground') }),
     picked.length > 1 && item('Rigid group', () => a.rigidGroup(picked.map((o) => o.id)), { shortcut: keyOf('rigidGroup') }),
     SEP,
+    names.length === 1 && item('Edit appearance…', () => a.appearance(names[0]), { shortcut: keyOf('appearances') }),
     ...looks(names, state, a, ''),
     SEP,
     item('Export…', () => a.exportBodies(names), { shortcut: keyOf('export') }),

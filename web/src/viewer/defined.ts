@@ -28,11 +28,11 @@ export function definedCurves(detail: SketchDetail): Set<string> {
   for (let grew = true; grew; ) {
     grew = false;
     for (const k of constraints) {
-      if (k.type !== 'parallel' && k.type !== 'perpendicular') continue;
+      if (k.type !== 'parallel' && k.type !== 'collinear' && k.type !== 'perpendicular') continue;
       for (const [a, b] of [[num(k.a), num(k.b)], [num(k.b), num(k.a)]]) {
         const axis = along.get(a);
         if (axis == null || b < 0 || along.has(b)) continue;
-        along.set(b, k.type === 'parallel' ? axis : axis ? 0 : 1);
+        along.set(b, k.type !== 'perpendicular' ? axis : axis ? 0 : 1);
         grew = true;
       }
     }

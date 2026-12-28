@@ -401,7 +401,7 @@ function markOffsets(detail) {
       c.offset = true;
       if (loose) c.fully_constrained = false;
     }
-    if (loose) for (const p of detail.points || []) if (points.has(p.id)) p.fully_constrained = false;
+    if (loose) for (const p of detail.points || []) if (points.has(p.id)) p.fixed = p.fully_constrained = false;
   }
 }
 

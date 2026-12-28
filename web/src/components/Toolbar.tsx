@@ -233,7 +233,7 @@ export const SketchToolbar: React.FC<
   const [rect, setRect] = React.useState<SketchTool>('rectCorner');
   const pick = (t: SketchTool) => () => p.onTool(p.tool === t ? 'select' : t);
   const tool = (t: SketchTool, icon: string, tip: string, menu?: MenuEntry[]): Tool => ({ icon, tip, menu, active: p.tool === t, off: !p.ready, run: pick(t) });
-  const entry = (label: string, t: SketchTool, shortcut?: string): MenuEntry => ({ label, shortcut, checked: p.tool === t, onClick: () => p.onTool(t) });
+  const entry = (label: string, t: SketchTool, shortcut?: string, icon?: string): MenuEntry => ({ label, shortcut, icon, checked: p.tool === t, onClick: () => p.onTool(t) });
   const [last, setLast] = React.useState<Record<'corner' | 'cut', SketchTool>>({ corner: 'sketchFillet', cut: 'trim' });
   React.useEffect(() => {
     if (p.tool === 'sketchFillet' || p.tool === 'sketchChamfer') setLast((l) => ({ ...l, corner: p.tool }));
@@ -273,13 +273,13 @@ export const SketchToolbar: React.FC<
         { icon: 'construction', tip: 'Construction (q)', active: p.construction, off: !p.ready, run: p.onConstruction },
         '|',
         tool(last.corner, last.corner, last.corner === 'sketchFillet' ? 'Sketch fillet (shift+f)' : 'Chamfer', [
-          entry('Fillet', 'sketchFillet', 'shift+f'),
-          entry('Chamfer', 'sketchChamfer'),
+          entry('Fillet', 'sketchFillet', 'shift+f', 'sketchFillet'),
+          entry('Chamfer', 'sketchChamfer', undefined, 'sketchChamfer'),
         ]),
         tool(last.cut, last.cut === 'split' ? 'sketchSplit' : last.cut, last.cut === 'trim' ? 'Trim (m)' : last.cut === 'extend' ? 'Extend (x)' : 'Split', [
-          entry('Trim', 'trim', 'm'),
-          entry('Extend', 'extend', 'x'),
-          entry('Split', 'split'),
+          entry('Trim', 'trim', 'm', 'trim'),
+          entry('Extend', 'extend', 'x', 'extend'),
+          entry('Split', 'split', undefined, 'sketchSplit'),
         ]),
         tool('offset', 'offset', 'Offset (o)', [entry('Offset', 'offset', 'o'), planned('Slot')]),
         { icon: 'mirror', tip: 'Mirror (planned)', off: true },

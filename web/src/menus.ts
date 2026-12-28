@@ -1,4 +1,4 @@
-import type { AppState, CompositePart, DialogKind, FolderItem, MenuEntry, SelectionItem, TimelineItem } from './types';
+import type { AppState, CompositePart, DialogKind, FolderItem, InstanceItem, JointItem, MenuEntry, SelectionItem, TimelineItem } from './types';
 import { isCurve, isPlane, isSketch, rowItem } from './components/LeftPanel';
 import { bodyItem } from './viewer/bodyModel';
 import { planeItem } from './viewer/pick';
@@ -42,6 +42,15 @@ export interface Actions {
   clear(): void;
   other(x: number, y: number): void;
   finishSketch(): void;
+  openTab(id: string): void;
+  duplicate(instance: number): void;
+  ground(instances: number[], on: boolean): void;
+  rigidGroup(instances: number[]): void;
+  removeInstances(instances: number[], joints: number[]): void;
+  editJoint(j: JointItem): void;
+  /** Opens the sliders of what it can move. */
+  moveJoint(j: JointItem): void;
+  changeJoint(j: JointItem, to: { flip?: boolean; suppressed?: boolean }): void;
   construction(refs: string[]): void;
 }
 
@@ -112,7 +121,7 @@ export function planeMenu(s: SelectionItem, state: AppState, a: Actions): MenuEn
 }
 
 /** What a part can have done to it, in its own menu and in that of its faces. */
-function looks(names: string[], state: AppState, a: Actions, of: string): MenuEntry[] {
+export function looks(names: string[], state: AppState, a: Actions, of: string): MenuEntry[] {
   const list = state.bodies.filter((b) => names.includes(b.name));
   const visible = list.some((b) => b.visible);
   const clear = list.length > 0 && list.every((b) => b.opacity < 1);
@@ -157,6 +166,42 @@ export function compositeMenu(c: CompositePart, names: string[], state: AppState
     item('Zoom to selection', () => a.zoomTo(names.map(bodyItem))),
     SEP,
     item('Dissolve composite part', () => a.dissolve(c), { danger: true }),
+  ]);
+}
+
+export function instanceMenu(picked: InstanceItem[], state: AppState, a: Actions): MenuEntry[] {
+  const one = picked.length === 1 ? picked[0] : null;
+  const from = one && state.tabs.find((t) => t.key === one.source);
+  const names = picked.flatMap((o) => o.bodies);
+  const grounded = picked.every((o) => o.grounded);
+  return tidy([
+    one && item('Rename', () => a.rename(`i${one.id}`), { shortcut: keyOf('rename') }),
+    from && item(`Open ${from.name}`, () => a.openTab(from.id)),
+    one && item('Duplicate', () => a.duplicate(one.id)),
+    SEP,
+    item(grounded ? 'Unground' : 'Ground', () => a.ground(picked.map((o) => o.id), !grounded), { shortcut: keyOf('ground') }),
+    picked.length > 1 && item('Rigid group', () => a.rigidGroup(picked.map((o) => o.id)), { shortcut: keyOf('rigidGroup') }),
+    SEP,
+    names.length === 1 && item('Edit appearance…', () => a.appearance(names[0]), { shortcut: keyOf('appearances') }),
+    ...looks(names, state, a, ''),
+    SEP,
+    item('Export…', () => a.exportBodies(names), { shortcut: keyOf('export') }),
+    item('Zoom to selection', () => a.zoomTo(names.map(bodyItem)), { shortcut: keyOf('zoomTo') }),
+    SEP,
+    item('Delete', () => a.removeInstances(picked.map((o) => o.id), []), { danger: true, shortcut: keyOf('delete') }),
+  ]);
+}
+
+export function jointMenu(j: JointItem, a: Actions): MenuEntry[] {
+  return tidy([
+    item('Rename', () => a.rename(`j${j.id}`), { shortcut: keyOf('rename') }),
+    item('Edit…', () => a.editJoint(j), { shortcut: keyOf('edit') }),
+    j.values.length > 0 && !j.suppressed && item('Move…', () => a.moveJoint(j)),
+    item('Flip', () => a.changeJoint(j, { flip: !j.flip })),
+    SEP,
+    item(j.suppressed ? 'Unsuppress' : 'Suppress', () => a.changeJoint(j, { suppressed: !j.suppressed }), { shortcut: keyOf('suppress') }),
+    SEP,
+    item('Delete', () => a.removeInstances([], [j.id]), { danger: true, shortcut: keyOf('delete') }),
   ]);
 }
 

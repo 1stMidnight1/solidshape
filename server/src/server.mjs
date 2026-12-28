@@ -10,7 +10,7 @@ import { PARAMETERS, WHOLE, SolidCraftBridge, findSolidCraftCli } from './solidc
 import { readImages, readWires } from './images.mjs';
 import { readOwn, writeWithOwn } from './scfile.mjs';
 import { Shape, Slots, allShapes, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile } from './cache.mjs';
-import { classifyBodyGeometry, guessGeometry, readStl } from './geometry.mjs';
+import { classifyBodyGeometry, guessGeometry, readStl, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
 import { Links, stateOf } from './links.mjs';
 import { History } from './history.mjs';
@@ -78,6 +78,8 @@ function freshTabMeta() {
     partsWas: {},
     /** Composite parts, { id, name, closed, bodies }: parts listed as one. The model knows nothing of them. */
     composites: [],
+    /** In an assembly: component -> key of the tab it comes from. */
+    sources: {},
     /** Keys of the Variable Studios whose variables were inserted -> the names of those variables. */
     uses: {},
     /** Part name -> what its Properties dialog holds. */
@@ -379,11 +381,24 @@ async function bringMaterial(name) {
 /** What was done since the last line of the history, as far as the features themselves do not tell. */
 const told = new Set();
 const edited = (id) => (activeTab().edited ??= new Set()).add(Number(id));
+/** What the open assembly calls its instances, joints and relations. */
+let calls = { instances: new Map(), joints: new Map(), links: [] };
 function tellOf(command, params) {
+  const [part, joint] = [calls.instances.get(params?.occurrence) ?? 'instance', calls.joints.get(params?.joint) ?? 'joint'];
   if (/^edit\.(undo|redo)$/.test(command)) told.add(command === 'edit.undo' ? 'Undo' : 'Redo');
   else if (command === 'body.rename') told.add(`Rename : ${params.body} to ${params.name}`);
   else if (command === 'material.assign') told.add('Assign material');
   else if (command === 'document.units') told.add('Edit : Units');
+  else if (command === 'occurrence.drag' || command === 'occurrence.move' || command === 'joint.reach') told.add(`Move : ${part}`);
+  else if (command === 'joint.drive') told.add(`Move : ${joint}`);
+  else if (command === 'occurrence.ground') told.add(`${params.grounded ? 'Ground' : 'Unground'} : ${part}`);
+  else if (command === 'joint.edit') told.add(params.suppressed == null ? `Edit : ${joint}` : `${params.suppressed ? 'Suppress' : 'Unsuppress'} : ${joint}`);
+  else if (/^joint\.(gear|rack_pinion|screw|motion_link)$/.test(command)) told.add(`Insert relation : ${[params.joint, params.a, params.b].map((id) => calls.joints.get(id)).filter(Boolean).join(', ')}`);
+  else if (command === 'joint.rigid_group') told.add('Insert rigid group');
+  else if (command === 'joint.delete') told.add(`Delete relation : ${calls.links[params.link] ?? ''}`);
+  else if (command === 'selection.delete')
+    for (const name of [...(params.occurrences || []).map((id) => calls.instances.get(id)), ...(params.joints || []).map((id) => calls.joints.get(id))]) told.add(`Delete : ${name}`);
+  else if (command === 'component.rename') told.add(`Rename : ${params.name}`);
   else if (command === 'config.activate') told.add(`Show configuration : ${params.row}`);
   else if (command.startsWith('config.')) told.add('Edit : Configurations');
   else if (command === 'timeline.group') told.add('Insert folder');
@@ -406,7 +421,7 @@ function describe(design) {
     for (const [id, f] of now) {
       const old = was.get(id);
       if (steps.has(id)) continue;
-      if (!old) lines.push(`Insert feature : ${f.name}`);
+      if (!old) !told.has(`Insert : ${f.name}`) && lines.push(`Insert feature : ${f.name}`);
       else if (old.name !== f.name) lines.push(`Rename : ${old.name} to ${f.name}`);
       else if (old.off !== f.off) lines.push(`${f.off ? 'Suppress' : 'Unsuppress'} : ${f.name}`);
       else if (tab.edited?.has(id)) lines.push(`Edit : ${f.name}`);
@@ -752,7 +767,7 @@ async function showTab(tab) {
   await syncTab(bridge, tab);
   const now = await bridge.inspect();
   if (now.revision === tab.loaded.revision) return;
-  if (tab.type === 'part-studio') await nameParts(null, had, [], true);
+  if (tab.type !== 'assembly') await nameParts(null, had, [], true);
   // It is no step of the user's that could be undone.
   await saveActiveTabSnapshot();
   await loadTab(tab);
@@ -760,6 +775,11 @@ async function showTab(tab) {
 
 /** Where a command names a studio of the document, it gets the file that studio is in. */
 async function withStudio(job) {
+  // A joint is changed as such, and where its parts are now.
+  if (job?.command === 'joint.create' && job.editing != null) {
+    const { limits, ...params } = job.params;
+    return { ...job, again: { command: 'joint.edit', params: { ...params, joint: job.editing.id ?? job.editing } }, always: true, limits };
+  }
   const key = /^@studio:(.+)$/.exec(job?.params?.path ?? '')?.[1];
   if (!key) return job;
   const source = tabOf(key);
@@ -771,7 +791,8 @@ async function withStudio(job) {
   const component = job.editing != null ? tm().built[job.editing?.id ?? job.editing]?.component : null;
   // The component stays the same one, with whatever comes after it.
   const again = component != null ? { command: 'component.relink', params: { component, path: file, parameters: params.parameters ?? null, configuration: params.configuration ?? null } } : null;
-  return { ...job, params: { ...params, path: file }, again, source: key };
+  // An assembly comes as one thing, not as the components it is made of.
+  return { ...job, params: { ...params, path: file, ...(source.type === 'assembly' ? { structure: false } : {}) }, again, source: key };
 }
 /** Takes inserted variables out again. Those still in use stay, as this studio's own. */
 async function dropVariables(names, br = bridge) {
@@ -812,9 +833,46 @@ function lookAfter(command) {
  * With `soon`, parts that take long to read come as their triangles only, marked `rough`. With `probe` nothing is
  * read: `open` tells what would be.
  */
-async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, { soon = false, probe = false } = {}) {
+/** In an assembly: what the parts are, and where each instance of them stands: { name, of, place, instance }. */
+async function placements(br) {
+  const [tree] = await br.ask([['component.list', { compact: true, bodies: true }]]);
+  const root = tree?.components.find((c) => c.id === 0)?.children ?? [];
+  const list = [];
+  const components = (tree?.components || []).filter((c) => c.id !== 0);
+  // The first instance of a component has the plain names.
+  for (const c of components) c.occurrences.forEach((o, i) => list.push(...c.bodies.map((of) => ({ name: i ? `${of} (${o.name})` : of, of, place: o.transform?.flat() ?? null, instance: o.id, component: c.id }))));
+  const instances = components.flatMap((c) => c.occurrences.map((o) => ({ id: o.id, component: c.id, name: o.name, grounded: o.grounded })));
+  instances.sort((a, b) => root.indexOf(a.id) - root.indexOf(b.id));
+  return { list, instances, components };
+}
+/** Part -> where its first instance stands. The engine gives faces and edges there, but triangles where they were drawn. */
+const homes = (placed) => new Map(placed.list.filter((p) => p.name === p.of).map((p) => [p.of, p.place]));
+
+/** The parts of an assembly, each where its instance stands and in the colour it has in its own studio. */
+async function snapshotAssembly(br, includeHidden, read, options) {
+  const placed = await placements(br);
+  const r = await snapshotBodiesFrom(br, true, read, { ...options, placed });
+  if (options.probe) return r;
+  const shapes = new Map(r.bodies.map((b) => [b.name, b]));
+  const sources = tm().sources;
+  for (const key of new Set(Object.values(sources))) if (tabOf(key)) await readPendingMeta(tabOf(key));
+  const alone = placed.list.some((p) => tm().isolated?.includes(p.name)) ? tm().isolated : null;
+  const bodies = placed.list.flatMap(({ name, of, place, instance, component }) => {
+    const shape = shapes.get(of);
+    if (!shape) return [];
+    const from = tabOf(sources[component])?.meta;
+    const plain = of.replace(/ \(\d+\)$/, '');
+    const color = tm().bodyColors[name] || from?.bodyColors[plain] || null;
+    return [{ ...shape, name, place, instance, visible: includeHidden || isShown(name, alone), color, opacity: tm().bodyOpacity[name] ?? from?.bodyOpacity[plain] ?? 1 }];
+  });
+  return { ...r, bodies };
+}
+
+async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, { soon = false, probe = false, placed = null } = {}) {
+  if (!placed && activeTab().type === 'assembly') return snapshotAssembly(br, includeHidden, read, { soon, probe });
   const design = await br.inspect();
-  const names = (design.bodies || []).map((b) => b.name).filter(Boolean);
+  const home = placed && homes(placed);
+  const names = home ? [...home.keys()] : (design.bodies || []).map((b) => b.name).filter(Boolean);
   if (!names.length) return { design, bodies: [], open: [] };
   const alone = names.some((n) => tm().isolated?.includes(n)) ? tm().isolated : null;
   const marks = twin.marks(br, design);
@@ -831,7 +889,7 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
       const made = makers.get(name);
       const own = threads.filter((t) => t.body === name).map(({ body, ...t }) => t);
       if (!made?.length) {
-        open.push({ name, key: null, threads: own });
+        open.push({ name, key: null, threads: own, home: home?.get(name) });
         continue;
       }
       const at = count.get(made.join()) ?? 0;
@@ -847,7 +905,7 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
         if (known) keepShape(key, known);
       }
       if (known) found.set(name, known);
-      else open.push({ name, key, threads: own, mine, both });
+      else open.push({ name, key, threads: own, mine, both, home: home?.get(name) });
     }
   };
   look();
@@ -982,18 +1040,25 @@ async function readShapes(br, list) {
   const read = await br.readBodies(list.map((b) => b.name), largeMesh);
   return read.map(({ name, size, mesh, faces, edges }, i) => {
     let shape = NO_SHAPE;
+    const { home } = list[i];
+    if (home) {
+      [faces, edges] = [unplace(home, faces), unplace(home, edges)];
+      if (mesh && tooLarge.has(name)) mesh = { ...mesh, positions: mesh.positions.map((p) => unplace(home, p)) };
+    }
     if (mesh) {
       const { positions = [], triangles = [] } = mesh;
       const { triFaceIds, edgeSegments, edgePolylines } = classifyBodyGeometry(positions, triangles, faces, edges);
       shape = new Shape({ positions, triangles, faces, edges, triFaceIds, edgeSegments, edgePolylines, threads: list[i].threads.filter((t) => faces.some((f) => isCut(f, t))) });
     }
-    const body = { name, volumeMm3: size.volume_mm3 ?? null, areaMm2: size.area_mm2 ?? null, bounds: size.bbox ?? null, shape };
+    const body = { name, volumeMm3: size.volume_mm3 ?? null, areaMm2: size.area_mm2 ?? null, bounds: home && mesh ? boundsOf(mesh.positions) : size.bbox ?? null, shape };
     if (list[i].key && mesh) keepShape(list[i].key, body);
     faceCount.set(name, faces.length);
     volumes.set(name, body.volumeMm3);
     return body;
   });
 }
+
+const boundsOf = (points) => ({ min: [0, 1, 2].map((k) => points.reduce((m, p) => Math.min(m, p[k]), Infinity)), max: [0, 1, 2].map((k) => points.reduce((m, p) => Math.max(m, p[k]), -Infinity)) });
 
 /** Part -> its volume when it was last read, null for surfaces. */
 const volumes = new Map();
@@ -1002,8 +1067,9 @@ const volumes = new Map();
 async function readQuickly(br, list) {
   const meshes = await readMeshes(br, list.map((b) => b.name));
   return Promise.all(
-    list.map(async ({ name, threads }, i) => {
-      const { positions = [], triangles = [] } = meshes[i] ?? {};
+    list.map(async ({ name, threads, home }, i) => {
+      let { positions = [], triangles = [] } = meshes[i] ?? {};
+      if (home && tooLarge.has(name)) positions = positions.map((p) => unplace(home, p));
       const { faces, triFaceIds, edgeSegments, volume, closed } = guessGeometry(positions, triangles);
       // A large mesh may have tiny gaps, which make no surface of a part.
       const solid = closed || (volumes.has(name) ? volumes.get(name) != null : tooLarge.has(name) && !/^Surface/.test(name));
@@ -1396,8 +1462,46 @@ async function collectFullState(exact = false) {
     props: slots.get('props', tm().props),
     uses: tm().uses,
     configs: slots.get('configs', configs),
+    assembly: slots.get('assembly', activeTab().type === 'assembly' ? await assemblyOf(bridge) : null),
     composites: slots.get('composites', tm().composites),
   };
+}
+
+/** The instances and joints of an assembly. */
+async function assemblyOf(br) {
+  const [{ instances, list }, [found]] = await Promise.all([placements(br), br.ask([['joint.list', {}]])]);
+  const free = new Map((found?.dof || []).map((d) => [d.occurrence, d.dof]));
+  const why = (id) => [...(found?.errors || []), ...(found?.conflicts || [])].find((e) => (e.joint ?? e) === id);
+  const joints = (found?.joints || []).map((j) => {
+    const bad = why(j.id);
+    return {
+      id: j.id, name: j.name, type: j.type, a: j.a, b: j.b, suppressed: j.suppressed, flip: j.flip, offset: j.offset, angle: j.angle,
+      values: j.values.map(({ name, unit, value, limits }) => ({ name, unit, value, limits })),
+      at: j.frame_a ?? j.frame_b ?? null,
+      error: bad ? String(bad.message ?? bad.error ?? bad.why ?? 'It cannot be solved together with the others.') : j.inactive ? 'One of its parts is not there.' : null,
+      ui: tm().featureUi[j.id] ?? null,
+    };
+  });
+  twin.saw(Math.max(0, ...instances.map((o) => o.id), ...joints.map((j) => j.id)));
+  const named = new Map(joints.map((j) => [j.id, j.name]));
+  calls = { instances: new Map(instances.map((o) => [o.id, o.name])), joints: named, links: (found?.links || []).map((l) => `${named.get(l.a)}, ${named.get(l.b)}`) };
+  return {
+    instances: instances.map((o) => ({ ...o, source: tm().sources[o.component] ?? null, free: free.get(o.id) ?? 6, bodies: list.filter((p) => p.instance === o.id).map((p) => p.name) })),
+    joints,
+    links: (found?.links || []).map((l, index) => ({ ...l, index })),
+  };
+}
+
+const corners = ({ min, max }) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]]);
+const moved = (place, p) => (place ? [0, 1, 2].map((k) => place[k] * p[0] + place[4 + k] * p[1] + place[8 + k] * p[2] + place[12 + k]) : p);
+/** Puts a new instance beside the others, if it landed on one of them. */
+async function setAside(occurrence) {
+  const { bodies } = await snapshotBodiesFrom(bridge, true);
+  const boxOf = (own) => boundsOf(bodies.filter((b) => (b.instance === occurrence) === own && b.bounds).flatMap((b) => corners(b.bounds).map((p) => moved(b.place, p))));
+  const [mine, rest] = [boxOf(true), boxOf(false)];
+  if (!Number.isFinite(mine.min[0]) || !Number.isFinite(rest.min[0]) || [0, 1, 2].some((k) => mine.min[k] >= rest.max[k] - 1e-6 || mine.max[k] <= rest.min[k] + 1e-6)) return;
+  const gap = Math.max(5, Math.round((mine.max[0] - mine.min[0]) * 0.2));
+  await bridge.execute('occurrence.move', { occurrence, translate: [Math.round(rest.max[0] + gap - mine.min[0]), 0, 0], space: 'world' });
 }
 
 /** The table of configurations: rows that set the same variables, and features that not all of them have. */
@@ -1622,6 +1726,24 @@ function carryName({ kind, id, from, to }, back) {
   } else if (meta.hiddenPlanes.delete(from)) meta.hiddenPlanes.add(to);
 }
 
+/** Parts of an assembly are named after their instances, so their names change along with those. `was`: where everything stood before. */
+async function followInstances(was) {
+  const tell = (list) => {
+    const count = new Map();
+    return new Map(list.map((p) => [`${p.instance}:${count.set(p.instance, (count.get(p.instance) ?? 0) + 1).get(p.instance)}`, p.name]));
+  };
+  const [old, now] = [tell(was), tell((await placements(bridge)).list)];
+  const renamed = [...old].filter(([k, name]) => now.has(k) && now.get(k) !== name).map(([k, from]) => ({ kind: 'body', from, to: now.get(k) }));
+  for (const [k, name] of old) if (!now.has(k)) forgetLook(name);
+  if (!renamed.length) return;
+  const depth = (await bridge.inspect())?.undo ?? 0;
+  tm().renames = tm().renames.filter((r) => r.on);
+  for (const r of renamed) {
+    tm().renames.push({ ...r, depth, on: true });
+    carryName(r);
+  }
+}
+
 /** Undo and redo of a rename. */
 function syncRenames(depth) {
   for (const r of [...tm().renames].reverse()) if (r.on && depth < r.depth) carryName(r, true), (r.on = false);
@@ -1665,6 +1787,18 @@ function withNames(id, value) {
 
 /** Changes a feature made with `runFeature`, keeping its place and its id. */
 async function changeFeature(id, job) {
+  if (job.command === 'joint.create') {
+    await bridge.execute(job.again.command, job.again.params);
+    // Limits have a command of their own.
+    let done = 1;
+    try {
+      for (const [index, l] of (job.limits || []).entries()) done += Boolean(await bridge.execute('joint.limits', { joint: id, index, ...(l ? { min: l[0], max: l[1] } : {}) }));
+    } catch (e) {
+      await bridge.run(Array(done).fill(['edit.undo', {}]));
+      throw e;
+    }
+    return { joint: id };
+  }
   if (job.again) return { ...(await bridge.execute(job.again.command, job.again.params)), component: job.again.params.component };
   const { command, params = {}, before = [], or, steps, setup = [] } = withNames(id, job);
   for (const s of setup) await bridge.execute(s.command, s.params);
@@ -1807,14 +1941,14 @@ async function computePreview(job) {
 /** Parts the last preview made or changed. The next one very likely has the same, so they are asked for along with it. */
 const likely = new Map();
 
-async function runPreview({ command, params = {}, again = null, name = null, before = [], or, steps, setup, editing = null, finalPreview = false, ghost = null, iso = 0 }, d, late) {
+async function runPreview({ command, params = {}, again = null, always = false, name = null, before = [], or, steps, setup, editing = null, finalPreview = false, ghost = null, iso = 0 }, d, late) {
   const br = previewBridge;
   // A sketch that is open would be finished by the feature, which undo does not take back.
   if (d.active_sketch != null) {
     await br.execute('sketch.finish', {}).catch(() => {});
     twin.drop('a sketch was open');
   }
-  const whole = editing && finalPreview && !steps && !before.length;
+  const whole = editing && (always || finalPreview) && !steps && !before.length;
   const position = editing && !whole ? editing.position - 1 : null;
   const simple = !before.length && !steps && !setup?.length && !or && command !== 'canvas.decal' && d.active_sketch == null;
   const read = iso ? readShapes : readQuickly;
@@ -1928,7 +2062,7 @@ async function finalBodies() {
 }
 
 /** Commands that only read. */
-const READS = /^(inspect\.measure|model\.\w+|material\.list|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;
+const READS = /^(inspect\.(measure|interference)|assembly\.bom|model\.\w+|material\.list|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;
 
 const PICTURES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
@@ -2072,7 +2206,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       if (!body?.command) return sendJson(res, 400, { error: 'Missing preview command' });
       try {
-        const preview = await computePreview(body.params?.path ? await bridge.runSerial(() => withStudio(body)) : body);
+        const preview = await computePreview(body.params?.path || body.command === 'joint.create' ? await bridge.runSerial(() => withStudio(body)) : body);
         return sendJson(res, 200, preview);
       } catch (err) {
         return sendJson(res, 200, { ok: false, error: withNamesOfTabs(err?.message || String(err)), bodies: null });
@@ -2119,10 +2253,11 @@ const server = http.createServer(async (req, res) => {
             delete tm().built[id];
             id = result.feature;
           }
-          if (body.name) await bridge.execute('timeline.rename', { feature: id, name: body.name }).catch(() => {});
+          if (body.name) await (result.joint != null ? bridge.execute('joint.edit', { joint: id, name: body.name }) : bridge.execute('timeline.rename', { feature: id, name: body.name })).catch(() => {});
         } else {
           result = await runFeature(bridge, body, body.name);
-          id = result?.feature;
+          id = result?.feature ?? result?.joint;
+          if (result?.joint != null) told.add(`Insert joint : ${body.name}`);
           if (result.parts?.length) {
             tm().parts[id] = result.parts;
             tm().partKinds[id] = JSON.stringify(body.before.map((s) => [s.command, Boolean(s.draw)]));
@@ -2142,7 +2277,7 @@ const server = http.createServer(async (req, res) => {
           if (id != null) (tm().hid[id] ??= []).push(sid);
         }
         const had = (before?.bodies || []).map((b) => b.name);
-        if (id != null) await nameParts(id, had, result?.remade, Boolean(body.source));
+        if (id != null && activeTab().type !== 'assembly') await nameParts(id, had, result?.remade, Boolean(body.source));
         // A new part may get the name of one that was hidden or coloured and is gone.
         if (body.editing == null) for (const { name } of (await bridge.inspect())?.bodies || []) if (!had.includes(name)) forgetLook(name);
         const state = await collectFullState();
@@ -2291,6 +2426,7 @@ const server = http.createServer(async (req, res) => {
             ? { kind: 'feature', id: params.feature, from: (await bridge.inspect())?.timeline?.find((t) => t.id === params.feature)?.name, to: params.name }
             : null;
         const steps = /^edit\.(undo|redo)$/.test(command) ? new Set((await bridge.inspect())?.timeline?.map((t) => t.id)) : null;
+        const was = activeTab().type === 'assembly' && !steps ? (await placements(bridge)).list : null;
         const run = tm().gestures.find(([from, to]) => (command === 'edit.undo' ? to === depth : command === 'edit.redo' && from === depth));
         const result = await bridge.run(Array(run ? run[1] - run[0] : 1).fill([command, params]), { also: lookAfter(command) });
         if (renaming) {
@@ -2298,6 +2434,7 @@ const server = http.createServer(async (req, res) => {
           tm().renames.push({ ...renaming, depth: (await bridge.inspect())?.undo ?? 0, on: true });
           carryName(renaming);
         }
+        if (was) await followInstances(was);
         if (steps) {
           // Sketches a feature used up show again when it goes, and hide when it comes back.
           const design = await bridge.inspect();
@@ -2365,6 +2502,35 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, outcome);
     }
 
+    /** Puts a studio of the document, or another instance of one that is there, into the open assembly. */
+    if (pathname === '/api/assembly/insert' && req.method === 'POST') {
+      const asked = await readJsonBody(req);
+      const outcome = await bridge.runSerial(async () => {
+        const depth = (await bridge.inspect()).undo;
+        let result;
+        if (asked.occurrence != null) {
+          result = await bridge.execute('occurrence.copy', { occurrence: asked.occurrence });
+          told.add('Duplicate instance');
+        } else {
+          const { params, source } = await withStudio({ params: { path: `@studio:${asked.studio}`, reuse: true, ...(asked.configuration != null ? { configuration: asked.configuration } : {}) } });
+          const from = tabOf(source);
+          const config = from.configs?.find((c) => c.id === asked.configuration)?.name;
+          result = await bridge.execute('component.insert_design', { ...params, name: config ? `${from.name} ${config}` : from.name });
+          tm().sources[result.component] = source;
+          (activeTab().from ??= {})[source] = stateOf(from);
+          told.add(`Insert : ${from.name}`);
+        }
+        // The first one is what the others are placed against.
+        if ((await placements(bridge)).instances.length === 1) await bridge.execute('occurrence.ground', { occurrence: result.occurrence, grounded: true });
+        else await setAside(result.occurrence);
+        const state = await collectFullState();
+        noteGesture('insert', `insert-${Date.now()}`, depth, state.doc.undo);
+        return { result, state };
+      });
+      broadcast({ type: 'state', state: outcome.state }, res);
+      return sendJson(res, 200, outcome);
+    }
+
     if (pathname === '/api/tabs/create' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const type = body.type || 'part-studio';
@@ -2379,6 +2545,8 @@ const server = http.createServer(async (req, res) => {
         metaState.activeTabId = newTab.id;
         told.add(`Insert new tab : ${newTab.name}`);
         newTab.known = new Map();
+        // An assembly starts with nothing but its origin.
+        if (type === 'assembly') newTab.meta.hiddenPlanes = new Set(['Top', 'Front', 'Right']);
         touchDocument();
         await bridge.execute('file.new', {});
         await bridge.execute('document.units', { units: metaState.units }).catch(() => {});

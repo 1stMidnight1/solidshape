@@ -17,7 +17,7 @@ const UNDO = ['edit.undo', {}];
 const REDO = ['edit.redo', {}];
 export const LOOK = [WHOLE, ['model.body_features', {}], ['model.threads', {}]];
 /** Changes that make no new feature. */
-const NO_NEW = /^(edit|body|parameters|document|material)\.|^timeline\.(rename|delete|suppress|edit|redefine|group|ungroup|rename_group|move_many|reorder|roll_to)$/;
+const NO_NEW = /^(edit|body|parameters|document|material|selection)\.|^(occurrence\.(move|drag|ground|enable)|joint\.(edit|drive|reach|limits|delete)|component\.rename)$|^timeline\.(rename|delete|suppress|edit|redefine|group|ungroup|rename_group|move_many|reorder|roll_to)$/;
 const signature = (d) =>
   JSON.stringify([
     d.timeline.map((t) => [t.id, t.name, t.suppressed, t.rolled_back, Boolean(t.error)]),
@@ -68,6 +68,9 @@ export class Twin {
 
   /** The highest feature number either engine is known to have given. */
   top = 0;
+  saw(id) {
+    this.top = Math.max(this.top, id);
+  }
   seen(design) {
     for (const t of design.timeline || []) this.top = Math.max(this.top, t.id);
   }
@@ -249,6 +252,7 @@ export class Twin {
     this.left = 1;
     const design = await copy.inspect();
     this.seen(design);
+    this.saw(result?.joint ?? 0);
     this.standing = { steps: JSON.stringify(step), revision: this.at, first: result?.feature ?? null };
     // A linked design gets numbers for its component and its place before the one of its feature.
     this.standing.start = result?.component != null ? Math.min(result.component, this.standing.first) : this.standing.first;

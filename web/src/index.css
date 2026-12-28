@@ -1131,6 +1131,20 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-tree .config button { display: flex; padding: 2px; background: none; border: none; color: var(--ss-text-primary); cursor: pointer; }
 .ss-tree .config select { flex: 1; min-width: 0; }
 
+/* ==================== Assemblies ==================== */
+.ss-tree .row.instance { gap: 5px; padding-left: 7px; }
+.ss-tree .row.instance .twist { display: flex; flex-shrink: 0; width: 17px; padding: 3px 2px; background: none; border: none; color: inherit; cursor: pointer; }
+.ss-tree .row.instance span.twist { cursor: inherit; }
+.ss-tree .row .ground { color: var(--ss-text-secondary); }
+.ss-insert { max-height: 46vh; overflow-y: auto; }
+.ss-insert button[title] { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 9px; background: none; border: none; text-align: left; cursor: pointer; }
+.ss-insert button[title]:hover:not(:disabled) { background: var(--ss-accent-hover); }
+.ss-insert button[title] > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ss-insert small { color: var(--ss-text-secondary); }
+.ss-bom td { padding: 5px 4px; user-select: text; }
+.ss-bom td:nth-child(n + 5), .ss-bom th:nth-child(n + 5), .ss-bom td:nth-child(3), .ss-bom th:nth-child(3) { text-align: right; }
+.ss-bom td:nth-child(3), .ss-bom td:nth-child(n + 5) { font-family: var(--ss-font-mono); font-size: 12px; }
+
 /* ==================== Bottom Tab Bar ==================== */
 .ss-tabbar {
   display: flex;

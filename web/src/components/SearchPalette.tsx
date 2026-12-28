@@ -5,7 +5,7 @@ import { SHORTCUTS, keyOf, type Shortcut } from '../keys';
 import type { DialogKind } from '../types';
 
 interface SearchPaletteProps {
-  inSketch: boolean;
+  place: Shortcut['section'];
   onClose: () => void;
   onAction: (id: string) => void;
 }
@@ -15,11 +15,11 @@ const NOT_HERE = /^(accept|acceptRepeat|cancel|search|toolbar|selectOther|bar(Up
 
 const iconOf = (s: Shortcut) => (s.id === 'sketch' ? 'sketch' : FEATURES[s.id as DialogKind]?.icon);
 
-export const SearchPalette: React.FC<SearchPaletteProps> = ({ inSketch, onClose, onAction }) => {
+export const SearchPalette: React.FC<SearchPaletteProps> = ({ place, onClose, onAction }) => {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   // What fits the moment comes first, then what starts with the words typed.
-  const order: Array<Shortcut['section']> = inSketch ? ['Sketch', 'Part Studio', 'General', '3D view'] : ['Part Studio', 'General', '3D view'];
+  const order: Array<Shortcut['section']> = place === 'Sketch' ? ['Sketch', 'Part Studio', 'General', '3D view'] : [place, 'General', '3D view'];
   const filtered = SHORTCUTS.filter((s) => order.includes(s.section) && !NOT_HERE.test(s.id) && `${s.label} ${s.group}`.toLowerCase().includes(q)).sort(
     (a, b) => Number(b.label.toLowerCase().startsWith(q)) - Number(a.label.toLowerCase().startsWith(q)) || Number(b.label.toLowerCase().includes(q)) - Number(a.label.toLowerCase().includes(q)) || order.indexOf(a.section) - order.indexOf(b.section)
   );

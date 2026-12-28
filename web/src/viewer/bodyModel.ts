@@ -192,12 +192,50 @@ const byShape = new WeakMap<Vec3[], BodyModel>();
 export function bodyModel(snap: BodySnapshot): BodyModel {
   const hit = cache.get(snap);
   if (hit) return hit;
+  const drawn = asDrawn(snap);
+  const m = snap.place ? placed(drawn, snap, snap.place) : drawn.snap === snap ? drawn : { ...drawn, snap };
+  cache.set(snap, m);
+  return m;
+}
+
+/** The same part where an instance of it stands. */
+function placed(m: BodyModel, snap: BodySnapshot, place: number[]): BodyModel {
+  const at = new THREE.Matrix4().fromArray(place);
+  // From the model's axes to those of the view and back.
+  const turn = new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1);
+  const view = turn.clone().multiply(at).multiply(turn.clone().transpose());
+  const v = new THREE.Vector3();
+  const point = <T extends Vec3 | null | undefined>(p: T): T => (p ? (v.set(...(p as Vec3)).applyMatrix4(at).toArray() as T) : p);
+  const way = <T extends Vec3 | null | undefined>(p: T): T => (p ? (v.set(...(p as Vec3)).transformDirection(at).toArray() as T) : p);
+  const line = (p: number[]) => {
+    const out = new Array<number>(p.length);
+    for (let i = 0; i < p.length; i += 3) v.set(p[i], p[i + 1], p[i + 2]).applyMatrix4(view).toArray(out, i);
+    return out;
+  };
+  const geometry = m.geometry.clone().applyMatrix4(view);
+  const pos = geometry.getAttribute('position').array as Float32Array;
+  return {
+    ...m,
+    snap,
+    geometry,
+    runs: runBoxes(pos),
+    faces: new Map([...m.faces].map(([k, f]) => [k, { ...f, centroid: point(f.centroid), point: point(f.point), plane_normal: way(f.plane_normal), ...(f.cylinder ? { cylinder: { ...f.cylinder, origin: point(f.cylinder.origin), axis: way(f.cylinder.axis) } } : {}) }])),
+    edges: m.edges.map((e) => ({
+      info: { ...e.info, start: point(e.info.start), end: point(e.info.end), mid: point(e.info.mid) },
+      segs: e.segs.map((p) => p.clone().applyMatrix4(view)),
+      dir: way(e.dir),
+      axis: e.axis && { origin: point(e.axis.origin), dir: way(e.axis.dir) },
+    })),
+    outline: line(m.outline),
+    threads: line(m.threads),
+    verts: m.verts.map((p) => p.clone().applyMatrix4(view)),
+    box: new THREE.Box3().setFromArray(pos),
+  };
+}
+
+function asDrawn(snap: BodySnapshot): BodyModel {
   const twin = byShape.get(snap.positions);
-  if (twin && twin.snap.faces === snap.faces) {
-    const m = { ...twin, snap };
-    cache.set(snap, m);
-    return m;
-  }
+  if (twin && twin.snap.faces === snap.faces) return twin;
 
   const faces = new Map(snap.faces.map((f) => [f.index, f]));
   const { pos, nor, faceOf } = shape(snap, faces);
@@ -243,7 +281,6 @@ export function bodyModel(snap: BodySnapshot): BodyModel {
     verts: [...vmap.values()],
     box: new THREE.Box3().setFromArray(pos),
   };
-  cache.set(snap, model);
   byShape.set(snap.positions, model);
   return model;
 }
@@ -307,13 +344,16 @@ export function featureName(timeline: TimelineItem[], id: number | null): string
 
 /* ---------------------------------------------------------------- selection items */
 
+/** What a face or edge is named after: the feature that made it, in an assembly the instance. */
+const owner = (m: BodyModel, name: string | undefined, timeline: TimelineItem[]) => (m.snap.instance == null && featureName(timeline, ownerFeature(name))) || m.snap.name;
+
 export function faceItem(m: BodyModel, face: number, timeline: TimelineItem[], at?: THREE.Vector3): SelectionItem {
   const f = m.faces.get(face);
   const cyl = f?.cylinder;
   return {
     kind: 'face',
     id: `${m.snap.name}/${f?.name ?? face}`,
-    label: `Face of ${featureName(timeline, ownerFeature(f?.name)) ?? m.snap.name}`,
+    label: `Face of ${owner(m, f?.name, timeline)}`,
     body: m.snap.name,
     index: face,
     ref: f?.name,
@@ -329,7 +369,7 @@ export function edgeItem(m: BodyModel, e: EdgeModel, timeline: TimelineItem[]): 
   return {
     kind: 'edge',
     id: `${m.snap.name}/${e.info.name}#${e.info.index}`,
-    label: `Edge of ${featureName(timeline, ownerFeature(e.info.name)) ?? m.snap.name}`,
+    label: `Edge of ${owner(m, e.info.name, timeline)}`,
     body: m.snap.name,
     index: e.info.index,
     ref: e.info.name,

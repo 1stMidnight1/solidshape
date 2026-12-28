@@ -109,6 +109,38 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M5 2.8H2.8v14.4H5M15 2.8h2.2v14.4H15" /><path d="M10 4.5 13.4 6.3v3.6L10 11.7 6.6 9.9V6.3ZM6.6 6.3 10 8.1l3.4-1.8M10 8.1v3.6" /><path d="M7 15h6" /></svg>;
     case 'derived':
       return <svg {...s}><path d="M3 4.5h6v6H3Z" /><path d="M11 9.5h6v6h-6Z" stroke="var(--ss-accent)" /><path d="M6 13v2.5h2.4M7 13.8l1.6 1.7L7 17.2" /></svg>;
+    case 'insertParts':
+      return <svg {...s}><path d="M8 3.5 13 6.300v5.400L8 14.500 3 11.700V6.300Z" fill="currentColor" fillOpacity="0.18" /><path d="M3 6.300 8 9l5-2.700M8 9v5.500" /><path d="M15 12v6M12 15h6" stroke="var(--ss-accent)" strokeWidth={1.8} /></svg>;
+    case 'jointRigid':
+      return <svg {...s}><path d="M3 4h7v6H3Z" fill="currentColor" fillOpacity="0.18" /><path d="M10 10h7v6h-7Z" fill="currentColor" fillOpacity="0.18" /><path d="m7.500 12.500 5-5" stroke="var(--ss-accent)" strokeWidth={2} /><circle cx="7.500" cy="12.500" r="1.200" stroke="var(--ss-accent)" /><circle cx="12.500" cy="7.500" r="1.200" stroke="var(--ss-accent)" /></svg>;
+    case 'jointRevolute':
+      return <svg {...s}><path d="M10 3v14" strokeDasharray="2.500 2" /><ellipse cx="10" cy="11" rx="4" ry="2" fill="currentColor" fillOpacity="0.18" /><path d="M16.500 8.500c1 3.500-2.500 6-6.500 6S2.500 12 3.500 8.500" stroke="var(--ss-accent)" strokeWidth={1.7} /><path d="m1.900 10.300 1.600-2 2 1.500" stroke="var(--ss-accent)" /></svg>;
+    case 'jointSlider':
+      return <svg {...s}><path d="M3 12h14v4H3Z" fill="currentColor" fillOpacity="0.18" /><path d="M7 7.500h6V12H7Z" /><path d="M4 4.500h12m0 0-2-1.800m2 1.800-2 1.800M4 4.500l2-1.800M4 4.500l2 1.800" stroke="var(--ss-accent)" /></svg>;
+    case 'jointCylindrical':
+      return <svg {...s}><path d="M6.500 6v9c0 1 1.500 2 3.500 2s3.500-1 3.500-2V6" fill="currentColor" fillOpacity="0.18" /><ellipse cx="10" cy="6" rx="3.500" ry="1.600" /><path d="M17 4v11m0-11-1.600 1.800M17 4l1.600 1.800M17 15l-1.600-1.800M17 15l1.600-1.800" stroke="var(--ss-accent)" /><path d="M3.800 9.500c-1.600 2 .2 4 1.600 4.500" stroke="var(--ss-accent)" /></svg>;
+    case 'jointPinSlot':
+      return <svg {...s}><rect x="2.500" y="6.500" width="15" height="7" rx="3.500" fill="currentColor" fillOpacity="0.18" /><circle cx="7" cy="10" r="2" stroke="var(--ss-accent)" strokeWidth={1.7} /><path d="M10.500 10h4m0 0-1.500-1.500M14.500 10 13 11.500" stroke="var(--ss-accent)" /></svg>;
+    case 'jointPlanar':
+      return <svg {...s}><path d="M2.500 13 8 8h9.500L12 13Z" fill="currentColor" fillOpacity="0.18" /><path d="M10 10.500V3M10 3 8.400 4.800M10 3l1.600 1.800" strokeOpacity="0.6" /><path d="M5.500 16.500h9m0 0L13 15m1.500 1.500L13 18M5.500 16.500 7 15m-1.500 1.500L7 18" stroke="var(--ss-accent)" /></svg>;
+    case 'jointBall':
+      return <svg {...s}><circle cx="10" cy="8" r="4.500" stroke="var(--ss-accent)" strokeWidth={1.7} /><path d="M3.500 10a6.500 6.500 0 0 0 13 0v7h-13Z" fill="currentColor" fillOpacity="0.18" /></svg>;
+    case 'rigidGroup':
+      return <svg {...s}><path d="M2.500 2.500h15v15h-15Z" strokeDasharray="2.500 2" /><path d="M5.500 6h4v4h-4ZM10.500 10h4v4h-4Z" stroke="var(--ss-accent)" fill="var(--ss-accent)" fillOpacity="0.25" /></svg>;
+    case 'ground':
+      return <svg {...s}><path d="M10 3v7M4 10h12M6.500 13h7M8.700 16h2.600" stroke="var(--ss-accent)" strokeWidth={1.8} /></svg>;
+    case 'relationGear':
+      return <svg {...s}><circle cx="7" cy="8" r="3.600" /><circle cx="7" cy="8" r="5" strokeDasharray="1.800 1.340" strokeWidth={1.8} /><circle cx="14.200" cy="14.200" r="2.300" stroke="var(--ss-accent)" /><circle cx="14.200" cy="14.200" r="3.600" stroke="var(--ss-accent)" strokeDasharray="1.500 1.330" strokeWidth={1.6} /></svg>;
+    case 'relationRack':
+      return <svg {...s}><circle cx="10" cy="7" r="3" stroke="var(--ss-accent)" /><circle cx="10" cy="7" r="4.400" stroke="var(--ss-accent)" strokeDasharray="1.700 1.260" strokeWidth={1.7} /><path d="M2.500 17v-3h2v-1.500h2V14h2v-1.500h2V14h2v-1.500h2V14h3v3Z" /></svg>;
+    case 'relationScrew':
+      return <svg {...s}><path d="M6 3h8v3H6Z" fill="currentColor" fillOpacity="0.18" /><path d="M8 6v9.500l2 2 2-2V6" /><path d="m7 9.500 6-1.500M7 12l6-1.500M7 14.500 13 13" stroke="var(--ss-accent)" strokeWidth={1.7} /></svg>;
+    case 'relationLink':
+      return <svg {...s}><path d="M8.500 11.500a3 3 0 0 1 0-4.200l2.300-2.300a3 3 0 0 1 4.200 4.200L13.700 10.500" /><path d="M11.500 8.500a3 3 0 0 1 0 4.200L9.200 15A3 3 0 0 1 5 10.800L6.300 9.500" stroke="var(--ss-accent)" /></svg>;
+    case 'bom':
+      return <svg {...s}><rect x="3" y="3.500" width="14" height="13" rx="1" /><path d="M3 7h14M7 7v9.500M3 10.200h14M3 13.400h14" /><path d="M9 5.300h5" stroke="var(--ss-accent)" /></svg>;
+    case 'interference':
+      return <svg {...s}><path d="M3 3.500h9v9H3Z" /><path d="M8 7.500h9v9H8Z" /><path d="M8 7.500h4v5H8Z" stroke="var(--ss-accent)" fill="var(--ss-accent)" fillOpacity="0.5" /></svg>;
     case 'deletePart':
       return <svg {...s}><path d="M4 6h12M7 6V4h6v2M6 6l1 11h6l1-11" /></svg>;
     case 'modifyFillet':

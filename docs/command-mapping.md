@@ -33,6 +33,10 @@ Greyed-out entries stay visible in the menus and say why in their tooltip; [grey
 | Frame, Frame trim, Gusset, End cap | `frame.*` | |
 | Sheet metal model, Flange, Hem, Tab, Bend, Jog | `sheet.*` | |
 | Corner break | `solid.fillet`, `solid.chamfer` on the corners of the sheet | The part still unfolds |
+| Derived | `component.insert_design`, `component.relink` | Whole Part Studios |
+| Configurations | `config.*` | |
+| Assign material | `material.*` | Also your own materials |
+| Composite part, Variable Studio | worked out by SolidShape | |
 
 Features that SolidShape works out from picked geometry (curves in space, Transform, Move face, planes and
 others) are worked out again when something earlier in the list changes.
@@ -56,6 +60,18 @@ others) are worked out again when something earlier in the list changes.
 | All constraints but Flow | `sketch.constraint.*` |
 | Profile inspector, Constraint manager, Final | worked out by SolidShape |
 
+## Assemblies
+
+| Tool | SolidCraft command |
+|---|---|
+| Insert, Duplicate, Ground | `component.insert_design`, `occurrence.copy`, `occurrence.ground` |
+| Drag a part | `occurrence.drag`, or `joint.reach` when joints hold it |
+| Joints, their limits and Move | `joint.create`, `joint.edit`, `joint.limits`, `joint.drive` |
+| Rigid group | `joint.rigid_group` |
+| Gear, Rack and pinion, Screw, Motion link | `joint.gear`, `joint.rack_pinion`, `joint.screw`, `joint.motion_link` |
+| Bill of materials | `assembly.bom` |
+| Interference detection | `inspect.interference` |
+
 ## Not possible with SolidCraft 0.75.0
 
 1. Custom features (FeatureScript); SolidCraft has its own scripts and plugins instead
@@ -68,4 +84,4 @@ others) are worked out again when something earlier in the list changes.
 
 ## Not built yet
 
-SolidCraft has these or something close: assemblies, drawings, Query variable, Tag, Cut list, and in sheet metal Form, Loft, Make joint, Corner and Bend relief.
+SolidCraft has these or something close: drawings, Query variable, Tag, Cut list, and in sheet metal Form, Loft, Make joint, Corner and Bend relief.

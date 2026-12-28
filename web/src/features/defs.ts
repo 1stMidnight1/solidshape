@@ -1,4 +1,4 @@
-import type { Accept, Callout, DialogKind, SelectionItem, TabItem, Vec3 } from '../types';
+import type { Accept, AppState, Callout, DialogKind, SelectionItem, TabItem, Vec3 } from '../types';
 import { bodyModel } from '../viewer/bodyModel';
 import { throughAll } from '../viewer/pick';
 import { toCad } from '../viewer/rig';
@@ -6,6 +6,7 @@ import { Basis, frameNormal, sketchFrame } from '../viewer/sketchGeom';
 import { type Values, type Option, type Field, type Ctx, type FeatureDef, approx, signed, count, detailOf, planeRef, planeFrame, bodyNames, type Profile, profile, centroidOf, along, operation, adaptOp, GAP, LOFT_MAGNITUDE, LOFT_ENDS, bodyTabs, isoField, isoOf, OP_TABS, PROFILES, PLANAR, AXIS, scope, opOf, axisRef, patternFields, seedBox, seeds, facePoints, edgeRefs, edgeArrow, direction, lineRef, pointRef, type Build, type Sels, type Step } from './common';
 import { curvesOf, flat, MORE, nextSurface, pathOf, sketchesOf, skipField, skipped, surface, WAY } from './more';
 import { CURVE_FEATURES, connectorFrame } from './curves';
+import { JOINT } from './joints';
 import { METAL_FEATURES } from './metal';
 import { bodyOf, dot, facesBeside, edgesOf, isSurface, normalAt, rayHit, tangentFaces, size, sub, unit } from './shape';
 import { at, inOrder, tracesOf } from './trace';
@@ -163,8 +164,7 @@ function slanted(v: Values, s: Sels, c: Ctx, p: Profile, d: Vec3): Build | strin
 }
 
 /** The studios that parts can be taken from: not from one that has parts of this one. */
-function sources(c: Ctx) {
-  const { tabs, activeTabId } = c.state;
+export function sources({ tabs, activeTabId }: AppState) {
   const here = tabs.find((t) => t.id === activeTabId)!.key;
   const uses = (t: TabItem): boolean => t.from.some((k) => k === here || tabs.some((x) => x.key === k && uses(x)));
   return tabs.filter((t) => t.key !== here && (t.type === 'part-studio' || t.type === 'assembly') && !uses(t));
@@ -1106,13 +1106,15 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     },
   },
 
+  joint: JOINT,
+
   derived: {
     title: 'Derived',
     icon: 'derived',
     defaults: { studio: '', config: '' },
-    adapt: (v, _s, c) => (!v.studio && sources(c).length === 1 ? { studio: sources(c)[0].key } : {}),
+    adapt: (v, _s, c) => (!v.studio && sources(c.state).length === 1 ? { studio: sources(c.state)[0].key } : {}),
     fields: (v, _s, c) => {
-      const from = sources(c);
+      const from = sources(c.state);
       const { vars = [], configs = [] } = from.find((t) => t.key === v.studio) ?? {};
       return [
         { t: 'select', key: 'studio', label: 'Part Studio', stack: true, options: from.length ? from.map((t) => ({ id: t.key, label: t.name })) : [{ id: '', label: 'There is no other Part Studio' }] },
@@ -1121,7 +1123,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       ];
     },
     build: (v, _s, c) => {
-      const from = sources(c).find((t) => t.key === v.studio);
+      const from = sources(c.state).find((t) => t.key === v.studio);
       if (!from) return v.studio ? 'This Part Studio was deleted.' : null;
       const own = from.vars.filter((x) => v[`set:${x.name}`] != null && v[`set:${x.name}`] !== x.expression).map((x) => [x.name, v[`set:${x.name}`]]);
       const config = from.configs.find((r) => String(r.id) === v.config) ?? null;

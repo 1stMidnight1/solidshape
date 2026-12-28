@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
-import type { AppState, BodySnapshot, CompositePart, DialogKind, PreviewResponse, SelectionItem, TimelineItem } from '../types';
+import { jointValues } from './joints';
+import type { AppState, BodySnapshot, CompositePart, DialogKind, JointItem, PreviewResponse, SelectionItem, TimelineItem } from '../types';
 import { bodyModel, ownerFeature } from '../viewer/bodyModel';
 import { asNow, followAll, signature } from './follow';
 import { FEATURES, allFields, holeSize, hostBody, requiredBoxes, type Build, type Ctx, type Field, type Sels, type Values } from './defs';
@@ -90,8 +91,8 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     [fields, session]
   );
   const built = useMemo<Build | string | null>(
-    () => (session && def && !missing.length ? def.build(session.values, session.sels, ctx) : null),
-    [session, def, missing, ctx]
+    () => (session && def && !missing.length ? def.build(session.values, session.kind === 'joint' ? asNow(session.sels, ctx.bodies.map(bodyModel), state) : session.sels, ctx) : null),
+    [session, def, missing, ctx, state]
   );
   const build = built && typeof built !== 'string' ? built : null;
 
@@ -194,17 +195,17 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         const all = c.bodies.filter((b) => b.visible);
         if (all.length === 1) sels = { ...sels, scope: [bodyItem(all[0].name)] };
       }
-      const name = d.autoTitle && !s.renamed ? d.autoTitle(values) : s.name;
+      const name = d.autoTitle && !s.renamed ? d.autoTitle(values, c, s.name) : s.name;
       return { ...s, values, sels, name };
     },
     []
   );
 
   const open = useCallback(
-    (kind: DialogKind, picked: SelectionItem[], from: AppState = state) => {
+    (kind: DialogKind, picked: SelectionItem[], from: AppState = state, preset: Values = {}) => {
       const d = FEATURES[kind];
       if (!d) return;
-      const values = { ...startIn(d.defaults, kind, from.doc.units), ...carried(kind, from.doc.units) };
+      const values = { ...startIn(d.defaults, kind, from.doc.units), ...carried(kind, from.doc.units), ...preset };
       const c: Ctx = { state: from, bodies: from.bodies, editing: false };
       const boxes = boxFields(d.fields(values, {}, c), values);
       const sels: Sels = {};
@@ -236,6 +237,26 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     [state]
   );
 
+  const editJoint = useCallback(
+    (j: JointItem) => {
+      setPreview(null);
+      setFinal(false);
+      setSession({
+        kind: 'joint',
+        name: j.name,
+        renamed: false,
+        values: jointValues(j, state),
+        sels: j.ui ? asNow(j.ui.sels, state.bodies.map(bodyModel), state) : {},
+        focus: 'a',
+        touched: new Set(),
+        started: true,
+        editing: { id: j.id, position: 0, featurePos: Infinity },
+        base: null,
+      });
+    },
+    [state]
+  );
+
   const edit = useCallback(
     async (item: TimelineItem) => {
       const r = await api.inspectFeature(item.id);
@@ -254,7 +275,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       setSession({
         kind,
         name: item.name,
-        renamed: d.autoTitle?.(values) !== item.name,
+        renamed: d.autoTitle?.(values, c, item.name) !== item.name,
         values,
         sels,
         focus: boxes[0]?.key ?? null,
@@ -390,7 +411,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     /** What a bare number stands for. */
     unit: state.doc.units,
     session, hasLater, def, fields, missing, build, preview, error, invalid, busy, opacity, final,
-    setOpacity, setFinal, open, edit, editComposite, close, accept, setValue, pick, removePick, update,
+    setOpacity, setFinal, open, edit, editComposite, editJoint, close, accept, setValue, pick, removePick, update,
   };
 }
 export type FeatureApi = ReturnType<typeof useFeature>;

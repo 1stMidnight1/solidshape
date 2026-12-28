@@ -106,6 +106,16 @@ between. That is part of opening the tab, so it is no step that undo would take 
 
 Derived uses `component.insert_design`, and changing it `component.relink`, which keeps the faces that later features use.
 
+## Assemblies
+
+An assembly is a tab of its own type whose file holds linked components. The state gets one extra slot, `assembly`: instances, joints and relations. Each entry of `bodies` is one part of one instance, with `place`, the matrix that puts it there; instances of the same studio share one `Shape`, so only the matrix is sent when something moves.
+
+- **Two spaces.** `model.mesh` answers where the part was drawn, `model.faces` and `model.edges` where its first instance stands. `unplace` (`geometry.mjs`) brings the latter back, so a shape does not depend on its instance.
+- **Names.** The engine gives the parts of a first instance plain names and numbers the others, and names them anew when one goes. `followInstances` carries colors, hidden parts and labels along.
+- **Joints** use the same dialog as features (`features/joints.ts`) and are previewed the same way.
+- **Dragging** shows every step in the preview engine; letting go makes it one step in the document.
+- **An inserted assembly** comes in without its structure, as one rigid component.
+
 ## What is read and sent
 
 After a change only what is new is read from the engine and sent to the browser (`server/src/cache.mjs`):

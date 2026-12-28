@@ -13,7 +13,7 @@ let tick = 0;
 type Packed = { shape?: number; detail?: unknown };
 
 /** Fields of a state that the server sends only when they change. */
-const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites', 'configs'];
+const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites', 'configs', 'assembly'];
 
 /** Puts the large things back into an answer of the server. */
 async function unpack(msg: any): Promise<any> {
@@ -173,6 +173,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ id }),
     }),
+  /** Puts a tab of the document, or another instance like `occurrence`, into the open assembly. */
+  insertInstance: (what: { studio: string; configuration?: number } | { occurrence: number }) =>
+    requestJson<{ result: Record<string, any>; state: AppState }>('/api/assembly/insert', { method: 'POST', body: JSON.stringify(what) }),
   updateMeta: (payload: Record<string, unknown>) =>
     requestJson<{ state: AppState }>('/api/meta', {
       method: 'POST',

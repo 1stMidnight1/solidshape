@@ -17,7 +17,7 @@ export class Shape {
   constructor(data) {
     this.id = nextId();
     this.json = JSON.stringify(data);
-    this.faces = data.faces;
+    this.faces = data?.faces;
   }
   toJSON() {
     return this.id;
@@ -150,7 +150,7 @@ const KEEP = 12;
 export const forgetBrowser = (id) => browsers.delete(id);
 
 /** Fields of a state that are sent only when they change. */
-export const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites', 'configs'];
+export const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites', 'configs', 'assembly'];
 
 /** The shapes in an answer or a message. */
 function shapesIn(data) {

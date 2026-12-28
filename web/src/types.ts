@@ -43,6 +43,9 @@ export interface EdgePolyline {
 
 export interface BodySnapshot {
   name: string;
+  /** In an assembly: where it stands, 16 numbers column by column, unless it is where it was drawn; and the instance it belongs to. */
+  place?: number[] | null;
+  instance?: number;
   volumeMm3: number | null;
   /** Only its triangles are known so far; the real faces and edges follow. */
   rough?: boolean;
@@ -293,8 +296,53 @@ export interface AppState {
   uses: Record<string, string[]>;
   composites: CompositePart[];
   configs: ConfigTable;
+  assembly: AssemblyState | null;
   /** What the Properties dialog holds, by part; '' is the Part Studio. */
   props: Record<string, PropertyValues>;
+}
+/** What an assembly is made of. */
+export interface AssemblyState {
+  instances: InstanceItem[];
+  joints: JointItem[];
+  links: LinkItem[];
+}
+export interface InstanceItem {
+  id: number;
+  /** Instances of the same component share it. */
+  component: number;
+  name: string;
+  grounded: boolean;
+  /** Key of the tab it comes from. */
+  source: string | null;
+  /** In how many ways it can still move. */
+  free: number;
+  bodies: string[];
+}
+export interface JointItem {
+  id: number;
+  name: string;
+  type: string;
+  /** The instances it joins. */
+  a: number;
+  b: number;
+  suppressed: boolean;
+  flip: boolean;
+  offset: number | null;
+  angle: number | null;
+  values: Array<{ name: string; unit: string; value: number; limits: [number | null, number | null] | null }>;
+  at: { origin: Vec3; z: Vec3 } | null;
+  error: string | null;
+  ui: FeatureUi | null;
+}
+/** Two joints of which one drives the other. */
+export interface LinkItem {
+  index: number;
+  a: number;
+  b: number;
+  ratio: number;
+  offset: number;
+  unit: string;
+  coupling?: { type: string } | null;
 }
 export interface ConfigTable {
   /** Name of the row that is on screen. */
@@ -323,7 +371,8 @@ export type SelectionKind =
   | 'sketch'
   | 'sketchCurve'
   | 'sketchPoint'
-  | 'feature';
+  | 'feature'
+  | 'joint';
 
 export interface SelectionItem {
   kind: SelectionKind;
@@ -433,6 +482,15 @@ export type DialogKind =
   | 'cornerBreak'
   | 'compositePart'
   | 'derived'
+  | 'joint'
+  | 'insertParts'
+  | 'jointValues'
+  | 'gear'
+  | 'rackPinion'
+  | 'screw'
+  | 'motionLink'
+  | 'bom'
+  | 'interference'
   | 'measure'
   | 'massProps'
   | 'times'

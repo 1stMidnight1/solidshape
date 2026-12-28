@@ -9,7 +9,7 @@ import type { DialogKind } from './types';
 export interface Shortcut {
   id: string;
   label: string;
-  section: 'General' | 'Part Studio' | '3D view' | 'Sketch';
+  section: 'General' | 'Part Studio' | 'Assembly' | '3D view' | 'Sketch';
   group: string;
   /** Onshape's own keys. */
   keys: string[];
@@ -92,6 +92,18 @@ export const SHORTCUTS: Shortcut[] = [
     ['list', 'Hide/show feature list'],
     ['barUp', 'Move rollback bar up (bar selected)', 'up'],
     ['barDown', 'Move rollback bar down (bar selected)', 'down'],
+  ]),
+  ...S('Assembly', 'Assembly', [
+    ['insertParts', 'Insert parts and assemblies', 'i'],
+    ['joint', 'Joint', 'm'],
+    ['rigidGroup', 'Rigid group'],
+    ['ground', 'Ground or unground'],
+    ['gear', 'Gear relation'],
+    ['rackPinion', 'Rack and pinion relation'],
+    ['screw', 'Screw relation'],
+    ['motionLink', 'Motion link'],
+    ['bom', 'Bill of materials'],
+    ['interference', 'Interference detection'],
   ]),
   ...S('3D view', 'Standard views', [
     ['front', 'Front view', 'shift+1'],
@@ -277,7 +289,8 @@ export function actionsOf(combo: string, sections: Array<Shortcut['section']>): 
 /** Other actions that answer to the same key at the same time. A sketch has its own keys, which go before the others. */
 export function clashes(s: Shortcut, combo: string): Shortcut[] {
   if (s.fixed) return [];
-  return SHORTCUTS.filter((o) => o !== s && (!o.fixed || o.section === 'General') && (o.section === 'Sketch') === (s.section === 'Sketch') && now(o).includes(combo));
+  const apart = (o: Shortcut) => [o.section, s.section].sort().join() === 'Assembly,Part Studio';
+  return SHORTCUTS.filter((o) => o !== s && !apart(o) && (!o.fixed || o.section === 'General') && (o.section === 'Sketch') === (s.section === 'Sketch') && now(o).includes(combo));
 }
 
 /** Why a key cannot be used, if so. */

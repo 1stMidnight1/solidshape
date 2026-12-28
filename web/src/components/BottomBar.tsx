@@ -48,7 +48,7 @@ const BottomBarView: React.FC<BottomBarProps> = ({
       off('Create Feature Studio', 'script', 'FeatureScript does not run in SolidCraft'),
       { separator: true, label: '' },
       { label: 'Create Part Studio', icon: 'cube', onClick: () => onAddTab('part-studio') },
-      off('Create Assembly', 'boolean', 'Planned: SolidCraft supports assemblies and joints'),
+      { label: 'Create Assembly', icon: 'assembly', onClick: () => onAddTab('assembly') },
       { label: 'Create Variable Studio', icon: 'variable', onClick: () => onAddTab('variable-studio') },
       off('Create Drawing…', 'notes', 'Planned: SolidCraft supports drawings'),
       off('Create folder', 'folder', 'Not available'),

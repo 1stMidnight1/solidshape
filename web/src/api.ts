@@ -173,6 +173,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ id }),
     }),
+  /** Puts a tab of the document, or another instance like `occurrence`, into the open assembly. */
+  insertInstance: (what: { studio: string; configuration?: number } | { occurrence: number }) =>
+    requestJson<{ result: Record<string, any>; state: AppState }>('/api/assembly/insert', { method: 'POST', body: JSON.stringify(what) }),
   updateMeta: (payload: Record<string, unknown>) =>
     requestJson<{ state: AppState }>('/api/meta', {
       method: 'POST',

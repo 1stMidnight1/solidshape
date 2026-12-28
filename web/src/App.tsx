@@ -9,7 +9,10 @@ import { LeftRail } from './components/LeftRail';
 import { VariableStudio } from './components/VariableStudio';
 import { HistoryPanel, VersionDialog, when, type VersionForm } from './components/HistoryPanel';
 import { RightRail } from './components/RightRail';
-import { CONSTRAINTS, FeatureToolbar, PlainToolbar, SketchToolbar, type ConstraintTool } from './components/Toolbar';
+import { AssemblyToolbar, CONSTRAINTS, FeatureToolbar, PlainToolbar, SketchToolbar, type ConstraintTool } from './components/Toolbar';
+import { AssemblyPanel, jointItem } from './components/AssemblyPanel';
+import { BillOfMaterials, InsertParts, Interference, JointValues, Relation } from './components/AssemblyDialogs';
+import { JOINT_TYPES, jointType } from './features/joints';
 import { LeftPanel, isCurve, isPlane, isSketch, rowItem } from './components/LeftPanel';
 import { BottomBar } from './components/BottomBar';
 import { ContextMenu } from './components/ContextMenu';
@@ -20,7 +23,7 @@ import { Dependencies, MassPanel, MaterialPanel, MeasurePanel, NO_SECTION, Secti
 import { ShortcutHelp } from './components/ShortcutHelp';
 import { SelectOther, ShortcutBar, TabList } from './components/Popups';
 import { SHORTCUTS, actionsOf, comboOf, keyOf, setOwnKeys, tipOf, toolId, useKeys } from './keys';
-import { allPlanes, allSketches, bodyMenu, compositeMenu, canvasMenu, featureMenu, folderMenu, planeMenu, type Actions } from './menus';
+import { allPlanes, allSketches, bodyMenu, compositeMenu, canvasMenu, featureMenu, folderMenu, planeMenu, instanceMenu, jointMenu, type Actions } from './menus';
 import { FEATURES, planeFrame, planeRef } from './features/defs';
 import { tracesOfDetail } from './features/trace';
 import { FeatureDialog } from './features/FeatureDialog';
@@ -36,6 +39,8 @@ import type {
   DialogKind,
   FeatureUi,
   Frame,
+  InstanceItem,
+  JointItem,
   MenuEntry,
   SelectionItem,
   SketchTool,
@@ -71,12 +76,17 @@ const EMPTY: AppState = {
   props: {},
   composites: [],
   configs: { active: null, columns: [], rows: [] },
+  assembly: null,
   uses: {},
 };
 
 /** Groups of shortcuts that also mean something in a table. */
 const TABLE_KEYS = /^(Commands|Document|Tabs)$/;
-const UTILITY: DialogKind[] = ['measure', 'massProps', 'openSave', 'docDetails', 'appearances', 'variables', 'configurations', 'sectionView', 'times'];
+const UTILITY: DialogKind[] = ['measure', 'massProps', 'openSave', 'docDetails', 'appearances', 'variables', 'configurations', 'sectionView', 'times', 'insertParts', 'jointValues', 'gear', 'rackPinion', 'screw', 'motionLink', 'bom', 'interference'];
+const RELATIONS: DialogKind[] = ['gear', 'rackPinion', 'screw', 'motionLink'];
+/** Of the shortcuts for the feature list, those that mean something in an assembly too. */
+const BOTH = /^(edit|suppress|list)$/;
+const WHOLE_PARTS: Accept = { kinds: ['body'] };
 /** Panels that let the model be clicked while they are open. */
 const CORNER: DialogKind[] = ['measure', 'massProps'];
 const SHAPE_FILES = '.step,.stp,.stl,.3mf,.obj';
@@ -99,7 +109,7 @@ const READ_ONLY = 'This is an older state of the document. Restore it to change 
 /** Two descriptions of the same thing. What is large comes from the server once and stays the same object. */
 const alike = <T extends object>(a: T, b: T) => {
   const keys = Object.keys(b) as Array<keyof T>;
-  return keys.length === Object.keys(a).length && keys.every((k) => a[k] === b[k] || (k === 'bounds' && JSON.stringify(a[k]) === JSON.stringify(b[k])));
+  return keys.length === Object.keys(a).length && keys.every((k) => a[k] === b[k] || ((k === 'bounds' || k === 'place') && JSON.stringify(a[k]) === JSON.stringify(b[k])));
 };
 const keepList = <T extends object>(prev: T[], next: T[], id: (x: T) => unknown): T[] => {
   const was = new Map(prev.map((x) => [id(x), x]));
@@ -125,6 +135,7 @@ function mergeState(prev: AppState, next: AppState): AppState {
     props: keep(prev.props, next.props),
     composites: keep(prev.composites, next.composites),
     configs: keep(prev.configs, next.configs),
+    assembly: keep(prev.assembly, next.assembly),
     uses: keep(prev.uses, next.uses),
     tabs: keep(prev.tabs, next.tabs),
     activeSketchDetail,
@@ -223,6 +234,31 @@ export const App: React.FC = () => {
         .catch(fail),
     [setState, fail]
   );
+
+  /** Parts of an assembly on the move, before the document knows about it. */
+  const [moved, setMoved] = useState<BodySnapshot[] | null>(null);
+  const mover = useRef({ busy: false, next: null as { command: string; params: Record<string, unknown> } | null, era: 0 }).current;
+  /** One at a time, always the newest. */
+  const previewMove = (command: string, params: Record<string, unknown>) => {
+    mover.next = { command, params };
+    if (mover.busy) return;
+    mover.busy = true;
+    void (async () => {
+      while (mover.next) {
+        const [job, era] = [mover.next, mover.era];
+        mover.next = null;
+        const r = await api.previewFeature(job).catch(() => null);
+        if (r?.bodies && !r.stale && era === mover.era) setMoved(r.bodies);
+      }
+      mover.busy = false;
+    })();
+  };
+  const commitMove = async (command: string, params: Record<string, unknown>) => {
+    mover.next = null;
+    mover.era++;
+    await run(command, params).catch(fail);
+    setMoved(null);
+  };
 
   /** Keys pressed while the server is still opening something wait their turn, so nobody has to type slower on a slow link. */
   const held = useRef<KeyboardEvent[] | null>(null);
@@ -428,7 +464,7 @@ export const App: React.FC = () => {
   }, [inSketch]);
 
   const open = useCallback(
-    async (kind: DialogKind, chosen?: SelectionItem[]) => {
+    async (kind: DialogKind, chosen?: SelectionItem[], preset?: Record<string, unknown>) => {
       setOthers(null);
       if (UTILITY.includes(kind)) {
         if (kind === 'sectionView' && utility !== kind) {
@@ -469,7 +505,7 @@ export const App: React.FC = () => {
           picked = regions.length ? regions : [{ kind: 'sketch', id: String(id), label: `Faces of ${name}`, sketch: id, feature: id }];
         }
         setSelection([]);
-        feature.open(kind, picked, from);
+        feature.open(kind, picked, from, preset);
       } catch (e) {
         fail(e);
       }
@@ -497,11 +533,49 @@ export const App: React.FC = () => {
     [session, feature, inSketch, finishSketch, run, fail, holdKeys]
   );
 
+  /* ------------------------------------------------------------ assemblies */
+
+  const assembly = place === 'assembly' ? state.assembly : null;
+  const instanceOf = (body: string | undefined) => assembly?.instances.find((o) => body != null && o.bodies.includes(body));
+  /** Instances with something of them selected. */
+  const pickedInstances = () => (assembly?.instances ?? []).filter((o) => selection.some((s) => s.body && o.bodies.includes(s.body)));
+  const pickedJoints = () => (assembly?.joints ?? []).filter((j) => selection.some((s) => s.kind === 'joint' && s.id === String(j.id)));
+  const editJoint = (j: JointItem) => {
+    if (state.doc.viewing) return notify(READ_ONLY, true);
+    setUtility(null);
+    setSelection([]);
+    feature.editJoint(j);
+  };
+  /** Whether joints tie an instance to something that stands still. */
+  const isHeld = (id: number) => {
+    const seen = new Set([id]);
+    for (const one of seen) {
+      if (assembly!.instances.find((o) => o.id === one)?.grounded || !assembly!.instances.some((o) => o.id === one)) return true;
+      for (const j of assembly!.joints) if (!j.suppressed && (j.a === one || j.b === one)) seen.add(j.a === one ? j.b : j.a);
+    }
+    return false;
+  };
+  const carried = useRef<string | null>(null);
+  const onDragBody = (body: string, at: [number, number, number], point: [number, number, number], done: boolean) => {
+    const o = instanceOf(body);
+    if (!o) return;
+    if (o.grounded) {
+      if (carried.current !== body) notify(`${o.name} is grounded. Unground it to move it.`);
+      carried.current = done ? null : body;
+      return;
+    }
+    const held = isHeld(o.id);
+    const [command, params] = [held ? 'joint.reach' : 'occurrence.drag', { occurrence: o.id, at, point, ...(held ? { quiet: true } : {}) }];
+    if (done) void commitMove(command, params);
+    else previewMove(command, params);
+  };
+
   /* ------------------------------------------------------------ selecting */
 
   // What is selected may be gone after an undo or a change.
   useEffect(() => {
     const there = (s: SelectionItem): boolean => {
+      if (s.kind === 'joint') return Boolean(state.assembly?.joints.some((j) => String(j.id) === s.id));
       if (s.body) {
         const b = state.bodies.find((x) => x.name === s.body);
         if (!b) return false;
@@ -557,11 +631,17 @@ export const App: React.FC = () => {
         sketch.bring(item);
         return;
       }
+      // A click on a part of an instance means all of it.
+      const whole = item.kind === 'body' ? instanceOf(item.body)?.bodies.map(bodyItem) : undefined;
+      if (whole) {
+        const on = selection.some((s) => same(s, item));
+        return setSelection([...selection.filter((s) => !whole.some((w) => same(w, s))), ...(on ? [] : whole)]);
+      }
       const next = toggle(selection, item);
       setSelection(next);
       if (inSketch && tool === 'constraint' && constraint) applyConstraint(constraint, next);
     },
-    [waiting, moving, session, feature, selection, inSketch, tool, constraint, createSketch, applyConstraint, sketch, utility]
+    [waiting, moving, session, feature, selection, inSketch, tool, constraint, createSketch, applyConstraint, sketch, utility, assembly]
   );
 
   /** A row in the feature list: while a dialog is open it goes into the box that wants it. */
@@ -603,13 +683,14 @@ export const App: React.FC = () => {
   const accept = useMemo<Accept | null>(() => {
     if (waiting || moving) return PLANE_BOX;
     if (!session && utility === 'sectionView') return section.taking === 'planes' ? PLANE_BOX : { kinds: ['body'] };
-    if (!session) return null;
+    // To measure, faces and edges count; else an instance is one thing.
+    if (!session) return place === 'assembly' && !CORNER.includes(utility!) ? WHOLE_PARTS : null;
     const box = feature.fields.find((f) => f.t === 'box' && f.key === session.focus);
     if (box?.t === 'box') return box.accept;
     // Boxes inside an open checkbox group.
     for (const f of feature.fields) if (f.t === 'check') for (const k of f.kids || []) if (k.t === 'box' && k.key === session.focus) return k.accept;
     return { kinds: [] };
-  }, [waiting, moving, session, feature.fields, utility, section.taking]);
+  }, [waiting, moving, session, feature.fields, utility, section.taking, place]);
 
   /* ------------------------------------------------------------ keyboard */
 
@@ -666,6 +747,9 @@ export const App: React.FC = () => {
       return inSketch;
     }
     if (place === 'variable-studio' && !TABLE_KEYS.test(SHORTCUTS.find((s) => s.id === id)?.group ?? '')) return false;
+    const shortcut = SHORTCUTS.find((s) => s.id === id)?.section;
+    if (shortcut === 'Assembly' && !assembly) return false;
+    if (assembly && shortcut === 'Part Studio' && !BOTH.test(id)) return false;
     const bodies = pickedBodies();
     /** The selected rows of the feature list. */
     const rows = () => selection.filter((s) => s.kind === 'feature' || s.kind === 'sketch' || s.kind === 'plane').flatMap((s) => state.timeline.find((t) => (s.kind === 'plane' ? isPlane(t) && t.name === s.id : t.id === s.feature)) ?? []);
@@ -678,7 +762,44 @@ export const App: React.FC = () => {
       if (inSketch) chooseTool(id.replace('t.', '') as SketchTool);
       return inSketch;
     }
+    if (assembly && !session) {
+      const [instances, joints] = [pickedInstances(), pickedJoints()];
+      if (id === 'delete') {
+        if (instances.length || joints.length) act.removeInstances(instances.map((o) => o.id), joints.map((j) => j.id));
+        return true;
+      }
+      if (id === 'rename') {
+        if (joints.length || instances.length) setRenaming(joints.length ? `j${joints[0].id}` : `i${instances[0].id}`);
+        return true;
+      }
+      if (id === 'edit' || id === 'suppress') {
+        if (joints.length && id === 'edit') editJoint(joints[0]);
+        else for (const j of joints) act.changeJoint(j, { suppressed: !j.suppressed });
+        return true;
+      }
+    }
     switch (id) {
+      case 'rigidGroup': {
+        const list = pickedInstances();
+        if (list.length > 1) act.rigidGroup(list.map((o) => o.id));
+        else notify('Select the instances that belong together first.');
+        return true;
+      }
+      case 'ground': {
+        const list = pickedInstances();
+        if (list.length) act.ground(list.map((o) => o.id), !list.every((o) => o.grounded));
+        else notify('Select the instances to ground first.');
+        return true;
+      }
+      case 'insertParts':
+      case 'gear':
+      case 'rackPinion':
+      case 'screw':
+      case 'motionLink':
+      case 'bom':
+      case 'interference':
+        void open(id);
+        return true;
       case 'accept':
       case 'acceptRepeat': {
         if (!session) {
@@ -922,7 +1043,7 @@ export const App: React.FC = () => {
       e.preventDefault();
       return;
     }
-    for (const id of actionsOf(combo, inSketch ? ['Sketch', 'Part Studio', 'General', '3D view'] : ['Part Studio', 'General', '3D view'])) {
+    for (const id of actionsOf(combo, inSketch ? ['Sketch', 'Part Studio', 'General', '3D view'] : [assembly ? 'Assembly' : 'Part Studio', ...(assembly ? (['Part Studio'] as const) : []), 'General', '3D view'])) {
       if (!perform(id)) continue;
       e.preventDefault();
       return;
@@ -1070,6 +1191,32 @@ export const App: React.FC = () => {
       setOthers(kinds ? all.filter((s) => kinds.includes(s.kind)) : all);
     },
     finishSketch: () => void finishSketch().catch(fail),
+    openTab: (id) => void toTab(id),
+    duplicate: (occurrence) =>
+      void api
+        .insertInstance({ occurrence })
+        .then((r) => {
+          setState(r.state);
+          setSelection((r.state.assembly?.instances.find((o) => o.id === r.result.occurrence)?.bodies ?? []).map(bodyItem));
+        })
+        .catch(fail),
+    ground: (list, grounded) =>
+      void (async () => {
+        const gesture = `ground-${Date.now()}`;
+        for (const occurrence of list) setState((await api.execute('occurrence.ground', { occurrence, grounded }, undefined, gesture)).state);
+      })().catch(fail),
+    rigidGroup: (occurrences) => void run('joint.rigid_group', { occurrences }).catch(fail),
+    removeInstances: (occurrences, joints) => {
+      setSelection([]);
+      setUtility((u) => (u === 'jointValues' ? null : u));
+      void run('selection.delete', { ...(occurrences.length ? { occurrences } : {}), ...(joints.length ? { joints } : {}) }).catch(fail);
+    },
+    editJoint,
+    moveJoint: (j) => {
+      setSelection([jointItem(j)]);
+      setUtility('jointValues');
+    },
+    changeJoint: (j, to) => void run('joint.edit', { joint: j.id, ...to }).catch(fail),
     construction: (curves) => void run('sketch.construction', { curves }).then(() => setSelection([])).catch(fail),
   };
 
@@ -1100,8 +1247,9 @@ export const App: React.FC = () => {
   const shown = useMemo(() => {
     const hidden = new Set(state.bodies.filter((b) => !b.visible).map((b) => b.name));
     const vis = (list: BodySnapshot[]) => list.filter((b) => !hidden.has(b.name));
-    const base = vis(session?.base ?? state.bodies);
     const p = feature.preview;
+    // Origins of a joint are picked on the parts where its preview puts them.
+    const base = vis(session?.kind === 'joint' && p?.ok && p.bodies ? p.bodies : session?.base ?? moved ?? state.bodies);
     let bodies = finished ? vis(finished) : base;
     let ghosts: GhostDraw[] = [];
     let names = session?.base ? base : state.bodies;
@@ -1127,7 +1275,7 @@ export const App: React.FC = () => {
     }
     const before = new Set((session?.base ?? state.bodies).map((b) => b.name));
     return { base, bodies, ghosts, names, coming: new Set(names.filter((b) => !before.has(b.name)).map((b) => b.name)) };
-  }, [state.bodies, session?.base, session?.kind, feature.preview, feature.final, feature.opacity, theme.part, finished]);
+  }, [state.bodies, session?.base, session?.kind, feature.preview, feature.final, feature.opacity, theme.part, finished, moved]);
 
   /** What the list of parts shows of them. */
   const partRows = useMemo(() => shown.names.map((b) => ({ name: b.name, visible: b.visible, volumeMm3: b.volumeMm3 == null ? null : 0 })), [shown.names]);
@@ -1243,7 +1391,7 @@ export const App: React.FC = () => {
   };
 
   const activeRow = session
-    ? { id: session.editing?.id ?? null, name: session.name, icon: FEATURES[session.kind]!.icon, invalid: feature.invalid }
+    ? { id: session.editing?.id ?? null, name: session.name, icon: (session.kind === 'joint' && jointType(String(session.values.type))?.icon) || FEATURES[session.kind]!.icon, invalid: feature.invalid }
     : inSketch
     ? { id: state.activeSketch, name: sketchItem?.name ?? 'Sketch', icon: 'sketch', invalid: false }
     : waiting
@@ -1257,7 +1405,16 @@ export const App: React.FC = () => {
     if (!session && !waiting && !moving && utility !== 'sectionView') setSelection([item]);
     return [item];
   };
+  /** All instances a right click on one of them means. */
+  const onInstanceMenu = (o: InstanceItem, x: number, y: number) => {
+    const all = pickedInstances();
+    const list = all.includes(o) ? all : [o];
+    if (list !== all) setSelection(o.bodies.map(bodyItem));
+    openMenu(x, y, instanceMenu(list, state, act));
+  };
   const onCanvasMenu = (x: number, y: number, item: SelectionItem | null) => {
+    const hit = !session && instanceOf(item?.body);
+    if (hit) return onInstanceMenu(hit, x, y);
     if (session || waiting || moving) {
       openMenu(x, y, [
         ...(session ? [{ label: `Confirm ${session.name}`, disabled: feature.invalid, onClick: () => void feature.accept() }, { label: 'Cancel', onClick: feature.close }, { separator: true, label: '' }] : []),
@@ -1290,7 +1447,9 @@ export const App: React.FC = () => {
     onSearch: () => setSearching(true),
   };
   const quick = (icon: string, tip: string, go: () => void, id = '') => ({ icon, tip: tipOf(tip, id), run: go });
-  const quickTools = inSketch
+  const quickTools = assembly
+    ? [quick('insertParts', 'Insert', () => void open('insertParts'), 'insertParts'), ...JOINT_TYPES.map((t) => quick(t.icon, `${t.label} joint`, () => void open('joint', undefined, { type: t.id })))]
+    : inSketch
     ? [
         quick('line', 'Line', () => chooseTool('line'), toolId('line')),
         quick('rect', 'Corner rectangle', () => chooseTool('rectCorner'), toolId('rectCorner')),
@@ -1357,6 +1516,16 @@ export const App: React.FC = () => {
               onInsert={(kind) => chooseFile(kind)}
               onConstraint={(c) => chooseConstraint(c)}
             />
+          ) : assembly ? (
+            <AssemblyToolbar
+              {...history}
+              active={session?.kind ?? utility}
+              joint={session?.kind === 'joint' ? String(session.values.type) : null}
+              onOpen={(k) => void open(k)}
+              onJoint={(type) => void open('joint', undefined, { type })}
+              onRigidGroup={() => void perform('rigidGroup')}
+              onGround={() => void perform('ground')}
+            />
           ) : (
             <FeatureToolbar {...history} active={session?.kind ?? null} onOpen={(k) => void open(k)} />
           )}
@@ -1379,6 +1548,42 @@ export const App: React.FC = () => {
               />
             ) : null}
             {past ? <HistoryPanel viewing={viewing} onVersion={setVersionForm} onMenu={openMenu} onState={setState} onNotice={notify} onError={fail} onClose={() => setPast(false)} /> : null}
+            {assembly ? (
+              <AssemblyPanel
+                width={leftWidth}
+                collapsed={leftClosed}
+                assembly={assembly}
+                bodies={partRows}
+                tabs={state.tabs}
+                hiddenPlanes={state.hiddenPlanes}
+                isolated={state.isolated}
+                selection={session ? [] : selection}
+                active={activeRow}
+                related={related.bodies}
+                renaming={renaming}
+                onRenaming={setRenaming}
+                onWidthChange={setLeftWidth}
+                onToggleCollapse={() => setLeftClosed((v) => !v)}
+                onInsert={() => void open('insertParts')}
+                onSelect={(items) => {
+                  if (session) return;
+                  const on = items.every((s) => selection.some((x) => same(x, s)));
+                  setSelection([...selection.filter((s) => !items.some((x) => same(x, s))), ...(on ? [] : items)]);
+                }}
+                onHover={setListHover}
+                onShow={act.show}
+                onLeaveIsolate={() => act.isolate(null)}
+                onEditJoint={editJoint}
+                onRenameInstance={(o, name) => run('component.rename', { component: o.component, name }).catch(fail)}
+                onRenameJoint={(j, name) => run('joint.edit', { joint: j.id, name }).catch(fail)}
+                onInstanceMenu={onInstanceMenu}
+                onJointMenu={(j, x, y) => {
+                  setSelection([jointItem(j)]);
+                  openMenu(x, y, jointMenu(j, act));
+                }}
+                onLinkMenu={(l, x, y) => openMenu(x, y, [{ label: 'Delete', danger: true, onClick: () => void run('joint.delete', { link: l.index }).catch(fail) }])}
+              />
+            ) : (
             <LeftPanel
               width={leftWidth}
               collapsed={leftClosed}
@@ -1440,6 +1645,7 @@ export const App: React.FC = () => {
               onBodyMenu={(name, x, y) => openMenu(x, y, bodyMenu([...new Set(under(bodyItem(name)).flatMap((s) => (s.kind === 'body' ? s.body! : [])))], state, act))}
               onFolderMenu={(f, x, y) => openMenu(x, y, folderMenu(f, state, act))}
             />
+            )}
 
             <div className="ss-canvas">
               {viewing ? (
@@ -1495,6 +1701,7 @@ export const App: React.FC = () => {
                   if (f) feature.setValue(f, !session?.values[f]);
                 }}
                 onArrowDrag={onArrowDrag}
+                onDragBody={assembly && !session && !viewing && utility !== 'sectionView' ? onDragBody : null}
                 onSelectDimension={(id) => onPick({ kind: 'sketchCurve', id: `${state.activeSketch}:${id}`, label: 'Dimension', sketch: state.activeSketch ?? undefined, ref: id })}
                 onDimensionText={(id, at) => {
                   void meta({ dimText: { sketch: state.activeSketch, id, at } }).then(() => {
@@ -1631,6 +1838,32 @@ export const App: React.FC = () => {
                   }}
                   onClose={() => setUtility(null)}
                 />
+              ) : utility === 'insertParts' ? (
+                <InsertParts
+                  state={state}
+                  onError={fail}
+                  onClose={() => setUtility(null)}
+                  onInsert={async (studio, configuration) => {
+                    const first = !state.bodies.length;
+                    setState((await api.insertInstance({ studio, configuration })).state);
+                    // Drawn before the view turns to it.
+                    if (first) setTimeout(() => view.current?.fit(), 60);
+                  }}
+                />
+              ) : utility && RELATIONS.includes(utility) ? (
+                <Relation key={utility} kind={utility} state={state} run={run} onError={fail} onClose={() => setUtility(null)} />
+              ) : utility === 'jointValues' && assembly && pickedJoints()[0] ? (
+                <JointValues
+                  key={pickedJoints()[0].id}
+                  joint={pickedJoints()[0]}
+                  onPreview={(params) => previewMove('joint.drive', params)}
+                  onCommit={(params) => void commitMove('joint.drive', params)}
+                  onClose={() => setUtility(null)}
+                />
+              ) : utility === 'bom' ? (
+                <BillOfMaterials state={state} onError={fail} onClose={() => setUtility(null)} />
+              ) : utility === 'interference' ? (
+                <Interference state={state} onError={fail} onClose={() => setUtility(null)} onShow={(names) => setSelection(names.map(bodyItem))} />
               ) : utility === 'times' ? (
                 <TimesPanel timeline={state.timeline} revision={version} onSelect={(t) => setSelection([rowItem(t)])} onClose={() => setUtility(null)} />
               ) : utility === 'dependencies' && subject.feature != null ? (
@@ -1762,7 +1995,7 @@ export const App: React.FC = () => {
       {searching ? (
         <SearchPalette
           onClose={() => setSearching(false)}
-          inSketch={inSketch}
+          place={inSketch ? 'Sketch' : assembly ? 'Assembly' : 'Part Studio'}
           onAction={(id) => void perform(id)}
         />
       ) : null}

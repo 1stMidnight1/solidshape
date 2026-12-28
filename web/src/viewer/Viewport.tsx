@@ -18,7 +18,7 @@ import type {
 import { bodyModel, findEdge, findFace, ownerFeature } from './bodyModel';
 import { Overlay } from './Overlay';
 import { hitFace, pickAll, pickAt, type PickWorld } from './pick';
-import { VIEWS, toThree, uprightView, type CameraRig, type StandardView } from './rig';
+import { VIEWS, toCad, toThree, uprightView, type CameraRig, type StandardView } from './rig';
 import { StudioScene, planeCorners, wiresOf, type Cut, type Mark, type PlaneDraw, type SceneTheme, type SketchDraw } from './scene';
 import { brings, draws, type SketchTools } from './SketchTools';
 import { Basis, DEFAULT_FRAMES, curvePoints, frameNormal, isImprint, sketchFrame } from './sketchGeom';
@@ -87,6 +87,8 @@ interface ViewportProps {
   onContextMenu: (x: number, y: number, item: SelectionItem | null) => void;
   onFlip: () => void;
   onArrowDrag: (deltaMm: number, done: boolean) => void;
+  /** Takes a part along with the cursor; `from` is where on it the drag began. Null when nothing can be moved. */
+  onDragBody: ((body: string, from: Vec3, to: Vec3, done: boolean) => void) | null;
   onSelectDimension: (id: string) => void;
   onDimensionText: (id: string, at: Vec2) => void;
 }
@@ -391,7 +393,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   useEffect(() => {
     const el = canvasRef.current!;
     const touches = new Map<number, { x: number; y: number }>();
-    let press: { x: number; y: number; button: number; mode: 'none' | 'orbit' | 'pan' | 'draw' | 'drag' | 'frame'; moved: boolean; pivot: THREE.Vector3; entity?: string; id: string } | null = null;
+    let press: { x: number; y: number; button: number; mode: 'none' | 'orbit' | 'pan' | 'draw' | 'drag' | 'frame' | 'move'; moved: boolean; pivot: THREE.Vector3; entity?: string; id: string } | null = null;
     let last = { x: 0, y: 0 };
     let dragging = false;
     let dragFrom: Vec2 | null = null;
@@ -437,7 +439,18 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         dragFrom = sketch.basis?.hit(rig.ray(p.x, p.y).ray) ?? null;
       }
       press = { ...p, button: e.button, mode, moved: false, pivot: mode === 'orbit' ? pivotAt(p) : new THREE.Vector3(), entity, id: `${Date.now()}` };
+      if (mode === 'none' && e.button === 0 && live.current.props.onDragBody) {
+        const { world: w } = live.current;
+        const hit = hitFace(rig.ray(p.x, p.y).ray, w.models, w.cut);
+        if (hit) Object.assign(press, { mode: 'move', entity: hit.m.snap.name, pivot: hit.at.clone() });
+      }
       last = p;
+    };
+    /** The part follows the cursor in the plane of the screen. */
+    const carry = (was: NonNullable<typeof press>, p: { x: number; y: number }, done: boolean) => {
+      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 0, 1).applyQuaternion(rig.pose.q), was.pivot);
+      const to = rig.ray(p.x, p.y).ray.intersectPlane(plane, new THREE.Vector3());
+      if (to) live.current.props.onDragBody?.(was.entity!, toCad(was.pivot), toCad(to), done);
     };
     const move = (e: PointerEvent) => {
       const p = at(e);
@@ -463,6 +476,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       press.moved = true;
       if (press.mode === 'frame') setFrame({ x0: press.x, y0: press.y, x1: p.x, y1: p.y });
       else if (press.mode === 'orbit') rig.orbitAbout(press.pivot, p.x - last.x, p.y - last.y);
+      else if (press.mode === 'move') carry(press, p, false);
       else if (press.mode === 'pan') rig.pan(p.x - last.x, p.y - last.y);
       else if (press.mode === 'draw') {
         if (sketch.tool === 'trim') {
@@ -518,6 +532,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         if (dragFrom && to && Math.hypot(to[0] - dragFrom[0], to[1] - dragFrom[1]) > 1e-9) void sketch.drag(was.entity, dragFrom, to, was.id);
         sketch.dragged(was.entity, was.id);
       }
+      if (was.moved && was.mode === 'move') carry(was, p, true);
       if (was.moved) return;
       if (was.button === 2) {
         live.current.props.onContextMenu(e.clientX, e.clientY, drawing() ? null : pick(p.x, p.y));

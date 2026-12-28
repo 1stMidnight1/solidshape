@@ -785,7 +785,8 @@ async function withStudio(job) {
   const component = job.editing != null ? tm().built[job.editing?.id ?? job.editing]?.component : null;
   // The component stays the same one, with whatever comes after it.
   const again = component != null ? { command: 'component.relink', params: { component, path: file, parameters: params.parameters ?? null, configuration: params.configuration ?? null } } : null;
-  return { ...job, params: { ...params, path: file }, again, source: key };
+  // An assembly comes as one thing, not as the components it is made of.
+  return { ...job, params: { ...params, path: file, ...(source.type === 'assembly' ? { structure: false } : {}) }, again, source: key };
 }
 /** Takes inserted variables out again. Those still in use stay, as this studio's own. */
 async function dropVariables(names, br = bridge) {
@@ -1717,6 +1718,24 @@ function carryName({ kind, id, from, to }, back) {
   } else if (meta.hiddenPlanes.delete(from)) meta.hiddenPlanes.add(to);
 }
 
+/** Parts of an assembly are named after their instances, so their names change along with those. `was`: where everything stood before. */
+async function followInstances(was) {
+  const tell = (list) => {
+    const count = new Map();
+    return new Map(list.map((p) => [`${p.instance}:${count.set(p.instance, (count.get(p.instance) ?? 0) + 1).get(p.instance)}`, p.name]));
+  };
+  const [old, now] = [tell(was), tell((await placements(bridge)).list)];
+  const renamed = [...old].filter(([k, name]) => now.has(k) && now.get(k) !== name).map(([k, from]) => ({ kind: 'body', from, to: now.get(k) }));
+  for (const [k, name] of old) if (!now.has(k)) forgetLook(name);
+  if (!renamed.length) return;
+  const depth = (await bridge.inspect())?.undo ?? 0;
+  tm().renames = tm().renames.filter((r) => r.on);
+  for (const r of renamed) {
+    tm().renames.push({ ...r, depth, on: true });
+    carryName(r);
+  }
+}
+
 /** Undo and redo of a rename. */
 function syncRenames(depth) {
   for (const r of [...tm().renames].reverse()) if (r.on && depth < r.depth) carryName(r, true), (r.on = false);
@@ -1763,7 +1782,13 @@ async function changeFeature(id, job) {
   if (job.command === 'joint.create') {
     await bridge.execute(job.again.command, job.again.params);
     // Limits have a command of their own.
-    for (const [index, l] of (job.limits || []).entries()) await bridge.execute('joint.limits', { joint: id, index, ...(l ? { min: l[0], max: l[1] } : {}) }).catch(() => {});
+    let done = 1;
+    try {
+      for (const [index, l] of (job.limits || []).entries()) done += Boolean(await bridge.execute('joint.limits', { joint: id, index, ...(l ? { min: l[0], max: l[1] } : {}) }));
+    } catch (e) {
+      await bridge.run(Array(done).fill(['edit.undo', {}]));
+      throw e;
+    }
     return { joint: id };
   }
   if (job.again) return { ...(await bridge.execute(job.again.command, job.again.params)), component: job.again.params.component };
@@ -2029,7 +2054,7 @@ async function finalBodies() {
 }
 
 /** Commands that only read. */
-const READS = /^(inspect\.measure|model\.\w+|material\.list|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;
+const READS = /^(inspect\.(measure|interference)|assembly\.bom|model\.\w+|material\.list|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;
 
 const PICTURES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
@@ -2393,6 +2418,7 @@ const server = http.createServer(async (req, res) => {
             ? { kind: 'feature', id: params.feature, from: (await bridge.inspect())?.timeline?.find((t) => t.id === params.feature)?.name, to: params.name }
             : null;
         const steps = /^edit\.(undo|redo)$/.test(command) ? new Set((await bridge.inspect())?.timeline?.map((t) => t.id)) : null;
+        const was = activeTab().type === 'assembly' && !steps ? (await placements(bridge)).list : null;
         const run = tm().gestures.find(([from, to]) => (command === 'edit.undo' ? to === depth : command === 'edit.redo' && from === depth));
         const result = await bridge.run(Array(run ? run[1] - run[0] : 1).fill([command, params]), { also: lookAfter(command) });
         if (renaming) {
@@ -2400,6 +2426,7 @@ const server = http.createServer(async (req, res) => {
           tm().renames.push({ ...renaming, depth: (await bridge.inspect())?.undo ?? 0, on: true });
           carryName(renaming);
         }
+        if (was) await followInstances(was);
         if (steps) {
           // Sketches a feature used up show again when it goes, and hide when it comes back.
           const design = await bridge.inspect();

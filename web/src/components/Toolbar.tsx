@@ -2,6 +2,7 @@ import React from 'react';
 import { steady } from '../steady';
 import { Icon } from '../icons';
 import { keyOf, tipOf, toolId } from '../keys';
+import { JOINT_TYPES } from '../features/joints';
 import type { DialogKind, MenuEntry, SketchTool } from '../types';
 
 export type Tool =
@@ -231,6 +232,48 @@ const FeatureToolbarView: React.FC<Shared & { active: DialogKind | null; onOpen:
     />
   );
 };
+
+const AssemblyToolbarView: React.FC<
+  Shared & {
+    /** The dialog that is open, and the type of its joint. */
+    active: DialogKind | null;
+    joint: string | null;
+    onOpen: (k: DialogKind) => void;
+    onJoint: (type: string) => void;
+    onRigidGroup: () => void;
+    onGround: () => void;
+  }
+> = (p) => {
+  const open = (kind: DialogKind, icon: string, tip: string, menu?: MenuEntry[]): Tool => ({ icon, tip: tipOf(tip, kind), menu, active: p.active === kind, run: () => p.onOpen(kind) });
+  const relation = (label: string, kind: DialogKind, icon: string): MenuEntry => ({ label, icon, shortcut: keyOf(kind), onClick: () => p.onOpen(kind) });
+  return (
+    <Toolbar
+      name="Assembly tools"
+      onOpenMenu={p.onOpenMenu}
+      onSearch={p.onSearch}
+      tools={[
+        ...history(p),
+        { ...(open('insertParts', 'insertParts', 'Insert parts and assemblies') as Exclude<Tool, '|'>), label: 'Insert' },
+        '|',
+        ...JOINT_TYPES.map((t): Tool => ({ icon: t.icon, tip: `${t.label} joint`, active: p.active === 'joint' && p.joint === t.id, run: () => p.onJoint(t.id) })),
+        '|',
+        { icon: 'rigidGroup', tip: tipOf('Rigid group', 'rigidGroup'), run: p.onRigidGroup },
+        { icon: 'ground', tip: tipOf('Ground or unground', 'ground'), run: p.onGround },
+        '|',
+        open('gear', 'relationGear', 'Gear relation', [
+          relation('Gear', 'gear', 'relationGear'),
+          relation('Rack and pinion', 'rackPinion', 'relationRack'),
+          relation('Screw', 'screw', 'relationScrew'),
+          relation('Motion link', 'motionLink', 'relationLink'),
+        ]),
+        '|',
+        open('bom', 'bom', 'Bill of materials'),
+        open('interference', 'interference', 'Interference detection'),
+      ]}
+    />
+  );
+};
+export const AssemblyToolbar = steady(AssemblyToolbarView);
 
 export interface ConstraintTool {
   command: string;

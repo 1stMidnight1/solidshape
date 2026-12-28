@@ -88,7 +88,7 @@ export interface FeatureDef {
   /** Reacts to a first selection, the way Onshape switches New to Add. */
   adapt?: (v: Values, s: Sels, c: Ctx, touched: Set<string>) => Values;
   /** Title that follows the values. */
-  autoTitle?: (v: Values) => string;
+  autoTitle?: (v: Values, c: Ctx, now: string) => string;
 }
 
 /* ---------------------------------------------------------------- values */

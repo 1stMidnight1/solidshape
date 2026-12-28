@@ -78,7 +78,7 @@ export const SHORTCUTS: Shortcut[] = [
   ...F('Surfaces', ['offsetSurface', 'boundarySurface', 'fill', 'extendSurface', 'ruledSurface', 'mutualTrim']),
   ...F('Planes and curves', ['plane', 'mateConnector', 'helix', 'fitSpline', 'projectedCurve', 'bridgingCurve', 'compositeCurve', 'intersectionCurve', 'trimCurve', 'isocline', 'offsetCurve', 'isoparametricCurve', 'routingCurve']),
   ...F('Frames', ['frame', 'frameTrim', 'gusset', 'endCap']),
-  ...F('Sheet metal', ['sheetMetal', 'flange', 'hem', 'tab', 'bend', 'jog']),
+  ...F('Sheet metal', ['sheetMetal', 'flange', 'hem', 'tab', 'bend', 'jog', 'cornerBreak']),
   ...S('Part Studio', 'Feature list', [
     ['toggleSketches', 'Hide/show sketches', 'shift+h'],
     ['edit', 'Edit selection'],

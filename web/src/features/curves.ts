@@ -129,8 +129,17 @@ const SIDE: Option[] = [
   { id: 'g0', label: 'Match position' },
   { id: 'g1', label: 'Match tangent' },
   { id: 'g2', label: 'Match curvature' },
-  { id: 'g3', label: 'Match flow (G3)', off: GAP },
+  { id: 'g3', label: 'Match flow (G3)' },
 ];
+
+/** Cuts faces in two along curves drawn on them. Open curves are carried on to the border. */
+const splitAlong = (draw: Step[], faces: Array<{ point?: Vec3 }>, body: string): Build => ({
+  before: [{ command: 'sketch.create3d', params: {}, draw }],
+  command: 'solid.split_face',
+  params: { faces: faces.map((f) => f.point), body, sketch: '@0', wires: ['@0*'] },
+  op: 'modify',
+  consumes: [],
+});
 
 /** The end of a picked curve that a bridge starts at: the one nearer the other pick, or the other one. */
 function bridgeEnd(c: Ctx, s: SelectionItem, other: SelectionItem, flip: boolean) {
@@ -150,6 +159,14 @@ function bridgeEnd(c: Ctx, s: SelectionItem, other: SelectionItem, flip: boolean
   const [a, b] = [endOf(t, false), endOf(t, true)];
   const first = !goal || far(a.p, goal) <= far(b.p, goal);
   return first !== flip ? a : b;
+}
+
+/** The curve a bridge starts from, turned so that it ends there. */
+function traceAt(c: Ctx, s: SelectionItem, p: Vec3): Trace | null {
+  if (s.kind === 'vertex' || s.kind === 'sketchPoint') return null;
+  const t = tracesOf(c, s)[0];
+  if (!t || t.closed) return null;
+  return far(t.pts[0], p) < far(t.pts[t.pts.length - 1], p) ? { ...t, pts: [...t.pts].reverse() } : t;
 }
 
 export interface ConnectorFrame {
@@ -394,6 +411,17 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       if (!a || !b) return null;
       const d = far(a.p, b.p);
       if (d < 1e-6) return 'These ends already meet.';
+      if (v.cont0 === 'g3' || v.cont1 === 'g3') {
+        if (v.cont0 !== v.cont1) return 'SolidCraft matches flow at both ends or at neither.';
+        // Between copies of the two curves, which go again. Each copy is found by the end the bridge starts at.
+        const [ta, tb] = [traceAt(c, i, a.p), traceAt(c, j, b.p)];
+        if (!ta || !tb) return 'Match flow needs a curve at both ends.';
+        return curve([
+          ...drawn(ta), ...drawn(tb),
+          { command: 'sketch.blend_curve3d', params: { a: `$${drawn(ta).length - 1}.end`, b: `$${drawn(ta).length + drawn(tb).length - 1}.end`, continuity: 'g3' } },
+          { command: 'sketch.delete', params: { entities: [...drawn(ta), ...drawn(tb)].map((_, k) => `$${k}*`) } },
+        ]);
+      }
       const chord = unit(sub(b.p, a.p));
       const lead = (e: typeof a, cont: string, straight: Vec3) => (cont === 'g0' || size(e.out) < 0.5 ? straight : e.out);
       const [ta, tb] = [lead(a, v.cont0, chord), lead(b, v.cont1, chord.map((x) => -x) as Vec3)];
@@ -543,7 +571,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       { t: 'box', key: 'faces', label: 'Faces', accept: { kinds: ['face', 'body'] } },
       { t: 'box', key: 'dir', label: 'Direction', accept: WAY, max: 1, flip: 'flip' },
       { t: 'num', key: 'angle', label: 'Angle', unit: 'deg' },
-      { t: 'check', key: 'split', label: 'Split faces', off: GAP },
+      { t: 'check', key: 'split', label: 'Split faces' },
     ],
     build: (v, s, c) => {
       const d = s.dir?.[0] && direction(s.dir[0], c);
@@ -557,7 +585,11 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         const faces = own.some((f) => f.kind === 'body') ? b.faces.filter((f) => f.surface_type !== 'plane').map((f) => ({ ref: f.name, index: f.index } as SelectionItem)) : own;
         out.push(...isoclines(b, faces, way, rad(v.angle, c)));
       }
-      return out.length ? curve(out.flatMap(drawn)) : 'These faces do not lean by that angle anywhere.';
+      if (!out.length) return 'These faces do not lean by that angle anywhere.';
+      if (!v.split) return curve(out.flatMap(drawn));
+      const first = s.faces[0].body;
+      if (s.faces.some((f) => f.body !== first)) return 'Split the faces of one part at a time.';
+      return splitAlong(out.flatMap(drawn), facesOf(c, s.faces), first!);
     },
   },
 
@@ -570,7 +602,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       { t: 'num', key: 'dist', label: 'Distance', unit: 'mm', flip: 'flip' },
       { t: 'select', key: 'type', label: 'Offset type', options: [{ id: 'geodesic', label: 'Geodesic' }, { id: 'euclidean', label: 'Euclidean', off: GAP }] },
       { t: 'select', key: 'gap', label: 'Gap fill', options: [{ id: 'linear', label: 'Linear' }, { id: 'round', label: 'Round', off: GAP }] },
-      { t: 'select', key: 'mode', options: [{ id: 'offset', label: 'Offset' }, { id: 'extend', label: 'Offset and extend', off: GAP }, { id: 'split', label: 'Offset, extend, and split', off: GAP }] },
+      { t: 'select', key: 'mode', options: [{ id: 'offset', label: 'Offset' }, { id: 'extend', label: 'Offset and extend', off: GAP }, { id: 'split', label: 'Offset, extend, and split' }] },
       { t: 'box', key: 'targets', label: 'Targets', accept: { kinds: ['face'] }, max: 1 },
       APPROXIMATE,
     ],
@@ -582,6 +614,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
           ? [{ command: 'surface.offset_curve', params: { face: f.point, body: f.body, from: { edge: e.point }, distance: approx(v.dist, c, 25) } }]
           : curveRefs(c, [e]).map((r) => ({ command: 'surface.offset_curve', params: { face: f.point, body: f.body, from: r, distance: approx(v.dist, c, 25), flip: v.flip } }))
       );
+      if (v.mode === 'split') return { ...splitAlong(steps, [f], f.body!), flip: 'flip', consumes: sketchIds(s.edges) };
       return { ...curve(steps, sketchIds(s.edges)), flip: 'flip' };
     },
   },

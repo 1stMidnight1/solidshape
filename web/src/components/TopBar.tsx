@@ -74,7 +74,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       { label: `Workspace units: ${units.toUpperCase()}`, shortcut: keyOf('units'), onClick: onToggleUnits },
       { separator: true, label: '' },
       { label: 'Export…', shortcut: keyOf('export'), onClick: onExport },
-      { label: 'Copy workspace…', disabled: true, tooltip: 'Use Open / Save As to make a copy' },
+      { label: 'Copy workspace…', tooltip: 'Save it under another name', onClick: onOpenSave },
       { label: 'Switch to view only mode', disabled: true, tooltip: 'Not available' },
       { separator: true, label: '' },
       { label: 'Keyboard shortcuts', shortcut: keyOf('help'), onClick: onHelp },

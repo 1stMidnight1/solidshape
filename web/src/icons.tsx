@@ -325,6 +325,8 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M3 11h14v5H3Z" fill="currentColor" fillOpacity="0.18" /><path d="M7 11V5h6v6" stroke="var(--ss-accent)" strokeWidth={1.7} /></svg>;
     case 'bend':
       return <svg {...s}><path d="M3 14h7l6-8" stroke="var(--ss-accent)" strokeWidth={1.8} /><path d="M10 14h7" strokeDasharray="2 2" /></svg>;
+    case 'cornerBreak':
+      return <svg {...s}><path d="M17 16H3v-5a7 7 0 0 1 7-7h7Z" fill="currentColor" fillOpacity="0.18" /><path d="M3 11a7 7 0 0 1 7-7" stroke="var(--ss-accent)" strokeWidth={1.8} /></svg>;
     case 'jog':
       return <svg {...s}><path d="M3 14h6V7h8" stroke="var(--ss-accent)" strokeWidth={1.8} /></svg>;
     default:

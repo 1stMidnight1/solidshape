@@ -719,7 +719,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     autoTitle: (v) => {
       const mm = (t: string) => String(t).replace(/\s+/g, ' ').trim();
       const size = v.type === 'tapped' ? threadName(v, 2) : `Ø ${mm(v.dia)}`;
-      return `${size} ${v.end === 'all' ? 'THRU' : `↧ ${mm(v.depth)}`}`;
+      return v.end === 'all' ? `${size} THRU` : v.end === 'blind' ? `${size} ↧ ${mm(v.depth)}` : size;
     },
     fields: (v) => [
       { t: 'tabs', key: 'standard', options: [{ id: 'inch', label: 'Inch' }, { id: 'metric', label: 'Metric' }] },

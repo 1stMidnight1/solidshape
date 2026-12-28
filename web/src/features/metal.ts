@@ -185,7 +185,7 @@ function shapedCaps(v: Values, faces: SelectionItem[], c: Ctx): Build | string |
         steps.push(
           { command: 'surface.patch', params: { body: b.name, edges: l.map((e) => e.mid), body_name: tmp } },
           ...(inset ? [{ command: 'solid.move', params: { bodies: [tmp], translate: n.map((x) => -x * inset) } }] : []),
-          { command: 'surface.thicken', params: { bodies: [tmp], thickness: v.thick, operation: 'new_body', body_name: `${b.name} End Cap` } },
+          { command: 'surface.thicken', params: { bodies: [tmp], thickness: signed(v.thick, true), operation: 'new_body', body_name: `${b.name} End Cap` } },
           { command: 'solid.remove', params: { bodies: [tmp] } }
         );
       }
@@ -584,6 +584,26 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         return modify('sheet.fold', { points: f.ends.map((p) => add(p, f.out, by)), fixed: add(middle, f.out, -1e-2), body, angle: asAngle(a), position: 'mould', flip: v.flip, ...bendRadius(v) }, more);
       }
       return modify('sheet.fold', { ...lineOf(s.line[0]), body, angle: asAngle(a), position: v.align, stays: v.other ? 'right' : 'left', flip: v.flip, ...bendRadius(v) }, more);
+    },
+  },
+
+  cornerBreak: {
+    title: 'Corner break',
+    icon: 'cornerBreak',
+    defaults: { shape: 'fillet', size: '5 mm' },
+    fields: (v) => [
+      { t: 'box', key: 'edges', label: 'Corners to break', accept: { kinds: ['edge'], straight: true } },
+      { t: 'select', key: 'shape', label: 'Corner break type', stack: true, options: [{ id: 'fillet', label: 'Fillet' }, { id: 'chamfer', label: 'Chamfer' }] },
+      { t: 'num', key: 'size', label: v.shape === 'fillet' ? 'Radius' : 'Distance', unit: 'mm' },
+    ],
+    build: (v, s, c) => {
+      const list = s.edges || [];
+      if (!list.length) return null;
+      const metal = new Set(c.state.timeline.filter((t) => t.ui?.kind === 'sheetMetal').map((t) => t.id));
+      const own = (x: SelectionItem) => bodyOf(c, x.body)?.faces.some((f) => metal.has(Number(String(f.name).match(/^F(\d+)/)?.[1])));
+      if (list.some((x) => !own(x))) return 'Pick short edges at the corners of a sheet metal part.';
+      const edges = list.map((x) => ({ body: x.body, index: x.index }));
+      return v.shape === 'fillet' ? modify('solid.fillet', { edges, radius: v.size, tangent_chain: false }) : modify('solid.chamfer', { edges, distance: v.size, tangent_chain: false });
     },
   },
 

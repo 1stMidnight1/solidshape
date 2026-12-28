@@ -401,6 +401,7 @@ export type DialogKind =
   | 'tab'
   | 'bend'
   | 'jog'
+  | 'cornerBreak'
   | 'measure'
   | 'massProps'
   | 'times'

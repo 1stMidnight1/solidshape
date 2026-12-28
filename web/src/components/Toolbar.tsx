@@ -108,7 +108,7 @@ const history = (p: Shared): Tool[] => [
   { icon: 'redo', tip: tipOf('Redo', 'redo'), off: !p.canRedo, run: p.onRedo },
   '|',
 ];
-const gap = (label: string): MenuEntry => ({ label, disabled: true, tooltip: 'Not available in SolidCraft' });
+const gap = (label: string, tooltip = 'Not available in SolidCraft'): MenuEntry => ({ label, disabled: true, tooltip });
 
 export const FeatureToolbar: React.FC<Shared & { active: DialogKind | null; onOpen: (k: DialogKind) => void }> = (p) => {
   const tool = (kind: DialogKind, icon: string, tip: string, menu?: MenuEntry[]): Tool => ({
@@ -215,10 +215,10 @@ export const FeatureToolbar: React.FC<Shared & { active: DialogKind | null; onOp
           gap('Form'),
           gap('Sheet metal loft'),
           gap('Make joint'),
-          gap('Corner'),
-          gap('Bend relief'),
-          gap('Corner break'),
-          gap('Finish sheet metal model'),
+          gap('Corner', 'Set the corner relief in the sheet metal model'),
+          gap('Bend relief', 'Set the bend relief in the sheet metal model'),
+          go('Corner break', 'cornerBreak'),
+          gap('Finish sheet metal model', 'Not needed: the flat pattern is always up to date'),
         ]),
         { icon: 'customFeature', tip: 'Custom features (FeatureScript does not run in SolidCraft)', off: true },
       ]}

@@ -259,6 +259,10 @@ const GROUPS: Array<Array<{ tool: SketchTool; label: string; icon: string; key?:
     { tool: 'slot', label: 'Slot', icon: 'slot' },
   ],
   [
+    { tool: 'use', label: 'Use', icon: 'project', key: 'u' },
+    { tool: 'intersect', label: 'Intersection', icon: 'intersect' },
+  ],
+  [
     { tool: 'patternLinear', label: 'Linear pattern', icon: 'patternLinear' },
     { tool: 'patternCircular', label: 'Circular pattern', icon: 'patternCircular' },
   ],
@@ -313,7 +317,7 @@ export const SketchToolbar: React.FC<
         group('spline', [planned('Spline control point')]),
         tool('point', 'point', 'Point'),
         { icon: 'text', tip: 'Text (planned)', off: true },
-        { icon: 'project', tip: 'Use (planned)', off: true, menu: [planned('Use'), planned('Intersection')] },
+        group('use'),
         { icon: 'construction', tip: 'Construction (q)', active: p.construction, off: !p.ready, run: p.onConstruction },
         '|',
         group('sketchFillet'),

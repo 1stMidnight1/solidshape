@@ -484,8 +484,11 @@ function markPatterns(detail, sketchId) {
 }
 
 function markUsed(detail, sketchId) {
-  const ids = tm().used[sketchId];
-  if (ids) for (const e of [...(detail.curves || []), ...(detail.points || [])]) if (e.link && ids.includes(e.id)) e.used = true;
+  if (!tm().used[sketchId]) return;
+  const ids = new Set(tm().used[sketchId]);
+  // For a curve with many points the engine only says how many it made.
+  for (const c of detail.curves || []) if (ids.has(c.id)) for (const p of c.points || []) ids.add(String(p));
+  for (const e of [...(detail.curves || []), ...(detail.points || [])]) if (e.link && ids.has(e.id)) e.used = true;
 }
 
 async function collectFullState() {
@@ -914,7 +917,7 @@ const server = http.createServer(async (req, res) => {
         const open = openSketch;
         if (open != null) {
           notePattern(command, params, result, open);
-          if (result?.links) (tm().used[open] ||= []).push(...result.created.curves, ...result.created.points);
+          if (result?.links) (tm().used[open] ||= []).push(...(result.created?.curves || []), ...(result.created?.points || []));
         }
         // Ids of undone sizes are given out again; where the old one's text was says nothing about the new one.
         const texts = body.gesture && tm().dimText[open];

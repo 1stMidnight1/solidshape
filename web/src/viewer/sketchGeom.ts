@@ -64,9 +64,12 @@ export function sketchFrame(detail: SketchDetail | null | undefined): Frame | nu
 }
 
 /** Curves that belong to the drawing. Imprinted face outlines come in as linked, fixed curves. */
-export const isImprint = (c: SketchCurve) => Boolean(c.link) && Boolean(c.fixed);
+export const isImprint = (c: SketchCurve) => Boolean(c.link) && Boolean(c.fixed) && !c.used;
 /** Drawn by hand: neither imprinted nor added by the engine to hold a shape together. */
 export const isDrawn = (c: SketchCurve) => !c.helper && !isImprint(c);
+
+/** Drawn with the Bezier tool: its control points are there to be moved. */
+export const isPulled = (c: SketchCurve) => Boolean(c.control) && !c.link;
 
 const hiddenCache = new WeakMap<SketchDetail, Set<string>>();
 
@@ -78,6 +81,8 @@ export function hiddenPoints(detail: SketchDetail): Set<string> {
   const curves = detail.curves || [];
   const shown = new Set(of(curves.filter(isDrawn)));
   const hidden = new Set(of(curves.filter((c) => c.helper)).filter((id) => !shown.has(id)));
+  // A spline taken from the model comes with control points nobody can pull.
+  for (const c of curves) if (c.control && c.link) for (const id of (c.points || []).slice(1, -1).map(String)) hidden.add(id);
   hiddenCache.set(detail, hidden);
   return hidden;
 }

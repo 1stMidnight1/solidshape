@@ -31,7 +31,7 @@ import { ownerFeature } from './viewer/bodyModel';
 import { ViewCube } from './viewer/ViewCube';
 import { Viewport, type GhostDraw, type ViewportHandle } from './viewer/Viewport';
 import { CameraRig, VIEWS, uprightView, type StandardView } from './viewer/rig';
-import { SketchTools } from './viewer/SketchTools';
+import { SketchTools, brings } from './viewer/SketchTools';
 import { Basis, isDrawn, sketchFrame } from './viewer/sketchGeom';
 import type { SceneTheme } from './viewer/scene';
 
@@ -178,6 +178,10 @@ export const App: React.FC = () => {
         setNotice(m ? { text: m, error: false } : null);
       },
       setTool: (t) => setTool(t),
+      adopt: async (sketchId, ids) => {
+        const r = await api.updateMeta({ adopt: { sketch: sketchId, ids } });
+        setState(r.state);
+      },
       place: async (sketchId, texts) => {
         for (const [id, at] of Object.entries(texts)) setState((await api.updateMeta({ dimText: { sketch: sketchId, id, at } })).state);
       },
@@ -187,6 +191,13 @@ export const App: React.FC = () => {
   useEffect(() => sketch.setTool(tool), [sketch, tool]);
   /** What is selected goes to the tool: Offset and Sketch fillet start with it. */
   const chooseTool = (t: SketchTool) => {
+    if (brings(t) && selection.length) {
+      // Only things of the sketch itself can be selected here.
+      setSelection([]);
+      setTool('select');
+      fail('Could not project the selected entities into the current sketch.');
+      return;
+    }
     sketch.preset = selection.flatMap((s) => (s.ref && (s.kind === 'sketchCurve' || s.kind === 'sketchPoint') ? [s.ref] : []));
     setSelection([]);
     setTool(t);
@@ -352,11 +363,15 @@ export const App: React.FC = () => {
         feature.pick(item);
         return;
       }
+      if (inSketch && brings(tool)) {
+        sketch.bring(item);
+        return;
+      }
       const next = toggle(selection, item);
       setSelection(next);
       if (inSketch && tool === 'constraint' && constraint) void applyConstraint(constraint, next);
     },
-    [waiting, moving, session, feature, selection, inSketch, tool, constraint, createSketch, applyConstraint]
+    [waiting, moving, session, feature, selection, inSketch, tool, constraint, createSketch, applyConstraint, sketch]
   );
 
   /** A row in the feature list: while a dialog is open it goes into the box that wants it. */
@@ -480,7 +495,7 @@ export const App: React.FC = () => {
     if (k === 'f') view.current?.fit();
     else if (k === 'n') view.current?.normalTo();
     else if (inSketch) {
-      const t = ({ l: 'line', g: 'rectCorner', r: 'rectCenter', c: 'circle', a: 'arc3pt', d: 'dimension', m: 'trim', x: 'extend', o: 'offset' } as Record<string, SketchTool>)[k];
+      const t = ({ l: 'line', g: 'rectCorner', r: 'rectCenter', c: 'circle', a: 'arc3pt', d: 'dimension', m: 'trim', x: 'extend', o: 'offset', u: 'use' } as Record<string, SketchTool>)[k];
       const c = CONSTRAINTS.find((x) => x.key === k);
       if (t) chooseTool(t);
       else if (k === 'q') setConstruction((v) => !v);

@@ -18,7 +18,7 @@ import { Overlay } from './Overlay';
 import { hitFace, pickAt, type PickWorld } from './pick';
 import { VIEWS, toThree, uprightView, type CameraRig, type StandardView } from './rig';
 import { StudioScene, type Mark, type PlaneDraw, type SceneTheme, type SketchDraw } from './scene';
-import { draws, type SketchTools } from './SketchTools';
+import { brings, draws, type SketchTools } from './SketchTools';
 import { Basis, DEFAULT_FRAMES, curvePoints, frameNormal, isImprint, sketchFrame } from './sketchGeom';
 
 export interface GhostDraw {
@@ -148,8 +148,8 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   };
 
   // Handlers read the latest props through this, so the listeners are attached once.
-  const live = useRef({ props, world, active, hover });
-  live.current = { props, world, active, hover };
+  const live = useRef({ props, world, active, hover, others: sketches });
+  live.current = { props, world, active, hover, others: sketches };
 
   /* ------------------------------------------------------------ camera */
 
@@ -270,9 +270,10 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   const cursor = useRef<{ x: number; y: number } | null>(null);
   const pump = useRef<() => void>(() => {});
   const same = (a: SelectionItem | null, b: SelectionItem | null) => a === b || (a != null && b != null && a.kind === b.kind && a.id === b.id);
-  const drawing = () => Boolean(live.current.active) && !['select', 'constraint'].includes(sketch.tool);
+  const drawing = () => Boolean(live.current.active) && !['select', 'constraint'].includes(sketch.tool) && !brings(sketch.tool);
   const pick = (x: number, y: number) => {
-    const { world: w, props: p, active: a } = live.current;
+    const { world: w, props: p, active: a, others } = live.current;
+    if (a && brings(sketch.tool)) return pickAt({ ...w, sketches: others }, x, y, { kinds: sketch.tool === 'use' ? ['edge', 'face', 'vertex', 'sketchCurve', 'sketchPoint'] : ['face', 'edge', 'sketchCurve'] });
     if (a) return pickAt(w, x, y, { kinds: ['sketchPoint', 'sketchCurve', 'origin', ...(sketch.tool === 'select' ? (['region'] as const) : [])] });
     return pickAt(w, x, y, p.accept);
   };

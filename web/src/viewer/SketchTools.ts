@@ -1,5 +1,5 @@
-import type { SketchCurve, SketchDetail, SketchTool, Vec2 } from '../types';
-import type { CameraRig } from './rig';
+import type { SelectionItem, SketchCurve, SketchDetail, SketchTool, Vec2 } from '../types';
+import { toThree, type CameraRig } from './rig';
 import {
   Basis,
   add2,
@@ -45,7 +45,9 @@ import { MAX_DEGREE, naturalHandles } from './spline';
 const MODIFY: SketchTool[] = ['trim', 'extend', 'split', 'sketchFillet', 'sketchChamfer', 'offset', 'slot', 'mirror', 'patternLinear', 'patternCircular'];
 export const modifies = (t: SketchTool) => MODIFY.includes(t);
 /** Tools that place points. */
-export const draws = (t: SketchTool) => !['select', 'constraint', 'dimension'].includes(t) && !modifies(t);
+export const draws = (t: SketchTool) => !['select', 'constraint', 'dimension'].includes(t) && !modifies(t) && !brings(t);
+/** Tools that take something of the model into the sketch. */
+export const brings = (t: SketchTool) => t === 'use' || t === 'intersect';
 const patterns = (t: SketchTool) => t === 'patternLinear' || t === 'patternCircular';
 const threads = (t: SketchTool) => t === 'spline' || t === 'bezier';
 const START_SIZE = 5;
@@ -59,6 +61,8 @@ export interface SketchHost {
   /** Tells what the tool waits for; null takes it away. */
   hint(message: string | null): void;
   setTool(tool: SketchTool): void;
+  /** Makes curves of the outline of the sketch's face part of the drawing. */
+  adopt(sketch: number, ids: string[]): Promise<void>;
   /** Keeps where the texts of sizes and labels are. */
   place(sketch: number, texts: Record<string, Vec2>): Promise<void>;
 }
@@ -1171,6 +1175,33 @@ export class SketchTools {
     this.picks = picks;
   }
 
+  /* -------------------------------------------------------------- from the model */
+
+  /** A click with Use or Intersection. */
+  bring(item: SelectionItem) {
+    const ref = modelRef(item);
+    if (!ref) return;
+    const use = this.tool === 'use';
+    void this.enqueue(async () => {
+      try {
+        const { result } = await this.run(use ? 'sketch.project' : 'sketch.intersect', { refs: [ref] });
+        if (result.already_projected?.length) await this.adopt(item, null);
+      } catch (e) {
+        const text = e instanceof Error ? e.message : String(e);
+        // The outline of the sketch's own face is there from the start.
+        if (/already projected/.test(text)) await this.adopt(item, text.match(/reference (j\d+)/)?.[1] ?? null);
+        else throw new Error(use ? 'Could not project the selected entities into the current sketch.' : 'The selected entities do not cross the sketch plane.');
+      }
+    });
+  }
+  private async adopt(item: SelectionItem, link: string | null) {
+    const id = this.detail?.id ?? this.detail?.sketch;
+    const outline = (this.detail?.curves || []).filter((c) => isImprint(c) && (!link || c.link === link));
+    const at = item.kind === 'face' || !item.point ? null : this.basis!.to2(toThree(item.point));
+    const mine = at ? outline.filter((c) => (closestOnCurve(c, at)?.d ?? 1) < 0.02).slice(0, 1) : outline;
+    if (id != null && mine.length) await this.host.adopt(Number(id), mine.map((c) => String(c.id)));
+  }
+
   /* -------------------------------------------------------------- patterns */
 
   private pickPattern(c: SketchCurve) {
@@ -1745,6 +1776,14 @@ export function valueOf(text: string): number | null {
   };
   const v = sum();
   return i === t.length && Number.isFinite(v) ? v : null;
+}
+
+/** What the engine calls a picked piece of the model or of another sketch. */
+function modelRef(s: SelectionItem): Record<string, unknown> | string | null {
+  if (s.kind === 'edge' || s.kind === 'face' || s.kind === 'vertex') return s.point ? { [s.kind]: s.point, body: s.body } : null;
+  if (s.kind === 'sketchCurve') return { sketch: s.sketch, curve: s.ref };
+  if (s.kind === 'sketchPoint') return { sketch: s.sketch, point: s.ref };
+  return null;
 }
 
 /** What a command takes for a clicked point. */

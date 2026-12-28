@@ -227,6 +227,8 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="m3 4.5 1.6 1.6L6.2 4.5M9 5.3h8M10.5 10H17M10.5 14.7H17M4.6 7.5v7.2h3.2M4.6 10h3.2" /></svg>;
     case 'text':
       return <svg {...s}><path d="M5 16 10 4l5 12M6.8 12h6.4" /></svg>;
+    case 'intersect':
+      return <svg {...s}><path d="M6.5 3.5 13 6v11l-6.5-2.5Z" fill="currentColor" fillOpacity="0.2" /><path d="M2.5 11.5 7 9m6 2.5 4.5-2.5" strokeOpacity="0.6" /><path d="M6.5 9 13 11.5" stroke="var(--ss-accent)" strokeWidth={1.9} /></svg>;
     case 'project':
       return <svg {...s}><path d="M4 6.5 10 3l6 3.5v7L10 17l-6-3.5Z" fill="currentColor" fillOpacity="0.2" /><path d="M10 10v7M4 6.5l6 3.5 6-3.5" stroke="var(--ss-accent)" /></svg>;
     case 'sketchFillet':

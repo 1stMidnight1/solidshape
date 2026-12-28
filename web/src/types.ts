@@ -91,6 +91,8 @@ export interface FeatureUi {
 export interface SketchCurve {
   /** Added by the engine to hold a shape together; never shown. */
   helper?: boolean;
+  /** Brought in with Use: linked and fixed like the outline of the sketch's face, but part of the drawing. */
+  used?: boolean;
   /** Made by the Offset tool. */
   offset?: boolean;
   id?: number | string;
@@ -334,7 +336,9 @@ export type SketchTool =
   | 'spline'
   | 'bezier'
   | 'patternLinear'
-  | 'patternCircular';
+  | 'patternCircular'
+  | 'use'
+  | 'intersect';
 
 export type VisualStyle = 'shadedEdges' | 'shaded' | 'wireframe';
 

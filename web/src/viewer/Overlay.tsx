@@ -6,7 +6,7 @@ import { patternNotes } from './pattern';
 import { valueOf, type PatternView, type SketchTools } from './SketchTools';
 import { Icon } from '../icons';
 import { sharpCorners } from './modify';
-import { Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, shownDims, type DimShape } from './sketchGeom';
+import { Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isPulled, shownDims, type DimShape } from './sketchGeom';
 import { planeCorners, type PlaneDraw } from './scene';
 
 type P = { x: number; y: number };
@@ -187,7 +187,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   const sides = sketch.sideHandle();
   // Points that sit on a curve without ending it are open circles.
   const riding = new Set((detail.constraints || []).filter((k) => k.type === 'midpoint' || k.type === 'point_on_curve').map((k) => String(detail.points?.[k.p as number]?.id)));
-  const pulls = new Set((detail.curves || []).flatMap((c) => (c.control ? c.points || [] : []).map(String)));
+  const pulls = new Set((detail.curves || []).flatMap((c) => (isPulled(c) ? c.points || [] : []).map(String)));
   const plan = sketch.tool === 'dimension' && !sketch.box && !sketch.rested ? sketch.plan(sketch.picks, sketch.cursor) : null;
   const box = sketch.box;
   const lit = [...dimRefs, sketch.extending?.ref, target, ...((box?.mode === 'edit' && box.lit) || [])].filter((r): r is string => Boolean(r));
@@ -234,7 +234,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   return (
     <g>
       {(detail.points || []).map((p) => {
-        if (!p.at || hidden.has(String(p.id)) || (p.link && !real.has(String(p.id)))) return null;
+        if (!p.at || hidden.has(String(p.id)) || (p.link && !p.used && !real.has(String(p.id)))) return null;
         const s = p2(p.at);
         if (Math.hypot(...p.at) < 1e-9 && !picked.has(String(p.id))) return null;
         const own = !real.has(String(p.id));
@@ -246,9 +246,9 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
       })}
 
       {/* Control points pull a Bezier curve, handles bend the ends of a spline. */}
-      {(detail.curves || []).map((c) => (c.control && c.points_at ? <path key={String(c.id)} className="ss-ov-web" d={pathOf(c.points_at.map(p2))} /> : null))}
+      {(detail.curves || []).map((c) => (isPulled(c) && c.points_at ? <path key={String(c.id)} className="ss-ov-web" d={pathOf(c.points_at.map(p2))} /> : null))}
       {(detail.curves || []).map((c) => {
-        if (!c.control || !c.points_at || sketch.tool !== 'select') return null;
+        if (!isPulled(c) || !c.points_at || sketch.tool !== 'select') return null;
         const pts = curvePoints(c);
         const tip = pts[pts.length >> 1];
         const id = `deg:${c.id}`;

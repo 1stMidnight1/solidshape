@@ -161,9 +161,11 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   }, [props.planes, props.hiddenPlanes, half]);
 
   const originVisible = !props.hiddenPlanes.includes('Origin');
+  // Nothing can be picked on a part before its faces are known.
+  const known = useMemo(() => models.filter((m) => !m.snap.rough), [models]);
   const world: PickWorld = {
     rig,
-    models,
+    models: known,
     planes: active ? [] : planes,
     sketches: active ? [active] : sketches,
     timeline: props.timeline,
@@ -328,13 +330,13 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     const faint = props.ghosts.some((g) => g.cut);
     const marks: Mark[] = selection.map((item) => ({ item, style: inDialog ? 'dialog' : 'select', faint }));
     for (const p of measured) if (p.item) marks.push({ item: p.item, style: 'select' });
-    sceneRef.current?.setMarks('marks', marks, models, planes, allSketches);
-  }, [selection, measured, inDialog, models, planes, allSketches, cut, ready]);
+    sceneRef.current?.setMarks('marks', marks, known, planes, allSketches);
+  }, [selection, measured, inDialog, known, planes, allSketches, cut, ready]);
   const shownHover = hover ?? props.listHover;
   useEffect(() => {
     const on = shownHover && !selection.some((s) => s.kind === shownHover.kind && s.id === shownHover.id);
-    sceneRef.current?.setMarks('hover', on ? [{ item: shownHover, style: 'hover' }] : [], models, planes, allSketches);
-  }, [shownHover, selection, models, planes, allSketches, cut, ready]);
+    sceneRef.current?.setMarks('hover', on ? [{ item: shownHover, style: 'hover' }] : [], known, planes, allSketches);
+  }, [shownHover, selection, known, planes, allSketches, cut, ready]);
 
   /* ------------------------------------------------------------ pointer */
 

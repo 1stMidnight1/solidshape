@@ -44,6 +44,8 @@ export interface EdgePolyline {
 export interface BodySnapshot {
   name: string;
   volumeMm3: number | null;
+  /** Only its triangles are known so far; the real faces and edges follow. */
+  rough?: boolean;
   areaMm2: number | null;
   bounds: unknown;
   visible: boolean;

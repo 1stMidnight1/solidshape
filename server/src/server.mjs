@@ -637,11 +637,15 @@ function lookAfter(command) {
   return [WHOLE, ['parameters.list', {}], ['timeline.inspect', { features: 'all' }], ['model.body_features', {}], ['model.threads', {}], ...(opens ? [['sketch.inspect', {}]] : [])];
 }
 
-/** The parts in one of the engines. What was read before comes from memory, whichever engine it was read from. */
-async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes) {
+/**
+ * The parts in one of the engines. What was read before comes from memory, whichever engine it was read from.
+ * With `soon`, parts that take long to read come as their triangles only, marked `rough`. With `probe` nothing is
+ * read: `open` tells what would be.
+ */
+async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, { soon = false, probe = false } = {}) {
   const design = await br.inspect();
   const names = (design.bodies || []).map((b) => b.name).filter(Boolean);
-  if (!names.length) return { design, bodies: [] };
+  if (!names.length) return { design, bodies: [], open: [] };
   const alone = names.some((n) => tm().isolated?.includes(n)) ? tm().isolated : null;
   const marks = twin.marks(br, design);
   const { makers, threads } = await makersOf(br, design, marks);
@@ -676,6 +680,20 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes) 
     }
   };
   look();
+  if (probe) return { design, open: open.map((b) => b.name) };
+  if (soon && open.length) {
+    const quick = async (list) => {
+      const missing = list.filter((b) => !roughs.has(b.key));
+      for (const [i, b] of (await readQuickly(br, missing)).entries()) keepRough(missing[i].key, { ...b, rough: true });
+      return list.map((b) => ({ ...roughs.get(b.key), name: b.name }));
+    };
+    for (const b of await quick(open.filter((b) => b.key && !faceCount.has(b.name)))) faceCount.set(b.name, b.shape.faces.length);
+    const slow = open.filter((b) => b.key);
+    if (slow.reduce((ms, b) => ms + readingTime(b.name), 0) > 40) {
+      for (const b of await quick(slow)) found.set(b.name, b);
+      open = open.filter((b) => !b.key);
+    }
+  }
   // It is still being read.
   if (reading && open.some((b) => b.mine)) {
     await reading.catch(() => {});
@@ -686,7 +704,7 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes) 
   const rest = open.filter((b) => !half.includes(b));
   const parts = await Promise.all([rest.length ? read(br, rest) : [], half.length ? previewBridge.runSerial(() => read(previewBridge, half)).catch(() => read(br, half)) : []]);
   for (const b of parts.flat()) found.set(b.name, b);
-  return { design, bodies: names.map((name) => ({ ...found.get(name), name, visible: includeHidden || isShown(name, alone), ...lookOf(name) })) };
+  return { design, open: [], bodies: names.map((name) => ({ ...found.get(name), name, visible: includeHidden || isShown(name, alone), ...lookOf(name) })) };
 }
 
 const isShown = (name, alone) => !tm().hiddenBodies.has(name) && (!alone || alone.includes(name));
@@ -707,8 +725,86 @@ async function largeMesh(br, name) {
   }
 }
 
+/** Parts the engine did not hand over directly. */
+const tooLarge = new Set();
+/** Triangles of parts. They stay in the engine's memory until the next change, like its other answers. */
+async function readMeshes(br, names) {
+  const question = (body) => ['model.mesh', { body }];
+  const direct = names.filter((n) => !tooLarge.has(n));
+  const got = new Map((await br.ask(direct.map(question))).map((m, i) => [direct[i], m]));
+  for (const n of names) {
+    let mesh = got.get(n) ?? br.memo.get(question(n)[0] + JSON.stringify(question(n)[1]));
+    if (!mesh) {
+      tooLarge.add(n);
+      br.keep(question(n), (mesh = await largeMesh(br, n)));
+    }
+    got.set(n, mesh);
+  }
+  return names.map((n) => got.get(n));
+}
+
+/** Part -> how many faces it had when it was last read, which tells how long reading it takes. */
+const faceCount = new Map();
+/** Milliseconds for a face, roughly. */
+const QUESTIONS = [['model.faces', 1], ['model.edges', 1.5], ['inspect.measure', 1]];
+const readingTime = (name) => 5 + 3.5 * (faceCount.get(name) ?? 0);
+
+/**
+ * Reads parts in steps of some 40 ms, so that nothing else has to wait long. `valid` tells before each whether it is
+ * still worth it. The answers stay in the engine's memory, for `readShapes`.
+ */
+async function readInSteps(br, names, valid) {
+  const steps = [];
+  let ms = Infinity;
+  for (const name of names) {
+    for (const [command, each] of QUESTIONS) {
+      const own = each * (faceCount.get(name) ?? 5);
+      if (ms + own > 40) steps.push([]), (ms = 0);
+      ms += own;
+      steps.at(-1).push([command, command === 'inspect.measure' ? { bodies: [name] } : { body: name }]);
+    }
+  }
+  for (const step of steps) if (!(await br.runSerial(async () => valid() && (await br.ask(step), true)))) return false;
+  return true;
+}
+
+/** Parts by their triangles only, until they are read in full. */
+const roughs = new Map();
+function keepRough(key, body) {
+  roughs.set(key, body);
+  if (roughs.size > 60) roughs.delete(roughs.keys().next().value);
+}
+
+let refining = false;
+let wanted = false;
+/** Reads in full what a state had to show by its triangles, and sends it to everyone. */
+async function refine() {
+  wanted = true;
+  if (refining) return;
+  refining = true;
+  try {
+    while (wanted) {
+      wanted = false;
+      if (reading) await reading.catch(() => {});
+      const { at, open } = await bridge.runSerial(async () => ({ open: (await snapshotBodiesFrom(bridge, false, readShapes, { probe: true })).open, at: bridge.revision }));
+      const valid = () => bridge.revision === at;
+      const state = (await readInSteps(bridge, open, valid)) && (await bridge.runSerial(() => valid() && collectFullState(true)));
+      if (state) broadcast({ type: 'state', state });
+      else {
+        wanted = true;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+  } catch (e) {
+    console.warn('[Parts]', e.message);
+  } finally {
+    refining = false;
+  }
+}
+
 /** Reads parts: { name, key, threads } each. Those with a key are remembered under it. */
 async function readShapes(br, list) {
+  await readMeshes(br, list.map((b) => b.name));
   const read = await br.readBodies(list.map((b) => b.name), largeMesh);
   return read.map(({ name, size, mesh, faces, edges }, i) => {
     let shape = NO_SHAPE;
@@ -719,18 +815,25 @@ async function readShapes(br, list) {
     }
     const body = { name, volumeMm3: size.volume_mm3 ?? null, areaMm2: size.area_mm2 ?? null, bounds: size.bbox ?? null, shape };
     if (list[i].key && mesh) keepShape(list[i].key, body);
+    faceCount.set(name, faces.length);
+    volumes.set(name, body.volumeMm3);
     return body;
   });
 }
 
-/** Reads parts of a preview that is still changing: how they look, and nothing else. */
+/** Part -> its volume when it was last read, null for surfaces. */
+const volumes = new Map();
+
+/** Reads parts by their triangles: how they look, and nothing else. */
 async function readQuickly(br, list) {
-  const meshes = await br.ask(list.map((b) => ['model.mesh', { body: b.name }]));
+  const meshes = await readMeshes(br, list.map((b) => b.name));
   return Promise.all(
     list.map(async ({ name, threads }, i) => {
-      const { positions = [], triangles = [] } = meshes[i] ?? (await largeMesh(br, name)) ?? {};
-      const { faces, triFaceIds, edgeSegments, volume } = guessGeometry(positions, triangles);
-      return { name, volumeMm3: volume, areaMm2: null, bounds: null, shape: new Shape({ positions, triangles, faces, edges: [], triFaceIds, edgeSegments, edgePolylines: [], threads }) };
+      const { positions = [], triangles = [] } = meshes[i] ?? {};
+      const { faces, triFaceIds, edgeSegments, volume, closed } = guessGeometry(positions, triangles);
+      // A large mesh may have tiny gaps, which make no surface of a part.
+      const solid = closed || (volumes.has(name) ? volumes.get(name) != null : tooLarge.has(name) && !/^Surface/.test(name));
+      return { name, volumeMm3: solid ? volume : null, areaMm2: null, bounds: null, shape: new Shape({ positions, triangles, faces, edges: [], triFaceIds, edgeSegments, edgePolylines: [], threads }) };
     })
   );
 }
@@ -972,7 +1075,7 @@ function markUsed(detail, sketchId) {
 const slots = new Slots();
 let pictures = { key: null, list: [] };
 
-async function collectFullState() {
+async function collectFullState(exact = false) {
   const design = await bridge.inspect();
   openSketch = design.active_sketch ?? null;
   // Everything at once, unless it came along with the change.
@@ -987,7 +1090,8 @@ async function collectFullState() {
   const dirty = isChanged(activeTab(), design) || metaState.tabs.some((t) => t.unsaved);
   const timeline = await annotateTimeline(Array.isArray(design?.timeline) ? design.timeline : []);
   const autoIds = new Set(timeline.filter((t) => t.auto).map((t) => t.id));
-  const { bodies: bodySnapshots } = await snapshotBodiesFrom(bridge);
+  const { bodies: bodySnapshots } = await snapshotBodiesFrom(bridge, false, readShapes, { soon: !exact });
+  if (bodySnapshots.some((b) => b.rough)) void refine();
   const planeItems = timeline.filter((t) => t.kind === 'construction_plane' && !t.rolled_back && !t.error);
   const marks = twin.marks(bridge, design);
   const order = timeline.map((t) => t.id);
@@ -1320,8 +1424,7 @@ async function nameParts(id, had, remade = []) {
   const now = (await bridge.inspect()).bodies || [];
   const used = new Set(now.map((b) => b.name));
   if (!now.some((b) => remade.includes(b.name) || !had.includes(b.name))) return;
-  // Read here already, since names make no difference to what is remembered of a part.
-  const sizes = new Map((await snapshotBodiesFrom(bridge)).bodies.map((b) => [b.name, b.volumeMm3]));
+  const sizes = new Map([...(await bridge.measure(now.map((b) => b.name).filter((n) => remade.includes(n) || !had.includes(n))))].map(([n, m]) => [n, m.volume_mm3]));
   const calls = [];
   for (const b of now) {
     const kind = sizes.get(b.name) ? 'Part' : 'Surface';
@@ -1567,12 +1670,19 @@ const noteLikely = (of, r) => likely.set(of, [...(r?.created_bodies || []), ...(
 let reading = null;
 async function finePreview() {
   const mine = previewSeq;
-  return twin.use(async () => {
-    if (mine !== previewSeq || !twin.standing) return { stale: true };
-    reading = snapshotBodiesFrom(previewBridge, true);
-    const { bodies } = await reading.finally(() => (reading = null));
-    return mine === previewSeq ? { bodies } : { stale: true };
-  }, { keep: true, reads: true });
+  const br = previewBridge;
+  // Writing the document for the history gets in between now and then.
+  for (let tries = 0; tries < 3 && mine === previewSeq; tries++) {
+    const start = await twin.use(async () => mine === previewSeq && twin.standing && { of: twin.standing, at: br.revision, ...(await snapshotBodiesFrom(br, true, readShapes, { probe: true })) }, { keep: true, reads: true });
+    if (!start) break;
+    // It may become part of the document meanwhile.
+    const valid = () => mine === previewSeq && br.revision === start.at && (twin.standing === start.of || twin.taken === start.of);
+    const job = readInSteps(br, start.open, valid).then((ok) => ok && br.runSerial(async () => valid() && (await snapshotBodiesFrom(br, true)).bodies));
+    reading = job;
+    const bodies = await job.finally(() => reading === job && (reading = null));
+    if (bodies) return mine === previewSeq ? { bodies } : { stale: true };
+  }
+  return { stale: true };
 }
 
 /** Isoparametric curves on the faces made by new features, without the flat ends. */

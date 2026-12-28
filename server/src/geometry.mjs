@@ -197,7 +197,7 @@ export function guessGeometry(positions, triangles) {
         if (o >= 0 && triFaceIds[o] < 0 && bend(t, o) > 0.88) (triFaceIds[o] = id), queue.push(o);
       }
     }
-    faces.push({ index: id, name: null, surface_type: flat ? 'plane' : 'other', ...(flat && { plane_normal: [...normals.slice(s * 3, s * 3 + 3)], point: positions[triangles[s][0]] }) });
+    faces.push({ index: id, name: '', surface_type: flat ? 'plane' : 'other', ...(flat && { plane_normal: [...normals.slice(s * 3, s * 3 + 3)], point: positions[triangles[s][0]] }) });
   }
   const edgeSegments = [];
   for (const at of sides.values()) {
@@ -208,8 +208,8 @@ export function guessGeometry(positions, triangles) {
   let volume = 0;
   let closed = n > 0;
   for (const at of sides.values()) if (next[at] < 0) closed = false;
-  if (closed) for (const [i, j, k] of triangles) volume += dot(positions[i], cross(positions[j], positions[k])) / 6;
-  return { faces, triFaceIds, edgeSegments, volume: closed ? volume : null };
+  for (const [i, j, k] of triangles) volume += dot(positions[i], cross(positions[j], positions[k])) / 6;
+  return { faces, triFaceIds, edgeSegments, volume, closed };
 }
 
 /**

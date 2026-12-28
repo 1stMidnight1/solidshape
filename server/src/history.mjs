@@ -134,7 +134,7 @@ export class History {
   trail(tab) {
     const { key } = tab;
     const last = this.entries.at(-1)?.id;
-    if (this.trails?.last !== last || this.trails.doc !== this.doc) this.trails = { last, doc: this.doc, of: new Map() };
+    if (!this.trails || this.trails.last !== last || this.trails.doc !== this.doc) this.trails = { last, doc: this.doc, of: new Map() };
     let stack = this.trails.of.get(key);
     if (stack) return stack;
     stack = [];

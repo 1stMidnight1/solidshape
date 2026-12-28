@@ -3286,6 +3286,7 @@ const server = http.createServer(async (req, res) => {
 
     sendJson(res, 404, { error: 'Web build not found. Run npm --prefix web run build.' });
   } catch (err) {
+    if (process.env.SOLIDSHAPE_DEBUG) console.error(err);
     sendJson(res, 500, { error: withNamesOfTabs(err?.message || String(err)) });
   }
 });

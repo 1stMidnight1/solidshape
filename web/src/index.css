@@ -596,11 +596,19 @@ input[type="text"], input[type="number"] {
 .ss-ov-guide { stroke: #f0a41e; stroke-width: 1; stroke-dasharray: 4 3; }
 .ss-ov-snap { fill: none; stroke: #d99a2b; stroke-width: 1.5; }
 .ss-ov-snap-dot { fill: #f5c48a; }
-.ss-ov-glyph rect { fill: #e4e4e4; stroke: #6b6b6b; stroke-width: 0.6; }
-.ss-ov-glyph path { fill: none; stroke: #222; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-.ss-ov-glyph.sel rect { fill: #f0a41e; }
+.ss-ov-glyph rect { fill: #4e4e4e; }
+.ss-ov-glyph path { fill: none; stroke: #fff; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.ss-ov-glyph.outer rect { fill: #e3f1fb; }
+.ss-ov-glyph.brief rect { fill-opacity: 0.8; }
+.ss-ov-glyph.outer path, .ss-ov-glyph.sel path, .ss-ov-glyph.hot path { stroke: #222; }
+.ss-ov-glyph.hot rect { fill: #fbdc83; }
+.ss-ov-glyph.sel rect { fill: #f7ab0c; }
+.ss-ov-glyph.outer.hot rect { fill: #a9d5f0; }
+.ss-ov-glyph.outer.sel rect { fill: #82c4e8; }
+.ss-ov-sign { pointer-events: auto; cursor: pointer; }
+.ss-ov-stalk { stroke: #b9b9b9; stroke-width: 1; }
 .ss-ov-glyph.near rect { fill: #9a9a9a; fill-opacity: 0.85; stroke: none; }
-.ss-ov-glyph.near > * { scale: 1.33; }
+.ss-ov-glyph.near > * { scale: 1.11; }
 
 .ss-ov-dim { color: #e6e6e6; }
 .ss-ov-dim .line { fill: none; stroke: currentColor; stroke-width: 1; }

@@ -301,6 +301,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     const c = cursor.current;
     if (!c) return;
     cursor.current = null;
+    sketch.at = c;
     if (drawing()) {
       sketch.move(c.x, c.y);
       if (!same(sketch.hoverItem, live.current.hover)) setHover(sketch.hoverItem);

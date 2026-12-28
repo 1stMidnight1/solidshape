@@ -217,6 +217,8 @@ export class SketchTools {
   private woken: string[] = [];
   /** Finds edges, vertices, planes and other sketches under the cursor. Set by the view. */
   outside: (x: number, y: number) => SelectionItem | null = () => null;
+  /** Where the cursor was last seen, on screen. */
+  at = { x: 0, y: 0 };
   /** What the dimension tool would take from outside the sketch. */
   hoverItem: SelectionItem | null = null;
   private queue: Promise<void> = Promise.resolve();
@@ -1648,8 +1650,11 @@ export class SketchTools {
       const { item } = held[step.curve];
       if (item.kind === 'sketchCurve') await constrain('pierce', { point, curve: { sketch: item.sketch, curve: item.ref } });
       else {
-        const { result } = await this.run('sketch.intersect', { refs: [item.kind === 'plane' ? { plane: planeName(item.id) } : modelRef(item)], $held: true });
-        const at = result.created?.points?.[0];
+        const b = this.basis!;
+        // Where an edge only touches the plane with its end there is nothing to intersect, but the corner can be projected.
+        const end = item.ends?.find((p) => Math.abs(toThree(p).sub(b.to3([0, 0])).dot(b.n)) < 1e-6);
+        const done = await (end ? this.run('sketch.project', { refs: [{ vertex: end, body: item.body }], $held: true }) : this.run('sketch.intersect', { refs: [modelRef(item)], $held: true })).catch(() => null);
+        const at = done?.result.created?.points?.[0];
         if (!at) throw new Error('The selected edge does not cross the sketch plane at a point.');
         made.push(at);
         await constrain('coincident', { a: at, b: point });
@@ -1659,9 +1664,17 @@ export class SketchTools {
       const spline = this.curve(await id(step.spline));
       const near = (p?: Vec2, q?: Vec2) => Boolean(p && q && dist2(p, q) < 1e-6);
       const end = [spline?.start_at, spline?.end_at].find((p) => near(p, line?.start_at) || near(p, line?.end_at));
-      const handle = end && this.detail?.curves?.find((c) => /^h\d+$/.test(String(c.id)) && (near(c.start_at, end) || near(c.end_at, end)));
-      if (!line || !handle) throw new Error('The line has to end on an end of the spline.');
-      await constrain('perpendicular', { a: handle.id, b: line.id });
+      const pair = line && linePair(line);
+      if (!line || !pair || !spline || !end) throw new Error('The line has to end on an end of the spline.');
+      // An unseen line square to the picked one, as long as it, that the spline is tangent to.
+      const d = sub2(pair[1], pair[0]);
+      const from = String(near(spline.start_at, end) ? spline.start : spline.end);
+      const { result } = await this.run('sketch.line', { points: [from, [end[0] - d[1], end[1] + d[0]]], construction: true, $held: true });
+      const square = String(result.created?.curves?.[0]);
+      made.push(square);
+      await constrain('perpendicular', { a: line.id, b: square });
+      await constrain('equal', { curves: [line.id, square] });
+      await constrain('tangent', { a: square, b: spline.id });
     }
   }
 

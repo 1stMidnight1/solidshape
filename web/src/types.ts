@@ -156,7 +156,6 @@ export interface SketchDetail {
   name?: string;
   plane?: Frame | string;
   world_plane?: Frame;
-  glyphs?: Array<{ id: string; at: Vec2; name: string; dimension: boolean; failing: boolean }>;
   dimText?: Record<string, Vec2>;
   frame?: { origin?: Vec3; x?: Vec3; y?: Vec3; z?: Vec3; normal?: Vec3 };
   origin?: Vec3;

@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { PreviewArrow, SelectionItem, Vec2 } from '../types';
+import type { PreviewArrow, SelectionItem, SketchDetail, Vec2 } from '../types';
 import type { CameraRig } from './rig';
 import { toThree } from './rig';
 import { patternNotes } from './pattern';
 import { valueOf, type PatternView, type SketchTools } from './SketchTools';
 import { Icon } from '../icons';
 import { sharpCorners } from './modify';
-import { Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isPulled, shownDims, type DimShape } from './sketchGeom';
+import { Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isPulled, linePair, shownDims, type DimShape } from './sketchGeom';
 import { planeCorners, type PlaneDraw } from './scene';
 
 type P = { x: number; y: number };
@@ -129,7 +129,7 @@ const GLYPHS: Record<string, string> = {
   coincident: 'M-4 4L4 -4M0 0L4 4M-0.9 -0.9h1.8v1.8h-1.8Z',
   horizontal: 'M-4 0H4',
   vertical: 'M0 -4V4',
-  parallel: 'M-3 4L0 -4M0 4L3 -4',
+  parallel: 'M-4.5 -2.5L2 4M-2 -4L4.5 2.5',
   perpendicular: 'M-4 4H4M0 4V-4',
   equal: 'M-3.5 -1.6H3.5M-3.5 1.6H3.5',
   tangent: 'M-4 -3.5H4M-3 0.5a3 3 0 1 0 6 0a3 3 0 1 0 -6 0',
@@ -137,15 +137,75 @@ const GLYPHS: Record<string, string> = {
   concentric: 'M-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M-1.6 0a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0',
   symmetric: 'M0 -4V4M-3.6 -2V2M3.6 -2V2',
   fix: 'M-3 -3H3M0 -3V1M-3 4L0 1L3 4',
+  normal: 'M-4.5 2.5C-2 -0.5 2 -0.5 4.5 2.5M0 0.2V-4.5M0 -2.2H2.2V0.4',
+  pierce: 'M-4.5 1.5L-1 -2H4.5L1 1.5ZM0 -4.5V-0.4M0 1.8V4.5',
+  curvature: 'M-4.5 3.5C-4.5 -1 -1.5 -3 4.5 -3M-4.5 0.5L-2.8 1.4M-1.5 -3.6L-0.9 -1.6M3 -4.5V-2.2',
 };
-const glyphPath = (name: string) => {
-  const n = name.toLowerCase();
-  return GLYPHS[Object.keys(GLYPHS).find((k) => n.includes(k.slice(0, 6))) ?? 'coincident'];
+/** Onshape's names for what the engine calls the constraint, by its type. */
+const KINDS: Record<string, string> = {
+  point_on_curve: 'Coincident',
+  collinear: 'Coincident',
+  midpoint: 'Midpoint',
+  smooth: 'Curvature',
 };
+const glyphPath = (name: string) => GLYPHS[Object.keys(GLYPHS).find((k) => name.toLowerCase().startsWith(k.slice(0, 6))) ?? 'coincident'];
+
+interface Sign {
+  id: string;
+  name: string;
+  at: Vec2;
+  /** Which way the box stands off, on screen. */
+  off: Vec2;
+  slot: number;
+  parts: string[];
+  /** Holds on to something outside the sketch. */
+  outer: boolean;
+}
+
+/** The constraints with a box in the view, what each one ties together and where its box goes. */
+function signsOf(detail: SketchDetail, p2: (p: Vec2) => P): Sign[] {
+  const slots = new Map<string, number>();
+  return (detail.constraints || []).flatMap((k): Sign[] => {
+    if (/Dimension$/.test(String(k.name))) return [];
+    let name = KINDS[String(k.type)] ?? String(k.name);
+    const all = <T,>(list: T[] | undefined, keys: string[]) => keys.flatMap((key) => (typeof k[key] === 'number' && list?.[k[key]] ? [list[k[key]]] : []));
+    const curves = all(detail.curves, ['a', 'b', 'c', 'l', 'm']);
+    const points = all(detail.points, ['p', 'q']);
+    // The square line that holds a curve normal to another, and the one between two points with a middle.
+    if (curves.some((c) => c.helper && !c.link)) {
+      if (k.type === 'perpendicular') name = 'Normal';
+      else if (k.type !== 'midpoint') return [];
+    }
+    if (!Object.keys(GLYPHS).some((g) => name.toLowerCase().startsWith(g.slice(0, 6)))) return [];
+    const own = curves.filter((c) => !c.helper);
+    const seen = points.filter((p) => !p.helper && !/^corner/.test(String(p.id)));
+    const outer = k.type === 'pierce' || [...curves, ...points].some((x) => x.helper && x.link) || points.some((p) => String(p.id) === 'origin');
+    const parts = [...own, ...seen].map((x) => String(x.id));
+    if (!parts.length) return [];
+    const point = seen.find((p) => p.at && String(p.id) !== 'origin') ?? seen.find((p) => p.at);
+    let at: Vec2 | undefined = point?.at;
+    let off: Vec2 = [-0.71, -0.71];
+    if (!at) {
+      const pts = curvePoints(own[0]);
+      const line = linePair(own[0]);
+      if (!pts.length) return [];
+      at = line ? [(line[0][0] + line[1][0]) / 2, (line[0][1] + line[1][1]) / 2] : pts[pts.length >> 1];
+      const [a, b] = line ? [p2(line[0]), p2(line[1])] : [p2(pts[Math.max(0, (pts.length >> 1) - 1)]), p2(pts[Math.min(pts.length - 1, (pts.length >> 1) + 1)])];
+      const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      off = [-(b.y - a.y) / l, (b.x - a.x) / l];
+      if (off[1] < -1e-6 || (Math.abs(off[1]) < 1e-6 && off[0] < 0)) off = [-off[0], -off[1]];
+    }
+    const key = at.map((v) => v.toFixed(3)).join();
+    const slot = slots.get(key) ?? 0;
+    slots.set(key, slot + 1);
+    return [{ id: String(k.id), name, at, off, slot, parts, outer }];
+  });
+}
+
 const Glyph: React.FC<{ name: string; x: number; y: number; cls?: string }> = ({ name, x, y, cls = '' }) => (
   <g className={`ss-ov-glyph ${cls}`} transform={`translate(${x} ${y})`}>
     <title>{name}</title>
-    <rect x="-7.5" y="-7.5" width="15" height="15" rx="2" />
+    <rect x="-9" y="-9" width="18" height="18" rx="1" />
     <path d={glyphPath(name)} />
   </g>
 );
@@ -190,7 +250,22 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   const pulls = new Set((detail.curves || []).flatMap((c) => (isPulled(c) ? c.points || [] : []).map(String)));
   const plan = sketch.tool === 'dimension' && !sketch.box && !sketch.rested ? sketch.plan(sketch.picks, sketch.cursor) : null;
   const box = sketch.box;
-  const lit = [...dimRefs, sketch.extending?.ref, target, ...((box?.mode === 'edit' && box.lit) || [])].filter((r): r is string => Boolean(r));
+  const signs = signsOf(detail, p2);
+  const [pointed, setPointed] = useState<string | null>(null);
+  /** Constraints of what the cursor is on, shown beside it for a moment. */
+  const [near, setNear] = useState<{ ids: string[]; x: number; y: number } | null>(null);
+  const over = sketch.tool === 'select' && hover?.sketch === (detail.id ?? detail.sketch) ? hover?.ref : undefined;
+  useEffect(() => {
+    if (!over) {
+      if (pointed) return;
+      const t = window.setTimeout(() => setNear(null), 500);
+      return () => window.clearTimeout(t);
+    }
+    const ids = signs.filter((g) => g.parts.includes(over)).map((g) => g.id);
+    setNear(ids.length ? { ids, ...sketch.at } : null);
+  }, [over, pointed]);
+  const tied = signs.find((g) => g.id === pointed)?.parts ?? [];
+  const lit = [...dimRefs, ...tied, sketch.extending?.ref, target, ...((box?.mode === 'edit' && box.lit) || [])].filter((r): r is string => Boolean(r));
   // With the size box open the picked geometry shows what the size belongs to.
   const measured = box?.mode === 'new' ? sketch.picks.map((p) => p.ref) : [];
   /** Follows the pointer until it is let go; one step at a time while the server is busy. */
@@ -344,10 +419,29 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         );
       })}
 
-      {showConstraints ? stackGlyphs(detail.glyphs || []).map((g) => {
+      {(showConstraints ? signs : near ? signs.filter((g) => near.ids.includes(g.id)) : []).map((g, i) => {
         const s = p2(g.at);
-        return <Glyph key={g.id} name={g.name} x={s.x + 13 + g.slot * 17} y={s.y + 13} cls={picked.has(g.id) ? 'sel' : ''} />;
-      }) : null}
+        // Side by side along the thing they belong to.
+        const run: Vec2 = Math.abs(g.off[0]) > 0.9 ? [0, 1] : [1, 0];
+        const [x, y] = showConstraints ? [s.x + g.off[0] * 23 + run[0] * g.slot * 21, s.y + g.off[1] * 23 + run[1] * g.slot * 21] : [near!.x - 39 - i * 21, near!.y - 14];
+        const cls = `${picked.has(g.id) ? 'sel' : pointed === g.id ? 'hot' : ''} ${g.outer ? 'outer' : ''} ${showConstraints ? '' : 'brief'}`;
+        return (
+          <g
+            key={g.id}
+            className={sketch.tool === 'select' ? 'ss-ov-sign' : undefined}
+            onPointerEnter={() => setPointed(g.id)}
+            onPointerLeave={() => setPointed(null)}
+            onPointerDown={(e) => {
+              if (e.button !== 0 || sketch.tool !== 'select') return;
+              e.stopPropagation();
+              onSelectDimension(g.id);
+            }}
+          >
+            {showConstraints ? <line className="ss-ov-stalk" x1={s.x} y1={s.y} x2={x} y2={y} /> : null}
+            <Glyph name={g.name} x={x} y={y} cls={cls} />
+          </g>
+        );
+      })}
 
       {patternNotes(detail, px).map(({ pattern, labels, axes }) => (
         <g key={pattern.id}>
@@ -558,19 +652,6 @@ const Leader: React.FC<{ text: string; at: Vec2; tip: Vec2; px: number; p2: (p: 
     </g>
   );
 };
-
-/** Glyphs at the same spot line up beside each other. */
-function stackGlyphs<T extends { at: Vec2; dimension: boolean }>(list: T[]): Array<T & { slot: number }> {
-  const seen = new Map<string, number>();
-  return list
-    .filter((g) => !g.dimension)
-    .map((g) => {
-      const k = `${g.at[0].toFixed(2)},${g.at[1].toFixed(2)}`;
-      const slot = seen.get(k) || 0;
-      seen.set(k, slot + 1);
-      return { ...g, slot };
-    });
-}
 
 const SnapMark: React.FC<{ snap: NonNullable<SketchTools['snap']>; p2: (p: Vec2) => P; line: boolean }> = ({ snap, p2, line }) => {
   const s = p2(snap.at);

@@ -521,8 +521,6 @@ async function collectFullState() {
   if (design?.active_sketch != null) {
     try {
       activeSketchDetail = await bridge.execute('sketch.inspect', { sketch: design.active_sketch });
-      const glyphs = await bridge.execute('sketch.glyphs', {}).catch(() => null);
-      activeSketchDetail.glyphs = glyphs?.glyphs || [];
       activeSketchDetail.dimText = tm().dimText[design.active_sketch] || {};
       markHelpers(activeSketchDetail, design.active_sketch);
       markUsed(activeSketchDetail, design.active_sketch);

@@ -93,7 +93,7 @@ export function planConstraint(command: string, held: Held[]): Step[] | null | {
       return points.length === 3 ? [{ do: 'middle', a: points[0], b: points[1], point: points[2] }] : points.length > 3 ? bad : null;
     }
     case 'pierce': {
-      const outside = curves.filter((i) => !held[i].own);
+      const outside = curves.filter((i) => !held[i].own && held[i].item.kind !== 'plane');
       if (curves.length !== outside.length || curves.length > 1 || points.length > 1) return bad;
       return points.length && outside.length ? [{ do: 'pierce', point: points[0], curve: outside[0] }] : null;
     }

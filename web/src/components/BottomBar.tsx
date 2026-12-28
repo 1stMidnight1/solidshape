@@ -16,6 +16,7 @@ interface BottomBarProps {
   onCloseTab: (id: string) => void;
   onDuplicateTab: (id: string) => void;
   onImport: () => void;
+  onMaterials: () => void;
   onOpenMenu: (x: number, y: number, entries: MenuEntry[]) => void;
 }
 
@@ -30,6 +31,7 @@ const BottomBarView: React.FC<BottomBarProps> = ({
   onCloseTab,
   onDuplicateTab,
   onImport,
+  onMaterials,
   onOpenMenu,
 }) => {
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -42,12 +44,12 @@ const BottomBarView: React.FC<BottomBarProps> = ({
     const off = (label: string, icon: string, tooltip: string): MenuEntry => ({ label, icon, disabled: true, tooltip });
     onOpenMenu(r.left, r.top - 268, [
       off('Applications', 'customFeature', 'Cloud applications do not exist here'),
-      off('Create Material Library', 'appearance', 'Not available in SolidCraft'),
+      { label: 'Material library…', icon: 'appearance', tooltip: 'Your own materials, for every document', onClick: onMaterials },
       off('Create Feature Studio', 'script', 'FeatureScript does not run in SolidCraft'),
       { separator: true, label: '' },
       { label: 'Create Part Studio', icon: 'cube', onClick: () => onAddTab('part-studio') },
       off('Create Assembly', 'boolean', 'Planned: SolidCraft supports assemblies and joints'),
-      off('Create Variable Studio', 'variable', 'Use the variable table in the right rail'),
+      { label: 'Create Variable Studio', icon: 'variable', onClick: () => onAddTab('variable-studio') },
       off('Create Drawing…', 'notes', 'Planned: SolidCraft supports drawings'),
       off('Create folder', 'folder', 'Not available'),
       { separator: true, label: '' },

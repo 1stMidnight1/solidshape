@@ -284,6 +284,8 @@ export interface AppState {
   isolated: string[] | null;
   folders: FolderItem[];
   params: ParameterItem[];
+  /** Keys of inserted Variable Studios -> the variables that came from them. */
+  uses: Record<string, string[]>;
   composites: CompositePart[];
   /** What the Properties dialog holds, by part; '' is the Part Studio. */
   props: Record<string, PropertyValues>;

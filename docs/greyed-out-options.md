@@ -23,7 +23,6 @@ Every option and tool that is greyed out in SolidShape, checked against SolidCra
 | 8 | Tag, Query variable | Named selections (`named_selection.*`), which are lists and not live queries | Leave out until you miss them |
 | 9 | Configurations | Tables of parameter values and suppressed features (`config.*`) | Build it after the assemblies question is settled |
 | 10 | Assemblies, drawings | Both exist and are large | Decide as separate projects |
-| 11 | Material library, Variable Studio | Own materials (`material.create`); variables live in each design | Own materials: small addition. Shared variables: SolidShape would copy them between studios |
 
 ### Options in dialogs
 
@@ -84,6 +83,8 @@ These stay checked or unchecked, and the tooltip says why.
 
 | Dialog | Option |
 |---|---|
+| Material library | Your own materials with a name and a density, in Assign material and in the menu for new tabs. They are kept with SolidShape's settings, for every document |
+| Variable Studio | A tab with variables that other studios insert in their variable table. SolidCraft keeps variables in each design, so SolidShape copies them and brings them up to date when a studio is opened |
 | Composite part | The whole tool, open and closed. It only exists in SolidShape's parts list, so undo does not reach it |
 | Extrude | Direction, also at an angle to the sketch; start and second end on any entity |
 | Sweep | Lock profile faces |

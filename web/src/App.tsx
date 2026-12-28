@@ -6,9 +6,10 @@ import { Properties } from './components/Properties';
 import { TopBar } from './components/TopBar';
 import type { DeviceMenu } from './components/Devices';
 import { LeftRail } from './components/LeftRail';
+import { VariableStudio } from './components/VariableStudio';
 import { HistoryPanel, VersionDialog, when, type VersionForm } from './components/HistoryPanel';
 import { RightRail } from './components/RightRail';
-import { CONSTRAINTS, FeatureToolbar, SketchToolbar, type ConstraintTool } from './components/Toolbar';
+import { CONSTRAINTS, FeatureToolbar, PlainToolbar, SketchToolbar, type ConstraintTool } from './components/Toolbar';
 import { LeftPanel, isCurve, isPlane, isSketch, rowItem } from './components/LeftPanel';
 import { BottomBar } from './components/BottomBar';
 import { ContextMenu } from './components/ContextMenu';
@@ -18,7 +19,7 @@ import { UtilityPanel } from './components/UtilityPanels';
 import { Dependencies, MassPanel, MaterialPanel, MeasurePanel, NO_SECTION, SectionPanel, TimesPanel, type Section } from './components/Analysis';
 import { ShortcutHelp } from './components/ShortcutHelp';
 import { SelectOther, ShortcutBar, TabList } from './components/Popups';
-import { actionsOf, comboOf, keyOf, setOwnKeys, tipOf, toolId, useKeys } from './keys';
+import { SHORTCUTS, actionsOf, comboOf, keyOf, setOwnKeys, tipOf, toolId, useKeys } from './keys';
 import { allPlanes, allSketches, bodyMenu, compositeMenu, canvasMenu, featureMenu, folderMenu, planeMenu, type Actions } from './menus';
 import { FEATURES, planeFrame, planeRef } from './features/defs';
 import { tracesOfDetail } from './features/trace';
@@ -69,8 +70,11 @@ const EMPTY: AppState = {
   params: [],
   props: {},
   composites: [],
+  uses: {},
 };
 
+/** Groups of shortcuts that also mean something in a table. */
+const TABLE_KEYS = /^(Commands|Document|Tabs)$/;
 const UTILITY: DialogKind[] = ['measure', 'massProps', 'openSave', 'docDetails', 'appearances', 'variables', 'sectionView', 'times'];
 /** Panels that let the model be clicked while they are open. */
 const CORNER: DialogKind[] = ['measure', 'massProps'];
@@ -119,6 +123,7 @@ function mergeState(prev: AppState, next: AppState): AppState {
     images: keep(prev.images, next.images),
     props: keep(prev.props, next.props),
     composites: keep(prev.composites, next.composites),
+    uses: keep(prev.uses, next.uses),
     tabs: keep(prev.tabs, next.tabs),
     activeSketchDetail,
     timeline: keep(prev.timeline, next.timeline),
@@ -160,6 +165,8 @@ export const App: React.FC = () => {
   const [past, setPast] = useState(false);
   const [versionForm, setVersionForm] = useState<VersionForm | null>(null);
   const viewing = state.doc.viewing;
+  /** What kind of tab is open; only a Part Studio has the feature tools. */
+  const place = state.tabs.find((t) => t.id === state.activeTabId)?.type ?? 'part-studio';
   const [popup, setPopup] = useState<{ kind: 'tools' | 'help' | 'tabs'; x: number; y: number } | null>(null);
   const [others, setOthers] = useState<SelectionItem[] | null>(null);
   /** What the material or dependencies panel is about. */
@@ -656,6 +663,7 @@ export const App: React.FC = () => {
       if (c && inSketch) chooseConstraint(c);
       return inSketch;
     }
+    if (place === 'variable-studio' && !TABLE_KEYS.test(SHORTCUTS.find((s) => s.id === id)?.group ?? '')) return false;
     const bodies = pickedBodies();
     /** The selected rows of the feature list. */
     const rows = () => selection.filter((s) => s.kind === 'feature' || s.kind === 'sketch' || s.kind === 'plane').flatMap((s) => state.timeline.find((t) => (s.kind === 'plane' ? isPlane(t) && t.name === s.id : t.id === s.feature)) ?? []);
@@ -1327,7 +1335,9 @@ export const App: React.FC = () => {
         <LeftRail historyOpen={past} viewing={Boolean(viewing)} onHistory={() => setPast((v) => !v)} onVersion={() => setVersionForm({})} onOpenFiles={() => void open('openSave')} onDocDetails={() => void open('docDetails')} onTimes={() => void open('times')} onTabs={() => setPopup({ kind: 'tabs', x: 0, y: 0 })} />
 
         <div className={`ss-main-col ${viewing ? 'viewing' : ''}`}>
-          {inSketch || waiting ? (
+          {place === 'variable-studio' ? (
+            <PlainToolbar {...history} name="Variable Studio" />
+          ) : inSketch || waiting ? (
             <SketchToolbar
               {...history}
               ready={inSketch && !moving}
@@ -1348,6 +1358,22 @@ export const App: React.FC = () => {
           )}
 
           <div className="ss-stage">
+            {place === 'variable-studio' ? (
+              <VariableStudio
+                key={state.activeTabId}
+                name={state.tabs.find((t) => t.id === state.activeTabId)!.name}
+                params={state.params}
+                onChange={(c) =>
+                  api.manageParameter(c).then(
+                    (r) => setState(r.state),
+                    (e) => {
+                      fail(e);
+                      throw e;
+                    }
+                  )
+                }
+              />
+            ) : null}
             {past ? <HistoryPanel viewing={viewing} onVersion={setVersionForm} onMenu={openMenu} onState={setState} onNotice={notify} onError={fail} onClose={() => setPast(false)} /> : null}
             <LeftPanel
               width={leftWidth}
@@ -1588,7 +1614,10 @@ export const App: React.FC = () => {
                 />
               ) : utility === 'material' ? (
                 <MaterialPanel
+                  key={subject.bodies.join()}
                   names={subject.bodies}
+                  onError={fail}
+                  onEdit={(material, m) => void run('material.edit', { material, name: m.name, density_g_cm3: m.density }).catch(fail)}
                   onDone={(material) => {
                     setUtility(null);
                     void run('material.assign', { bodies: subject.bodies, material }).then(() => notify(`${subject.bodies.join(', ')}: ${material}`)).catch(fail);
@@ -1675,6 +1704,7 @@ export const App: React.FC = () => {
               api.duplicateTab(id).then((r) => setState(r.state)).catch(fail);
             }}
             onImport={importTab}
+            onMaterials={() => act.material([])}
             onOpenMenu={openMenu}
           />
         </div>

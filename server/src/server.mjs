@@ -77,6 +77,8 @@ function freshTabMeta() {
     partsWas: {},
     /** Composite parts, { id, name, closed, bodies }: parts listed as one. The model knows nothing of them. */
     composites: [],
+    /** Keys of the Variable Studios whose variables were inserted -> the names of those variables. */
+    uses: {},
     /** Part name -> what its Properties dialog holds. */
     props: {},
     /** featureId -> what it was made with, to rebuild it when the curves it uses are drawn anew. */
@@ -130,7 +132,7 @@ const metaState = {
 
 const history = new History(process.env.SOLIDSHAPE_HISTORY_DIR || path.join(DEFAULT_PROJECTS_DIR, '.history'));
 const PREFS_FILE = path.join(history.dir, 'settings.json');
-const prefs = { autoSave: true, keys: {} };
+const prefs = { autoSave: true, keys: {}, /** The user's own materials, { name, density }, for every document. */ materials: [] };
 try {
   Object.assign(prefs, JSON.parse(fs.readFileSync(PREFS_FILE, 'utf8')));
 } catch {}
@@ -255,7 +257,7 @@ async function saveDocument(target) {
   const folder = studiosFolder(target);
   const taken = new Set();
   const studios = metaState.tabs.map((t) => {
-    const is = { name: t.name, type: t.type, key: t.key };
+    const is = { name: t.name, type: t.type, key: t.key, vars: t.vars };
     if (t.id === metaState.activeTabId) return { ...is, file: null };
     const base = t.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'Part Studio';
     let file = `${base}.sc`;
@@ -320,7 +322,7 @@ async function openDocument(filePath) {
   const stamp = Date.now();
   const tabs = [];
   for (const [i, s] of studios.entries()) {
-    const tab = makeTab({ id: `ps-${stamp}-${i}`, name: String(s.name || `Part Studio ${i + 1}`), type: s.type, key: s.key });
+    const tab = makeTab({ id: `ps-${stamp}-${i}`, name: String(s.name || `Part Studio ${i + 1}`), type: s.type, key: s.key, vars: s.vars });
     tabs.push(tab);
     if (s.file === null) {
       tab.meta = unpackTabMeta(saved.ui);
@@ -349,6 +351,15 @@ async function openDocument(filePath) {
 
 /** What cannot be done to an older state. */
 const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|parameters|tabs\/(create|import|duplicate|rename|close)|file\/save)$/;
+
+/** A design knows only the materials that came with the engine; one of the user's own is defined in it before it is used. */
+async function bringMaterial(name) {
+  const own = prefs.materials.find((m) => m.name === name);
+  if (!own) return;
+  const here = (await bridge.execute('material.list', {})).materials.find((m) => m.name.toLowerCase() === name.toLowerCase());
+  if (!here) await bridge.execute('material.create', { name, density_g_cm3: own.density });
+  else if (here.user && here.density_g_cm3 !== own.density) await bridge.execute('material.edit', { material: name, density_g_cm3: own.density });
+}
 
 /** What was done since the last line of the history, as far as the features themselves do not tell. */
 const told = new Set();
@@ -411,7 +422,7 @@ async function noteState() {
   const { done } = await twin.start(() => previewBridge.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
   const written = done.catch(() => bridge.runSerial(() => bridge.execute('file.save_as', { path: copy, overwrite: true })));
   const own = { ui: JSON.parse(JSON.stringify(packTabMeta(tab.meta))) };
-  const tabs = metaState.tabs.map((t) => ({ t, name: t.name, type: t.type, key: t.key, mark: t.mark, file: t === tab ? copy : t.filePath }));
+  const tabs = metaState.tabs.map((t) => ({ t, name: t.name, type: t.type, key: t.key, vars: t.vars, mark: t.mark, file: t === tab ? copy : t.filePath }));
   const now = {
     t: Date.now(),
     name: metaState.displayName,
@@ -428,7 +439,7 @@ async function noteState() {
       let mark = s.t === tab ? null : s.mark;
       if (!mark && s.file && fs.existsSync(s.file)) mark = await history.keep(s.file, s.t === tab ? own : null);
       if (s.t !== tab && s.t.filePath === s.file) s.t.mark = mark;
-      now.studios.push({ name: s.name, type: s.type, key: s.key, mark: mark ?? null });
+      now.studios.push({ name: s.name, type: s.type, key: s.key, vars: s.vars, mark: mark ?? null });
     }
     await fs.promises.rm(copy, { force: true });
     await history.write(now, what);
@@ -504,7 +515,7 @@ async function loadStudios(entry) {
   const was = { ...metaState };
   const stamp = Date.now();
   const tabs = entry.studios.map((s, i) => {
-    const tab = makeTab({ id: `ps-${stamp}-${i}`, name: s.name, type: s.type, key: s.key, mark: s.mark });
+    const tab = makeTab({ id: `ps-${stamp}-${i}`, name: s.name, type: s.type, key: s.key, vars: s.vars, mark: s.mark });
     if (s.mark && fs.existsSync(history.file(s.mark))) {
       tab.filePath = tabSnapshotPath(tab.id);
       fs.copyFileSync(history.file(s.mark), tab.filePath);
@@ -624,6 +635,46 @@ function dropSnapshots(tabs = metaState.tabs) {
 }
 
 /** A studio from a saved document carries its dialog values and hidden parts in its own file. */
+/** Brings inserted variables up to date with the Variable Studios they come from. */
+async function syncVariables() {
+  const { uses } = tm();
+  if (!Object.keys(uses).length || metaState.viewing) return;
+  const now = new Map((await bridge.execute('parameters.list', { filter: 'user' })).parameters.map((p) => [p.name, p]));
+  const change = [];
+  for (const [key, names] of Object.entries(uses)) {
+    const from = metaState.tabs.find((t) => t.key === key)?.vars ?? [];
+    // Renamed ones keep their uses.
+    for (const v of from) {
+      const was = now.has(v.name) ? null : names.find((n) => v.was?.includes(n) && now.has(n) && !from.some((x) => x.name === n));
+      if (!was) continue;
+      await bridge.execute('parameters.change', { name: was, new_name: v.name });
+      now.set(v.name, now.get(was));
+      now.delete(was);
+      names[names.indexOf(was)] = v.name;
+    }
+    for (const v of from) {
+      const old = now.get(v.name);
+      // One of the studio's own keeps its name.
+      if (old && !names.includes(v.name)) continue;
+      if (!old || old.expression !== v.expression || (old.comment || '') !== (v.comment || '')) change.push(v);
+    }
+    const gone = names.filter((n) => !from.some((v) => v.name === n) && now.has(n));
+    uses[key] = from.filter((v) => !now.has(v.name) || names.includes(v.name)).map((v) => v.name);
+    await dropVariables(gone);
+    if (!metaState.tabs.some((t) => t.key === key)) delete uses[key];
+  }
+  if (change.length) await bridge.execute('parameters.import', { text: JSON.stringify(change) });
+}
+/** Takes inserted variables out again. Those still in use stay, as this studio's own. */
+async function dropVariables(names) {
+  for (let left = names, before = Infinity; left.length && left.length < before; ) {
+    before = left.length;
+    const still = [];
+    for (const name of left) await bridge.execute('parameters.delete', { name }).catch(() => still.push(name));
+    left = still;
+  }
+}
+
 async function readPendingMeta(tab) {
   if (!tab.metaPending) return;
   tab.metaPending = false;
@@ -680,7 +731,8 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
       const key = keyOf(made, own, at, (id) => marks.get(id));
       let known = findShape(key);
       // The preview before this change has read it already.
-      const mine = taken && made.includes(taken.first);
+      // Only for as long as the feature is that build: the first look is right after the change.
+      const mine = taken && made.includes(taken.first) && (taken.own ??= marks.get(taken.first)) === marks.get(taken.first);
       const both = mine || (br === bridge && twin.ok && twin.opened);
       if (!known && mine) {
         known = findShape(keyOf(made, own, at, (id) => (id === taken.first ? taken.mark : marks.get(id))));
@@ -1121,6 +1173,8 @@ async function collectFullState(exact = false) {
 
   const [listed, drawing] = await bridge.ask([['parameters.list', {}], ...(openSketch != null ? [['sketch.inspect', {}]] : [])]);
   const params = listed?.parameters || [];
+  // Other studios can use these without this one being open.
+  if (activeTab().type === 'variable-studio') activeTab().vars = params.filter((p) => p.source === 'user').map(({ name, expression, unit, comment }) => ({ name, expression, unit, comment, was: activeTab().vars?.find((v) => v.name === name)?.was }));
   const lookAt = async (list) => {
     const wired = list.filter((d) => d?.wires?.length);
     if (wired.length) await addWires(bridge, wired, syncPreviewFile, PREVIEW_SYNC_FILE);
@@ -1221,6 +1275,7 @@ async function collectFullState(exact = false) {
     folders: slots.get('folders', (design?.timeline_folders || []).map((f) => ({ id: f.id, name: f.name, features: f.features || [] }))),
     params: slots.get('params', params),
     props: slots.get('props', tm().props),
+    uses: tm().uses,
     composites: slots.get('composites', tm().composites),
   };
 }
@@ -1978,7 +2033,8 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/parameters' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const outcome = await bridge.runSerial(async () => {
-        told.add(`Edit : Variable #${body.new_name || body.name}`);
+        const studio = body.studio && (metaState.tabs.find((t) => t.key === body.studio)?.name ?? 'Variable Studio');
+        told.add(studio ? `${body.action === 'insert' ? 'Insert' : 'Remove'} : ${studio}` : `Edit : Variable #${body.new_name || body.name}`);
         let result;
         if (body.action === 'add') {
           result = await bridge.execute('parameters.add', {
@@ -1993,8 +2049,23 @@ const server = http.createServer(async (req, res) => {
             ...(body.new_name ? { new_name: body.new_name } : {}),
             ...(body.comment != null ? { comment: body.comment } : {}),
           });
+          const v = body.new_name && activeTab().vars?.find((x) => x.name === body.name);
+          if (v) Object.assign(v, { name: body.new_name, was: [...(v.was || []), body.name] });
         } else if (body.action === 'delete') {
           result = await bridge.execute('parameters.delete', { name: body.name });
+        } else if (body.action === 'insert') {
+          const from = metaState.tabs.find((t) => t.key === body.studio && t.type === 'variable-studio');
+          if (!from) throw new Error('This Variable Studio was deleted.');
+          const own = new Set((await bridge.execute('parameters.list', { filter: 'user' })).parameters.map((p) => p.name));
+          const clash = (from.vars || []).filter((v) => own.has(v.name)).map((v) => `#${v.name}`);
+          if (clash.length) throw new Error(`${from.name} cannot be inserted: this studio has its own ${clash.join(', ')}.`);
+          tm().uses[from.key] = (from.vars || []).map((v) => v.name);
+          if (from.vars?.length) result = await bridge.execute('parameters.import', { text: JSON.stringify(from.vars) });
+          touchDocument();
+        } else if (body.action === 'detach') {
+          await dropVariables(tm().uses[body.studio] || []);
+          delete tm().uses[body.studio];
+          touchDocument();
         } else {
           throw new Error(`Unknown parameter action: ${body.action}`);
         }
@@ -2045,6 +2116,10 @@ const server = http.createServer(async (req, res) => {
       const outcome = await bridge.runSerial(async () => {
         tellOf(command, params);
         const depth = tm().undoDepth;
+        if (command === 'material.assign') {
+          await bringMaterial(params.material);
+          body.gesture ||= `material-${Date.now()}`;
+        }
         const adopted = command === 'edit.undo' && tm().adopted.at(-1)?.[0] === depth ? tm().adopted.pop() : null;
         if (adopted) {
           const [, sid, ids] = adopted;
@@ -2226,6 +2301,7 @@ const server = http.createServer(async (req, res) => {
         metaState.activeTabId = target.id;
         await loadTab(target);
         await readPendingMeta(target);
+        await syncVariables().catch((e) => console.warn('[Variables]', e.message));
         return { state: await collectFullState() };
       });
       broadcast({ type: 'state', state: outcome.state }, res);
@@ -2262,6 +2338,7 @@ const server = http.createServer(async (req, res) => {
           metaState.activeTabId = next.id;
           await loadTab(next);
           await readPendingMeta(next);
+          await syncVariables().catch((e) => console.warn('[Variables]', e.message));
         }
         // Closing a studio is a change to the document as well.
         activeTab().unsaved = true;
@@ -2518,6 +2595,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/prefs' && req.method === 'POST') {
       const body = await readJsonBody(req);
       if (typeof body.autoSave === 'boolean') prefs.autoSave = body.autoSave;
+      if (Array.isArray(body.materials)) prefs.materials = body.materials.filter((m) => m?.name?.trim() && m.density > 0 && m.density <= 1000).map((m) => ({ name: String(m.name).trim().slice(0, 80), density: Number(m.density) }));
       if (body.keys && typeof body.keys === 'object') prefs.keys = Object.fromEntries(Object.entries(body.keys).filter(([, k]) => Array.isArray(k)).map(([id, k]) => [id, k.map(String).slice(0, 6)]));
       fs.mkdirSync(history.dir, { recursive: true });
       fs.writeFileSync(PREFS_FILE, JSON.stringify(prefs));

@@ -138,8 +138,10 @@ export const api = {
   /** The part with the sketch that is open finished and every later feature applied. */
   finalBodies: () => requestJson<{ bodies: BodySnapshot[] }>('/api/final', { method: 'POST', body: '{}' }),
   manageParameter: (payload: {
-    action: 'add' | 'change' | 'delete';
-    name: string;
+    action: 'add' | 'change' | 'delete' | 'insert' | 'detach';
+    name?: string;
+    /** Key of a Variable Studio, to insert or detach it. */
+    studio?: string;
     expression?: string;
     new_name?: string;
     comment?: string;
@@ -230,8 +232,14 @@ export const api = {
     requestJson<{ commands: unknown }>(`/api/commands?q=${encodeURIComponent(q)}`),
 };
 
+export interface OwnMaterial {
+  name: string;
+  /** g/cm³ */
+  density: number;
+}
 interface Prefs {
   autoSave: boolean;
+  materials: OwnMaterial[];
   keys: Record<string, string[]>;
 }
 /** Short messages from the server besides the state: `saved`, `history`, `notice`, `prefs`. */

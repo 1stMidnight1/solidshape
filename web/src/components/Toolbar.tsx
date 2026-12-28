@@ -113,6 +113,9 @@ const history = (p: Shared): Tool[] => [
 const LATER = 'SolidCraft does this in another way; not built yet';
 const gap = (label: string, tooltip = 'Not available in SolidCraft'): MenuEntry => ({ label, disabled: true, tooltip });
 
+/** Undo, redo and search only. */
+export const PlainToolbar = steady<Shared & { name: string }>((p) => <Toolbar name={p.name} onOpenMenu={p.onOpenMenu} onSearch={p.onSearch} tools={history(p)} />);
+
 const FeatureToolbarView: React.FC<Shared & { active: DialogKind | null; onOpen: (k: DialogKind) => void }> = (p) => {
   const tool = (kind: DialogKind, icon: string, tip: string, menu?: MenuEntry[]): Tool => ({
     icon,

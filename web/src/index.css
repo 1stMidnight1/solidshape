@@ -1107,6 +1107,17 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-file-list span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ss-file-list small { color: var(--ss-text-muted); }
 
+/* ==================== Variable Studio ==================== */
+.ss-variables { position: absolute; inset: 0; z-index: 25; padding: 18px 22px; overflow: auto; background: var(--ss-bg-canvas); }
+.ss-variables table { width: min(980px, 100%); border-collapse: collapse; }
+.ss-variables th { padding: 6px 8px; border-bottom: 1px solid var(--ss-border-strong); color: var(--ss-text-secondary); font-size: 12px; font-weight: 600; text-align: left; }
+.ss-variables td { padding: 3px 4px; border-bottom: 1px solid var(--ss-border-subtle); }
+.ss-variables td:nth-child(3) { width: 150px; padding: 0 8px; color: var(--ss-text-secondary); font-family: var(--ss-font-mono); font-size: 12px; }
+.ss-variables td:last-child { width: 30px; }
+.ss-variables td.error { color: var(--ss-error-hover); }
+.ss-variables td .ss-input { width: 100%; }
+.ss-variables tr:not(.new) .ss-input:not(:focus):not(:hover) { background: none; border-color: transparent; }
+
 /* ==================== Bottom Tab Bar ==================== */
 .ss-tabbar {
   display: flex;

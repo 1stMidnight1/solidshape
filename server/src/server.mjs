@@ -714,6 +714,9 @@ let helpersOf = new Map();
 /** Features along with their hidden steps, in the order of the timeline. */
 const withHelpers = (ids) => ids.flatMap((id) => [...(helpersOf.get(Number(id)) || []), id]);
 
+/** Sketches the engine made for the faces a feature starts from; they stand right before it. */
+const faceSketches = (d) => [d, ...(d?.sections || [])].filter((s) => s?.profiles?.type === 'linked_faces' && s.sketch != null).map((s) => s.sketch);
+
 /** Adds what the feature list needs: 1-based position, engine-made helper sketches, parents. */
 async function annotateTimeline(timeline) {
   let defs = new Map();
@@ -736,7 +739,8 @@ async function annotateTimeline(timeline) {
   helpersOf = new Map(Object.entries(tm().parts).map(([id, list]) => [Number(id), [...list]]).filter(([id]) => defs.has(id)));
   for (const f of defs.values()) {
     const d = f.definition || {};
-    if (d.profiles?.type === 'linked_faces' && d.sketch != null) helpersOf.set(f.id, [d.sketch, ...(helpersOf.get(f.id) || [])]);
+    const own = faceSketches(d);
+    if (own.length) helpersOf.set(f.id, [...own, ...(helpersOf.get(f.id) || [])]);
   }
   const autoSketches = new Set([...helpersOf.values()].flat());
   return timeline.map((item, i) => {
@@ -1431,14 +1435,14 @@ async function computePreview({ command, params = {}, before = [], or, steps, se
   });
 }
 
-/** Isoparametric curves on the curved faces made by new features. */
+/** Isoparametric curves on the faces made by new features, without the flat ends. */
 async function isoCurvesOn(br, bodies, n, isNew) {
   const out = [];
   for (const b of bodies) {
     for (const f of b.faces) {
       const ids = [...String(f.name).matchAll(/F(\d+)/g)].map((m) => Number(m[1]));
-      if (f.surface_type === 'plane' || !ids.length || !isNew(Math.max(...ids))) continue;
-      const r = await br.execute('inspect.isocurve', { faces: [f.point ?? f.centroid], count: Math.max(1, Math.min(100, Math.round(n))), clear: out.length === 0 || undefined }).catch(() => null);
+      if (/:(start|end)$/.test(f.name) || !ids.length || !isNew(Math.max(...ids))) continue;
+      const r = await br.execute('inspect.isocurve', { faces: [f.point ?? f.centroid], count: Math.max(1, Math.min(100, Math.round(n))) }).catch(() => null);
       out.push(...(r?.curves || []).slice(0, 400));
     }
   }
@@ -1607,8 +1611,8 @@ const server = http.createServer(async (req, res) => {
         const idx = (d?.timeline || []).findIndex((t) => t.id === info?.id);
         return { info, position: idx >= 0 ? idx + 1 : null, featurePos: idx >= 0 ? idx + 1 : null, ui: tm().featureUi[info?.id] || null, sig: tm().sig[info?.id] || null };
       });
-      // A face-based extrude owns a helper sketch right before it: roll back past that too.
-      if (data.position != null && data.info?.definition?.profiles?.type === 'linked_faces') data.position -= 1;
+      // A feature that starts from a face owns a helper sketch right before it: roll back past that too.
+      if (data.position != null) data.position -= faceSketches(data.info?.definition).length;
       data.position -= tm().parts[data.info?.id]?.length || 0;
       data.baseBodies = data.position != null ? await bodiesBefore(data.position) : [];
       return sendJson(res, 200, data);

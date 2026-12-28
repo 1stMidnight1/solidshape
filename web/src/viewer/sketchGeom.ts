@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { legText } from './modify';
 import { middleOfAll, sourceOf } from './pattern';
-import { splinePoints } from './spline';
+import { byControl, splinePoints } from './spline';
 import type { Frame, SketchCurve, SketchDetail, Vec2, Vec3 } from '../types';
 import { toThree } from './rig';
 
@@ -69,7 +69,9 @@ export const isImprint = (c: SketchCurve) => Boolean(c.link) && Boolean(c.fixed)
 export const isDrawn = (c: SketchCurve) => !c.helper && !isImprint(c);
 
 /** Drawn with the Bezier tool: its control points are there to be moved. */
-export const isPulled = (c: SketchCurve) => Boolean(c.control) && !c.link;
+export const isPulled = (c: SketchCurve) => Boolean(c.control) && !c.link && !isRound(c);
+/** A piece of an ellipse, which the engine keeps as a weighted spline. */
+export const isRound = (c: SketchCurve) => Boolean(c.weights?.some((w) => Math.abs(w - 1) > 1e-9));
 
 const hiddenCache = new WeakMap<SketchDetail, Set<string>>();
 
@@ -82,7 +84,7 @@ export function hiddenPoints(detail: SketchDetail): Set<string> {
   const shown = new Set(of(curves.filter(isDrawn)));
   const hidden = new Set(of(curves.filter((c) => c.helper)).filter((id) => !shown.has(id)));
   // A spline taken from the model comes with control points nobody can pull.
-  for (const c of curves) if (c.control && c.link) for (const id of (c.points || []).slice(1, -1).map(String)) hidden.add(id);
+  for (const c of curves) if (c.control && (c.link || isRound(c))) for (const id of (c.points || []).slice(1, -1).map(String)) hidden.add(id);
   for (const p of detail.points || []) if (p.helper) hidden.add(String(p.id));
   hiddenCache.set(detail, hidden);
   return hidden;
@@ -126,10 +128,20 @@ export function curvePoints(c: SketchCurve): Vec2[] {
     });
   }
   if (c.type === 'spline' && c.points_at) return splinePoints(c);
+  if (c.type === 'conic' && c.start_at && c.end_at && c.apex_at) {
+    const rho = Number(c.rho ?? 0.5);
+    return byControl([c.start_at, c.apex_at, c.end_at], 2, undefined, [1, rho / (1 - rho), 1]);
+  }
   if (Array.isArray(c.points) && c.points.length >= 2 && Array.isArray(c.points[0])) return c.points as Vec2[];
   if (c.start_at && c.end_at) return [c.start_at, c.end_at];
   return [];
 }
+
+/** Halfway along a curve. */
+export const middleAt = (c: SketchCurve): Vec2 => {
+  const p = curvePoints(c);
+  return p[p.length >> 1];
+};
 
 export interface Region {
   outer: Vec2[];

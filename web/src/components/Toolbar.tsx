@@ -239,6 +239,8 @@ const GROUPS: Array<Array<{ tool: SketchTool; label: string; icon: string; key?:
     { tool: 'arc3pt', label: '3 point arc', icon: 'arc', key: 'a' },
     { tool: 'arcTangent', label: 'Tangent arc', icon: 'arcTangent' },
     { tool: 'arcCenter', label: 'Center point arc', icon: 'arcCenter' },
+    { tool: 'arcElliptical', label: 'Elliptical arc', icon: 'arcElliptical' },
+    { tool: 'conic', label: 'Conic', icon: 'conic' },
   ],
   [
     { tool: 'polygon', label: 'Inscribed polygon', icon: 'polygon' },
@@ -247,6 +249,7 @@ const GROUPS: Array<Array<{ tool: SketchTool; label: string; icon: string; key?:
   [
     { tool: 'spline', label: 'Spline', icon: 'spline' },
     { tool: 'bezier', label: 'Bezier', icon: 'bezier' },
+    { tool: 'splinePoint', label: 'Spline control point', icon: 'splinePoint' },
   ],
   [
     { tool: 'sketchFillet', label: 'Fillet', icon: 'sketchFillet', key: 'shift+f' },
@@ -268,6 +271,7 @@ const GROUPS: Array<Array<{ tool: SketchTool; label: string; icon: string; key?:
   [
     { tool: 'patternLinear', label: 'Linear pattern', icon: 'patternLinear' },
     { tool: 'patternCircular', label: 'Circular pattern', icon: 'patternCircular' },
+    { tool: 'transform', label: 'Transform', icon: 'transform' },
   ],
 ];
 
@@ -315,9 +319,9 @@ export const SketchToolbar: React.FC<
         group('line'),
         group('rectCorner'),
         group('circle'),
-        group('arc3pt', [gap('Elliptical arc'), gap('Conic')]),
+        group('arc3pt'),
         group('polygon'),
-        group('spline', [planned('Spline control point')]),
+        group('spline'),
         tool('point', 'point', 'Point'),
         { icon: 'text', tip: 'Text (planned)', off: true },
         group('use'),
@@ -327,7 +331,7 @@ export const SketchToolbar: React.FC<
         group('trim'),
         group('offset'),
         tool('mirror', 'mirror', 'Mirror'),
-        group('patternLinear', [planned('Transform')]),
+        group('patternLinear'),
         { icon: 'dxf', tip: 'Insert DXF or DWG (planned)', off: true, menu: [planned('Insert DXF or DWG'), planned('Insert image')] },
         '|',
         tool('dimension', 'dimension', 'Dimension (d)'),

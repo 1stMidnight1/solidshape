@@ -173,6 +173,12 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M3 5h6" /><path d="M9 5a5.5 5.5 0 0 1 0 11" stroke="var(--ss-accent)" /><circle cx="9" cy="5" r="1.3" fill="currentColor" stroke="none" /></svg>;
     case 'arcCenter':
       return <svg {...s}><path d="M4 9A8 8 0 0 1 16 9" /><circle cx="10" cy="14.5" r="1.7" fill="var(--ss-accent)" stroke="none" /></svg>;
+    case 'arcElliptical':
+      return <svg {...s}><path d="M3 12.5C3.5 6.5 9 4 17 8" /><path d="M17 8c.6 4.500-6 8.500-11 7.500-1.800-.4-3-1.400-3-3" stroke="var(--ss-accent)" strokeWidth="1" strokeDasharray="2 1.6" /><circle cx="3" cy="12.5" r="1.3" fill="currentColor" stroke="none" /><circle cx="17" cy="8" r="1.3" fill="currentColor" stroke="none" /></svg>;
+    case 'conic':
+      return <svg {...s}><path d="M3 16C6 6 13 6 17 16" /><path d="M3 16 10 3.5 17 16" stroke="var(--ss-accent)" strokeWidth="1" strokeDasharray="2 1.6" /><circle cx="10" cy="3.5" r="1.3" fill="var(--ss-accent)" stroke="none" /></svg>;
+    case 'splinePoint':
+      return <svg {...s}><path d="M3 14c3-9 11 1 14-8" /><path d="M10 13.500v5M7.500 16h5" stroke="var(--ss-accent)" /><circle cx="10" cy="9.700" r="1.700" fill="var(--ss-accent)" stroke="none" /></svg>;
     case 'polygonOuter':
       return <svg {...s}><path d="M10 3.5 15.6 6.8v6.4L10 16.5l-5.6-3.3V6.8Z" /><circle cx="10" cy="10" r="7.6" stroke="var(--ss-accent)" strokeDasharray="3 2" /></svg>;
     case 'slot':

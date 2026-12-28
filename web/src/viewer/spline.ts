@@ -92,26 +92,44 @@ function bezier(c: Vec2[], t: number): Vec2 {
 
 export const MAX_DEGREE = 9;
 
-/** A curve pulled towards its control points, clamped at both ends. */
-export function byControl(c: Vec2[], degree = Math.min(MAX_DEGREE, c.length - 1)): Vec2[] {
+/** A curve pulled towards its control points, clamped at both ends. Weights make round pieces exact. */
+export function byControl(c: Vec2[], degree = Math.min(MAX_DEGREE, c.length - 1), knots?: number[], weights?: number[]): Vec2[] {
   const n = c.length;
   if (n < 3) return c;
   const d = Math.min(degree, n - 1);
-  const inner = n - d;
-  const knot = (i: number) => Math.max(0, Math.min(inner, i - d));
-  return Array.from({ length: inner * 48 + 1 }, (_, k) => {
-    const t = k / 48;
-    const s = Math.min(inner - 1, Math.floor(t)) + d;
-    const p = c.slice(s - d, s + 1).map((v): Vec2 => [...v]);
-    for (let r = 1; r <= d; r++)
-      for (let j = d; j >= r; j--) {
-        const lo = knot(j + s - d);
-        const w = (t - lo) / (knot(j + 1 + s - r) - lo);
-        p[j] = [p[j - 1][0] * (1 - w) + p[j][0] * w, p[j - 1][1] * (1 - w) + p[j][1] * w];
-      }
-    return p[d];
-  });
+  const given = knots?.length === n + d + 1 ? knots : null;
+  const knot = (i: number) => (given ? given[i] : Math.max(0, Math.min(n - d, i - d)));
+  const out: Vec2[] = [];
+  for (let s = d; s < n; s++) {
+    const [t0, t1] = [knot(s), knot(s + 1)];
+    if (t1 - t0 < 1e-12) continue;
+    for (let k = out.length ? 1 : 0; k <= 48; k++) {
+      const t = t0 + ((t1 - t0) * k) / 48;
+      const p = c.slice(s - d, s + 1).map(([x, y], i) => {
+        const w = weights?.[s - d + i] ?? 1;
+        return [x * w, y * w, w];
+      });
+      for (let r = 1; r <= d; r++)
+        for (let j = d; j >= r; j--) {
+          const lo = knot(j + s - d);
+          const u = (t - lo) / (knot(j + 1 + s - r) - lo);
+          p[j] = p[j].map((v, i) => p[j - 1][i] * (1 - u) + v * u);
+        }
+      out.push([p[d][0] / p[d][2], p[d][1] / p[d][2]]);
+    }
+  }
+  return out;
 }
+
+/** The same curve with one control point more. */
+export const elevated = (p: Vec2[]): Vec2[] => {
+  const n = p.length;
+  return Array.from({ length: n + 1 }, (_, i): Vec2 => {
+    const a = p[Math.max(0, i - 1)];
+    const b = p[Math.min(n - 1, i)];
+    return [(a[0] * i + b[0] * (n - i)) / n, (a[1] * i + b[1] * (n - i)) / n];
+  });
+};
 
 const cache = new WeakMap<SketchCurve, Vec2[]>();
 
@@ -119,7 +137,7 @@ export function splinePoints(c: SketchCurve): Vec2[] {
   const known = cache.get(c);
   if (known) return known;
   const p = c.points_at!;
-  const made = p.length < 2 ? p : c.control ? byControl(p, c.degree) : throughPoints(p, c.periodic, handlesOf(c));
+  const made = p.length < 2 ? p : c.control ? byControl(p, c.degree, c.knots, c.weights) : throughPoints(p, c.periodic, handlesOf(c));
   cache.set(c, made);
   return made;
 }

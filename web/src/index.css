@@ -569,6 +569,7 @@ input[type="text"], input[type="number"] {
 .ss-ov-arrow .hit { fill: transparent; }
 .ss-ov-arrow .shape { fill: transparent; stroke: #e9eef0; stroke-width: 1.6; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .ss-ov-arrow .edge { fill: none; stroke: rgba(80, 85, 90, 0.55); stroke-width: 3.2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.ss-ov-arrow.dim { opacity: 0.35; }
 .ss-ov-arrow:hover .shape { stroke: var(--ss-accent); }
 
 .ss-ov-node { fill: #4a90e2; stroke: #1c1c1c; stroke-width: 0.7; }

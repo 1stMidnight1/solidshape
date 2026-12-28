@@ -5,6 +5,7 @@ import {
   add2,
   arcSweep,
   closestOnCurve,
+  curvePoints,
   dimShape,
   dimTextAt,
   dist2,
@@ -12,6 +13,8 @@ import {
   fmt,
   hiddenPoints,
   isImprint,
+  isRound,
+  middleAt,
   lineAngle,
   linePair,
   norm2,
@@ -39,11 +42,12 @@ import {
   type FreeEnd,
 } from './modify';
 import { copies, countLabels, middleOfAll, newPattern, sweepOf, turned, type CountLabel, type PatternDraft } from './pattern';
-import { MAX_DEGREE, naturalHandles } from './spline';
+import { MAX_DEGREE, elevated, naturalHandles } from './spline';
+import { GRIPS, STILL, applied, axesOf, dragged, shifted, type Shift, type ShiftGrip } from './shift';
 import { planConstraint, type Held, type Shape, type Step } from './constrain';
 
 /** Tools that change what is already drawn, instead of drawing. */
-const MODIFY: SketchTool[] = ['trim', 'extend', 'split', 'sketchFillet', 'sketchChamfer', 'offset', 'slot', 'mirror', 'patternLinear', 'patternCircular'];
+const MODIFY: SketchTool[] = ['trim', 'extend', 'split', 'sketchFillet', 'sketchChamfer', 'offset', 'slot', 'mirror', 'patternLinear', 'patternCircular', 'splinePoint', 'transform'];
 export const modifies = (t: SketchTool) => MODIFY.includes(t);
 /** Tools that place points. */
 export const draws = (t: SketchTool) => !['select', 'constraint', 'dimension'].includes(t) && !modifies(t) && !brings(t);
@@ -143,6 +147,7 @@ export interface DimPlan {
 
 export type ValueBox =
   | { mode: 'pending' }
+  | { mode: 'rho'; curve: string; at: Vec2; value: string }
   | { mode: 'new'; plan: DimPlan; at: Vec2; value: string }
   | {
       mode: 'edit';
@@ -197,6 +202,8 @@ export class SketchTools {
   pattern: PatternDraft | null = null;
   /** The pattern handle being dragged. */
   held: string | null = null;
+  /** The Transform tool: what was picked first anchors its handles. */
+  shift: { origin: Vec2; base: Shift; now: Shift; from: Vec2 } | null = null;
   textDrag: { id: string; at: Vec2 } | null = null;
   /** Point marked along with `hoverRef`: a corner, the end to extend, the place to split. */
   hoverAt: Vec2 | null = null;
@@ -264,10 +271,10 @@ export class SketchTools {
         const c = this.curve(ref);
         if (c && editable(c)) this.pickOffset(c);
       }
-    } else if (patterns(tool)) {
+    } else if (patterns(tool) || tool === 'transform') {
       for (const ref of this.preset) {
         const c = this.curve(ref);
-        if (c && editable(c)) this.pickPattern(c);
+        if (c && editable(c)) patterns(tool) ? this.pickPattern(c) : this.pickShift(c);
       }
     } else if (tool === 'sketchFillet' || tool === 'sketchChamfer') {
       for (const ref of this.preset) {
@@ -288,6 +295,7 @@ export class SketchTools {
     this.box = null;
     this.tally = null;
     this.pattern = null;
+    this.shift = null;
     this.held = null;
     this.hoverRef = null;
     this.hoverItem = null;
@@ -462,7 +470,8 @@ export class SketchTools {
     return Math.max(3, Math.min(100, base + Math.round((dist2(this.snap.at, c.at) - dist2(v.at, c.at)) / (5 * this.px))));
   }
   private track() {
-    if (this.tool !== 'arcCenter' || this.points.length !== 2 || !this.snap) return;
+    if (!(this.tool === 'arcCenter' && this.points.length === 2) && !(this.tool === 'arcElliptical' && this.points.length === 3)) return;
+    if (!this.snap) return;
     const c = this.where(this.points[0]);
     const v = sub2(this.snap.at, c);
     const now = Math.atan2(v[1], v[0]);
@@ -486,7 +495,7 @@ export class SketchTools {
     if (this.tally) {
       this.tally = null;
       this.emit();
-      return;
+      if (this.tool !== 'transform') return;
     }
     if (this.box) {
       this.closeBox();
@@ -514,7 +523,7 @@ export class SketchTools {
     this.snap = null;
     this.rested = { x, y };
     const prev = this.points[this.points.length - 1];
-    if (this.tool === 'arcCenter' && this.points.length === 2) {
+    if ((this.tool === 'arcCenter' && this.points.length === 2) || (this.tool === 'arcElliptical' && this.points.length === 3)) {
       this.snap = s;
       this.track();
       this.snap = null;
@@ -625,6 +634,54 @@ export class SketchTools {
             this.done();
             this.pending = [major, minor].filter(Boolean).map((curve) => ({ curve, middle: true }));
             this.emit();
+          });
+        }
+        break;
+      case 'arcElliptical':
+        if (pts.length === 3) {
+          const v = sub2(s.at, this.where(pts[0]));
+          this.turn = { from: Math.atan2(v[1], v[0]), sum: 0 };
+        }
+        if (pts.length === 4) {
+          const [c, major, start] = pts.map((p) => this.where(p));
+          const minor = minorOf(c, major, start);
+          const piece = ovalPiece(c, major, minor, start, s.at, this.turn.sum < 0);
+          void this.enqueue(async () => {
+            const { result } = await this.run('sketch.ellipse', { center: c, major, minor_radius: minor, axes: false, construction });
+            const oval = result.created?.curves?.[0];
+            const cut = await this.run('sketch.break', { curve: oval, points: [piece[0], piece[piece.length - 1]] });
+            const made = (cut.result.created?.curves || []).map((id: string) => this.curve(id)).filter(Boolean) as SketchCurve[];
+            const mid = piece[piece.length >> 1];
+            const off = (k: SketchCurve) => closestOnCurve(k, mid)?.d ?? Infinity;
+            const [arc, ...others] = made.sort((a, b) => off(a) - off(b));
+            if (!arc) return;
+            if (others.length) await this.run('sketch.delete', { entities: others.map((k) => k.id) });
+            const end = (at: Vec2) => {
+              const k = this.curve(String(arc.id));
+              const ids = k?.points?.map(String) || [];
+              const [a, b] = [ids[0], ids[ids.length - 1]];
+              return dist2(this.pointAt(a) ?? at, at) < dist2(this.pointAt(b) ?? at, at) ? a : b;
+            };
+            const center = pts[0].point ?? (await this.run('sketch.point', { point: pts[0].kind === 'free' ? c : pts[0].ref })).result.point;
+            if (center) await this.align(pts[0], String(center));
+            await this.attach(pts[2], end(start));
+            await this.attach(s, end(s.at));
+            this.done();
+          });
+        }
+        break;
+      case 'conic':
+        if (pts.length === 3) {
+          void this.enqueue(async () => {
+            const { result } = await this.run('sketch.conic', { start: ref(pts[0]), end: ref(pts[1]), apex: ref(s), rho: 0.5, construction });
+            const id = String(result.created?.curves?.[0]);
+            this.done();
+            const c = this.curve(id);
+            if (!c) return;
+            await this.align(pts[0], c.start);
+            await this.align(pts[1], c.end);
+            await this.align(s, c.apex);
+            this.editRho(id);
           });
         }
         break;
@@ -917,6 +974,25 @@ export class SketchTools {
         if (dist2(c, m) < 1e-9) return [];
         return [{ type: 'ellipse', center_at: c, major_at: m, minor_radius: p.length === 2 && this.snap ? minorOf(c, m, cur) : dist2(c, m) / 2 }];
       }
+      case 'arcElliptical': {
+        const c = this.where(p[0]);
+        const m = p.length > 1 ? this.where(p[1]) : cur;
+        if (dist2(c, m) < 1e-9) return [];
+        const through = p.length > 2 ? this.where(p[2]) : p.length === 2 && this.snap ? cur : null;
+        const minor = through ? minorOf(c, m, through) : dist2(c, m) / 2;
+        const oval: SketchCurve = { type: 'ellipse', center_at: c, major_at: m, minor_radius: minor, construction: true };
+        if (p.length < 3) return [oval, { ...line(c, cur), construction: true }];
+        if (!this.snap || Math.abs(this.turn.sum) < 1e-6) return [oval];
+        return [oval, { type: 'path', points: ovalPiece(c, m, minor, this.where(p[2]), cur, this.turn.sum < 0) }];
+      }
+      case 'conic': {
+        const s = this.where(p[0]);
+        const e = p.length > 1 ? this.where(p[1]) : cur;
+        const d = sub2(e, s);
+        const up: Vec2 = d[0] < 0 ? [d[1], -d[0]] : [-d[1], d[0]];
+        const apex = p.length > 1 && this.snap ? cur : add2([(s[0] + e[0]) / 2, (s[1] + e[1]) / 2], up, 0.5);
+        return dist2(s, e) < 1e-9 ? [] : [{ type: 'conic', start_at: s, end_at: e, apex_at: apex, rho: 0.5 }];
+      }
       case 'arcTangent': {
         const from = this.detail && outward(this.detail, a);
         const arc = from && tangentArc(a, from.dir, cur);
@@ -953,6 +1029,8 @@ export class SketchTools {
     if (this.tool === 'circle3') return p.map((s) => s.at);
     if (['lineMid', 'polygon', 'polygonOuter', 'ellipse'].includes(this.tool)) return [this.where(p[0])];
     if (this.tool === 'arcCenter' && p.length === 2) return p.map((s) => this.where(s));
+    if (this.tool === 'arcElliptical') return [this.where(p[0]), ...(p.length > 2 ? [this.where(p[2])] : [])];
+    if (this.tool === 'conic') return this.draft().flatMap((c) => (c.apex_at ? [c.apex_at] : []));
     if (this.tool === 'arcTangent') return this.draft().flatMap((c) => (c.center_at ? [c.center_at] : []));
     return [];
   }
@@ -988,9 +1066,10 @@ export class SketchTools {
         return sized(curves[0] && this.tool === 'arcCenter' ? { ...curves[0], type: 'arc' } : curves[0], {});
       case 'arcTangent':
         return sized(curves[0]?.type === 'arc' ? curves[0] : undefined, { middle: true });
+      case 'arcElliptical':
       case 'ellipse': {
         const e = curves[0];
-        if (!e) return [];
+        if (!e || this.points.length > 2) return [];
         const c = e.center_at!;
         const u = sub2(e.major_at as Vec2, c);
         const n = norm2(u);
@@ -1092,6 +1171,10 @@ export class SketchTools {
       if (!end) return;
       this.hoverAt = end.at;
     } else if (this.tool === 'split') this.hoverAt = hit.at;
+    else if (this.tool === 'splinePoint') {
+      if (!this.takesPoint(hit)) return;
+      this.hoverAt = hit.at;
+    }
     this.hoverRef = String(hit.c.id);
   }
 
@@ -1130,6 +1213,11 @@ export class SketchTools {
       if (hit) this.clickMirror(hit.c);
       return;
     }
+    if (this.tool === 'transform') {
+      if (hit) this.pickShift(hit.c);
+      else this.makeShift();
+      return;
+    }
     if (patterns(this.tool)) {
       if (hit) this.pickPattern(hit.c);
       else this.makePattern();
@@ -1143,9 +1231,127 @@ export class SketchTools {
     if (!hit) return;
     this.hoverRef = null;
     this.hoverAt = null;
+    if (this.tool === 'splinePoint') {
+      if (this.takesPoint(hit)) void this.enqueue(() => this.addSplinePoint(hit.c, hit.at));
+      return;
+    }
     if (this.tool === 'extend') this.extending = freeEnd(this.detail!, hit.c, hit.at);
     else if (this.tool === 'trim') void this.enqueue(async () => void (await this.run('sketch.trim', { curve: hit.c.id, at: hit.at })));
     else void this.enqueue(async () => void (await this.run('sketch.break', { curve: hit.c.id, points: [hit.at] })));
+  }
+
+  /** A spline, away from the points it already has. */
+  private takesPoint({ c, at }: { c: SketchCurve; at: Vec2 }) {
+    return c.type === 'spline' && !isRound(c) && !c.link && !(!c.control && c.points_at?.some((p) => dist2(p, at) < POINT_PX * this.px));
+  }
+  private async addSplinePoint(c: SketchCurve, at: Vec2) {
+    if (!c.control) {
+      await this.run('sketch.spline.insert_point', { curve: c.id, at });
+      return;
+    }
+    // A pulled curve keeps its shape when it gets one control point and one degree more.
+    const p = c.points_at!;
+    if (c.degree !== p.length - 1 || p.length > MAX_DEGREE) throw new Error('This curve cannot take another control point.');
+    const ids = c.points!.map(String);
+    const points = elevated(p).map((q, i) => (i === 0 ? ids[0] : i === p.length ? ids[p.length - 1] : q));
+    await this.run('sketch.spline.control_point', { points, degree: p.length, control_polygon: true, construction: c.construction || undefined });
+    await this.run('sketch.delete', { entities: [c.id] });
+  }
+
+  /* -------------------------------------------------------------- transform */
+
+  private pickShift(c: SketchCurve) {
+    const ref = String(c.id);
+    this.picks = this.picks.some((p) => p.ref === ref) ? this.picks.filter((p) => p.ref !== ref) : [...this.picks, { ref, curve: c }];
+    const first = this.picks[0] && this.curve(this.picks[0].ref);
+    const origin = first && (first.start_at ?? first.center_at ?? curvePoints(first)[0]);
+    this.shift = origin ? (this.shift ? { ...this.shift, origin } : { origin, base: STILL, now: STILL, from: origin }) : null;
+  }
+
+  /** What the picked curves become, and where the handles are. */
+  shiftView(): { curves: SketchCurve[]; at: Vec2; angle: number } | null {
+    const s = this.shift;
+    if (!s) return null;
+    const curves = this.picks.map((p) => this.curve(p.ref)).filter((c): c is SketchCurve => Boolean(c));
+    return { curves: s.now === STILL ? [] : shifted(curves, s.now, s.origin), at: add2(s.origin, s.now.move), angle: s.now.angle };
+  }
+  grabShift(grip: ShiftGrip, from: Vec2) {
+    if (!this.shift) return;
+    this.tally = null;
+    this.held = grip;
+    this.shift = { ...this.shift, base: this.shift.now, from };
+    this.emit();
+  }
+  dragShift(grip: ShiftGrip, to: Vec2, done: boolean) {
+    const s = this.shift;
+    if (!s) return;
+    const { now, value } = dragged(s.base, grip, s.origin, s.from, to);
+    this.shift = { ...s, now };
+    if (grip !== 'free') {
+      const text = grip === 'turn' ? `${fmt(value)} deg` : grip === 'scale' ? fmt(value, 8) : `${fmt(value)} mm`;
+      this.askShift(grip, value, text);
+    }
+    if (done) this.held = null;
+    this.emit();
+  }
+  /** A handle was let go without moving it. */
+  letGo() {
+    this.held = null;
+    this.emit();
+  }
+  /** The number belonging to a handle, until something else is done. */
+  private askShift(grip: ShiftGrip, value: number, text: string) {
+    const s = this.shift!;
+    const [x, y] = axesOf(s.now);
+    const [gx, gy] = GRIPS[grip];
+    const at = add2(add2(add2(s.origin, s.now.move), x, (gx + (grip === 'x' ? 30 : 0)) * this.px), y, (gy + (grip === 'x' ? 0 : 24)) * this.px);
+    this.tally = {
+      id: `shift:${grip}:${this.held ? 'live' : ''}`,
+      value: text,
+      at,
+      apply: (typed) => {
+        const v = grip === 'turn' ? valueOf(typed.replace(/\s*(deg|°)\s*$/, '')) : grip === 'scale' ? valueOf(typed) : signedLength(typed);
+        if (v == null || (grip === 'scale' && v <= 0)) return this.host.error('Enter a number.');
+        if (this.shift && Math.abs(v - value) > 5e-4) this.shift = { ...this.shift, now: applied(this.shift.base, grip, v) };
+      },
+    };
+  }
+  private makeShift() {
+    const s = this.shift;
+    const entities = this.picks.map((p) => p.ref);
+    this.picks = [];
+    this.shift = null;
+    this.tally = null;
+    this.host.setTool('select');
+    if (!s || s.now === STILL) return;
+    const { now, origin } = s;
+    void this.enqueue(async () => void (await this.run('sketch.transform', { entities, factor: now.scale, angle: (now.angle * 180) / Math.PI, center: origin, translate: now.move })));
+  }
+
+  /* -------------------------------------------------------------- conics */
+
+  /** Where the note about a conic's shape goes by itself. */
+  rhoAt(c: SketchCurve): Vec2 {
+    const tip = middleAt(c);
+    const placed = this.detail?.dimText?.[`rho:${c.id}`];
+    if (placed) return placed;
+    const base: Vec2 = [(c.start_at![0] + c.end_at![0]) / 2, (c.start_at![1] + c.end_at![1]) / 2];
+    return add2(tip, norm2(sub2(tip, base)), 90 * this.px);
+  }
+  editRho(id: string) {
+    const c = this.curve(id);
+    if (!c) return;
+    this.box = { mode: 'rho', curve: id, at: this.rhoAt(c), value: fmt(c.rho ?? 0.5) };
+    this.emit();
+  }
+  /** The engine has no way to change a conic's shape, so it is laid again on the same points. */
+  private async setRho(id: string, text: string) {
+    const c = this.curve(id);
+    const rho = valueOf(text);
+    if (rho == null || rho <= 0 || rho >= 1) throw new Error('Rho has to be between 0 and 1.');
+    if (!c || Math.abs(rho - (c.rho ?? 0.5)) < 1e-9) return;
+    await this.run('sketch.conic', { start: c.start, end: c.end, apex: c.apex, rho, construction: c.construction || undefined });
+    await this.run('sketch.delete', { entities: [id] });
   }
 
   /** First the line, then every curve clicked is mirrored at once. */
@@ -1790,6 +1996,7 @@ export class SketchTools {
     if (!box || box.mode === 'pending') return;
     const { picks } = this;
     void this.enqueue(async () => {
+      if (box.mode === 'rho') return this.setRho(box.curve, value);
       const angle = box.mode === 'new' && box.plan.shape.kind === 'angle';
       const unit = /deg\)?$/.test(box.value) ? 'deg' : 'mm';
       if (box.mode === 'new') {
@@ -1842,6 +2049,7 @@ export class SketchTools {
         this.closeBox();
         this.tally = null;
         this.pattern = null;
+        this.shift = null;
         this.held = null;
         this.extending = null;
         this.pending = [];
@@ -1858,6 +2066,10 @@ export class SketchTools {
       return false;
     }
     if (e.key === 'Enter' && patterns(this.tool)) return true;
+    if (e.key === 'Enter' && this.tool === 'transform') {
+      this.makeShift();
+      return true;
+    }
     if (e.key === 'Enter' && modifies(this.tool) && this.picks.length) {
       this.make();
       return true;
@@ -1937,7 +2149,26 @@ function minorOf(c: Vec2, major: Vec2, p: Vec2): number {
 
 /** Stands for the first point of the spline being drawn, which the engine does not know yet. */
 const FIRST = 'first';
-const HOLD: SketchTool[] = ['polygon', 'polygonOuter', 'circle3', 'ellipse', 'rectAligned'];
+const HOLD: SketchTool[] = ['polygon', 'polygonOuter', 'circle3', 'ellipse', 'rectAligned', 'arcElliptical', 'conic'];
+
+/** Part of an ellipse between two points on it, or the points of it nearest to them. */
+function ovalPiece(c: Vec2, major: Vec2, minor: number, from: Vec2, to: Vec2, clockwise: boolean): Vec2[] {
+  const u = sub2(major, c);
+  const a = Math.hypot(...u);
+  const n = norm2(u);
+  const angle = (p: Vec2) => {
+    const w = sub2(p, c);
+    return Math.atan2((w[1] * n[0] - w[0] * n[1]) / minor, dot2(w, n) / a);
+  };
+  const a0 = angle(from);
+  let sweep = (angle(to) - a0 + Math.PI * 4) % (Math.PI * 2);
+  if (clockwise) sweep -= Math.PI * 2;
+  return Array.from({ length: 65 }, (_, i) => {
+    const t = a0 + (sweep * i) / 64;
+    return add2(add2(c, u, Math.cos(t)), [-n[1], n[0]], Math.sin(t) * minor);
+  });
+}
+
 /** A whole number, possibly worked out: "2*3". */
 export function countOf(text: string): number | null {
   const v = valueOf(text);
@@ -1948,6 +2179,10 @@ function lengthOf(text: string): number | null {
   const m = text.trim().match(/^(.*?)\s*(mm|cm|m|in|ft)?$/)!;
   const v = valueOf(m[1]);
   return v == null ? null : Math.abs(v) * (UNITS[m[2]] ?? 1);
+}
+function signedLength(text: string): number | null {
+  const v = lengthOf(text);
+  return v == null ? null : (valueOf(text.trim().replace(/\s*(mm|cm|m|in|ft)$/, '')) ?? 0) < 0 ? -v : v;
 }
 /** Plus, minus, times, divided by and brackets. */
 export function valueOf(text: string): number | null {

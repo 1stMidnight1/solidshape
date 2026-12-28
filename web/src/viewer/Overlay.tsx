@@ -4,9 +4,10 @@ import type { CameraRig } from './rig';
 import { toThree } from './rig';
 import { patternNotes } from './pattern';
 import { valueOf, type PatternView, type SketchTools } from './SketchTools';
+import type { ShiftGrip } from './shift';
 import { Icon } from '../icons';
 import { sharpCorners } from './modify';
-import { Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isPulled, linePair, shownDims, type DimShape } from './sketchGeom';
+import { Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isPulled, linePair, middleAt, shownDims, type DimShape } from './sketchGeom';
 import { planeCorners, type PlaneDraw } from './scene';
 
 type P = { x: number; y: number };
@@ -225,7 +226,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   const p2 = (p: Vec2) => rig.project(basis.to3(p));
   const picked = new Set(selection.filter((s) => s.sketch === detail.id || s.sketch === detail.sketch).map((s) => s.ref));
   // While a number is typed the pattern's original is not marked.
-  const dimRefs = new Set(sketch.tally ? [] : sketch.picks.map((p) => p.ref));
+  const dimRefs = new Set(sketch.tally && !sketch.shift ? [] : sketch.picks.map((p) => p.ref));
 
   const dims = shownDims(detail);
   const defined = new Map<string, boolean>();
@@ -244,6 +245,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   const target = sketch.tool === 'select' ? null : sketch.hoverRef;
   const preview = sketch.preview();
   const pattern = sketch.patternView();
+  const shift = sketch.shiftView();
   const sides = sketch.sideHandle();
   // Points that sit on a curve without ending it are open circles.
   const riding = new Set((detail.constraints || []).filter((k) => k.type === 'midpoint' || k.type === 'point_on_curve').map((k) => String(detail.points?.[k.p as number]?.id)));
@@ -269,7 +271,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   // With the size box open the picked geometry shows what the size belongs to.
   const measured = box?.mode === 'new' ? sketch.picks.map((p) => p.ref) : [];
   /** Follows the pointer until it is let go; one step at a time while the server is busy. */
-  const dragOver = (to: (at: Vec2, done: boolean, id: string) => unknown) => (e: React.PointerEvent) => {
+  const dragOver = (to: (at: Vec2, done: boolean, id: string) => unknown, clicked?: () => void) => (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     const area = (e.target as Element).ownerDocument.querySelector('.ss-overlay')!;
@@ -293,6 +295,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
       window.removeEventListener('pointerup', up);
       const at = moved && where(ev);
       if (at) void to(at, true, id);
+      else clicked?.();
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -329,6 +332,23 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         const id = `deg:${c.id}`;
         return <Leader key={id} text={`Deg ${c.degree}`} tip={tip} at={sketch.textDrag?.id === id ? sketch.textDrag.at : detail.dimText?.[id] ?? [tip[0] - 75 * px, tip[1] + 46 * px]} px={px} p2={p2} onDown={dragText(id)} />;
       })}
+      {(detail.curves || []).map((c) => {
+        if (c.type !== 'conic' || c.link || c.helper) return null;
+        const id = `rho:${c.id}`;
+        const open = box?.mode === 'rho' && box.curve === c.id;
+        return (
+          <Leader
+            key={id}
+            text={open ? '' : `Rho ${fmt(c.rho ?? 0.5)}`}
+            tip={middleAt(c)}
+            at={sketch.textDrag?.id === id ? sketch.textDrag.at : sketch.rhoAt(c)}
+            px={px}
+            p2={p2}
+            onDown={labels ? dragText(id) : undefined}
+            onDouble={() => sketch.editRho(String(c.id))}
+          />
+        );
+      })}
       {sketch.splineEnds().map((h) => {
         const [a, b] = [p2(h.from), p2(h.at)];
         return (
@@ -357,7 +377,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
       {lit.map((ref) => {
         const cls = (dimRefs.has(ref) && !measured.includes(ref)) || ref === sketch.extending?.ref ? 'sel' : 'hot';
         const c = sketch.curve(ref);
-        if (c) return <path key={ref + cls} className={`ss-ov-lit ${cls} ${['offset', 'slot', 'patternLinear', 'patternCircular'].includes(sketch.tool) && cls === 'sel' ? 'thick' : ''}`} d={pathOf(curvePoints(c).map(p2))} />;
+        if (c) return <path key={ref + cls} className={`ss-ov-lit ${cls} ${['offset', 'slot', 'patternLinear', 'patternCircular', 'transform'].includes(sketch.tool) && cls === 'sel' ? 'thick' : ''}`} d={pathOf(curvePoints(c).map(p2))} />;
         const at = sketch.pointAt(ref);
         if (!at) return null;
         const s = p2(at);
@@ -466,6 +486,14 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
       ))}
       {pattern ? <PatternLayer view={pattern} sketch={sketch} px={px} basis={basis} rig={rig} p2={p2} grab={(grip) => dragOver((at, done) => sketch.dragPattern(grip, at, done))} /> : null}
 
+      {shift ? <ShiftLayer view={shift} sketch={sketch} p2={p2} grab={(grip) => (e) => {
+        const r = (e.target as Element).ownerDocument.querySelector('.ss-overlay')!.getBoundingClientRect();
+        const from = basis.hit(rig.ray(e.clientX - r.left, e.clientY - r.top).ray);
+        if (e.button !== 0 || !from) return;
+        sketch.grabShift(grip, from);
+        dragOver((at, done) => sketch.dragShift(grip, at, done), () => sketch.letGo())(e);
+      }} /> : null}
+
       {preview?.curves.map((c, i) => {
         const pts = curvePoints(c).map(p2);
         return (
@@ -492,7 +520,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         return (
           <g key={i}>
             <path className={`ss-ov-draft ${c.construction ? 'dash' : ''}`} d={pathOf(pts)} />
-            {['circle', 'ellipse', 'spline', 'path'].includes(String(c.type)) || c.construction ? null : [pts[0], pts[pts.length - 1]].map((p, k) => (p ? <circle key={k} className="ss-ov-draft-end" cx={p.x} cy={p.y} r="2.8" /> : null))}
+            {['circle', 'ellipse', 'spline', 'path'].includes(String(c.type)) && !(sketch.tool === 'arcElliptical' && c.type === 'path') || c.construction ? null : [pts[0], pts[pts.length - 1]].map((p, k) => (p ? <circle key={k} className="ss-ov-draft-end" cx={p.x} cy={p.y} r="2.8" /> : null))}
           </g>
         );
       })}
@@ -589,6 +617,40 @@ const PatternLayer: React.FC<{
           </g>
         );
       })}
+    </g>
+  );
+};
+/** The handles of the Transform tool: two arrows, turning, moving freely and scaling. */
+const ShiftLayer: React.FC<{ view: NonNullable<ReturnType<SketchTools['shiftView']>>; sketch: SketchTools; p2: (p: Vec2) => P; grab: (grip: ShiftGrip) => (e: React.PointerEvent) => void }> = ({ view, sketch, p2, grab }) => {
+  const o = p2(view.at);
+  const x = p2([view.at[0] + Math.cos(view.angle), view.at[1] + Math.sin(view.angle)]);
+  const angle = (Math.atan2(x.y - o.y, x.x - o.x) * 180) / Math.PI;
+  const arrow = 'M0 0H70M70 -9L99 0L70 9Z';
+  const shapes: Record<ShiftGrip, { d: string; turn?: number; hit: [number, number, number, number] }> = {
+    x: { d: arrow, hit: [12, -10, 84, 20] },
+    y: { d: arrow, turn: -90, hit: [12, -10, 84, 20] },
+    turn: { d: 'M106 -24A108 108 0 0 1 106 24M101 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0', hit: [99, -26, 20, 52] },
+    free: { d: 'M26 -40H40V-26H26Z', hit: [23, -43, 20, 20] },
+    scale: { d: 'M58 -57H74V-73Z', hit: [55, -75, 22, 21] },
+  };
+  return (
+    <g>
+      {view.curves.map((c, i) => (
+        <path key={i} className="ss-ov-draft" d={pathOf(curvePoints(c).map(p2))} />
+      ))}
+      <g transform={`translate(${o.x} ${o.y}) rotate(${angle})`}>
+        {(Object.keys(shapes) as ShiftGrip[]).map((grip) => {
+          const s = shapes[grip];
+          const [hx, hy, w, h] = s.hit;
+          return (
+            <g key={grip} className={`ss-ov-arrow ${sketch.held === grip ? 'on' : sketch.held ? 'dim' : ''}`} transform={s.turn ? `rotate(${s.turn})` : undefined} onPointerDown={grab(grip)}>
+              <rect className="hit" x={hx} y={hy} width={w} height={h} />
+              <path className="edge" d={s.d} />
+              <path className="shape" d={s.d} />
+            </g>
+          );
+        })}
+      </g>
     </g>
   );
 };
@@ -785,7 +847,7 @@ const SizeBoxes: React.FC<{ sketch: SketchTools; basis: Basis; rig: CameraRig }>
   const box = sketch.box;
   if (!box || box.mode === 'pending') return null;
   const s = rig.project(basis.to3(box.at));
-  return <DimPopup key={box.mode + (box.mode === 'edit' ? box.id : '')} x={s.x} y={s.y} value={box.value} sketch={sketch} />;
+  return <DimPopup plain={box.mode === 'rho'} key={box.mode + (box.mode === 'edit' ? box.id : '')} x={s.x} y={s.y} value={box.value} sketch={sketch} />;
 };
 
 const SizeInput: React.FC<{
@@ -824,6 +886,12 @@ const TallyInput: React.FC<{ x: number; y: number; value: string; onEnd: (text?:
   const [text, setText] = useState(value);
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => ref.current?.select(), []);
+  // The number follows a handle that is being dragged.
+  useEffect(() => {
+    if (value === text) return;
+    setText(value);
+    requestAnimationFrame(() => ref.current?.select());
+  }, [value]);
   const worth = valueOf(text);
   return (
     <div className="ss-tally" style={{ left: x, top: y }}>
@@ -843,7 +911,7 @@ const TallyInput: React.FC<{ x: number; y: number; value: string; onEnd: (text?:
   );
 };
 
-const DimPopup: React.FC<{ x: number; y: number; value: string; sketch: SketchTools }> = ({ x, y, value, sketch }) => {
+const DimPopup: React.FC<{ x: number; y: number; value: string; sketch: SketchTools; plain?: boolean }> = ({ x, y, value, sketch, plain }) => {
   const [text, setText] = useState(value);
   const ref = useRef<HTMLInputElement>(null);
   const [moved, setMoved] = useState({ x: 0, y: 0 });
@@ -866,9 +934,11 @@ const DimPopup: React.FC<{ x: number; y: number; value: string; sketch: SketchTo
         <i />
         <i />
       </span>
-      <span className="more" title="Expression options are planned">
-        <Icon name="chevronRight" size={15} />
-      </span>
+      {plain ? null : (
+        <span className="more" title="Expression options are planned">
+          <Icon name="chevronRight" size={15} />
+        </span>
+      )}
       <input
         ref={ref}
         autoFocus
@@ -880,9 +950,11 @@ const DimPopup: React.FC<{ x: number; y: number; value: string; sketch: SketchTo
           if (e.key === 'Escape') sketch.closeBox();
         }}
       />
-      <span className="tol" title="Tolerances are planned">
-        <Icon name="tolerance" size={17} />
-      </span>
+      {plain ? null : (
+        <span className="tol" title="Tolerances are planned">
+          <Icon name="tolerance" size={17} />
+        </span>
+      )}
       <button type="button" className="ok" title="Accept" onClick={() => sketch.acceptBox(text)}>
         <Icon name="check" size={15} />
       </button>

@@ -111,6 +111,12 @@ export interface SketchCurve {
   /** A spline pulled towards its points instead of passing through them. */
   control?: boolean;
   degree?: number;
+  knots?: number[];
+  weights?: number[];
+  /** A conic: where its end tangents meet, and how far it reaches towards that. */
+  apex?: string;
+  apex_at?: Vec2;
+  rho?: number;
   /** Closed; the first point is repeated at the end. */
   periodic?: boolean;
   tangent_handles?: Array<{ at: Vec2; curve: string; point: string }>;
@@ -346,7 +352,12 @@ export type SketchTool =
   | 'patternLinear'
   | 'patternCircular'
   | 'use'
-  | 'intersect';
+  | 'intersect'
+  | 'arcElliptical'
+  | 'conic'
+  | 'splinePoint'
+  | 'transform'
+  | 'text';
 
 export type VisualStyle = 'shadedEdges' | 'shaded' | 'wireframe';
 

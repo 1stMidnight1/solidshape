@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { api, type ExportJob } from '../api';
+import { api, save, type ExportJob } from '../api';
 import type { AppState } from '../types';
 import { Modal } from './Modal';
 
@@ -42,12 +42,7 @@ export const ExportDialog: React.FC<{ state: AppState; parts: string[]; onDone: 
       const job: ExportJob = { ...rest, name: name.trim(), bodies: parts, ...(keep ? { folder } : {}) };
       const r = await api.exportFile(job);
       if (!r) return setBusy(false);
-      if (!keep) {
-        const a = document.createElement('a');
-        a.href = `/api/file/download?path=${encodeURIComponent(r.path)}`;
-        a.download = r.name;
-        a.click();
-      }
+      if (!keep) save(r);
       onDone(keep ? `Exported to ${r.path}` : `Exported ${r.name}`);
       onClose();
     } catch (e) {

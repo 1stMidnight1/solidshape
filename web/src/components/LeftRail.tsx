@@ -6,6 +6,8 @@ import { tipOf } from '../keys';
 interface LeftRailProps {
   historyOpen: boolean;
   viewing: boolean;
+  /** Nothing is built in a drawing. */
+  still: boolean;
   onHistory: () => void;
   onVersion: () => void;
   onOpenFiles: () => void;
@@ -17,6 +19,7 @@ interface LeftRailProps {
 const LeftRailView: React.FC<LeftRailProps> = ({
   historyOpen,
   viewing,
+  still,
   onHistory,
   onVersion,
   onOpenFiles,
@@ -70,6 +73,7 @@ const LeftRailView: React.FC<LeftRailProps> = ({
       <button
         type="button"
         className="ss-rail-btn"
+        disabled={still}
         title={tipOf('Regeneration times', 'times')}
         onClick={onTimes}
       >

@@ -9,7 +9,7 @@ import type { DialogKind } from './types';
 export interface Shortcut {
   id: string;
   label: string;
-  section: 'General' | 'Part Studio' | 'Assembly' | '3D view' | 'Sketch';
+  section: 'General' | 'Part Studio' | 'Assembly' | 'Drawing' | '3D view' | 'Sketch';
   group: string;
   /** Onshape's own keys. */
   keys: string[];
@@ -104,6 +104,27 @@ export const SHORTCUTS: Shortcut[] = [
     ['motionLink', 'Motion link'],
     ['bom', 'Bill of materials'],
     ['interference', 'Interference detection'],
+  ]),
+  ...S('Drawing', 'Views', [
+    ['insertView', 'Insert view', 'i'],
+    ['projectedView', 'Projected view', 'p'],
+    ['auxiliaryView', 'Auxiliary view'],
+    ['sectionView', 'Section view'],
+    ['detailView', 'Detail view'],
+  ]),
+  ...S('Drawing', 'Annotations', [
+    ['drawDimension', 'Dimension', 'd'],
+    ['note', 'Note', 'n'],
+    ['centerMark', 'Center mark', 'm'],
+    ['centerLine', 'Center line', 'c'],
+    ['balloon', 'Balloon', 'b'],
+    ['partsList', 'Parts list'],
+  ]),
+  ...S('Drawing', 'Sheets', [
+    ['addSheet', 'Add sheet'],
+    ['sheetProperties', 'Sheet properties'],
+    ['nextSheet', 'Next sheet'],
+    ['prevSheet', 'Previous sheet'],
   ]),
   ...S('3D view', 'Standard views', [
     ['front', 'Front view', 'shift+1'],
@@ -289,9 +310,15 @@ export function actionsOf(combo: string, sections: Array<Shortcut['section']>): 
 /** Other actions that answer to the same key at the same time. A sketch has its own keys, which go before the others. */
 export function clashes(s: Shortcut, combo: string): Shortcut[] {
   if (s.fixed) return [];
-  const apart = (o: Shortcut) => [o.section, s.section].sort().join() === 'Assembly,Part Studio';
+  /** They belong to different kinds of tabs. A drawing knows nothing of the 3D view but its zoom. */
+  const kinds = ['Assembly', 'Drawing', 'Part Studio'];
+  const apart = (o: Shortcut) =>
+    o.section !== s.section && ((kinds.includes(o.section) && kinds.includes(s.section)) || [o, s].some((x) => x.section === 'Drawing') && [o, s].some((x) => x.section === '3D view' && x.group !== 'Zoom'));
   return SHORTCUTS.filter((o) => o !== s && !apart(o) && (!o.fixed || o.section === 'General') && (o.section === 'Sketch') === (s.section === 'Sketch') && now(o).includes(combo));
 }
+
+/** What needs a model on the screen and so means nothing in a drawing. */
+export const NO_MODEL = (s: Shortcut) => (s.section === '3D view' && s.group !== 'Zoom') || (s.section === 'General' && s.group === 'Panels') || /^(zoomWindow|zoomTo|selectOther|toolbar)$/.test(s.id);
 
 /** Why a key cannot be used, if so. */
 export function refused(combo: string): string | null {

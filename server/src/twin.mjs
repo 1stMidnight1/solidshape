@@ -31,8 +31,9 @@ const signature = (d) =>
 
 export class Twin {
   /** `save` writes the document from the main engine into `file` for the copy to load. */
-  constructor(main, copy, file, save) {
-    Object.assign(this, { main, copy, file, save });
+  constructor(main, copy, file, save, rests = () => false) {
+    // While `rests` says so nobody asks for previews, and the copy does nothing.
+    Object.assign(this, { main, copy, file, save, rests });
     this.forget();
     main.mirror = (steps) => this.follow(steps);
   }
@@ -78,6 +79,10 @@ export class Twin {
   /** Called when the main engine starts on some changes. Gives what to call when it is done with them. */
   follow(steps) {
     const { main, copy } = this;
+    if (this.rests()) {
+      this.ok = this.opened = false;
+      return null;
+    }
     const opens = /^(doc\.open|file\.new)$/.test(steps[0][0]);
     this.opened = opens;
     if (opens) {

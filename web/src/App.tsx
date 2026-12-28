@@ -7,6 +7,8 @@ import { TopBar } from './components/TopBar';
 import type { DeviceMenu } from './components/Devices';
 import { LeftRail } from './components/LeftRail';
 import { VariableStudio } from './components/VariableStudio';
+import { DrawingSpace } from './drawing/DrawingSpace';
+import { CreateDrawing, ExportDrawing } from './drawing/dialogs';
 import { HistoryPanel, VersionDialog, when, type VersionForm } from './components/HistoryPanel';
 import { RightRail } from './components/RightRail';
 import { AssemblyToolbar, CONSTRAINTS, FeatureToolbar, PlainToolbar, SketchToolbar, type ConstraintTool } from './components/Toolbar';
@@ -22,7 +24,7 @@ import { UtilityPanel } from './components/UtilityPanels';
 import { Dependencies, MassPanel, MaterialPanel, MeasurePanel, NO_SECTION, SectionPanel, TimesPanel, type Section } from './components/Analysis';
 import { ShortcutHelp } from './components/ShortcutHelp';
 import { SelectOther, ShortcutBar, TabList } from './components/Popups';
-import { SHORTCUTS, actionsOf, comboOf, keyOf, setOwnKeys, tipOf, toolId, useKeys } from './keys';
+import { NO_MODEL, SHORTCUTS, actionsOf, comboOf, keyOf, setOwnKeys, tipOf, toolId, useKeys } from './keys';
 import { allPlanes, allSketches, bodyMenu, compositeMenu, canvasMenu, featureMenu, folderMenu, planeMenu, instanceMenu, jointMenu, type Actions } from './menus';
 import { FEATURES, planeFrame, planeRef } from './features/defs';
 import { tracesOfDetail } from './features/trace';
@@ -77,6 +79,7 @@ const EMPTY: AppState = {
   composites: [],
   configs: { active: null, columns: [], rows: [] },
   assembly: null,
+  drawing: null,
   uses: {},
 };
 
@@ -86,6 +89,8 @@ const UTILITY: DialogKind[] = ['measure', 'massProps', 'openSave', 'docDetails',
 const RELATIONS: DialogKind[] = ['gear', 'rackPinion', 'screw', 'motionLink'];
 /** Of the shortcuts for the feature list, those that mean something in an assembly too. */
 const BOTH = /^(edit|suppress|list)$/;
+/** Panels that belong to the document and so open over a drawing too. */
+const OF_DOCUMENT: DialogKind[] = ['openSave', 'docDetails'];
 const WHOLE_PARTS: Accept = { kinds: ['body'] };
 /** Panels that let the model be clicked while they are open. */
 const CORNER: DialogKind[] = ['measure', 'massProps'];
@@ -154,6 +159,10 @@ export const App: React.FC = () => {
   const [themeConfig, setThemeConfig] = useState<SavedThemeConfig>(loadThemeConfig);
   const [selection, setSelection] = useState<SelectionItem[]>([]);
   const [listHover, setListHover] = useState<SelectionItem | null>(null);
+  /** What a new drawing is of, by key; null while its dialog is closed. */
+  const [drawingOf, setDrawingOf] = useState<{ key: string | null } | null>(null);
+  /** Does in the open drawing what a shortcut stands for. */
+  const inDrawing = useRef<((id: string) => boolean) | null>(null);
   /** Parts to export; none stands for the whole studio. */
   const [exporting, setExporting] = useState<string[] | null>(null);
   /** The part whose properties are open, or '' for the studio. */
@@ -536,6 +545,7 @@ export const App: React.FC = () => {
   /* ------------------------------------------------------------ assemblies */
 
   const assembly = place === 'assembly' ? state.assembly : null;
+  const drawing = place === 'drawing' ? state.drawing : null;
   const instanceOf = (body: string | undefined) => assembly?.instances.find((o) => body != null && o.bodies.includes(body));
   /** Instances with something of them selected. */
   const pickedInstances = () => (assembly?.instances ?? []).filter((o) => selection.some((s) => s.body && o.bodies.includes(s.body)));
@@ -736,6 +746,12 @@ export const App: React.FC = () => {
   };
 
   const perform = (id: string): boolean => {
+    const known = SHORTCUTS.find((s) => s.id === id);
+    if (drawing) {
+      const over = menu || popup || searching || utility;
+      if (!(id === 'cancel' && over) && inDrawing.current?.(id)) return true;
+      if (!known || NO_MODEL(known) || (known.section !== 'General' && id !== 'list')) return false;
+    } else if (known?.section === 'Drawing') return false;
     if (steer(id)) return true;
     if (['front', 'back', 'left', 'right', 'top', 'bottom', 'iso', 'dimetric', 'trimetric'].includes(id)) {
       view.current?.standard(id as StandardView);
@@ -746,8 +762,8 @@ export const App: React.FC = () => {
       if (c && inSketch) chooseConstraint(c);
       return inSketch;
     }
-    if (place === 'variable-studio' && !TABLE_KEYS.test(SHORTCUTS.find((s) => s.id === id)?.group ?? '')) return false;
-    const shortcut = SHORTCUTS.find((s) => s.id === id)?.section;
+    if (place === 'variable-studio' && !TABLE_KEYS.test(known?.group ?? '')) return false;
+    const shortcut = known?.section;
     if (shortcut === 'Assembly' && !assembly) return false;
     if (assembly && shortcut === 'Part Studio' && !BOTH.test(id)) return false;
     const bodies = pickedBodies();
@@ -1043,7 +1059,8 @@ export const App: React.FC = () => {
       e.preventDefault();
       return;
     }
-    for (const id of actionsOf(combo, inSketch ? ['Sketch', 'Part Studio', 'General', '3D view'] : [assembly ? 'Assembly' : 'Part Studio', ...(assembly ? (['Part Studio'] as const) : []), 'General', '3D view'])) {
+    const own = assembly ? 'Assembly' : drawing ? 'Drawing' : inSketch ? 'Sketch' : null;
+    for (const id of actionsOf(combo, [...(own ? [own] as const : []), 'Part Studio', 'General', '3D view'])) {
       if (!perform(id)) continue;
       e.preventDefault();
       return;
@@ -1473,6 +1490,33 @@ export const App: React.FC = () => {
       ];
   const planesShown = ['Top', 'Front', 'Right'].some((n) => !state.hiddenPlanes.includes(n));
 
+  /* What stands beside or over the model and over a drawing alike. */
+  const pastPanel = past ? <HistoryPanel viewing={viewing} onVersion={setVersionForm} onMenu={openMenu} onState={setState} onNotice={notify} onError={fail} onClose={() => setPast(false)} /> : null;
+  const viewingBanner = viewing ? (
+    <div className="ss-viewing" role="status">
+      <span>
+        You are looking at <b>{viewing.name}</b> from {when(viewing.t)}. It cannot be changed.
+      </span>
+      <button type="button" className="ss-secondary-btn" onClick={() => void api.showHistory(null).then((r) => setState(r.state)).catch(fail)}>
+        Return to Main
+      </button>
+    </div>
+  ) : null;
+  const bubble = notice ? (
+    <div className={`ss-bubble ${notice.error ? 'error' : ''}`} role="status">
+      <b>{notice.error ? '!' : 'i'}</b> {notice.text}
+      {notice.action ? (
+        <button type="button" className="act" onClick={notice.action.run}>
+          {notice.action.label}
+        </button>
+      ) : null}
+      <button type="button" title="Dismiss" onClick={() => setNotice(null)}>
+        ×
+      </button>
+    </div>
+  ) : null;
+  const utilityPanel = (kind: DialogKind) => <UtilityPanel key={kind} kind={kind} state={state} selection={selection} onState={setState} onNotice={notify} onClose={() => setUtility(null)} />;
+
   return (
     <div className="ss-app">
       <TopBar
@@ -1499,10 +1543,29 @@ export const App: React.FC = () => {
       />
 
       <div className="ss-body">
-        <LeftRail historyOpen={past} viewing={Boolean(viewing)} onHistory={() => setPast((v) => !v)} onVersion={() => setVersionForm({})} onOpenFiles={() => void open('openSave')} onDocDetails={() => void open('docDetails')} onTimes={() => void open('times')} onTabs={() => setPopup({ kind: 'tabs', x: 0, y: 0 })} />
+        <LeftRail still={Boolean(drawing)} historyOpen={past} viewing={Boolean(viewing)} onHistory={() => setPast((v) => !v)} onVersion={() => setVersionForm({})} onOpenFiles={() => void open('openSave')} onDocDetails={() => void open('docDetails')} onTimes={() => void open('times')} onTabs={() => setPopup({ kind: 'tabs', x: 0, y: 0 })} />
 
         <div className={`ss-main-col ${viewing ? 'viewing' : ''}`}>
-          {place === 'variable-studio' ? (
+          {drawing ? (
+            <DrawingSpace
+              key={state.activeTabId}
+              drawing={drawing}
+              toolbar={history}
+              readOnly={Boolean(viewing)}
+              width={leftWidth}
+              collapsed={leftClosed}
+              onWidth={setLeftWidth}
+              onCollapse={() => setLeftClosed((v) => !v)}
+              perform={inDrawing}
+              onState={setState}
+              onError={fail}
+              before={pastPanel}
+            >
+              {viewingBanner}
+              {bubble}
+              {utility && OF_DOCUMENT.includes(utility) ? utilityPanel(utility) : null}
+            </DrawingSpace>
+          ) : place === 'variable-studio' ? (
             <PlainToolbar {...history} name="Variable Studio" />
           ) : inSketch || waiting ? (
             <SketchToolbar
@@ -1534,7 +1597,7 @@ export const App: React.FC = () => {
             <FeatureToolbar {...history} active={session?.kind ?? null} onOpen={(k) => void open(k)} />
           )}
 
-          <div className="ss-stage">
+          <div className={`ss-stage ${drawing ? 'behind' : ''}`}>
             {place === 'variable-studio' ? (
               <VariableStudio
                 key={state.activeTabId}
@@ -1551,7 +1614,7 @@ export const App: React.FC = () => {
                 }
               />
             ) : null}
-            {past ? <HistoryPanel viewing={viewing} onVersion={setVersionForm} onMenu={openMenu} onState={setState} onNotice={notify} onError={fail} onClose={() => setPast(false)} /> : null}
+            {drawing ? null : pastPanel}
             {assembly ? (
               <AssemblyPanel
                 width={leftWidth}
@@ -1652,16 +1715,7 @@ export const App: React.FC = () => {
             )}
 
             <div className="ss-canvas">
-              {viewing ? (
-                <div className="ss-viewing" role="status">
-                  <span>
-                    You are looking at <b>{viewing.name}</b> from {when(viewing.t)}. It cannot be changed.
-                  </span>
-                  <button type="button" className="ss-secondary-btn" onClick={() => void api.showHistory(null).then((r) => setState(r.state)).catch(fail)}>
-                    Return to Main
-                  </button>
-                </div>
-              ) : null}
+              {drawing ? null : viewingBanner}
               <Viewport
                 handle={view}
                 rig={rig}
@@ -1872,16 +1926,8 @@ export const App: React.FC = () => {
                 <TimesPanel timeline={state.timeline} revision={version} onSelect={(t) => setSelection([rowItem(t)])} onClose={() => setUtility(null)} />
               ) : utility === 'dependencies' && subject.feature != null ? (
                 <Dependencies timeline={state.timeline} id={subject.feature} onSelect={(t) => setSelection([rowItem(t)])} onShow={(t) => act.dependencies(t)} onClose={() => setUtility(null)} />
-              ) : utility ? (
-                <UtilityPanel
-                  key={utility}
-                  kind={utility}
-                  state={state}
-                  selection={selection}
-                  onState={setState}
-                  onNotice={notify}
-                  onClose={() => setUtility(null)}
-                />
+              ) : utility && !drawing ? (
+                utilityPanel(utility)
               ) : null}
 
               {waiting || moving ? (
@@ -1898,19 +1944,9 @@ export const App: React.FC = () => {
                     ×
                   </button>
                 </div>
-              ) : notice ? (
-                <div className={`ss-bubble ${notice.error ? 'error' : ''}`} role="status">
-                  <b>{notice.error ? '!' : 'i'}</b> {notice.text}
-                  {notice.action ? (
-                    <button type="button" className="act" onClick={notice.action.run}>
-                      {notice.action.label}
-                    </button>
-                  ) : null}
-                  <button type="button" title="Dismiss" onClick={() => setNotice(null)}>
-                    ×
-                  </button>
-                </div>
-              ) : null}
+              ) : drawing ? null : (
+                bubble
+              )}
               {others ? (
                 <SelectOther
                   items={others}
@@ -1949,13 +1985,29 @@ export const App: React.FC = () => {
             }}
             onImport={importTab}
             onMaterials={() => act.material([])}
+            onDraw={(key) => setDrawingOf({ key })}
             onOpenMenu={openMenu}
           />
         </div>
       </div>
 
       {menu ? <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} /> : null}
-      {exporting ? <ExportDialog state={state} parts={exporting} onDone={notify} onError={fail} onClose={() => setExporting(null)} /> : null}
+      {drawingOf ? (
+        <CreateDrawing
+          state={state}
+          from={drawingOf.key}
+          onError={fail}
+          onClose={() => setDrawingOf(null)}
+          onDone={(s) => {
+            setDrawingOf(null);
+            resetDialogs();
+            setState(s);
+          }}
+        />
+      ) : null}
+      {exporting && drawing ? (
+        <ExportDrawing name={state.tabs.find((t) => t.id === state.activeTabId)!.name} drawing={drawing} onDone={notify} onError={fail} onClose={() => setExporting(null)} />
+      ) : exporting ? <ExportDialog state={state} parts={exporting} onDone={notify} onError={fail} onClose={() => setExporting(null)} /> : null}
       {describing != null ? (
         <Properties
           key={describing}
@@ -1999,7 +2051,7 @@ export const App: React.FC = () => {
       {searching ? (
         <SearchPalette
           onClose={() => setSearching(false)}
-          place={inSketch ? 'Sketch' : assembly ? 'Assembly' : 'Part Studio'}
+          place={drawing ? 'Drawing' : inSketch ? 'Sketch' : assembly ? 'Assembly' : 'Part Studio'}
           onAction={(id) => void perform(id)}
         />
       ) : null}

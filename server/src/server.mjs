@@ -12,6 +12,7 @@ import { readOwn, writeWithOwn } from './scfile.mjs';
 import { Shape, Slots, allShapes, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile } from './cache.mjs';
 import { classifyBodyGeometry, guessGeometry, readStl, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
+import { drawingOf, measure, openDrawing, pickLine } from './drawing.mjs';
 import { Links, stateOf } from './links.mjs';
 import { History } from './history.mjs';
 import { devices } from './device.mjs';
@@ -78,7 +79,9 @@ function freshTabMeta() {
     partsWas: {},
     /** Composite parts, { id, name, closed, bodies }: parts listed as one. The model knows nothing of them. */
     composites: [],
-    /** In an assembly: component -> key of the tab it comes from. */
+    /** In a drawing: the sheet that is shown. */
+    sheet: null,
+    /** In an assembly or a drawing: component -> key of the tab it comes from. */
     sources: {},
     /** Keys of the Variable Studios whose variables were inserted -> the names of those variables. */
     uses: {},
@@ -144,6 +147,7 @@ try {
 function activeTab() {
   return metaState.tabs.find((t) => t.id === metaState.activeTabId) || metaState.tabs[0];
 }
+const isDrawing = (tab = activeTab()) => tab.type === 'drawing';
 function tm() {
   return activeTab().meta;
 }
@@ -249,6 +253,7 @@ function isChanged(tab, design) {
 async function loadTab(tab) {
   if (tab.filePath && fs.existsSync(tab.filePath)) {
     await bridge.execute('doc.open', { path: tab.filePath });
+    if (isDrawing(tab)) await openDrawing(bridge);
   } else {
     await bridge.execute('file.new', {});
     await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
@@ -356,6 +361,7 @@ async function openDocument(filePath) {
   metaState.currentFilePath = filePath;
   metaState.displayName = path.basename(filePath, path.extname(filePath));
   metaState.fileTime = fs.statSync(filePath).mtimeMs;
+  if (isDrawing()) await openDrawing(bridge);
   const design = await bridge.inspect();
   if (design?.units) metaState.units = design.units;
   activeTab().savedRevision = activeTab().revAt = design?.revision ?? null;
@@ -367,7 +373,7 @@ async function openDocument(filePath) {
 /* ---------------------------------------------------------------- autosave and history */
 
 /** What cannot be done to an older state. */
-const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|parameters|tabs\/(create|import|duplicate|rename|close)|file\/save)$/;
+const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|parameters|tabs\/(create|import|duplicate|rename|close)|drawing\/create|file\/save)$/;
 
 /** A design knows only the materials that came with the engine; one of the user's own is defined in it before it is used. */
 async function bringMaterial(name) {
@@ -381,11 +387,33 @@ async function bringMaterial(name) {
 /** What was done since the last line of the history, as far as the features themselves do not tell. */
 const told = new Set();
 const edited = (id) => (activeTab().edited ??= new Set()).add(Number(id));
+/** The same for what is done to a drawing. */
+const DRAWING_LINES = [
+  [/^selection\.delete/, 'Delete'],
+  [/view\.base/, 'Insert view'],
+  [/view\.projected/, 'Insert projected view'],
+  [/view\.section/, 'Insert section view'],
+  [/view\.detail/, 'Insert detail view'],
+  [/view\.auxiliary/, 'Insert auxiliary view'],
+  [/view\.edit/, 'Edit view'],
+  [/object\.move|view\.move/, 'Move'],
+  [/dimension\.add/, 'Insert dimension'],
+  [/dimension\.edit/, 'Edit dimension'],
+  [/note\.add/, 'Insert note'],
+  [/note\.edit/, 'Edit note'],
+  [/balloon\.add/, 'Insert balloon'],
+  [/center_\w+\.(add|between)/, 'Insert center line'],
+  [/table\.add/, 'Insert table'],
+  [/sheet\.add/, 'Insert sheet'],
+  [/sheet\.set/, 'Edit sheet'],
+  [/sheet\.delete/, 'Delete sheet'],
+];
 /** What the open assembly calls its instances, joints and relations. */
 let calls = { instances: new Map(), joints: new Map(), links: [] };
 function tellOf(command, params) {
   const [part, joint] = [calls.instances.get(params?.occurrence) ?? 'instance', calls.joints.get(params?.joint) ?? 'joint'];
   if (/^edit\.(undo|redo)$/.test(command)) told.add(command === 'edit.undo' ? 'Undo' : 'Redo');
+  else if (command.startsWith('drawing.') || params?.items) told.add(DRAWING_LINES.find(([re]) => re.test(command))?.[1] ?? 'Edit drawing');
   else if (command === 'body.rename') told.add(`Rename : ${params.body} to ${params.name}`);
   else if (command === 'material.assign') told.add('Assign material');
   else if (command === 'document.units') told.add('Edit : Units');
@@ -452,7 +480,7 @@ async function noteState() {
   const what = design?.active_sketch == null ? describe(design) : '';
   const copy = path.join(TAB_CACHE_DIR, `_keep-${++keepSeq}.sc`);
   // The preview engine writes it, so nobody waits.
-  const { done } = await twin.start(() => previewBridge.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
+  const { done } = isDrawing() ? { done: bridge.execute('file.save_as', { path: copy, overwrite: true }) } : await twin.start(() => previewBridge.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
   const written = done.catch(() => bridge.runSerial(() => bridge.execute('file.save_as', { path: copy, overwrite: true })));
   const own = { ui: JSON.parse(JSON.stringify(packTabMeta(tab.meta))) };
   const tabs = metaState.tabs.map((t) => ({ t, facts: factsOf(t), mark: t.mark, file: t === tab ? copy : t.filePath }));
@@ -763,11 +791,12 @@ async function showTab(tab) {
   await loadTab(tab);
   await readPendingMeta(tab);
   if (metaState.viewing || !(isStale(tab) || Object.keys(tab.meta.uses).length)) return;
+  if (isDrawing(tab)) await bridge.execute('drawing.close', {});
   const had = ((await bridge.inspect()).bodies || []).map((b) => b.name);
   await syncTab(bridge, tab);
   const now = await bridge.inspect();
   if (now.revision === tab.loaded.revision) return;
-  if (tab.type !== 'assembly') await nameParts(null, had, [], true);
+  if (tab.type === 'part-studio') await nameParts(null, had, [], true);
   // It is no step of the user's that could be undone.
   await saveActiveTabSnapshot();
   await loadTab(tab);
@@ -820,6 +849,7 @@ const isCut = ({ cylinder: c }, t) => {
 
 /** Questions about the design after a change, asked along with it. */
 function lookAfter(command) {
+  if (isDrawing()) return [WHOLE, ['parameters.list', {}], ['config.table', {}], ['timeline.inspect', { features: 'all' }], ['drawing.inspect', {}]];
   const drawing = openSketch != null && /^sketch\./.test(command) && !/^sketch\.(create|create3d|finish|cancel|edit|open|redefine)$/.test(command);
   // Curves and points bring no sizes with them, so the list of those is still good.
   if (drawing && bridge.memo.has(PARAMETERS) && /^sketch\.(line|point|circle|arc|ellipse|conic)(\.|$)/.test(command)) return [WHOLE, ['timeline.inspect', { features: [openSketch] }], ['sketch.inspect', {}]];
@@ -1330,7 +1360,8 @@ async function collectFullState(exact = false) {
   const dirty = isChanged(activeTab(), design) || metaState.tabs.some((t) => t.unsaved);
   const timeline = await annotateTimeline(Array.isArray(design?.timeline) ? design.timeline : []);
   const autoIds = new Set(timeline.filter((t) => t.auto).map((t) => t.id));
-  const { bodies: bodySnapshots } = await snapshotBodiesFrom(bridge, false, readShapes, { soon: !exact });
+  // Of the model behind a drawing only the drawing is shown.
+  const { bodies: bodySnapshots } = isDrawing() ? { bodies: [] } : await snapshotBodiesFrom(bridge, false, readShapes, { soon: !exact });
   if (bodySnapshots.some((b) => b.rough)) void refine();
   const planeItems = timeline.filter((t) => t.kind === 'construction_plane' && !t.rolled_back && !t.error);
   const marks = twin.marks(bridge, design);
@@ -1450,7 +1481,7 @@ async function collectFullState(exact = false) {
     activeTabId: metaState.activeTabId,
     activeSketch: design?.active_sketch ?? null,
     activeSketchDetail,
-    timeline: slots.get('timeline', timeline),
+    timeline: slots.get('timeline', isDrawing() ? [] : timeline),
     planes: slots.get('planes', planes),
     hiddenPlanes: [...tm().hiddenPlanes],
     sketches: sketchDetails,
@@ -1462,6 +1493,7 @@ async function collectFullState(exact = false) {
     props: slots.get('props', tm().props),
     uses: tm().uses,
     configs: slots.get('configs', configs),
+    drawing: slots.get('drawing', isDrawing() ? await drawingOf(bridge, meta.sheet) : null),
     assembly: slots.get('assembly', activeTab().type === 'assembly' ? await assemblyOf(bridge) : null),
     composites: slots.get('composites', tm().composites),
   };
@@ -1903,7 +1935,7 @@ async function redraw(id, steps) {
 }
 
 /** Brings the sync file up to date with the document, from inside a job of the main engine. */
-async function syncPreviewFile(br = null) {
+async function syncPreviewFile(br = isDrawing() ? bridge : null) {
   const d = await bridge.inspect();
   const revKey = `${metaState.activeTabId}:${d.revision}`;
   if (revKey === syncedPreviewKey) return;
@@ -1914,7 +1946,7 @@ async function syncPreviewFile(br = null) {
   rememberFile(PREVIEW_SYNC_FILE, marksOf(bridge, d));
 }
 /** The preview engine, which holds a copy of the document. */
-const twin = new Twin(bridge, previewBridge, PREVIEW_SYNC_FILE, () => syncPreviewFile(bridge));
+const twin = new Twin(bridge, previewBridge, PREVIEW_SYNC_FILE, () => syncPreviewFile(bridge), () => isDrawing());
 
 /** For jobs that change the copy in ways undo may not take back. It loads the document again after them. */
 const onLoan = (fn) =>
@@ -2062,7 +2094,7 @@ async function finalBodies() {
 }
 
 /** Commands that only read. */
-const READS = /^(inspect\.(measure|interference)|assembly\.bom|model\.\w+|material\.list|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;
+const READS = /^(drawing\.(check|template\.list|(view|dimension|note)\.inspect|view\.projection_for)|inspect\.(measure|interference)|assembly\.bom|model\.\w+|material\.list|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;
 
 const PICTURES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
@@ -2556,6 +2588,75 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, outcome);
     }
 
+    /** A new tab with a drawing of { source: key, configuration }. */
+    if (pathname === '/api/drawing/create' && req.method === 'POST') {
+      const { source: key, configuration, template, projection, views } = await readJsonBody(req);
+      const outcome = await bridge.runSerial(async () => {
+        const source = tabOf(key);
+        if (!source) throw new Error('There is nothing to draw.');
+        const back = activeTab();
+        await saveActiveTabSnapshot();
+        await freshen(source);
+        const file = links.bring(source);
+        const names = new Set(metaState.tabs.map((t) => t.name));
+        let name = `${source.name} drawing`;
+        for (let i = 2; names.has(name); i++) name = `${source.name} drawing ${i}`;
+        const tab = makeTab({ name, type: 'drawing', from: { [key]: stateOf(source) } });
+        metaState.tabs.splice(metaState.tabs.indexOf(source) + 1, 0, tab);
+        metaState.activeTabId = tab.id;
+        try {
+          await loadTab(tab);
+          const { component } = await bridge.execute('component.insert_design', { path: file, name: source.name, ...(source.type === 'assembly' ? { structure: true } : {}), ...(configuration != null ? { configuration } : {}) });
+          tab.meta.sources[component] = key;
+          const made = await bridge.execute('drawing.create', { name, template, projection, standard_views: Boolean(views) });
+          // The engine would print the names of the files it works with; what a drawing is filed under is for the user to say.
+          const has = new Set((made.sheets[0].title_block_cells || []).map((c) => c.name));
+          const texts = Object.entries({ title: source.name, reference: '' }).filter(([k]) => has.has(k));
+          if (texts.length) await bridge.execute('drawing.sheet.set', { sheet: made.sheets[0].id, title_block_overrides: Object.fromEntries(texts) });
+          if (source.type === 'assembly' && !made.sheets[0].tables.length) await bridge.execute('drawing.table.add', { sheet: made.sheets[0].id, kind: 'parts_list' });
+          // Undo starts with the drawing as it is now.
+          await saveActiveTabSnapshot();
+        } catch (e) {
+          metaState.tabs.splice(metaState.tabs.indexOf(tab), 1);
+          metaState.activeTabId = back.id;
+          await loadTab(back);
+          throw e;
+        }
+        told.add(`Insert new tab : ${name}`);
+        touchDocument();
+        await loadTab(tab);
+        return { state: await collectFullState() };
+      });
+      broadcast({ type: 'state', state: outcome.state }, res);
+      return sendJson(res, 200, outcome);
+    }
+
+    /** Turns to another sheet. */
+    if (pathname === '/api/drawing/sheet' && req.method === 'POST') {
+      const { sheet } = await readJsonBody(req);
+      const state = await bridge.runSerial(() => {
+        tm().sheet = sheet;
+        return collectFullState();
+      });
+      broadcast({ type: 'state', state }, res);
+      return sendJson(res, 200, { state });
+    }
+    if (pathname === '/api/drawing/measure' && req.method === 'POST') {
+      const asked = await readJsonBody(req);
+      return sendJson(res, 200, await bridge.runSerial(() => measure(bridge, asked)));
+    }
+    if (pathname === '/api/drawing/line' && req.method === 'POST') {
+      const asked = await readJsonBody(req);
+      return sendJson(res, 200, { line: await bridge.runSerial(() => pickLine(bridge, asked)) });
+    }
+    if (pathname === '/api/drawing/export' && req.method === 'POST') {
+      const { name, format, sheet, dpi } = await readJsonBody(req);
+      const file = path.join(EXPORT_DIR, crypto.randomUUID(), `${fileName(String(name))}.${format}`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      await bridge.runSerial(() => bridge.call('drawing.export', { format, path: file, ...(format === 'dxf' ? {} : { stamp: false }), ...(sheet ? { sheet } : {}), ...(format === 'png' ? { dpi } : {}) }));
+      return sendJson(res, 200, { path: file, name: path.basename(file) });
+    }
+
     if (pathname === '/api/tabs/import' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const outcome = await bridge.runSerial(async () => {
@@ -2823,7 +2924,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/file/download' && req.method === 'GET') {
       const target = url.searchParams.get('path');
       if (!target || !fs.existsSync(target)) return sendJson(res, 404, { error: 'File not found' });
-      const allowedExt = /\.(sc|solidcraft|json|step|stp|igs|stl|3mf|obj|glb|usdz|3dm|zip)$/i;
+      const allowedExt = /\.(sc|solidcraft|json|step|stp|igs|stl|3mf|obj|glb|usdz|3dm|zip|pdf|svg|png|dxf)$/i;
       if (!allowedExt.test(target)) return sendJson(res, 403, { error: 'Disallowed file extension' });
       const resolved = path.resolve(target);
       res.writeHead(200, {

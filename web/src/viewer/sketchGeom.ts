@@ -82,6 +82,11 @@ export function hiddenPoints(detail: SketchDetail): Set<string> {
   const of = (list: SketchCurve[]) => list.flatMap((c) => [c.start, c.end, c.center, ...(c.type === 'spline' ? c.points || [] : [])].filter(Boolean).map(String));
   const curves = detail.curves || [];
   const shown = new Set(of(curves.filter(isDrawn)));
+  // The sharp corner that a fillet left behind, held on the two lines it rounds.
+  for (const k of detail.constraints || []) {
+    const id = k.type === 'point_on_curve' && !k.helper && detail.points?.[k.p as number]?.id;
+    if (id) shown.add(String(id));
+  }
   const hidden = new Set(of(curves.filter((c) => c.helper)).filter((id) => !shown.has(id)));
   // A spline taken from the model comes with control points nobody can pull.
   for (const c of curves) if (c.control && (c.link || isRound(c))) for (const id of (c.points || []).slice(1, -1).map(String)) hidden.add(id);

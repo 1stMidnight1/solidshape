@@ -282,9 +282,9 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
     setNear(ids.length ? { ids, ...sketch.at } : null);
   }, [over, pointed]);
   const tied = signs.find((g) => g.id === pointed)?.parts ?? [];
-  const lit = [...dimRefs, ...tied, sketch.extending?.ref, target, ...((box?.mode === 'edit' && box.lit) || [])].filter((r): r is string => Boolean(r));
+  const lit = [...new Set([...dimRefs, ...tied, sketch.extending?.ref, target, ...((box?.mode === 'edit' && box.lit) || [])])].filter((r): r is string => Boolean(r));
   // With the size box open the picked geometry shows what the size belongs to.
-  const measured = box?.mode === 'new' ? sketch.picks.map((p) => p.ref) : [];
+  const measured = box?.mode === 'new' ? [...new Set(sketch.picks.map((p) => p.ref))] : [];
   /** Follows the pointer until it is let go; one step at a time while the server is busy. */
   const dragOver = (to: (at: Vec2, done: boolean, id: string) => unknown, clicked?: () => void) => (e: React.PointerEvent) => {
     if (e.button !== 0) return;

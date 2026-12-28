@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { Accept, SelectionItem, SelectionKind, TimelineItem, Vec3 } from '../types';
 import { bodyItem, edgeItem, faceItem, featureName, nearRay, vertexItem, type BodyModel } from './bodyModel';
+import { boxed } from './box';
+import type { Box } from './SketchTools';
 import type { CameraRig } from './rig';
 import { toCad, toThree } from './rig';
 import type { Cut, PlaneDraw, SketchDraw } from './scene';
@@ -107,6 +109,11 @@ function roundAxis(p: THREE.Vector3[]): { origin: Vec3; dir: Vec3 } | undefined 
   return { origin: toCad(center), dir: toCad(w) };
 }
 
+export function sketchPointItem(s: SketchDraw, id: string): SelectionItem {
+  const at = (s.detail.points || []).find((p) => String(p.id) === id)?.at;
+  return { kind: 'sketchPoint', id: `${s.id}:${id}`, label: `Vertex of ${s.name}`, sketch: s.id, ref: id, point: at && toCad(s.basis.to3(at)), feature: s.id };
+}
+
 export function sketchCurveItem(s: SketchDraw, id: string, at?: THREE.Vector3): SelectionItem {
   const wire = s.detail.wires?.find((w) => w.id === id);
   if (wire) {
@@ -173,15 +180,7 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
       const hidden = hiddenPoints(s.detail);
       for (const pt of s.detail.points || []) {
         if (!pt.at || hidden.has(String(pt.id))) continue;
-        near(s.basis.to3(pt.at), () => ({
-          kind: 'sketchPoint',
-          id: `${s.id}:${pt.id}`,
-          label: `Vertex of ${s.name}`,
-          sketch: s.id,
-          ref: String(pt.id),
-          point: toCad(s.basis.to3(pt.at!)),
-          feature: s.id,
-        }));
+        near(s.basis.to3(pt.at), () => sketchPointItem(s, String(pt.id)));
       }
     }
   }
@@ -297,6 +296,58 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
     if (plane && !(face && !kinds)) return planeItem(plane.name);
   }
   return null;
+}
+
+/** What a box is drawn around, or touches when it was drawn to the left. Only what can be seen counts. */
+export function pickBox(w: PickWorld, b: Box, accept: Accept | null): SelectionItem[] {
+  const kinds = accept ? new Set<SelectionKind>(accept.kinds) : null;
+  const want = (k: SelectionKind) => (kinds ? kinds.has(k) : k === 'edge' || k === 'face' || k === 'vertex' || k === 'sketchCurve');
+  const flat = (p: THREE.Vector3) => w.rig.project(p);
+  const found: SelectionItem[] = [];
+  const v = new THREE.Vector3();
+  for (const m of w.models) {
+    if (want('vertex')) for (const p of m.verts) if (boxed([flat(p)], b) && isVisible(w, p)) found.push(vertexItem(m, p));
+    if (want('edge')) {
+      for (const e of m.edges) {
+        if ((accept?.straight && !e.dir) || (accept?.axial && !e.dir && !e.axis) || (accept?.round && !e.axis)) continue;
+        if (!boxed(e.segs.map(flat), b, true)) continue;
+        const i = (e.segs.length >> 2) * 2;
+        if (isVisible(w, e.segs[i].clone().lerp(e.segs[i + 1], 0.5))) found.push(edgeItem(m, e, w.timeline));
+      }
+    }
+    if (!want('face') && !want('body')) continue;
+    const pos = m.geometry.getAttribute('position');
+    const whole = b.x1 >= b.x0;
+    const faces = new Map<number, boolean>();
+    const seen = new Map<number, THREE.Vector3>();
+    m.faceOf.forEach((f, i) => {
+      const now = faces.get(f);
+      if (now === !whole) return;
+      const corners = [0, 1, 2].map((k) => v.fromBufferAttribute(pos, i * 3 + k).clone());
+      if (!seen.has(f)) seen.set(f, corners[0].clone().add(corners[1]).add(corners[2]).divideScalar(3));
+      const p = corners.map(flat);
+      faces.set(f, boxed([...p, p[0]], b));
+    });
+    if (want('body')) {
+      const all = [...faces.values()];
+      if (whole ? all.every(Boolean) : all.some(Boolean)) found.push(bodyItem(m.snap.name));
+      continue;
+    }
+    for (const [f, on] of faces) {
+      const info = m.faces.get(f);
+      if (!on || (accept?.planar && info?.surface_type !== 'plane') || (accept?.axial && !info?.cylinder) || !isVisible(w, seen.get(f)!)) continue;
+      found.push(faceItem(m, f, w.timeline, seen.get(f)));
+    }
+  }
+  if (want('sketchCurve') && !accept?.flat) {
+    for (const s of w.sketches) {
+      for (const c of s.detail.curves || []) {
+        if (!isDrawn(c) || (accept?.straight && c.type !== 'line')) continue;
+        if (boxed(curvePoints(c).map((p) => flat(s.basis.to3(p))), b)) found.push(sketchCurveItem(s, String(c.id)));
+      }
+    }
+  }
+  return found;
 }
 
 /** Everything under the cursor, nearest first, whether or not something covers it. */

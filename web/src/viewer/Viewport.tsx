@@ -17,7 +17,7 @@ import type {
 } from '../types';
 import { bodyModel, findEdge, findFace, ownerFeature } from './bodyModel';
 import { Overlay } from './Overlay';
-import { hitFace, pickAll, pickAt, type PickWorld } from './pick';
+import { hitFace, pickAll, pickAt, pickBox, sketchCurveItem, sketchPointItem, type PickWorld } from './pick';
 import { VIEWS, toCad, toThree, uprightView, type CameraRig, type StandardView } from './rig';
 import { StudioScene, planeCorners, wiresOf, type Cut, type Mark, type PlaneDraw, type SceneTheme, type SketchDraw } from './scene';
 import { brings, draws, type SketchTools } from './SketchTools';
@@ -82,6 +82,8 @@ interface ViewportProps {
   listedSigns?: string[];
   loose?: { ends: Array<{ at: Vec2; curve: string }>; at: number } | null;
   onPick: (item: SelectionItem) => void;
+  /** Everything a box was drawn around. */
+  onPickMany: (items: SelectionItem[]) => void;
   onEmpty: () => void;
   /** `item` is what lies under the cursor. */
   onContextMenu: (x: number, y: number, item: SelectionItem | null) => void;
@@ -393,7 +395,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   useEffect(() => {
     const el = canvasRef.current!;
     const touches = new Map<number, { x: number; y: number }>();
-    let press: { x: number; y: number; button: number; mode: 'none' | 'orbit' | 'pan' | 'draw' | 'drag' | 'frame' | 'move'; moved: boolean; pivot: THREE.Vector3; entity?: string; id: string } | null = null;
+    let press: { x: number; y: number; button: number; mode: 'none' | 'orbit' | 'pan' | 'draw' | 'drag' | 'frame' | 'move' | 'box'; moved: boolean; pivot: THREE.Vector3; entity?: string; id: string } | null = null;
     let last = { x: 0, y: 0 };
     let dragging = false;
     let dragFrom: Vec2 | null = null;
@@ -474,7 +476,9 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       if (!press.moved && Math.hypot(p.x - press.x, p.y - press.y) < 4) return;
       const first = !press.moved;
       press.moved = true;
-      if (press.mode === 'frame') setFrame({ x0: press.x, y0: press.y, x1: p.x, y1: p.y });
+      // Dragged over nothing that moves, the mouse draws a box to select with.
+      if (first && press.button === 0 && ((press.mode === 'draw' && sketch.boxes) || (press.mode === 'drag' && !press.entity) || (press.mode === 'none' && !brings(sketch.tool)))) press.mode = 'box';
+      if (press.mode === 'frame' || press.mode === 'box') setFrame({ x0: press.x, y0: press.y, x1: p.x, y1: p.y });
       else if (press.mode === 'orbit') rig.orbitAbout(press.pivot, p.x - last.x, p.y - last.y);
       else if (press.mode === 'move') carry(press, p, false);
       else if (press.mode === 'pan') rig.pan(p.x - last.x, p.y - last.y);
@@ -515,6 +519,18 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         const { q, target, ppm } = rig.pose;
         const side = new THREE.Vector3(((was.x + p.x) / 2 - rig.width / 2) / ppm, (rig.height / 2 - (was.y + p.y) / 2) / ppm, 0).applyQuaternion(q);
         rig.animateTo({ target: target.clone().add(side), ppm: Math.min(4000, ppm * k) });
+        return;
+      }
+      if (was.mode === 'box') {
+        setFrame(null);
+        const b = { x0: was.x, y0: was.y, x1: p.x, y1: p.y };
+        const { world: w, props: now, active: a } = live.current;
+        if (a && sketch.boxes) sketch.takeBox(b);
+        else if (a) {
+          const own = w.sketches.find((s) => s.id === a.id);
+          const { curves, points } = sketch.inBox(b);
+          if (own) now.onPickMany([...curves.map((id) => sketchCurveItem(own, id)), ...points.map((id) => sketchPointItem(own, id))]);
+        } else now.onPickMany(pickBox(w, b, now.accept));
         return;
       }
       if (was.mode === 'draw' && was.moved && sketch.tool === 'trim') {
@@ -595,7 +611,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   return (
     <div ref={wrapRef} className="ss-viewport">
       <canvas ref={canvasRef} className={active && (sketch.tool === 'dimension' || draws(sketch.tool)) ? 'drawing' : ''} />
-      {frame ? <div className="ss-frame" style={{ left: Math.min(frame.x0, frame.x1), top: Math.min(frame.y0, frame.y1), width: Math.abs(frame.x1 - frame.x0), height: Math.abs(frame.y1 - frame.y0) }} /> : null}
+      {frame ? <div className={`ss-frame ${frame.x1 < frame.x0 && !framing.current ? 'touch' : ''}`} style={{ left: Math.min(frame.x0, frame.x1), top: Math.min(frame.y0, frame.y1), width: Math.abs(frame.x1 - frame.x0), height: Math.abs(frame.y1 - frame.y0) }} /> : null}
       <Overlay
         rig={rig}
         sketch={sketch}

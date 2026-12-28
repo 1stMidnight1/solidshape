@@ -56,7 +56,10 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       ...(init?.headers || {}),
     },
   });
-  const data = await unpack(await res.json().catch(() => ({})));
+  const answer = await res.json().catch(() => null);
+  // Half an answer must not take the place of the model on the screen.
+  if (!answer && res.ok) throw new Error('The answer of the server was cut off.');
+  const data = await unpack(answer ?? {});
   if (!res.ok) throw Object.assign(new Error(data?.error || `Request failed (${res.status})`), { status: res.status });
   // Other windows hear of a change by themselves; the one that made it gets it here.
   if (data.state && init?.method === 'POST') deliver?.(data.state);

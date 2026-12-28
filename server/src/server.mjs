@@ -511,7 +511,7 @@ async function noteState() {
     units: metaState.units,
     dirty: !metaState.currentFilePath || isChanged(tab, await bridge.inspect()) || metaState.tabs.some((t) => t.unsaved),
     active: metaState.tabs.indexOf(tab),
-    undo: { load: tab.load, depth: design?.undo ?? 0, ...(tab.to != null && !design?.undo ? { to: tab.to } : {}) },
+    undo: { load: tab.load, depth: design?.undo ?? 0, ...(tab.to != null ? { to: tab.to } : {}) },
   };
   return async () => {
     await written;
@@ -618,18 +618,22 @@ async function loadStudios(entry) {
   dropSnapshots(was.tabs);
 }
 
+/** Whether there are states before the present one. Right after an undo the history does not have the present one yet. */
+const hasPast = (tab) => (tab.past?.load === tab.load ? tab.past.more : history.trail(tab).length > 1);
 /** Whether undo or redo can go on through the history where the engine knows no further. */
-const canTravel = (way, design) => !metaState.viewing && openSketch == null && !(way < 0 ? design?.undo : design?.undo || design?.redo) && (way < 0 ? history.trail(activeTab().key).length > 1 : Boolean(activeTab().ahead?.length));
+const canTravel = (way, design) => !metaState.viewing && openSketch == null && !(way < 0 ? design?.undo : design?.undo || design?.redo) && (way < 0 ? hasPast(activeTab()) : Boolean(activeTab().ahead?.length));
 /** What of the studio's own data belongs to the model rather than to how it is looked at. */
 const looksOf = ({ props, composites, bodyColors, bodyOpacity }) => JSON.stringify([props, composites, bodyColors, bodyOpacity]);
 /** Undo and redo by means of the history: the open studio goes to the state before or after, with the others as they are. */
 async function travel(way) {
   const tab = activeTab();
   await settle();
-  const trail = history.trail(tab.key);
+  const trail = history.trail(tab);
   const ahead = tab.ahead || [];
   // The present state is the last of the trail.
   const list = way < 0 ? trail.slice(0, -1).reverse() : ahead.map((id) => history.entries.find((e) => e.id === id)).filter(Boolean);
+  const { undo, redo } = await bridge.inspect();
+  const undone = history.undone(tab.load, undo ?? 0, redo ?? 0).map((e) => e.id);
   await saveActiveTabSnapshot();
   const was = { file: tab.filePath, meta: tab.meta, facts: factsOf(tab) };
   const before = [await gist(tab.filePath), looksOf(tab.meta)].join();
@@ -637,7 +641,7 @@ async function travel(way) {
   fs.copyFileSync(tab.filePath, back);
   try {
     for (const [i, entry] of list.entries()) {
-      const s = entry.studios.find((x) => x.key === tab.key);
+      const s = history.studioIn(entry, tab);
       const file = s.mark && history.file(s.mark);
       if (!file || !fs.existsSync(file)) continue;
       const { name, type, key, ...facts } = { ...factsOf(s) };
@@ -655,7 +659,8 @@ async function travel(way) {
       if (now === before && i < list.length - 1) continue;
       if (now === before) break;
       tab.to = entry.id;
-      tab.ahead = way < 0 ? [trail.at(-1).id, ...ahead] : ahead.slice(ahead.indexOf(entry.id) + 1);
+      tab.past = { load: tab.load, more: way > 0 || i < list.length - 1 };
+      tab.ahead = way < 0 ? [trail.at(-1).id, ...undone, ...ahead] : ahead.slice(ahead.indexOf(entry.id) + 1);
       tab.unsaved = true;
       return true;
     }

@@ -241,7 +241,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   const p2 = (p: Vec2) => rig.project(basis.to3(p));
   const picked = new Set(selection.filter((s) => s.sketch === detail.id || s.sketch === detail.sketch).map((s) => s.ref));
   // While a number is typed the pattern's original is not marked.
-  const dimRefs = new Set(sketch.tally && !sketch.shift ? [] : sketch.picks.map((p) => p.ref));
+  const dimRefs = new Set(sketch.tally && !sketch.shift ? [] : sketch.picks.flatMap((p) => (p.corner ? [p.corner.pair.a, p.corner.pair.b] : [p.ref])));
 
   const dims = shownDims(detail);
   const defined = new Map<string, boolean>();

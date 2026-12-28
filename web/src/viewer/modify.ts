@@ -23,6 +23,10 @@ export interface Corner {
   dirs: [Vec2, Vec2];
   /** Both are straight. */
   lines: boolean;
+  /** Curves that run on past the corner, and where on them the part to keep was clicked. */
+  cuts?: Array<{ ref: string; keep: Vec2 }>;
+  /** On a circle: the side to keep. */
+  side?: Vec2;
 }
 
 /** The corner at a point, when exactly two curves end there at an angle. */
@@ -39,6 +43,61 @@ export function cornerAt(detail: SketchDetail, at: Vec2): Corner | null {
   const shared = a.id != null && a.id === b.id;
   const pair = { a: String(a.c.id), b: String(b.c.id) };
   return { at, target: shared ? String(a.id) : pair, pair, dirs: [a.dir, b.dir], lines: a.c.type === 'line' && b.c.type === 'line' };
+}
+
+/** How far along its curve a place is, from 0 at the start to 1 at the end; outside of that it is past an end. */
+function along(c: SketchCurve, at: Vec2): number {
+  if (c.type === 'line') {
+    const d = sub2(c.end_at!, c.start_at!);
+    return dot2(sub2(at, c.start_at!), d) / dot2(d, d);
+  }
+  const { a0, sweep } = arcSweep(c);
+  let a = Math.atan2(at[1] - c.center_at![1], at[0] - c.center_at![0]) - a0;
+  const turn = 2 * Math.PI;
+  a = ((a % turn) + turn) % turn;
+  // Past the end or before the start, whichever is closer.
+  if (a > sweep && a - sweep > turn - a) a -= turn;
+  return a / sweep;
+}
+
+/** The corner two clicked curves make, also when they stop short of each other or run on past it: the sides clicked on stay. */
+export function cornerOf(p: SketchCurve, atP: Vec2, q: SketchCurve, atQ: Vec2): Corner | null {
+  const round = (c: SketchCurve) => ['line', 'arc', 'circle'].includes(c.type ?? '');
+  if (!round(p) || !round(q)) return null;
+  const at = meet(p, q, [(atP[0] + atQ[0]) / 2, (atP[1] + atQ[1]) / 2]);
+  if (!at) return null;
+  const cuts: NonNullable<Corner['cuts']> = [];
+  let side: Vec2 | undefined;
+  const leave = (c: SketchCurve, keep: Vec2): Vec2 => {
+    if (c.type === 'circle') side = keep;
+    else {
+      const t = along(c, at);
+      if (dist2(c.start_at!, at) > NEAR && dist2(c.end_at!, at) > NEAR && t > 0 && t < 1) cuts.push({ ref: String(c.id), keep });
+    }
+    if (c.type === 'line') return norm2(sub2(keep, at));
+    const r = sub2(at, c.center_at!);
+    const u = norm2([-r[1], r[0]]);
+    return dot2(u, sub2(keep, at)) < 0 ? [-u[0], -u[1]] : u;
+  };
+  const ends = [
+    { c: p, dir: leave(p, atP) },
+    { c: q, dir: leave(q, atQ) },
+  ].sort((a, b) => Math.abs(a.dir[1]) - Math.abs(b.dir[1]));
+  const [a, b] = ends;
+  if (Math.abs(a.dir[0] * b.dir[1] - a.dir[1] * b.dir[0]) < 1e-3) return null;
+  const pair = { a: String(a.c.id), b: String(b.c.id) };
+  return { at, target: pair, pair, dirs: [a.dir, b.dir], lines: p.type === 'line' && q.type === 'line', cuts, side };
+}
+
+/** A place on the piece of a curve to take away, at its far end, or null when nothing is left past the corner. */
+export function beyond(c: SketchCurve, at: Vec2, keep: Vec2): Vec2 | null {
+  const t = along(c, at);
+  const first = along(c, keep) > t;
+  if (dist2(first ? c.start_at! : c.end_at!, at) < NEAR || t <= 0 || t >= 1) return null;
+  const p = curvePoints(c);
+  const [end, next] = first ? [p[0], p[1]] : [p[p.length - 1], p[p.length - 2]];
+  const near = c.type === 'line' ? at : next;
+  return add2(end, sub2(near, end), 0.001);
 }
 
 /** Where the lines beside a rounded corner would have met. */

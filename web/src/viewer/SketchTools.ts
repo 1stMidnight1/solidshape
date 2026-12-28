@@ -30,7 +30,9 @@ import {
 import {
   chainOf,
   chainsOf,
+  beyond,
   cornerAt,
+  cornerOf,
   cornerCut,
   editable,
   extension,
@@ -155,6 +157,8 @@ export interface DimPick {
   at?: Vec2;
   line?: [Vec2, Vec2];
   curve?: SketchCurve;
+  /** Two curves clicked with the fillet or chamfer tool. */
+  corner?: Corner;
 }
 export interface DimPlan {
   shape: DimShape;
@@ -1281,6 +1285,8 @@ export class SketchTools {
     }
     if (this.tool === 'sketchFillet' || this.tool === 'sketchChamfer') {
       this.hoverAt = this.cornerUnder(x, y)?.at ?? null;
+      const c = this.hoverAt ? null : this.curveAt(x, y);
+      this.hoverRef = c && this.cuttable(c.c) ? String(c.c.id) : null;
       return;
     }
     const hit = this.curveAt(x, y, this.extending?.curve);
@@ -1317,9 +1323,23 @@ export class SketchTools {
     this.hoverModify(x, y);
     if (this.tool === 'sketchFillet' || this.tool === 'sketchChamfer') {
       const k = this.cornerUnder(x, y);
-      if (!k) this.picks = [];
-      else if (this.picks.some((p) => p.ref === k.ref)) this.picks = this.picks.filter((p) => p.ref !== k.ref);
-      else this.picks = [...this.picks, k];
+      const half = this.picks.find((p) => p.curve);
+      const rest = this.picks.filter((p) => !p.curve);
+      if (!k) {
+        const c = this.curveAt(x, y);
+        if (!c || !this.cuttable(c.c)) this.picks = [];
+        else if (!half) this.picks = [...rest, { ref: String(c.c.id), at: c.at, curve: c.c }];
+        else if (half.ref === String(c.c.id)) this.picks = rest;
+        else {
+          const corner = cornerOf(half.curve!, half.at!, c.c, c.at);
+          if (corner) this.picks = [...rest, { ref: `${half.ref}+${c.c.id}`, corner }];
+          else this.host.hint('These two do not meet.');
+        }
+        return;
+      }
+      this.picks = rest;
+      if (rest.some((p) => p.ref === k.ref)) this.picks = rest.filter((p) => p.ref !== k.ref);
+      else this.picks = [...rest, k];
       return;
     }
     if (this.extending) {
@@ -1992,8 +2012,11 @@ export class SketchTools {
     const k = this.detail && cornerAt(this.detail, at);
     return k && (k.lines || this.tool !== 'sketchChamfer') ? k : null;
   }
+  private cuttable(c: SketchCurve) {
+    return editable(c) && (c.type === 'line' || (this.tool === 'sketchFillet' && (c.type === 'arc' || c.type === 'circle')));
+  }
   private corners(): Corner[] {
-    return this.picks.map((p) => p.at && this.corner(p.at)).filter((k): k is Corner => Boolean(k));
+    return this.picks.map((p) => p.corner ?? (p.at && !p.curve && this.corner(p.at))).filter((k): k is Corner => Boolean(k));
   }
 
   preview(): SizePreview | null {
@@ -2070,7 +2093,7 @@ export class SketchTools {
     const { tool, size, picks } = this;
     const view = this.preview();
     if (!view) return;
-    const corners = this.corners().map((k) => (tool === 'sketchFillet' ? k.target : k.pair));
+    const cut = this.corners();
     const curves = picks.map((p) => this.curve(p.ref)).filter((c): c is SketchCurve => Boolean(c));
     this.picks = [];
     this.hoverAt = null;
@@ -2082,6 +2105,13 @@ export class SketchTools {
       return;
     }
     void this.enqueue(async () => {
+      const corners: unknown[] = [];
+      const now = new Map<string, string>();
+      for (const k of tool === 'offset' ? [] : cut) {
+        for (const c of k.cuts ?? []) now.set(c.ref, await this.cutBack(now.get(c.ref) ?? c.ref, k, c.keep));
+        const pair = { a: now.get(k.pair.a) ?? k.pair.a, b: now.get(k.pair.b) ?? k.pair.b };
+        corners.push(tool === 'sketchFillet' && typeof k.target === 'string' ? k.target : k.side ? { ...pair, at: k.side } : pair);
+      }
       const { result, detail } =
         tool === 'offset'
           ? await this.run('sketch.offset', {
@@ -2105,6 +2135,25 @@ export class SketchTools {
       });
     });
     this.emit();
+  }
+
+  /** Takes away what a curve has past a corner, piece by piece; a used line is replaced by a shorter one. */
+  private async cutBack(ref: string, k: Corner, keep: Vec2): Promise<string> {
+    // Trimming needs something that crosses there.
+    const [u, v] = k.dirs;
+    const w = norm2(sub2(u, v));
+    const helper = (await this.run('sketch.line', { points: [add2(k.at, w, -0.5), add2(k.at, w, 0.5)], construction: true, $held: true })).result.created.curves[0];
+    for (let i = 0; i < 30; i++) {
+      const c = this.curve(ref);
+      const at = c && beyond(c, k.at, keep);
+      if (!at) break;
+      const { result } = await this.run('sketch.trim', { curve: ref, at });
+      const left = result.result?.trimmed ?? result.trimmed;
+      if (!left) break;
+      ref = String(left);
+    }
+    await this.run('sketch.delete', { entities: [helper], $held: true });
+    return ref;
   }
 
   /** An offset of something that can still move must be able to move it. */

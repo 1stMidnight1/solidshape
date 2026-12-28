@@ -178,7 +178,8 @@ function broadcast(payload, answer = null) {
 }
 
 /** Whether a request comes from this very computer. */
-const isNear = (req) => /^(::1|(::ffff:)?127\.)/.test(req.socket.remoteAddress || '');
+// `tailscale serve` passes requests on from this computer and names the real sender in a header.
+const isNear = (req) => !req.headers['x-forwarded-for'] && /^(::1|(::ffff:)?127\.)/.test(req.socket.remoteAddress || '');
 
 function tabSnapshotPath(tabId) {
   return path.join(TAB_CACHE_DIR, `${tabId.replace(/[^a-zA-Z0-9_-]/g, '_')}.sc`);

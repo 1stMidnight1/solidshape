@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Accept, SelectionItem, SelectionKind, TimelineItem } from '../types';
+import type { Accept, SelectionItem, SelectionKind, TimelineItem, Vec3 } from '../types';
 import { bodyItem, edgeItem, faceItem, featureName, vertexItem, type BodyModel } from './bodyModel';
 import type { CameraRig } from './rig';
 import { toCad, toThree } from './rig';
@@ -87,10 +87,27 @@ function segDistance(x: number, y: number, a: { x: number; y: number }, b: { x: 
   return { d: Math.hypot(a.x + dx * u - x, a.y + dy * u - y), u };
 }
 
+/** The axis of points that lie on a circle. */
+function roundAxis(p: THREE.Vector3[]): { origin: Vec3; dir: Vec3 } | undefined {
+  if (p.length < 5) return undefined;
+  const n = p.length - 1;
+  const [a, b, c] = [p[0], p[Math.round(n / 3)], p[Math.round((2 * n) / 3)]];
+  const [u, v] = [b.clone().sub(a), c.clone().sub(a)];
+  const w = u.clone().cross(v);
+  const k = 2 * w.lengthSq();
+  if (k < 1e-9) return undefined;
+  const center = a.clone().add(w.clone().cross(u).multiplyScalar(v.lengthSq() / k)).add(v.clone().cross(w).multiplyScalar(u.lengthSq() / k));
+  const r = center.distanceTo(a);
+  w.normalize();
+  if (p.some((q) => Math.abs(q.distanceTo(center) - r) > 1e-4 * r || Math.abs(q.clone().sub(center).dot(w)) > 1e-4 * r)) return undefined;
+  return { origin: toCad(center), dir: toCad(w) };
+}
+
 export function sketchCurveItem(s: SketchDraw, id: string, at?: THREE.Vector3): SelectionItem {
   const wire = s.detail.wires?.find((w) => w.id === id);
   if (wire) {
     const straight = wire.pts?.length === 2;
+    const axis = straight ? undefined : roundAxis((wire.pts || []).map(toThree));
     const d = toThree(wire.end).sub(toThree(wire.start));
     return {
       kind: 'sketchCurve',
@@ -101,6 +118,8 @@ export function sketchCurveItem(s: SketchDraw, id: string, at?: THREE.Vector3): 
       point: at ? toCad(at) : wire.start,
       ends: [wire.start, wire.end],
       dir: straight && d.length() > 1e-9 ? toCad(d.normalize()) : undefined,
+      axis,
+      rim: axis && wire.start,
       space: true,
       feature: s.id,
     };

@@ -50,7 +50,6 @@ function helix(v: Values, s: Record<string, SelectionItem[]>, c: Ctx): Build | s
   let height = approx(v.height, c, 25);
   let r0: number;
   let r1: number;
-  let x: Vec3 | null = null;
   if (v.type === 'face') {
     const f = s.face?.[0];
     if (!f) return null;
@@ -71,7 +70,6 @@ function helix(v: Values, s: Record<string, SelectionItem[]>, c: Ctx): Build | s
       if (!k) return 'Pick a circular edge.';
       base = k.center;
       r0 = r1 = k.radius;
-      x = unit(sub(t.pts[0], k.center));
     } else {
       r0 = approx(v.radius, c, 25);
       r1 = v.endRadiusOn ? approx(v.endRadius, c, r0) : r0;
@@ -97,7 +95,7 @@ function helix(v: Values, s: Record<string, SelectionItem[]>, c: Ctx): Build | s
   if (turns > 124) return 'A helix can have 124 turns at most.';
   if (r0 < 1e-6 && r1 < 1e-6) return 'The radius must be positive.';
   const sign = v.way === 'ccw' ? -1 : 1;
-  x ??= across(dir);
+  const x = across(dir);
   let a0 = rad(v.start, c);
   if (v.startOn === 'point') {
     const p = s.startPoint?.[0]?.point;
@@ -122,7 +120,7 @@ function helix(v: Values, s: Record<string, SelectionItem[]>, c: Ctx): Build | s
   const m = Math.max(8, Math.ceil(turns * per));
   const pts = Array.from({ length: m + 1 }, (_, i) => {
     const t = i / m;
-    return add(add(base, dir, height * t), turn(x!, dir, a0 + sign * t * turns * Math.PI * 2), r0 + (r1 - r0) * t);
+    return add(add(base, dir, height * t), turn(x, dir, a0 + sign * t * turns * Math.PI * 2), r0 + (r1 - r0) * t);
   });
   return { ...curve([spline(pts)]), flip: 'flip' };
 }

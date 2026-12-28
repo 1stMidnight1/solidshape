@@ -1127,7 +1127,7 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
   cursor: not-allowed;
 }
 .ss-menu .mark { width: 14px; display: inline-flex; justify-content: center; }
-.ss-menu.tools { min-width: 179px; padding: 1px 0; border-color: #c9cbc9; }
+.ss-menu.tools { max-height: calc(100vh - 90px); min-width: 179px; padding: 1px 0; border-color: #c9cbc9; }
 .ss-menu.tools .ss-menu-item { height: 33px; padding: 0 12px 0 8px; font-size: 14px; }
 .ss-menu.tools .ss-menu-label { gap: 6px; }
 .ss-menu.tools .mark { width: 18px; }

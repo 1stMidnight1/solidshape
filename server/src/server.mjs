@@ -8,11 +8,12 @@ import { execFile } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { PARAMETERS, WHOLE, SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
-import { readOwn, writeWithOwn } from './scfile.mjs';
+import { readOwn, writeWithDrawings, writeWithOwn } from './scfile.mjs';
 import { Shape, Slots, allShapes, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile } from './cache.mjs';
 import { classifyBodyGeometry, guessGeometry, readStl, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
 import { drawingOf, measure, openDrawing, pickLine } from './drawing.mjs';
+import { modelDimensions } from './model-dimensions.mjs';
 import { Links, stateOf } from './links.mjs';
 import { History } from './history.mjs';
 import { devices } from './device.mjs';
@@ -81,7 +82,9 @@ function freshTabMeta() {
     composites: [],
     /** In a drawing: the sheet that is shown. */
     sheet: null,
-    /** In an assembly or a drawing: component -> key of the tab it comes from. */
+    /** In a drawing: { key, pick }, the tab it shows. Its file is a copy of that tab's design with the drawing in it. */
+    drawn: null,
+    /** In an assembly: component -> key of the tab it comes from. (In older drawings too.) */
     sources: {},
     /** Keys of the Variable Studios whose variables were inserted -> the names of those variables. */
     uses: {},
@@ -205,8 +208,8 @@ function tabSnapshotPath(tabId) {
 }
 
 /** What a file and the history keep of a tab besides its design. */
-const factsOf = (t) => ({ name: t.name, type: t.type, key: t.key, vars: t.vars, rev: t.rev, from: t.from, configs: t.configs });
-const isTab = (t) => ({ type: t.type, key: t.key, vars: t.vars, rev: t.rev, from: t.from, configs: t.configs });
+const factsOf = (t) => ({ name: t.name, type: t.type, key: t.key, vars: t.vars, rev: t.rev, from: t.from, configs: t.configs, parts: t.parts, picks: t.picks });
+const isTab = (t) => ({ type: t.type, key: t.key, vars: t.vars, rev: t.rev, from: t.from, configs: t.configs, parts: t.parts, picks: t.picks });
 /** A studio that changed is in a new state. */
 function noteRev(tab, design) {
   if (tab.revAt === design.revision) return;
@@ -373,7 +376,7 @@ async function openDocument(filePath) {
 /* ---------------------------------------------------------------- autosave and history */
 
 /** What cannot be done to an older state. */
-const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|parameters|tabs\/(create|import|duplicate|rename|close)|drawing\/create|file\/save)$/;
+const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|parameters|tabs\/(create|import|duplicate|rename|close)|drawing\/(create|model)|file\/save)$/;
 
 /** A design knows only the materials that came with the engine; one of the user's own is defined in it before it is used. */
 async function bringMaterial(name) {
@@ -395,6 +398,13 @@ const DRAWING_LINES = [
   [/view\.section/, 'Insert section view'],
   [/view\.detail/, 'Insert detail view'],
   [/view\.auxiliary/, 'Insert auxiliary view'],
+  [/gdt\.frame\.add/, 'Insert geometric tolerance'],
+  [/gdt\.frame\.edit/, 'Edit geometric tolerance'],
+  [/gdt\.datum\.add/, 'Insert datum'],
+  [/gdt\.datum\.edit/, 'Edit datum'],
+  [/gdt\.standard/, 'Edit tolerance standard'],
+  [/symbol\.place/, 'Insert surface finish'],
+  [/symbol\.edit/, 'Edit surface finish'],
   [/view\.edit/, 'Edit view'],
   [/object\.move|view\.move/, 'Move'],
   [/dimension\.add/, 'Insert dimension'],
@@ -735,6 +745,59 @@ const isStale = (tab) => Object.entries(tab.from || {}).some(([key, state]) => t
 /** Whether a studio takes parts from another, directly or through others. */
 const dependsOn = (tab, key) => Object.keys(tab.from || {}).some((k) => k === key || (tabOf(k) && dependsOn(tabOf(k), key)));
 
+/** The name `tab` has for some parts of another studio, or for one of its configurations. */
+function pickFor(tab, { key, parts = null, configuration = null }) {
+  const picks = (tab.picks ??= {});
+  const same = (p) => p.key === key && p.configuration === configuration && JSON.stringify(p.parts) === JSON.stringify(parts);
+  let id = Object.keys(picks).find((k) => same(picks[k]));
+  if (!id) picks[(id = crypto.randomUUID().slice(0, 8))] = { key, parts, configuration };
+  return id;
+}
+/** Writes the file of a pick. The preview engine makes it, which afterwards holds something else. */
+async function cutPick(id, { key, parts, configuration }) {
+  const source = tabOf(key);
+  if (links.has(source, id)) return links.file(key, id);
+  const br = previewBridge;
+  await br.execute('doc.open', { path: links.bring(source) });
+  if (configuration != null) await br.execute('config.activate', { row: configuration });
+  if (parts) {
+    const names = ((await br.inspect()).bodies || []).map((b) => b.name);
+    const gone = parts.filter((n) => !names.includes(n));
+    if (gone.length) throw new Error(`There is no ${gone.join(', ')} in ${source.name}${configuration != null ? ' in this configuration' : ' any more'}.`);
+    const rest = names.filter((n) => !parts.includes(n));
+    if (rest.length) await br.execute('solid.remove', { bodies: rest });
+  }
+  await br.execute('file.save_as', { path: PREVIEW_WIRES_FILE, overwrite: true });
+  return links.keep(source, id, PREVIEW_WIRES_FILE);
+}
+/** The same from a job of the main engine. */
+async function bringPick(id, pick) {
+  if (links.has(tabOf(pick.key), id)) return links.file(pick.key, id);
+  return twin.wait(async () => {
+    try {
+      return await cutPick(id, pick);
+    } finally {
+      twin.drop('it held another studio');
+    }
+  });
+}
+/** The file with what is wanted of a studio: { key, parts, configuration }. */
+async function bringFor(tab, want) {
+  if (!want.parts && want.configuration == null) return { file: links.bring(tabOf(want.key)), pick: null };
+  const pick = pickFor(tab, want);
+  return { file: await bringPick(pick, tab.picks[pick]), pick };
+}
+/** Brings the picks up to date that a studio `br` has open is made with. What cannot be made stays as it was. */
+async function syncPicks(br, tab) {
+  if (!Object.values(tab.picks || {}).some((p) => tabOf(p.key) && stateOf(tabOf(p.key)) !== tab.from?.[p.key])) return;
+  const ids = (await br.execute('component.links', {})).links.map((l) => links.pickOf(l.file ?? l.path)).filter((id) => tab.picks[id] && tabOf(tab.picks[id].key));
+  for (const id of ids) {
+    if (links.has(tabOf(tab.picks[id].key), id)) continue;
+    await (br === bridge ? bringPick : cutPick)(id, tab.picks[id]).catch((e) => broadcast({ type: 'notice', text: `${tab.name} keeps the part it had: ${withNamesOfTabs(e.message)}` }));
+  }
+  if (br !== bridge && ids.length) await br.execute('doc.open', { path: tab.filePath });
+}
+
 /** Brings the parts of other studios up to date in a studio that `br` has open. */
 async function syncLinks(br, tab) {
   const stale = (key) => tabOf(key) && tabOf(key).type !== 'variable-studio' && stateOf(tabOf(key)) !== tab.from[key];
@@ -744,7 +807,9 @@ async function syncLinks(br, tab) {
   for (const l of held) {
     const key = links.keyOf(l.file ?? l.path);
     if (!stale(key)) continue;
-    const file = links.bring(tabOf(key));
+    const pick = links.pickOf(l.file ?? l.path);
+    const file = pick ? links.file(key, pick) : links.bring(tabOf(key));
+    if (pick && !fs.existsSync(file)) continue;
     // The document comes from another computer.
     if (!l.found || path.resolve(l.file).toLowerCase() !== path.resolve(file).toLowerCase()) await br.execute('component.relink', { component: l.component, path: file });
     else again.push(l.component);
@@ -754,6 +819,7 @@ async function syncLinks(br, tab) {
 /** Brings a studio that `br` has open up to date with all it takes from others. */
 async function syncTab(br, tab) {
   try {
+    await syncPicks(br, tab);
     await syncVariables(br, tab);
     await syncLinks(br, tab);
   } catch (e) {
@@ -784,12 +850,29 @@ async function freshen(tab, seen = new Set()) {
   Object.assign(tab, { filePath: tabSnapshotPath(tab.id), mark: null, unsaved: true, rev: crypto.randomUUID().slice(0, 12) });
 }
 
+/** Puts a drawing on the model as it is now. The drawing is part of the file of a design, a copy of what it shows. */
+async function updateDrawing(tab) {
+  const { key, pick } = tab.meta.drawn;
+  const source = tabOf(key);
+  if (!source || tab.from?.[key] === stateOf(source)) return;
+  tab.from = { ...tab.from, [key]: stateOf(source) };
+  const file = pick ? await bringPick(pick, tab.picks[pick]) : links.bring(source);
+  const next = `${tabSnapshotPath(tab.id)}.next`;
+  await writeWithDrawings(file, tab.filePath, next, { ui: packTabMeta(tab.meta) });
+  fs.renameSync(next, tabSnapshotPath(tab.id));
+  Object.assign(tab, { filePath: tabSnapshotPath(tab.id), mark: null, unsaved: true });
+}
+
 /** Opens a studio of the document, with everything it takes from others as it is there now. */
 async function showTab(tab) {
   metaState.activeTabId = tab.id;
   if (!metaState.viewing) for (const key of Object.keys(tab.from || {})) if (tabOf(key)) await freshen(tabOf(key)).catch((e) => console.warn('[Links]', e.message));
-  await loadTab(tab);
   await readPendingMeta(tab);
+  if (tab.meta.drawn) {
+    if (!metaState.viewing) await updateDrawing(tab).catch((e) => broadcast({ type: 'notice', text: `${tab.name} shows the model as it was: ${withNamesOfTabs(e.message)}` }));
+    return loadTab(tab);
+  }
+  await loadTab(tab);
   if (metaState.viewing || !(isStale(tab) || Object.keys(tab.meta.uses).length)) return;
   if (isDrawing(tab)) await bridge.execute('drawing.close', {});
   const had = ((await bridge.inspect()).bodies || []).map((b) => b.name);
@@ -815,11 +898,13 @@ async function withStudio(job) {
   if (!source) throw new Error('This Part Studio was deleted.');
   if (source === activeTab() || dependsOn(source, activeTab().key)) throw new Error(`${source.name} itself takes parts from this studio.`);
   await freshen(source);
-  const file = links.bring(source);
-  const { path: _, ...params } = job.params;
+  let { path: _, parts = null, ...params } = job.params;
+  const { file, pick } = await bringFor(activeTab(), { key, parts, configuration: parts ? params.configuration : null });
+  // The file of a pick is that configuration already.
+  if (pick) delete params.configuration;
   const component = job.editing != null ? tm().built[job.editing?.id ?? job.editing]?.component : null;
   // The component stays the same one, with whatever comes after it.
-  const again = component != null ? { command: 'component.relink', params: { component, path: file, parameters: params.parameters ?? null, configuration: params.configuration ?? null } } : null;
+  const again = component != null ? { command: 'component.relink', params: { component, path: file, parameters: params.parameters ?? null, configuration: params.configuration ?? null, ...(pick ? { names: 'sync' } : {}) } } : null;
   // An assembly comes as one thing, not as the components it is made of.
   return { ...job, params: { ...params, path: file, ...(source.type === 'assembly' ? { structure: false } : {}) }, again, source: key };
 }
@@ -1378,10 +1463,11 @@ async function collectFullState(exact = false) {
 
   const [listed, drawing] = await bridge.ask([['parameters.list', {}], ...(openSketch != null ? [['sketch.inspect', {}]] : [])]);
   const params = listed?.parameters || [];
-  const configs = await configurations(timeline);
+  if (activeTab().type === 'part-studio') activeTab().parts = bodySnapshots.filter((b) => !(b.volumeMm3 <= 0)).map((b) => b.name);
+  const configs = isDrawing() ? { active: null, columns: [], rows: [] } : await configurations(timeline);
   activeTab().configs = configs.rows.map(({ id, name }) => ({ id, name }));
   // Other studios can use these without this one being open.
-  activeTab().vars = params.filter((p) => p.source === 'user').map(({ name, expression, unit, comment }) => ({ name, expression, unit, comment, was: activeTab().vars?.find((v) => v.name === name)?.was }));
+  activeTab().vars = isDrawing() ? [] : params.filter((p) => p.source === 'user').map(({ name, expression, unit, comment }) => ({ name, expression, unit, comment, was: activeTab().vars?.find((v) => v.name === name)?.was }));
   const lookAt = async (list) => {
     const wired = list.filter((d) => d?.wires?.length);
     if (wired.length) await addWires(bridge, wired, syncPreviewFile, PREVIEW_SYNC_FILE);
@@ -1477,6 +1563,7 @@ async function collectFullState(exact = false) {
       vars: t.vars?.map(({ name, expression, unit }) => ({ name, expression, unit })) ?? [],
       from: Object.keys(t.from || {}),
       configs: t.configs ?? [],
+      parts: t.type === 'part-studio' ? t.parts ?? null : [],
     })),
     activeTabId: metaState.activeTabId,
     activeSketch: design?.active_sketch ?? null,
@@ -1489,11 +1576,11 @@ async function collectFullState(exact = false) {
     bodies: bodySnapshots,
     isolated: tm().isolated,
     folders: slots.get('folders', (design?.timeline_folders || []).map((f) => ({ id: f.id, name: f.name, features: f.features || [] }))),
-    params: slots.get('params', params),
+    params: slots.get('params', isDrawing() ? [] : params),
     props: slots.get('props', tm().props),
     uses: tm().uses,
     configs: slots.get('configs', configs),
-    drawing: slots.get('drawing', isDrawing() ? await drawingOf(bridge, meta.sheet) : null),
+    drawing: slots.get('drawing', isDrawing() ? await drawingOf(bridge, meta.sheet, Boolean(meta.drawn)) : null),
     assembly: slots.get('assembly', activeTab().type === 'assembly' ? await assemblyOf(bridge) : null),
     composites: slots.get('composites', tm().composites),
   };
@@ -1734,6 +1821,8 @@ function forgetLook(name) {
 function carryName({ kind, id, from, to }, back) {
   if (back) [from, to] = [to, from];
   const meta = tm();
+  if (kind === 'body')
+    for (const t of metaState.tabs) for (const p of Object.values(t.picks || {})) if (p.key === activeTab().key) p.parts = p.parts?.map((n) => (n === from ? to : n)) ?? null;
   const deep = (v) => (Array.isArray(v) ? v.map(deep) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v === from ? to : v);
   const item = (s) => {
     if (kind === 'body') {
@@ -2094,7 +2183,7 @@ async function finalBodies() {
 }
 
 /** Commands that only read. */
-const READS = /^(drawing\.(check|template\.list|(view|dimension|note)\.inspect|view\.projection_for)|inspect\.(measure|interference)|assembly\.bom|model\.\w+|material\.list|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;
+const READS = /^(drawing\.(check|template\.list|(view|dimension|note|gdt\.frame|gdt\.datum)\.inspect|gdt\.choices|symbol\.list|view\.projection_for)|inspect\.(measure|interference)|assembly\.bom|model\.\w+|material\.list|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;
 
 const PICTURES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
@@ -2544,13 +2633,14 @@ const server = http.createServer(async (req, res) => {
           result = await bridge.execute('occurrence.copy', { occurrence: asked.occurrence });
           told.add('Duplicate instance');
         } else {
-          const { params, source } = await withStudio({ params: { path: `@studio:${asked.studio}`, reuse: true, ...(asked.configuration != null ? { configuration: asked.configuration } : {}) } });
+          const { params, source } = await withStudio({ params: { path: `@studio:${asked.studio}`, reuse: true, parts: asked.parts ?? null, ...(asked.configuration != null ? { configuration: asked.configuration } : {}) } });
           const from = tabOf(source);
           const config = from.configs?.find((c) => c.id === asked.configuration)?.name;
-          result = await bridge.execute('component.insert_design', { ...params, name: config ? `${from.name} ${config}` : from.name });
+          const called = asked.parts?.length === 1 ? asked.parts[0] : from.name;
+          result = await bridge.execute('component.insert_design', { ...params, name: config ? `${called} ${config}` : called });
           tm().sources[result.component] = source;
           (activeTab().from ??= {})[source] = stateOf(from);
-          told.add(`Insert : ${from.name}`);
+          told.add(`Insert : ${called}`);
         }
         // The first one is what the others are placed against.
         if ((await placements(bridge)).instances.length === 1) await bridge.execute('occurrence.ground', { occurrence: result.occurrence, grounded: true });
@@ -2588,32 +2678,67 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, outcome);
     }
 
-    /** A new tab with a drawing of { source: key, configuration }. */
+    /** The parts of a studio that was not open yet. */
+    if (pathname === '/api/tabs/parts' && req.method === 'POST') {
+      const { key } = await readJsonBody(req);
+      const state = await bridge.runSerial(async () => {
+        const tab = tabOf(key);
+        if (tab && tab.type === 'part-studio' && !tab.parts) {
+          if (tab.filePath && fs.existsSync(tab.filePath))
+            await twin.wait(async () => {
+              try {
+                await previewBridge.execute('doc.open', { path: tab.filePath });
+                const names = ((await previewBridge.inspect()).bodies || []).map((b) => b.name);
+                tab.parts = names.length ? [...(await previewBridge.measure(names))].filter(([, m]) => m.volume_mm3).map(([n]) => n) : [];
+              } finally {
+                twin.drop('it held another studio');
+              }
+            });
+          else tab.parts = [];
+        }
+        return collectFullState();
+      });
+      broadcast({ type: 'state', state }, res);
+      return sendJson(res, 200, { state });
+    }
+
+    /** A new tab with a drawing of { source: key, parts, configuration }; with `dimensions`, those of the model are in it. */
     if (pathname === '/api/drawing/create' && req.method === 'POST') {
-      const { source: key, configuration, template, projection, views } = await readJsonBody(req);
+      const { source: key, configuration, parts, template, projection, views, dimensions } = await readJsonBody(req);
       const outcome = await bridge.runSerial(async () => {
         const source = tabOf(key);
         if (!source) throw new Error('There is nothing to draw.');
         const back = activeTab();
         await saveActiveTabSnapshot();
         await freshen(source);
-        const file = links.bring(source);
         const names = new Set(metaState.tabs.map((t) => t.name));
-        let name = `${source.name} drawing`;
-        for (let i = 2; names.has(name); i++) name = `${source.name} drawing ${i}`;
+        const title = parts?.length === 1 ? parts[0] : source.name;
+        let name = `${title} drawing`;
+        for (let i = 2; names.has(name); i++) name = `${title} drawing ${i}`;
         const tab = makeTab({ name, type: 'drawing', from: { [key]: stateOf(source) } });
+        // Dimensions of the model can be shown only where the design itself is drawn, not a component made from it.
+        const alone = source.type === 'part-studio';
+        const { file, pick } = alone ? await bringFor(tab, { key, parts, configuration }) : { file: links.bring(source) };
+        if (alone) {
+          tab.meta.drawn = { key, pick };
+          await writeWithDrawings(file, null, tabSnapshotPath(tab.id), { ui: packTabMeta(tab.meta) });
+          tab.filePath = tabSnapshotPath(tab.id);
+        }
         metaState.tabs.splice(metaState.tabs.indexOf(source) + 1, 0, tab);
         metaState.activeTabId = tab.id;
         try {
           await loadTab(tab);
-          const { component } = await bridge.execute('component.insert_design', { path: file, name: source.name, ...(source.type === 'assembly' ? { structure: true } : {}), ...(configuration != null ? { configuration } : {}) });
-          tab.meta.sources[component] = key;
+          if (!alone) {
+            const { component } = await bridge.execute('component.insert_design', { path: file, name: source.name, structure: true, ...(configuration != null ? { configuration } : {}) });
+            tab.meta.sources[component] = key;
+          }
           const made = await bridge.execute('drawing.create', { name, template, projection, standard_views: Boolean(views) });
           // The engine would print the names of the files it works with; what a drawing is filed under is for the user to say.
           const has = new Set((made.sheets[0].title_block_cells || []).map((c) => c.name));
-          const texts = Object.entries({ title: source.name, reference: '' }).filter(([k]) => has.has(k));
+          const texts = Object.entries({ title, reference: '' }).filter(([k]) => has.has(k));
           if (texts.length) await bridge.execute('drawing.sheet.set', { sheet: made.sheets[0].id, title_block_overrides: Object.fromEntries(texts) });
           if (source.type === 'assembly' && !made.sheets[0].tables.length) await bridge.execute('drawing.table.add', { sheet: made.sheets[0].id, kind: 'parts_list' });
+          if (alone && dimensions) await modelDimensions(bridge, { sheet: made.sheets[0].id });
           // Undo starts with the drawing as it is now.
           await saveActiveTabSnapshot();
         } catch (e) {
@@ -2626,6 +2751,21 @@ const server = http.createServer(async (req, res) => {
         touchDocument();
         await loadTab(tab);
         return { state: await collectFullState() };
+      });
+      broadcast({ type: 'state', state: outcome.state }, res);
+      return sendJson(res, 200, outcome);
+    }
+
+    /** Brings the dimensions of the model into the views of a sheet, or into one of them. */
+    if (pathname === '/api/drawing/model' && req.method === 'POST') {
+      const asked = await readJsonBody(req);
+      const outcome = await bridge.runSerial(async () => {
+        const depth = (await bridge.inspect()).undo;
+        const result = await modelDimensions(bridge, asked);
+        if (result.added.length) told.add('Insert model dimensions');
+        const state = await collectFullState();
+        noteGesture('model', `model-${Date.now()}`, depth, state.doc.undo);
+        return { result, state };
       });
       broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);

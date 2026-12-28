@@ -60,6 +60,15 @@ export async function writeWithOwn(from, to, data) {
   await writeWhole(to, pack(directory(await fs.promises.readFile(from)).filter((e) => e.name !== OWN), data));
 }
 
+const DRAWINGS = 'drawings/';
+/** Copies a design to `to` with the drawings another file holds in place of its own. */
+export async function writeWithDrawings(design, drawings, to, data) {
+  const [a, b] = await Promise.all([design, drawings].map((f) => f && fs.promises.readFile(f)));
+  const entries = directory(a).filter((e) => e.name !== OWN && !e.name.startsWith(DRAWINGS));
+  if (b) entries.push(...directory(b).filter((e) => e.name.startsWith(DRAWINGS)));
+  await writeWhole(to, pack(entries, data));
+}
+
 /**
  * The least that brings a design back: without the solved shapes and the picture, which the engine makes
  * again. The mark is the same for the same content, whenever it was written.

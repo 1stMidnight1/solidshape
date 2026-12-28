@@ -1,6 +1,6 @@
 /**
- * Drawings. A tab of the type `drawing` holds a design with nothing in it but one linked component, the studio or
- * assembly that is drawn, and SolidCraft's own drawing of it. The engine lays the sheet out and writes it as SVG;
+ * Drawings. A tab of the type `drawing` holds SolidCraft's own drawing in a copy of the studio that is drawn, or, for
+ * an assembly, in a design with nothing in it but that assembly as one linked component. The engine lays the sheet out and writes it as SVG;
  * the browser shows that as it is.
  */
 
@@ -15,7 +15,7 @@ export async function openDrawing(br) {
 }
 
 /** The open drawing with the picture of one of its sheets. */
-export async function drawingOf(br, wanted) {
+export async function drawingOf(br, wanted, model = false) {
   const [d] = await br.ask([['drawing.inspect', {}]]);
   if (!d) return null;
   const sheet = d.sheets.find((s) => s.id === wanted) ?? d.sheets[0];
@@ -29,6 +29,9 @@ export async function drawingOf(br, wanted) {
   return {
     id: d.id,
     projection: d.projection,
+    /** Whether the drawn design itself is here, so that its dimensions can be shown. */
+    model,
+    symbols: d.placed_symbols?.length ?? 0,
     tangentEdges: d.tangent_edges,
     sheet: sheet.id,
     sheets: d.sheets.map((s) => ({

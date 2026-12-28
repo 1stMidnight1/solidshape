@@ -404,6 +404,11 @@ export function pickAll(w: PickWorld, x: number, y: number): SelectionItem[] {
       const p = isDrawn(k) && along(curvePoints(k).map((q) => s.basis.to3(q)), 1);
       if (p) found.push({ t: at(p) - 0.01, item: sketchCurveItem(s, String(k.id)) });
     }
+    const hidden = hiddenPoints(s.detail);
+    for (const k of s.detail.points || []) {
+      const p = k.at && !hidden.has(String(k.id)) && s.basis.to3(k.at);
+      if (p && close(p, POINT_PX)) found.push({ t: at(p) - 0.02, item: sketchPointItem(s, String(k.id)) });
+    }
     for (const k of wiresOf(s)) {
       const p = along(k.pts, 1);
       if (p) found.push({ t: at(p) - 0.01, item: sketchCurveItem(s, k.id, p) });

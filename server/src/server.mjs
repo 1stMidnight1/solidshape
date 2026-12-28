@@ -513,7 +513,7 @@ async function noteState() {
     units: metaState.units,
     dirty: !metaState.currentFilePath || isChanged(tab, await bridge.inspect()) || metaState.tabs.some((t) => t.unsaved),
     active: metaState.tabs.indexOf(tab),
-    undo: { load: tab.load, depth: design?.undo ?? 0, ...(tab.to != null ? { to: tab.to } : {}) },
+    undo: { load: tab.load, depth: depthOf(design), ...(tab.to != null ? { to: tab.to } : {}) },
   };
   return async () => {
     await written;
@@ -620,6 +620,21 @@ async function loadStudios(entry) {
   dropSnapshots(was.tabs);
 }
 
+/** The engine takes back no more steps than this, and its own count stops there. */
+const UNDO_CAP = 200;
+/** How many steps lead to the present state since the studio was loaded, those the engine has forgotten included. */
+function depthOf(design) {
+  const tab = activeTab();
+  const undo = design?.undo ?? 0;
+  const revision = design?.revision ?? 0;
+  if (tab.steps?.load !== tab.load || revision < tab.steps.revision) tab.steps = { load: tab.load, undo, revision, lost: 0 };
+  const was = tab.steps;
+  // Every step moves the revision on by one, also when the count stays where it is.
+  if (undo === UNDO_CAP) was.lost += Math.max(0, revision - was.revision - (undo - was.undo));
+  Object.assign(was, { undo, revision });
+  return undo + was.lost;
+}
+
 /** Whether there are states before the present one. Right after an undo the history does not have the present one yet. */
 const hasPast = (tab) => (tab.past?.load === tab.load ? tab.past.more : history.trail(tab).length > 1);
 /** Whether undo or redo can go on through the history where the engine knows no further. */
@@ -634,8 +649,8 @@ async function travel(way) {
   const ahead = tab.ahead || [];
   // The present state is the last of the trail.
   const list = way < 0 ? trail.slice(0, -1).reverse() : ahead.map((id) => history.entries.find((e) => e.id === id)).filter(Boolean);
-  const { undo, redo } = await bridge.inspect();
-  const undone = history.undone(tab.load, undo ?? 0, redo ?? 0).map((e) => e.id);
+  const design = await bridge.inspect();
+  const undone = history.undone(tab.load, depthOf(design), design?.redo ?? 0).map((e) => e.id);
   await saveActiveTabSnapshot();
   const was = { file: tab.filePath, meta: tab.meta, facts: factsOf(tab) };
   const before = [await gist(tab.filePath), looksOf(tab.meta)].join();
@@ -1523,7 +1538,7 @@ async function collectFullState(exact = false) {
   await bridge.ask([['parameters.list', {}], ['config.table', {}], ...(openSketch != null ? [['sketch.inspect', {}]] : [])]);
   if (design?.units) metaState.units = design.units;
   const meta = tm();
-  meta.undoDepth = design?.undo ?? 0;
+  meta.undoDepth = depthOf(design);
   // A change of its own takes the place of what was undone.
   if (meta.undoDepth) activeTab().ahead = null;
   // What was undone and has been replaced by a new step can't be redone.
@@ -1636,7 +1651,7 @@ async function collectFullState(exact = false) {
       dirty,
       revision: design?.revision ?? 0,
       units: design?.units || metaState.units,
-      undo: design?.undo ?? 0,
+      undo: meta.undoDepth,
       redo: design?.redo ?? 0,
       canUndo: Boolean(design?.undo) || canTravel(-1, design),
       canRedo: Boolean(design?.redo) || canTravel(1, design),
@@ -1947,7 +1962,7 @@ async function followInstances(was) {
   const renamed = [...old].filter(([k, name]) => now.has(k) && now.get(k) !== name).map(([k, from]) => ({ kind: 'body', from, to: now.get(k) }));
   for (const [k, name] of old) if (!now.has(k)) forgetLook(name);
   if (!renamed.length) return;
-  const depth = (await bridge.inspect())?.undo ?? 0;
+  const depth = depthOf(await bridge.inspect());
   tm().renames = tm().renames.filter((r) => r.on);
   for (const r of renamed) {
     tm().renames.push({ ...r, depth, on: true });
@@ -2462,7 +2477,7 @@ const server = http.createServer(async (req, res) => {
         let id;
         if (body.editing != null) edited(body.editing);
         const before = await bridge.inspect();
-        const depth = before?.undo ?? 0;
+        const depth = depthOf(before);
         if (body.editing != null) {
           result = await changeFeature(body.editing, body);
           id = body.editing;
@@ -2531,7 +2546,7 @@ const server = http.createServer(async (req, res) => {
         const studio = body.studio && (metaState.tabs.find((t) => t.key === body.studio)?.name ?? 'Variable Studio');
         told.add(studio ? `${body.action === 'insert' ? 'Insert' : 'Remove'} : ${studio}` : `Edit : Variable #${body.new_name || body.name}`);
         let result;
-        const depth = (await bridge.inspect()).undo;
+        const depth = depthOf(await bridge.inspect());
         if (body.action === 'add') {
           result = await bridge.execute('parameters.add', {
             name: body.name,
@@ -2659,14 +2674,14 @@ const server = http.createServer(async (req, res) => {
         const result = await bridge.run(Array(run ? run[1] - run[0] : 1).fill([command, params]), { also: lookAfter(command) });
         if (renaming) {
           tm().renames = tm().renames.filter((r) => r.on);
-          tm().renames.push({ ...renaming, depth: (await bridge.inspect())?.undo ?? 0, on: true });
+          tm().renames.push({ ...renaming, depth: depthOf(await bridge.inspect()), on: true });
           carryName(renaming);
         }
         if (was) await followInstances(was);
         if (steps) {
           // Sketches a feature used up show again when it goes, and hide when it comes back.
           const design = await bridge.inspect();
-          syncRenames(design?.undo ?? 0);
+          syncRenames(depthOf(design));
           const now = new Set(design?.timeline?.map((t) => t.id));
           for (const [id, used] of Object.entries(tm().hid))
             if (steps.has(Number(id)) !== now.has(Number(id))) for (const sid of used) tm().hiddenSketches[now.has(Number(id)) ? 'add' : 'delete'](sid);
@@ -2735,7 +2750,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/assembly/insert' && req.method === 'POST') {
       const asked = await readJsonBody(req);
       const outcome = await bridge.runSerial(async () => {
-        const depth = (await bridge.inspect()).undo;
+        const depth = depthOf(await bridge.inspect());
         let result;
         if (asked.occurrence != null) {
           result = await bridge.execute('occurrence.copy', { occurrence: asked.occurrence });
@@ -2868,7 +2883,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/drawing/model' && req.method === 'POST') {
       const asked = await readJsonBody(req);
       const outcome = await bridge.runSerial(async () => {
-        const depth = (await bridge.inspect()).undo;
+        const depth = depthOf(await bridge.inspect());
         const result = await modelDimensions(bridge, asked);
         if (result.added.length) told.add('Insert model dimensions');
         const state = await collectFullState();

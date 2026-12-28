@@ -376,7 +376,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     const { world: w, active: a, others, planes: all } = live.current;
     if (!a) return null;
     const crossing = all.filter((p) => !p.faint && Math.abs(new Basis(p.frame).n.dot(a.basis.n)) < 1 - 1e-6);
-    return pickAt({ ...w, sketches: others, planes: crossing }, x, y, { kinds, borders: sketch.tool === 'select' });
+    return pickAt({ ...w, sketches: others, planes: crossing }, x, y, { kinds, borders: ['select', 'dimension'].includes(sketch.tool) });
   };
   sketch.outside = (x, y) => outside(x, y, ['vertex', 'sketchPoint']) ?? outside(x, y, ['edge', 'sketchCurve']) ?? outside(x, y, ['plane']);
   pump.current = () => {

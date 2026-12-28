@@ -465,8 +465,10 @@ export class StudioScene {
         fatLines(dashed, COLORS.sketchDone, { width: 1.1, order: 5, dashed: true, late: true })
       );
       const hidden = hiddenPoints(s.detail);
+      // Of a Bezier curve only the ends lie on it.
+      const pulls = new Set((s.detail.curves || []).flatMap((c) => (c.control ? (c.points || []).slice(1, -1) : []).map(String)));
       const ends = [
-        ...(s.detail.points || []).filter((p) => /^p\d+$/.test(String(p.id)) && !hidden.has(String(p.id)) && !p.link && p.at).map((p) => p.at!),
+        ...(s.detail.points || []).filter((p) => /^p\d+$/.test(String(p.id)) && !hidden.has(String(p.id)) && !pulls.has(String(p.id)) && !p.link && p.at).map((p) => p.at!),
         ...(s.detail.curves || []).filter((c) => isDrawn(c) && !isImprint(c) && c.center_at && (c.type === 'circle' || c.type === 'arc' || c.type === 'ellipse')).map((c) => c.center_at!),
       ];
       if (ends.length) {

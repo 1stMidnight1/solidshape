@@ -60,6 +60,12 @@ function freshTabMeta() {
     dimText: {},
     /** sketchId -> curves the engine adds to hold a shape together, like a centre rectangle's diagonals. */
     helpers: {},
+    /** sketchId -> { patternId -> { kind, source, ids } }: which constraints belong to which sketch pattern. */
+    patterns: {},
+    /** sketchId -> ids of the curves and points brought in with Use, to tell them from the outline of the sketch's face. */
+    used: {},
+    /** Outline curves picked with Use exist already, so the engine has no step to undo: [undo depth, sketch, ids]. */
+    adopted: [],
     /** Runs of engine steps that one click or drag made, as [undo depth before, after]: undone as one. */
     gestures: [],
     undoDepth: 0,
@@ -91,7 +97,7 @@ const UI_METADATA_KEY = 'app.solidshape.ui';
 const STUDIOS_METADATA_KEY = 'app.solidshape.studios';
 const METADATA_LIMIT = 60_000;
 
-function packTabMeta({ gestures, undoDepth, ...meta }) {
+function packTabMeta({ gestures, undoDepth, adopted, ...meta }) {
   // Undo steps are not part of the file, so neither is how they are grouped.
   const data = {
     ...meta,
@@ -423,12 +429,68 @@ function noteGesture(command, id, before, after) {
 }
 
 function markHelpers(detail, sketchId) {
-  const ids = tm().helpers[sketchId];
-  if (ids) for (const c of detail.curves || []) if (ids.includes(c.id)) c.helper = true;
+  const ids = tm().helpers[sketchId] || [];
+  for (const c of detail.curves || []) {
+    // The engine names the lines to a spline's handles or between its control points h1, h2, ...
+    if (ids.includes(c.id) || (/^h\d+$/.test(c.id) && c.type === 'line')) c.helper = true;
+    if (c.type === 'spline' && !c.periodic && c.points?.length) {
+      c.start = c.points[0];
+      c.end = c.points.at(-1);
+      c.start_at = c.points_at[0];
+      c.end_at = c.points_at.at(-1);
+    }
+  }
+}
+
+/** The sketch being edited, as of the last look at the model. */
+let openSketch = null;
+
+/** Remembers a sketch pattern after it was made or changed; the engine only tells which constraints it has right then. */
+function notePattern(command, params, result, sketchId) {
+  if (!result?.pattern || !/^sketch\.pattern\./.test(command)) return;
+  const list = (tm().patterns[sketchId] ||= {});
+  const mine = new Set(result.constraints || result.created?.constraints || []);
+  for (const p of Object.values(list)) p.ids = p.ids.filter((id) => !mine.has(id));
+  const old = params.pattern ? list[result.pattern] : null;
+  list[result.pattern] = {
+    kind: command.endsWith('circular') ? 'circular' : 'linear',
+    source: params.entities || old?.source || [],
+    // Undoing a change brings back constraints it took away.
+    ids: [...new Set([...(old?.ids || []), ...mine])],
+  };
+}
+
+/** Patterns as they are now, counted from the constraints that hold their copies. */
+function markPatterns(detail, sketchId) {
+  detail.patterns = Object.entries(tm().patterns[sketchId] || {}).flatMap(([id, p]) => {
+    const all = (detail.constraints || []).filter((k) => k.type === 'pattern_point' && p.ids.includes(k.id));
+    const own = all.filter((k) => k.p === all[0].p);
+    if (!own.length) return [];
+    const round = (v) => Math.round(v * 1e6) / 1e6;
+    const along = (axis) => [...new Set([0, ...own.map((k) => round(k.offset[axis]))])].sort((a, b) => Math.abs(a) - Math.abs(b));
+    const [x, y] = [along(0), along(1)];
+    const circular = p.kind === 'circular';
+    return [
+      {
+        id,
+        kind: p.kind,
+        source: p.source,
+        counts: circular ? [own.length + 1, 1] : [x.length, y.length],
+        steps: circular ? [0, 0] : [x[1] ?? 0, y[1] ?? 0],
+        center: circular ? detail.points?.[own[0].center]?.at ?? null : null,
+      },
+    ];
+  });
+}
+
+function markUsed(detail, sketchId) {
+  const ids = tm().used[sketchId];
+  if (ids) for (const e of [...(detail.curves || []), ...(detail.points || [])]) if (e.link && ids.includes(e.id)) e.used = true;
 }
 
 async function collectFullState() {
   const { design, bodies: bodySnapshots } = await snapshotBodiesFrom(bridge, false);
+  openSketch = design?.active_sketch ?? null;
   const meta = tm();
   meta.undoDepth = design?.undo ?? 0;
   // What was undone and has been replaced by a new step can't be redone.
@@ -455,6 +517,8 @@ async function collectFullState() {
       activeSketchDetail.glyphs = glyphs?.glyphs || [];
       activeSketchDetail.dimText = tm().dimText[design.active_sketch] || {};
       markHelpers(activeSketchDetail, design.active_sketch);
+      markUsed(activeSketchDetail, design.active_sketch);
+      markPatterns(activeSketchDetail, design.active_sketch);
       markOffsets(activeSketchDetail);
     } catch {
       activeSketchDetail = null;
@@ -471,6 +535,7 @@ async function collectFullState() {
     try {
       detail = await bridge.execute('sketch.inspect', { sketch: sid });
       markHelpers(detail, sid);
+      markUsed(detail, sid);
     } catch {
       detail = null;
     }
@@ -827,6 +892,12 @@ const server = http.createServer(async (req, res) => {
       }
       const outcome = await bridge.runSerial(async () => {
         const depth = tm().undoDepth;
+        const adopted = command === 'edit.undo' && tm().adopted.at(-1)?.[0] === depth ? tm().adopted.pop() : null;
+        if (adopted) {
+          const [, sid, ids] = adopted;
+          tm().used[sid] = (tm().used[sid] || []).filter((id) => !ids.includes(id));
+          return { result: {}, state: await collectFullState() };
+        }
         const run = tm().gestures.find(([from, to]) => (command === 'edit.undo' ? to === depth : command === 'edit.redo' && from === depth));
         let result = await bridge.execute(command, params);
         if (run) for (let i = run[1] - run[0]; i > 1; i--) result = await bridge.execute(command, params).catch(() => result);
@@ -840,6 +911,14 @@ const server = http.createServer(async (req, res) => {
           if (typeof id === 'number') tm().featureUi[id] = body.ui;
         }
         syncedPreviewKey = null;
+        const open = openSketch;
+        if (open != null) {
+          notePattern(command, params, result, open);
+          if (result?.links) (tm().used[open] ||= []).push(...result.created.curves, ...result.created.points);
+        }
+        // Ids of undone sizes are given out again; where the old one's text was says nothing about the new one.
+        const texts = body.gesture && tm().dimText[open];
+        if (texts) for (const id of [...(result?.created?.dimensions || []), ...(params.pattern || !result?.pattern ? [] : [result.pattern, `${result.pattern}:2`])]) delete texts[id];
         const state = await collectFullState();
         noteGesture(command, body.gesture, depth, state.doc.undo);
         if (command === 'sketch.rectangle.center' && state.activeSketchDetail) {
@@ -983,6 +1062,11 @@ const server = http.createServer(async (req, res) => {
       if (body.dimText?.sketch != null && body.dimText?.id) {
         const sid = body.dimText.sketch;
         (tm().dimText[sid] ||= {})[body.dimText.id] = body.dimText.at;
+      }
+      if (body.adopt?.sketch != null && Array.isArray(body.adopt.ids)) {
+        const { sketch, ids } = body.adopt;
+        (tm().used[sketch] ||= []).push(...ids);
+        tm().adopted.push([tm().undoDepth, sketch, ids]);
       }
       if ('isolatedBody' in body) tm().isolatedBody = body.isolatedBody || null;
       if (body.setBodyColor?.name && body.setBodyColor?.color) {

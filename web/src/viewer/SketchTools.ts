@@ -10,6 +10,7 @@ import {
   dist2,
   dot2,
   fmt,
+  hiddenPoints,
   isImprint,
   lineAngle,
   linePair,
@@ -36,12 +37,14 @@ import {
   type Corner,
   type FreeEnd,
 } from './modify';
+import { MAX_DEGREE, naturalHandles } from './spline';
 
 /** Tools that change what is already drawn, instead of drawing. */
 const MODIFY: SketchTool[] = ['trim', 'extend', 'split', 'sketchFillet', 'sketchChamfer', 'offset', 'slot', 'mirror'];
 export const modifies = (t: SketchTool) => MODIFY.includes(t);
 /** Tools that place points. */
 export const draws = (t: SketchTool) => !['select', 'constraint', 'dimension'].includes(t) && !modifies(t);
+const threads = (t: SketchTool) => t === 'spline' || t === 'bezier';
 const START_SIZE = 5;
 const SLOT_SIZE = 20;
 const START_SIDES = 6;
@@ -206,6 +209,7 @@ export class SketchTools {
   setTool(tool: SketchTool) {
     if (tool === this.tool) return;
     if (this.tool === 'mirror') this.host.hint(null);
+    this.endSpline();
     this.tool = tool;
     this.reset();
     if (tool === 'mirror') this.host.hint('Select a mirror line.');
@@ -247,11 +251,11 @@ export class SketchTools {
     return this.host.run(command, params, this.gesture);
   }
 
-  private enqueue(job: () => Promise<void>) {
+  private enqueue(job: () => Promise<void>, gesture?: string) {
     this.busy++;
     this.queue = this.queue
       .then(() => {
-        this.gesture = `${Date.now()}`;
+        this.gesture = gesture ?? `${Date.now()}`;
         return job();
       })
       .catch((e) => {
@@ -305,8 +309,11 @@ export class SketchTools {
       if (r <= reach && (!best || r < best.d)) best = { d: r, snap: { ...snap, at, guides: [] } };
     };
     offer([0, 0], { ref: 'origin', point: 'origin', kind: 'point' }, POINT_PX);
+    // Back at its first point a spline closes.
+    if (threads(this.tool) && this.points.length > 2) offer(this.where(this.points[0]), { ref: FIRST, point: FIRST, kind: 'point' }, POINT_PX);
+    const hidden = hiddenPoints(this.detail);
     for (const p of this.detail.points || []) {
-      if (p.at && String(p.id) !== 'origin') offer(p.at, { ref: String(p.id), point: String(p.id), kind: 'point' }, POINT_PX);
+      if (p.at && String(p.id) !== 'origin' && !hidden.has(String(p.id))) offer(p.at, { ref: String(p.id), point: String(p.id), kind: 'point' }, POINT_PX);
     }
     if (best) {
       const s = (best as { snap: Snap }).snap;
@@ -446,6 +453,10 @@ export class SketchTools {
       this.snap = s;
       this.track();
       this.snap = null;
+    }
+    if (threads(this.tool) && prev && (s.ref === FIRST || dist2(this.where(prev), s.at) < this.px * 0.5)) {
+      this.endSpline(s.ref === FIRST);
+      return;
     }
     if (prev && !this.counting && dist2(this.where(prev), s.at) < this.px * 0.5) {
       this.points = [];
@@ -608,6 +619,76 @@ export class SketchTools {
     this.emit();
   }
 
+  /** Lays the spline through what was clicked so far; a single point is dropped. */
+  endSpline(closed = false) {
+    const pts = this.points;
+    if (!threads(this.tool) || !pts.length) return;
+    const bezier = this.tool === 'bezier';
+    const construction = this.construction || undefined;
+    this.points = [];
+    this.emit();
+    if (pts.length < 2) return;
+    void this.enqueue(async () => {
+      const points = pts.map((s) => this.where(s));
+      if (closed && bezier) points.push(points[0]);
+      const { result } = bezier
+        ? await this.run('sketch.spline.control_point', { points, degree: Math.min(MAX_DEGREE, points.length - 1), control_polygon: true, construction })
+        : await this.run('sketch.spline.fit_point', { points, periodic: closed, construction });
+      const made = (result.created?.curves || []).map((id: string) => this.curve(id)).find((c: SketchCurve | null) => c?.type === 'spline');
+      if (!made) return;
+      const ids = made.points.map(String);
+      if (closed && bezier) await this.run('sketch.constraint.coincident', { a: ids[ids.length - 1], b: ids[0] }).catch(() => {});
+      for (let i = 0; i < pts.length; i++) {
+        await this.attach(pts[i], ids[i]);
+        await this.align(pts[i], ids[i]);
+      }
+    });
+  }
+  /** Everything drawn is in the sketch. */
+  settle() {
+    this.endSpline();
+    return this.queue;
+  }
+
+  /** The handles at both ends of an open spline, which bend it. The engine only has them once one was moved. */
+  splineEnds(): Array<{ curve: string; last: boolean; from: Vec2; at: Vec2; bent: boolean }> {
+    return (this.detail?.curves || []).flatMap((c) => {
+      const p = c.points_at;
+      if (c.type !== 'spline' || c.control || c.periodic || c.helper || !p || p.length < 2) return [];
+      const own = c.tangent_handles?.length === p.length ? c.tangent_handles : null;
+      const h = own ? null : naturalHandles(p);
+      const n = p.length - 1;
+      return [false, true].map((last) => {
+        const i = last ? n : 0;
+        const at = own ? own[i].at : add2(p[i], h![i], last ? -1 : 1);
+        return { curve: String(c.id), last, from: p[i], at, bent: Boolean(own) && (closestOnCurve(c, at)?.d ?? 0) > 1.5 * this.px };
+      });
+    });
+  }
+  moveHandle(id: string, last: boolean, to: Vec2, done: boolean, gesture: string) {
+    return this.enqueue(async () => {
+      if (!this.curve(id)?.tangent_handles?.length) await this.run('sketch.spline.handles', { curve: id });
+      const all = this.curve(id)?.tangent_handles;
+      const k = all?.[last ? all.length - 1 : 0];
+      if (!k) return;
+      if (dist2(k.at, to) > 1e-9) await this.run('sketch.drag', { entity: k.point, from: k.at, to });
+      if (done) await this.relax(id);
+    }, gesture);
+  }
+  /** Between its ends the spline runs as smoothly as it can: the engine would hold the directions there. */
+  private async relax(id: string) {
+    const c = this.curve(id);
+    const all = c?.tangent_handles;
+    const p = c?.points_at;
+    if (!c || !p || !all || c.periodic || all.length !== p.length || p.length < 3) return;
+    const n = p.length - 1;
+    const want = naturalHandles(p, false, sub2(all[0].at, p[0]), sub2(p[n], all[n].at));
+    for (let i = 1; i < n; i++) {
+      const to = add2(p[i], want[i]);
+      if (dist2(to, all[i].at) > 1e-6) await this.run('sketch.drag', { entity: all[i].point, from: all[i].at, to });
+    }
+  }
+
   private cursorAt(x: number, y: number) {
     return this.basis!.hit(this.rig.ray(x, y).ray);
   }
@@ -705,6 +786,18 @@ export class SketchTools {
       return p ? [p.piece] : [];
     }
     const p = this.points;
+    if (threads(this.tool)) {
+      const at = [...p.map((s) => this.where(s)), ...(this.snap ? [this.snap.at] : [])].filter((q, i, all) => !i || dist2(q, all[i - 1]) > 1e-9);
+      if (at.length < 2) return [];
+      if (at.length === 2) return [{ type: 'line', start_at: at[0], end_at: at[1] }];
+      if (this.tool === 'bezier') {
+        return [
+          { type: 'spline', control: true, points_at: at },
+          { type: 'path', points: at, construction: true },
+        ];
+      }
+      return [{ type: 'spline', periodic: this.snap?.ref === FIRST, points_at: at }];
+    }
     // After the second of three clicks the shape so far stays up.
     const cur = this.snap?.at ?? (p.length === 2 && HOLD.includes(this.tool) ? this.where(p[1]) : undefined);
     if (!p.length || !cur) return [];
@@ -790,6 +883,7 @@ export class SketchTools {
   /** Points worth showing while drawing, besides the ends of the curves. */
   draftPoints(): Vec2[] {
     const p = this.points;
+    if (threads(this.tool)) return p.map((s) => this.where(s));
     if (!p.length || (!this.snap && p.length < 2)) return [];
     if (this.tool === 'circle3') return p.map((s) => s.at);
     if (['lineMid', 'polygon', 'polygonOuter', 'ellipse'].includes(this.tool)) return [this.where(p[0])];
@@ -1180,9 +1274,10 @@ export class SketchTools {
       return Math.hypot(s.x - x, s.y - y);
     };
     if (d([0, 0]) < POINT_PX) return { ref: 'origin', at: [0, 0] };
+    const hidden = hiddenPoints(this.detail);
     let best: { d: number; pick: DimPick } | null = null;
     for (const p of this.detail.points || []) {
-      if (!p.at) continue;
+      if (!p.at || hidden.has(String(p.id))) continue;
       const r = d(p.at);
       if (r < POINT_PX && (!best || r < best.d)) best = { d: r, pick: { ref: String(p.id), at: p.at } };
     }
@@ -1302,6 +1397,10 @@ export class SketchTools {
   /** Returns true when the key was the sketcher's to handle. */
   key(e: KeyboardEvent): boolean {
     if (!this.detail || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (threads(this.tool) && this.points.length && (e.key === 'Escape' || e.key === 'Enter')) {
+      this.endSpline();
+      return true;
+    }
     if (e.key === 'Escape') {
       if (this.box || this.pending.length || this.points.length || this.picks.length || this.extending) {
         this.closeBox();
@@ -1338,10 +1437,15 @@ export class SketchTools {
     return false;
   }
 
-  drag(entity: string, from: Vec2, to: Vec2) {
+  drag(entity: string, from: Vec2, to: Vec2, gesture?: string) {
     return this.enqueue(async () => {
       await this.run('sketch.drag', { entity, from, to });
-    });
+    }, gesture);
+  }
+  /** After dragging a point of a spline that was bent by hand. */
+  dragged(entity: string, gesture?: string) {
+    const bent = (this.detail?.curves || []).filter((c) => c.tangent_handles?.length && (c.id === entity || c.points?.includes(entity)));
+    for (const c of bent) void this.enqueue(() => this.relax(String(c.id)), gesture);
   }
 }
 
@@ -1391,6 +1495,8 @@ function minorOf(c: Vec2, major: Vec2, p: Vec2): number {
   return Math.max(a * 1e-3, Math.abs(w[1] * n[0] - w[0] * n[1]) / Math.sqrt(1 - x * x));
 }
 
+/** Stands for the first point of the spline being drawn, which the engine does not know yet. */
+const FIRST = 'first';
 const HOLD: SketchTool[] = ['polygon', 'polygonOuter', 'circle3', 'ellipse', 'rectAligned'];
 /** What a command takes for a clicked point. */
 const ref = (s: Snap) => (s.kind === 'free' || s.point === 'origin' ? s.at : s.ref);

@@ -243,12 +243,13 @@ export const App: React.FC = () => {
     [state, setState, fail, moving, holdKeys]
   );
   const finishSketch = useCallback(async () => {
+    await sketch.settle();
     setTool('select');
     setConstraint(null);
     setMoving(false);
     setSelection([]);
     return (await run('sketch.finish')).state;
-  }, [run]);
+  }, [run, sketch]);
 
   /* ------------------------------------------------------------ opening things */
 

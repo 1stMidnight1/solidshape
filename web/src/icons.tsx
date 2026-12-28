@@ -153,6 +153,8 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M10 3 16.5 7v6L10 17l-6.5-4V7L10 3Z" /></svg>;
     case 'spline':
       return <svg {...s}><path d="M3 14c3-9 11 1 14-8" /></svg>;
+    case 'bezier':
+      return <svg {...s}><path d="M3.5 15C6 4 14 16 16.5 5" /><path d="M3.5 15 7 4.5l6 11L16.5 5" stroke="var(--ss-accent)" strokeWidth="1" strokeDasharray="2 1.6" /></svg>;
     case 'point':
       return <svg {...s}><circle cx="10" cy="10" r="2.2" fill="var(--ss-accent)" stroke="none" /></svg>;
     case 'construction':

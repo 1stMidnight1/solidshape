@@ -292,7 +292,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   useEffect(() => {
     const el = canvasRef.current!;
     const touches = new Map<number, { x: number; y: number }>();
-    let press: { x: number; y: number; button: number; mode: 'none' | 'orbit' | 'pan' | 'draw' | 'drag'; moved: boolean; pivot: THREE.Vector3; entity?: string } | null = null;
+    let press: { x: number; y: number; button: number; mode: 'none' | 'orbit' | 'pan' | 'draw' | 'drag'; moved: boolean; pivot: THREE.Vector3; entity?: string; id: string } | null = null;
     let last = { x: 0, y: 0 };
     let dragging = false;
     let dragFrom: Vec2 | null = null;
@@ -335,7 +335,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         entity = hit?.kind === 'sketchPoint' || hit?.kind === 'sketchCurve' ? hit.ref : undefined;
         dragFrom = sketch.basis?.hit(rig.ray(p.x, p.y).ray) ?? null;
       }
-      press = { ...p, button: e.button, mode, moved: false, pivot: mode === 'orbit' ? pivotAt(p) : new THREE.Vector3(), entity };
+      press = { ...p, button: e.button, mode, moved: false, pivot: mode === 'orbit' ? pivotAt(p) : new THREE.Vector3(), entity, id: `${Date.now()}` };
       last = p;
     };
     const move = (e: PointerEvent) => {
@@ -375,7 +375,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
           dragging = true;
           const from = dragFrom;
           dragFrom = to;
-          void sketch.drag(press.entity, from, to).finally(() => {
+          void sketch.drag(press.entity, from, to, press.id).finally(() => {
             dragging = false;
           });
         }
@@ -397,6 +397,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         cursor.current = p;
         return;
       }
+      if (was.moved && was.mode === 'drag' && was.entity) sketch.dragged(was.entity, was.id);
       if (was.moved) return;
       if (was.button === 2) {
         live.current.props.onContextMenu(e.clientX, e.clientY);

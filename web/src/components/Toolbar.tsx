@@ -242,6 +242,10 @@ const GROUPS: Array<Array<{ tool: SketchTool; label: string; icon: string; key?:
     { tool: 'polygonOuter', label: 'Circumscribed polygon', icon: 'polygonOuter' },
   ],
   [
+    { tool: 'spline', label: 'Spline', icon: 'spline' },
+    { tool: 'bezier', label: 'Bezier', icon: 'bezier' },
+  ],
+  [
     { tool: 'sketchFillet', label: 'Fillet', icon: 'sketchFillet', key: 'shift+f' },
     { tool: 'sketchChamfer', label: 'Chamfer', icon: 'sketchChamfer' },
   ],
@@ -302,7 +306,7 @@ export const SketchToolbar: React.FC<
         group('circle'),
         group('arc3pt', [gap('Elliptical arc'), gap('Conic')]),
         group('polygon'),
-        { icon: 'spline', tip: 'Spline (planned)', off: true, menu: [planned('Spline'), planned('Bezier'), planned('Spline point')] },
+        group('spline', [planned('Spline control point')]),
         tool('point', 'point', 'Point'),
         { icon: 'text', tip: 'Text (planned)', off: true },
         { icon: 'project', tip: 'Use (planned)', off: true, menu: [planned('Use'), planned('Intersection')] },

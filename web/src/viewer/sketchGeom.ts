@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { legText } from './modify';
+import { splinePoints } from './spline';
 import type { Frame, SketchCurve, SketchDetail, Vec2, Vec3 } from '../types';
 import { toThree } from './rig';
 
@@ -66,12 +67,18 @@ export const isImprint = (c: SketchCurve) => Boolean(c.link) && Boolean(c.fixed)
 /** Drawn by hand: neither imprinted nor added by the engine to hold a shape together. */
 export const isDrawn = (c: SketchCurve) => !c.helper && !isImprint(c);
 
+const hiddenCache = new WeakMap<SketchDetail, Set<string>>();
+
 /** Points that only belong to curves nobody sees, like the ends of the axes that hold an ellipse. */
 export function hiddenPoints(detail: SketchDetail): Set<string> {
-  const of = (list: SketchCurve[]) => list.flatMap((c) => [c.start, c.end, c.center].filter(Boolean).map(String));
+  const cached = hiddenCache.get(detail);
+  if (cached) return cached;
+  const of = (list: SketchCurve[]) => list.flatMap((c) => [c.start, c.end, c.center, ...(c.type === 'spline' ? c.points || [] : [])].filter(Boolean).map(String));
   const curves = detail.curves || [];
   const shown = new Set(of(curves.filter(isDrawn)));
-  return new Set(of(curves.filter((c) => c.helper)).filter((id) => !shown.has(id)));
+  const hidden = new Set(of(curves.filter((c) => c.helper)).filter((id) => !shown.has(id)));
+  hiddenCache.set(detail, hidden);
+  return hidden;
 }
 
 export function arcSweep(c: SketchCurve): { a0: number; sweep: number } {
@@ -111,6 +118,7 @@ export function curvePoints(c: SketchCurve): Vec2[] {
       return add2(add2(c.center_at!, u, Math.cos(a)), [-n[1], n[0]], Math.sin(a) * b);
     });
   }
+  if (c.type === 'spline' && c.points_at) return splinePoints(c);
   if (Array.isArray(c.points) && c.points.length >= 2 && Array.isArray(c.points[0])) return c.points as Vec2[];
   if (c.start_at && c.end_at) return [c.start_at, c.end_at];
   return [];

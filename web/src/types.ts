@@ -103,7 +103,15 @@ export interface SketchCurve {
   end_at?: Vec2;
   center_at?: Vec2;
   radius?: number;
-  points?: Vec2[];
+  /** Ids of the points a spline is laid through or pulled by. */
+  points?: unknown[];
+  points_at?: Vec2[];
+  /** A spline pulled towards its points instead of passing through them. */
+  control?: boolean;
+  degree?: number;
+  /** Closed; the first point is repeated at the end. */
+  periodic?: boolean;
+  tangent_handles?: Array<{ at: Vec2; curve: string; point: string }>;
   start?: string;
   end?: string;
   center?: string;
@@ -311,7 +319,9 @@ export type SketchTool =
   | 'ellipse'
   | 'arcTangent'
   | 'arcCenter'
-  | 'polygonOuter';
+  | 'polygonOuter'
+  | 'spline'
+  | 'bezier';
 
 export type VisualStyle = 'shadedEdges' | 'shaded' | 'wireframe';
 

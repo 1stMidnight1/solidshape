@@ -184,11 +184,47 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   const sides = sketch.sideHandle();
   // Points that sit on a curve without ending it are open circles.
   const riding = new Set((detail.constraints || []).filter((k) => k.type === 'midpoint' || k.type === 'point_on_curve').map((k) => String(detail.points?.[k.p as number]?.id)));
+  const pulls = new Set((detail.curves || []).flatMap((c) => (c.control ? c.points || [] : []).map(String)));
   const plan = sketch.tool === 'dimension' && !sketch.box && !sketch.rested ? sketch.plan(sketch.picks, sketch.cursor) : null;
   const box = sketch.box;
   const lit = [...dimRefs, sketch.extending?.ref, target, ...((box?.mode === 'edit' && box.lit) || [])].filter((r): r is string => Boolean(r));
   // With the size box open the picked geometry shows what the size belongs to.
   const measured = box?.mode === 'new' ? sketch.picks.map((p) => p.ref) : [];
+  /** Follows the pointer until it is let go; one step at a time while the server is busy. */
+  const dragOver = (to: (at: Vec2, done: boolean, id: string) => unknown) => (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const area = (e.target as Element).ownerDocument.querySelector('.ss-overlay')!;
+    const start = { x: e.clientX, y: e.clientY };
+    const id = `${Date.now()}`;
+    let moved = false;
+    let busy = false;
+    const where = (ev: PointerEvent) => {
+      const r = area.getBoundingClientRect();
+      return basis.hit(rig.ray(ev.clientX - r.left, ev.clientY - r.top).ray);
+    };
+    const move = (ev: PointerEvent) => {
+      moved ||= Math.hypot(ev.clientX - start.x, ev.clientY - start.y) >= 4;
+      const at = moved && !busy && where(ev);
+      if (!at) return;
+      busy = true;
+      void Promise.resolve(to(at, false, id)).finally(() => (busy = false));
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      const at = moved && where(ev);
+      if (at) void to(at, true, id);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const dragText = (id: string) =>
+    dragOver((at, done) => {
+      sketch.textDrag = { id, at };
+      sketch.emit();
+      if (done) onDimensionText(id, at);
+    });
   // A label only takes the pointer when nothing else could be meant.
   const labels = sketch.tool === 'select' || (sketch.tool === 'dimension' && !sketch.picks.length && !target);
 
@@ -201,8 +237,34 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         const own = !real.has(String(p.id));
         if (/^corner/.test(String(p.id))) return null;
         const cls = picked.has(String(p.id)) ? 'sel' : (p.fully_constrained ?? defined.get(String(p.id))) ? 'done' : '';
+        if (pulls.has(String(p.id)) && !cls) return <circle key={String(p.id)} className="ss-ov-corner" cx={s.x} cy={s.y} r="3.4" />;
         if (own && !cls && riding.has(String(p.id))) return <circle key={String(p.id)} className="ss-ov-corner" cx={s.x} cy={s.y} r="3.2" />;
         return <circle key={String(p.id)} className={`ss-ov-node ${cls}`} cx={s.x} cy={s.y} r={own ? 3.6 : 3.3} />;
+      })}
+
+      {/* Control points pull a Bezier curve, handles bend the ends of a spline. */}
+      {(detail.curves || []).map((c) => (c.control && c.points_at ? <path key={String(c.id)} className="ss-ov-web" d={pathOf(c.points_at.map(p2))} /> : null))}
+      {(detail.curves || []).map((c) => {
+        if (!c.control || !c.points_at || sketch.tool !== 'select') return null;
+        const pts = curvePoints(c);
+        const tip = pts[pts.length >> 1];
+        const id = `deg:${c.id}`;
+        return <Leader key={id} text={`Deg ${c.degree}`} tip={tip} at={sketch.textDrag?.id === id ? sketch.textDrag.at : detail.dimText?.[id] ?? [tip[0] - 75 * px, tip[1] + 46 * px]} px={px} p2={p2} onDown={dragText(id)} />;
+      })}
+      {sketch.splineEnds().map((h) => {
+        const [a, b] = [p2(h.from), p2(h.at)];
+        return (
+          <g key={h.curve + h.last}>
+            {h.bent ? <path className="ss-ov-web" d={pathOf([a, b])} /> : null}
+            <circle
+              className={`ss-ov-corner ${sketch.tool === 'select' ? 'grab' : ''}`}
+              cx={b.x}
+              cy={b.y}
+              r="3.4"
+              onPointerDown={sketch.tool === 'select' ? dragOver((at, done, id) => sketch.moveHandle(h.curve, h.last, at, done, id)) : undefined}
+            />
+          </g>
+        );
       })}
 
       {/* Where a corner was before it was cut. */}
@@ -310,7 +372,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         return (
           <g key={i}>
             <path className={`ss-ov-draft ${c.construction ? 'dash' : ''}`} d={pathOf(pts)} />
-            {c.type === 'circle' || c.type === 'ellipse' || c.construction ? null : [pts[0], pts[pts.length - 1]].map((p, k) => (p ? <circle key={k} className="ss-ov-draft-end" cx={p.x} cy={p.y} r="2.8" /> : null))}
+            {['circle', 'ellipse', 'spline', 'path'].includes(String(c.type)) || c.construction ? null : [pts[0], pts[pts.length - 1]].map((p, k) => (p ? <circle key={k} className="ss-ov-draft-end" cx={p.x} cy={p.y} r="2.8" /> : null))}
           </g>
         );
       })}
@@ -359,6 +421,31 @@ const CornerLabel: React.FC<{ text: string; at: Vec2; tip: Vec2; dir: Vec2; px: 
       <text x={s.x} y={s.y} textAnchor="middle" dominantBaseline="central">
         {text}
       </text>
+    </g>
+  );
+};
+
+/** A note with a line and an arrowhead to what it is about. */
+const Leader: React.FC<{ text: string; at: Vec2; tip: Vec2; px: number; p2: (p: Vec2) => P; onDown?: (e: React.PointerEvent) => void; onDouble?: () => void }> = ({ text, at, tip, px, p2, onDown, onDouble }) => {
+  const d: Vec2 = [tip[0] - at[0], tip[1] - at[1]];
+  const l = Math.hypot(...d) || 1;
+  const u: Vec2 = [d[0] / l, d[1] / l];
+  const w = text.length * 9 + 8;
+  // The line starts where it leaves the text's box.
+  const out = Math.min(w / 2 / Math.max(1e-6, Math.abs(u[0])), 12 / Math.max(1e-6, Math.abs(u[1]))) * px;
+  const back: Vec2 = [tip[0] - u[0] * 15 * px, tip[1] - u[1] * 15 * px];
+  const n: Vec2 = [-u[1] * 3.8 * px, u[0] * 3.8 * px];
+  const s = p2(at);
+  return (
+    <g className="ss-ov-dim">
+      {l > out ? <path className="line" d={pathOf([p2([at[0] + u[0] * out, at[1] + u[1] * out]), p2(tip)])} /> : null}
+      <path className="head" d={`${pathOf([tip, [back[0] + n[0], back[1] + n[1]], [back[0] - n[0], back[1] - n[1]]].map((p) => p2(p as Vec2)))}Z`} />
+      <g className={onDown ? 'grab' : ''} transform={`translate(${s.x} ${s.y})`} onPointerDown={onDown} onDoubleClick={onDouble}>
+        <rect x={-w / 2} y="-9" width={w} height="18" className="pad" />
+        <text textAnchor="middle" dominantBaseline="central">
+          {text}
+        </text>
+      </g>
     </g>
   );
 };

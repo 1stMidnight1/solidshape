@@ -69,10 +69,18 @@ function threadLine(t: NonNullable<BodySnapshot['threads']>[number]): number[] {
 }
 
 const cache = new WeakMap<BodySnapshot, BodyModel>();
+/** By its points: another name or colour leaves the shape as it is. */
+const byShape = new WeakMap<Vec3[], BodyModel>();
 
 export function bodyModel(snap: BodySnapshot): BodyModel {
   const hit = cache.get(snap);
   if (hit) return hit;
+  const twin = byShape.get(snap.positions);
+  if (twin && twin.snap.faces === snap.faces) {
+    const m = { ...twin, snap };
+    cache.set(snap, m);
+    return m;
+  }
 
   const P = snap.positions.map(toThree);
   const faces = new Map(snap.faces.map((f) => [f.index, f]));
@@ -163,6 +171,7 @@ export function bodyModel(snap: BodySnapshot): BodyModel {
     box: new THREE.Box3().setFromPoints(P),
   };
   cache.set(snap, model);
+  byShape.set(snap.positions, model);
   return model;
 }
 

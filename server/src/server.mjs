@@ -9,7 +9,8 @@ import { WebSocketServer } from 'ws';
 import { SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
 import { readOwn, writeWithOwn } from './scfile.mjs';
-import { classifyBodyGeometry } from './geometry.mjs';
+import { Shape, Slots, allShapes, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile } from './cache.mjs';
+import { classifyBodyGeometry, readStl } from './geometry.mjs';
 import { History } from './history.mjs';
 import { devices } from './device.mjs';
 import { exportModel } from './exports.mjs';
@@ -168,13 +169,16 @@ function unpackTabMeta(saved) {
 
 const wsClients = new Set();
 
-function broadcast(payload) {
+/** Tells every browser. The one that asked for a change gets the state with its answer. */
+function broadcast(payload, answer = null) {
   if (payload.type === 'state') touch();
-  const data = JSON.stringify(payload);
   for (const ws of wsClients) {
-    if (ws.readyState === 1) ws.send(data);
+    if (ws.readyState === 1 && !(answer?.browser && answer.browser === ws.browser)) ws.send(encode(payload, ws.browser), { compress: !ws.near });
   }
 }
+
+/** Whether a request comes from this very computer. */
+const isNear = (req) => /^(::1|(::ffff:)?127\.)/.test(req.socket.remoteAddress || '');
 
 function tabSnapshotPath(tabId) {
   return path.join(TAB_CACHE_DIR, `${tabId.replace(/[^a-zA-Z0-9_-]/g, '_')}.sc`);
@@ -193,6 +197,8 @@ async function saveActiveTabSnapshot() {
 async function writeStudio(target, own) {
   await syncPreviewFile();
   await writeWithOwn(PREVIEW_SYNC_FILE, target, own);
+  const marks = recallFile(PREVIEW_SYNC_FILE);
+  if (marks) rememberFile(target, marks);
 }
 
 /** What is hidden, coloured and named is in the saved file too, so changing it leaves the file behind. */
@@ -615,63 +621,88 @@ const isCut = ({ cylinder: c }, t) => {
   return Math.hypot(...off.map((x, k) => x - along * t.axis[k])) < 1e-3;
 };
 
+/** The parts of the document as they were last read, by name and the features that made them. A preview starts from these. */
+let standing = new Map();
+
 async function snapshotBodiesFrom(targetBridge, includeHidden = false) {
-  const design = await targetBridge.inspect(true);
+  const main = targetBridge === bridge;
+  const design = await targetBridge.inspect(main);
   const bodyEntries = Array.isArray(design?.bodies) ? design.bodies : [];
   const bodies = [];
   const alone = bodyEntries.some((b) => tm().isolated?.includes(b.name ?? b)) ? tm().isolated : null;
   const threaded = bodyEntries.length && design.timeline?.some((t) => /thread|hole/i.test(`${t.kind} ${t.type} ${t.command}`));
   const threads = threaded ? (await targetBridge.execute('model.threads', {}).catch(() => null))?.threads || [] : [];
-  for (const b of bodyEntries) {
-    const name = typeof b === 'string' ? b : b.name;
-    if (!name) continue;
-    try {
-      const snap = await targetBridge.getBodySnapshot(name);
-      const positions = snap.mesh?.positions || [];
-      const triangles = snap.mesh?.triangles || [];
-      const faces = snap.faces || [];
-      const edges = snap.edges || [];
-      const geo = classifyBodyGeometry(positions, triangles, faces, edges);
-      const visible = includeHidden
-        ? true
-        : !tm().hiddenBodies.has(name) && (!alone || alone.includes(name));
-      bodies.push({
-        name,
-        volumeMm3: b.volume ?? b.volume_mm3 ?? null,
-        areaMm2: b.surface_area ?? b.area_mm2 ?? null,
-        bounds: b.bounds ?? b.bbox ?? null,
-        visible,
-        color: tm().bodyColors[name] || null,
-        opacity: tm().bodyOpacity[name] ?? 1,
-        positions,
-        triangles,
-        faces,
-        edges,
-        triFaceIds: geo.triFaceIds,
-        edgeSegments: geo.edgeSegments,
-        edgePolylines: geo.edgePolylines,
-        threads: threads.filter((t) => t.body === name && faces.some((f) => isCut(f, t))),
-      });
-    } catch {
-      bodies.push({
-        name,
-        volumeMm3: null,
-        areaMm2: null,
-        bounds: null,
-        visible: !tm().hiddenBodies.has(name),
-        color: tm().bodyColors[name] || null,
-        opacity: tm().bodyOpacity[name] ?? 1,
-        positions: [],
-        triangles: [],
-        faces: [],
-        edges: [],
-        triFaceIds: [],
-        edgeSegments: [],
-        edgePolylines: [],
-      });
-    }
+  const marks = marksOf(targetBridge, design);
+  const makers = bodyEntries.length ? await makersOf(targetBridge, design, marks) : new Map();
+  const place = (name) => JSON.stringify([name, makers.get(name)?.map((id) => marks.get(id)), threads.filter((t) => t.body === name)]);
+  const measured = new Map();
+  if (!main) {
+    const fresh = bodyEntries.map((b) => b.name).filter((n) => !standing.has(place(n)));
+    const r = fresh.length ? await targetBridge.execute('inspect.measure', { bodies: fresh }).catch(() => targetBridge.inspect(true)) : null;
+    for (const b of r?.bodies || []) measured.set(b.name, b);
   }
+  const now = new Map();
+  for (let b of bodyEntries) {
+    const { name } = b;
+    if (!name) continue;
+    const as = main ? null : standing.get(place(name));
+    if (as) {
+      bodies.push({ ...as, visible: includeHidden || isShown(name, alone), ...lookOf(name) });
+      continue;
+    }
+    b = measured.get(name) ?? b;
+    const own = threads.filter((t) => t.body === name);
+    const made = makers.get(name);
+    const key = made?.length ? JSON.stringify([b, made.map((id) => marks.get(id)), own]) : null;
+    let shape = key && findShape(key);
+    if (!shape) {
+      shape = await readShape(targetBridge, name, own);
+      if (key && shape !== NO_SHAPE) keepShape(key, shape);
+    }
+    const body = { name, volumeMm3: b.volume_mm3 ?? null, areaMm2: b.area_mm2 ?? null, bounds: b.bbox ?? null, shape };
+    if (key) now.set(place(name), body);
+    bodies.push({ ...body, visible: includeHidden || isShown(name, alone), ...lookOf(name) });
+  }
+  if (main) standing = now;
   return { design, bodies };
+}
+
+const isShown = (name, alone) => !tm().hiddenBodies.has(name) && (!alone || alone.includes(name));
+const lookOf = (name) => ({ color: tm().bodyColors[name] || null, opacity: tm().bodyOpacity[name] ?? 1 });
+
+const NO_SHAPE = new Shape({ positions: [], triangles: [], faces: [], edges: [], triFaceIds: [], edgeSegments: [], edgePolylines: [], threads: [] });
+
+/** The engine hands over 16,384 triangles at most. Larger parts go through a file. */
+async function largeMesh(br, name) {
+  const file = path.join(path.dirname(PREVIEW_SYNC_FILE), `mesh-${nextId()}.stl`);
+  try {
+    await br.execute('file.save_mesh', { path: file, bodies: [name], flat_faces: 'compact', curved_faces: 'chord' });
+    return readStl(await fs.promises.readFile(file));
+  } finally {
+    fs.rm(file, { force: true }, () => {});
+  }
+}
+
+/** Mesh, faces and edges of a part. */
+async function readShape(br, name, threads) {
+  try {
+    const { mesh, faces, edges } = await br.getBodySnapshot(name, largeMesh);
+    const { positions = [], triangles = [] } = mesh || {};
+    const { triFaceIds, edgeSegments, edgePolylines } = classifyBodyGeometry(positions, triangles, faces, edges);
+    return new Shape({ positions, triangles, faces, edges, triFaceIds, edgeSegments, edgePolylines, threads: threads.filter((t) => faces.some((f) => isCut(f, t))) });
+  } catch {
+    return NO_SHAPE;
+  }
+}
+
+/** Part -> the features that made and changed it; asked again when a feature other than the open sketch was built. */
+async function makersOf(br, design, marks) {
+  const built = JSON.stringify([br.loaded?.n, design.bodies.map((b) => b.name), [...marks].filter(([id]) => id !== design.active_sketch).map(([, m]) => m)]);
+  if (br.makers?.built !== built) {
+    const r = await br.execute('model.body_features', {}).catch(() => null);
+    br.makers = { built, map: new Map((r?.bodies || []).map((b) => [b.body, b.features.map((f) => f.id)])) };
+  }
+  return br.makers.map;
 }
 
 /**
@@ -887,6 +918,8 @@ function markUsed(detail, sketchId) {
   }
 }
 
+const sketchSlots = new Slots();
+
 async function collectFullState() {
   const { design, bodies: bodySnapshots } = await snapshotBodiesFrom(bridge, false);
   openSketch = design?.active_sketch ?? null;
@@ -909,10 +942,12 @@ async function collectFullState() {
     .filter((t) => planeFrames[t.name])
     .map((t) => ({ id: t.id, name: t.name, frame: planeFrames[t.name], hidden: tm().hiddenPlanes.has(t.name) }));
 
+  // The look at the design has every sketch in full.
+  const inspected = new Map((design?.sketches || []).filter((s) => s.curves && s.points).map((s) => [s.id, s]));
   let activeSketchDetail = null;
   if (design?.active_sketch != null) {
     try {
-      activeSketchDetail = await bridge.execute('sketch.inspect', { sketch: design.active_sketch });
+      activeSketchDetail = inspected.get(design.active_sketch) ?? (await bridge.execute('sketch.inspect', { sketch: design.active_sketch }));
       activeSketchDetail.dimText = tm().dimText[design.active_sketch] || {};
       markHelpers(activeSketchDetail, design.active_sketch);
       markUsed(activeSketchDetail, design.active_sketch);
@@ -931,9 +966,12 @@ async function collectFullState() {
     if (autoIds.has(Number(sid))) continue;
     let detail = null;
     try {
-      detail = await bridge.execute('sketch.inspect', { sketch: sid });
-      markHelpers(detail, sid);
-      markUsed(detail, sid);
+      const open = sid === design.active_sketch;
+      detail = (open && activeSketchDetail) || inspected.get(sid) || (await bridge.execute('sketch.inspect', { sketch: sid }));
+      if (!open || !activeSketchDetail) {
+        markHelpers(detail, sid);
+        markUsed(detail, sid);
+      }
       if (tm().built[sid]?.steps) markDrawn(detail);
     } catch {
       detail = null;
@@ -967,7 +1005,9 @@ async function collectFullState() {
     paramsList = Array.isArray(design?.params) ? design.params : [];
   }
 
+  sketchSlots.only(sketchDetails.map((s) => s.id));
   return {
+    seq: nextId(),
     engine: {
       connected: bridge.ready,
       version: '0.75.0',
@@ -993,7 +1033,7 @@ async function collectFullState() {
     timeline,
     planes,
     hiddenPlanes: [...tm().hiddenPlanes],
-    sketches: sketchDetails,
+    sketches: sketchDetails.map((s) => ({ ...s, detail: !s.detail ? null : s.detail === activeSketchDetail ? 'open' : sketchSlots.get(s.id, s.detail) })),
     images,
     bodies: bodySnapshots,
     isolated: tm().isolated,
@@ -1357,6 +1397,7 @@ async function syncPreviewFile() {
     const revision = (await bridge.inspect(false))?.revision ?? null;
     if (!changed) tab.savedRevision = revision;
     syncedPreviewKey = `${metaState.activeTabId}:${revision ?? 0}:${d?.active_sketch ?? 'none'}`;
+    rememberFile(PREVIEW_SYNC_FILE, marksOf(bridge, d));
   }
   return d;
 }
@@ -1439,7 +1480,7 @@ async function computePreview({ command, params = {}, before = [], or, steps, se
 async function isoCurvesOn(br, bodies, n, isNew) {
   const out = [];
   for (const b of bodies) {
-    for (const f of b.faces) {
+    for (const f of b.shape.faces) {
       const ids = [...String(f.name).matchAll(/F(\d+)/g)].map((m) => Number(m[1]));
       if (/:(start|end)$/.test(f.name) || !ids.length || !isNew(Math.max(...ids))) continue;
       const r = await br.execute('inspect.isocurve', { faces: [f.point ?? f.centroid], count: Math.max(1, Math.min(100, Math.round(n))) }).catch(() => null);
@@ -1504,12 +1545,15 @@ function readJsonBody(req) {
 }
 
 function sendJson(res, status, data) {
-  const body = JSON.stringify(data);
+  const body = encode(data, res.browser);
+  const packed = res.packed && body.length > 2048;
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...(packed && { 'Content-Encoding': 'gzip' }),
   });
-  res.end(body);
+  if (!packed) return void res.end(body);
+  zlib.gzip(body, { level: 3 }, (_, data) => res.end(data));
 }
 
 /** A file name goes into the projects folder, a full path anywhere. Without one of the endings in `known` it gets `ext`. */
@@ -1563,6 +1607,8 @@ async function seedSampleIfEnabled() {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
+  res.browser = req.headers['x-browser'] || null;
+  res.packed = !isNear(req) && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
 
   try {
     if (metaState.viewing && req.method === 'POST' && CHANGING.test(pathname)) return sendJson(res, 423, { error: 'This is an older state of the document. Restore it to change it.' });
@@ -1580,6 +1626,14 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/state' && req.method === 'GET') {
       const state = await bridge.runSerial(() => collectFullState());
       return sendJson(res, 200, state);
+    }
+
+    // A browser that missed something asks for it by number.
+    if (pathname === '/api/shapes' && req.method === 'POST') {
+      const { ids } = await readJsonBody(req);
+      res.browser = null;
+      const all = [...sketchSlots.slots.values(), ...allShapes()].filter((s) => ids?.includes(s.id));
+      return sendJson(res, 200, { bodies: all.map((shape) => ({ shape })) });
     }
 
     if (pathname === '/api/commands' && req.method === 'GET') {
@@ -1666,7 +1720,7 @@ const server = http.createServer(async (req, res) => {
         noteGesture('feature', body.gesture || `feature-${Date.now()}`, depth, state.doc.undo);
         return { result: { ...result, feature: id }, state };
       });
-      broadcast({ type: 'state', state: outcome.state });
+      broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);
     }
 
@@ -1681,7 +1735,7 @@ const server = http.createServer(async (req, res) => {
         const state = await collectFullState();
         return { result, state };
       });
-      broadcast({ type: 'state', state: outcome.state });
+      broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);
     }
 
@@ -1717,7 +1771,7 @@ const server = http.createServer(async (req, res) => {
         const state = await collectFullState();
         return { result, state };
       });
-      broadcast({ type: 'state', state: outcome.state });
+      broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);
     }
 
@@ -1853,7 +1907,7 @@ const server = http.createServer(async (req, res) => {
         }
         return { result, state };
       });
-      broadcast({ type: 'state', state: outcome.state });
+      broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);
     }
 
@@ -1881,7 +1935,7 @@ const server = http.createServer(async (req, res) => {
         syncedPreviewKey = null;
         return { state: await collectFullState() };
       });
-      broadcast({ type: 'state', state: outcome.state });
+      broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);
     }
 
@@ -1907,7 +1961,7 @@ const server = http.createServer(async (req, res) => {
         touchDocument();
         return { state: await collectFullState() };
       });
-      broadcast({ type: 'state', state: outcome.state });
+      broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);
     }
 
@@ -1934,7 +1988,7 @@ const server = http.createServer(async (req, res) => {
         await readPendingMeta(tab);
         return { state: await collectFullState() };
       });
-      broadcast({ type: 'state', state: outcome.state });
+      broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);
     }
 
@@ -1951,7 +2005,7 @@ const server = http.createServer(async (req, res) => {
         await readPendingMeta(target);
         return { state: await collectFullState() };
       });
-      broadcast({ type: 'state', state: outcome.state });
+      broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);
     }
 
@@ -1965,7 +2019,7 @@ const server = http.createServer(async (req, res) => {
         touchDocument();
       }
       const state = await bridge.runSerial(() => collectFullState());
-      broadcast({ type: 'state', state });
+      broadcast({ type: 'state', state }, res);
       return sendJson(res, 200, { state });
     }
 
@@ -1990,7 +2044,7 @@ const server = http.createServer(async (req, res) => {
         activeTab().unsaved = true;
         return { state: await collectFullState() };
       });
-      broadcast({ type: 'state', state: outcome.state });
+      broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);
     }
 
@@ -2042,7 +2096,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (Object.keys(body).some((k) => k !== 'displayName')) touchDocument();
       const state = await bridge.runSerial(() => collectFullState());
-      broadcast({ type: 'state', state });
+      broadcast({ type: 'state', state }, res);
       return sendJson(res, 200, { state });
     }
 
@@ -2067,7 +2121,7 @@ const server = http.createServer(async (req, res) => {
         dropSnapshots(old);
         return { state: await collectFullState() };
       });
-      broadcast({ type: 'state', state: outcome.state });
+      broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);
     }
 
@@ -2088,7 +2142,7 @@ const server = http.createServer(async (req, res) => {
         }
         return { state: await collectFullState() };
       });
-      broadcast({ type: 'state', state: outcome.state });
+      broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);
     }
 
@@ -2112,7 +2166,7 @@ const server = http.createServer(async (req, res) => {
         metaState.displayName = path.basename(target, path.extname(target));
         return { path: target, state: await collectFullState() };
       });
-      broadcast({ type: 'state', state: outcome.state });
+      broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);
     }
 
@@ -2197,7 +2251,7 @@ const server = http.createServer(async (req, res) => {
         for (const t of metaState.tabs) t.unsaved = dirty;
         return { state: await collectFullState() };
       });
-      broadcast({ type: 'state', state: outcome.state });
+      broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);
     }
 
@@ -2217,7 +2271,7 @@ const server = http.createServer(async (req, res) => {
         await carryOn();
         return { state: await collectFullState() };
       });
-      broadcast({ type: 'state', state: outcome.state });
+      broadcast({ type: 'state', state: outcome.state }, res);
       return sendJson(res, 200, outcome);
     }
 
@@ -2274,13 +2328,15 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-const wss = new WebSocketServer({ server, path: '/ws' });
-wss.on('connection', async (ws) => {
+const wss = new WebSocketServer({ server, path: '/ws', perMessageDeflate: { threshold: 2048, zlibDeflateOptions: { level: 3 } } });
+wss.on('connection', async (ws, req) => {
+  ws.browser = new URL(req.url, 'http://localhost').searchParams.get('browser');
+  ws.near = isNear(req);
   wsClients.add(ws);
-  ws.on('close', () => wsClients.delete(ws));
+  ws.on('close', () => (wsClients.delete(ws), forgetBrowser(ws.browser)));
   try {
     const state = await bridge.runSerial(() => collectFullState());
-    ws.send(JSON.stringify({ type: 'state', state }));
+    ws.send(encode({ type: 'state', state }, ws.browser), { compress: !ws.near });
   } catch (err) {
     ws.send(JSON.stringify({ type: 'error', error: err?.message || String(err) }));
   }

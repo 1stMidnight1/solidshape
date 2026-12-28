@@ -31,14 +31,15 @@ function cross(a, b) {
   ];
 }
 function len(a) {
-  return Math.hypot(a[0], a[1], a[2]);
+  return Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
 }
 function norm(a) {
   const l = len(a);
   return l > 1e-12 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 0, 0];
 }
 function dist(a, b) {
-  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  return Math.sqrt(x * x + y * y + z * z);
 }
 function distToLine(p, origin, axisUnit) {
   const v = sub(p, origin);
@@ -58,11 +59,25 @@ function quantVertexKey(v) {
   return `${Math.round(v[0] * 1000)},${Math.round(v[1] * 1000)},${Math.round(v[2] * 1000)}`;
 }
 
+/** Whether a corner of the mesh lies on a flat or round face; null for other faces. */
+function surfaceTest(f) {
+  const NEAR = 4e-3;
+  if (f.surface_type === 'plane' && f.plane_normal && f.point) {
+    const n = norm(f.plane_normal);
+    const d = dot(n, f.point);
+    return (p) => Math.abs(dot(n, p) - d) < NEAR;
+  }
+  const c = f.surface_type === 'cylinder' && f.cylinder;
+  if (!c) return null;
+  const axis = norm(c.axis);
+  return (p) => Math.abs(distToLine(p, c.origin, axis) - c.radius) < NEAR;
+}
+
 /**
  * Cuts the triangle list into one run per face. A run ends where its area and its outline both
- * fit the face. Null when some face does not fit: the mesh is then not in face order.
+ * fit the face; on a flat or round face also where the corners leave its surface. Null when some face does not fit: the mesh is then not in face order.
  */
-function splitByOrder(triArea, triWeld, weldPos, faces, edges) {
+function splitByOrder(triArea, triWeld, triVerts, weldPos, faces, edges) {
   const n = triArea.length;
   const list = [...(faces || [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
   if (!list.length || list.some((f) => !(f.area > 0))) return null;
@@ -82,7 +97,9 @@ function splitByOrder(triArea, triWeld, weldPos, faces, edges) {
     let around = 0;
     let best = null;
     let spare = 3;
+    const on = surfaceTest(f);
     for (let t = at; t < n; t++) {
+      if (on && !triVerts[t].every(on)) break;
       area += triArea[t];
       const w = triWeld[t];
       for (let k = 0; k < 3; k++) {
@@ -99,7 +116,8 @@ function splitByOrder(triArea, triWeld, weldPos, faces, edges) {
       }
       const off = Math.abs(area / f.area - 1);
       if (off < 0.12) {
-        const miss = Math.abs(around - want) / Math.max(want, Math.sqrt(f.area)) + off * 0.2;
+        const more = f.surface_type === 'plane' && t + 1 < n && triVerts[t + 1].every(on) ? 0.02 : 0;
+        const miss = Math.abs(around - want) / Math.max(want, Math.sqrt(f.area)) + off * 0.2 + more;
         if (!best || miss < best.miss) best = { t, miss };
       }
       if (area > f.area * 1.12 && spare-- <= 0) break;
@@ -109,6 +127,31 @@ function splitByOrder(triArea, triWeld, weldPos, faces, edges) {
     while (at <= best.t) ids[at++] = f.index ?? i;
   }
   return ids;
+}
+
+/** Points and triangles of a binary STL file; corners at the same place become one point. */
+export function readStl(buf) {
+  const positions = [];
+  const triangles = [];
+  const seen = new Map();
+  const count = buf.readUInt32LE(80);
+  for (let i = 0; i < count; i++) {
+    const t = [];
+    for (let k = 0; k < 3; k++) {
+      const at = 96 + i * 50 + k * 12;
+      const v = [buf.readFloatLE(at), buf.readFloatLE(at + 4), buf.readFloatLE(at + 8)];
+      const key = `${Math.round(v[0] * 1e4)},${Math.round(v[1] * 1e4)},${Math.round(v[2] * 1e4)}`;
+      let n = seen.get(key);
+      if (n === undefined) {
+        seen.set(key, (n = positions.length));
+        // Four decimals: the file has no more to give.
+        positions.push(v.map((x) => Math.round(x * 1e4) / 1e4));
+      }
+      t.push(n);
+    }
+    triangles.push(t);
+  }
+  return { positions, triangles };
 }
 
 /**
@@ -202,7 +245,7 @@ export function classifyBodyGeometry(positions, triangles, faces, edges) {
   const candidateFaces = new Array(triCount);
   const weldPos = [];
   for (let i = 0; i < positions.length; i++) weldPos[weldIdx[i]] ??= positions[i];
-  const inOrder = splitByOrder(triArea, triWeld, weldPos, faces, edges);
+  const inOrder = splitByOrder(triArea, triWeld, triVerts, weldPos, faces, edges);
   const triFaceIds = inOrder ?? new Array(triCount).fill(-1);
 
   for (let t = 0; t < triCount && !inOrder; t++) {

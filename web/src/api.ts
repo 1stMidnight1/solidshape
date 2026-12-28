@@ -1,15 +1,59 @@
 import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse } from './types';
 
+/** Names this window to the server, which then sends only what the window does not have yet. */
+const BROWSER = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+/** Large things the server sends once and then calls by number: parts and sketches. Those not named for a while go. */
+const shapes = new Map<number, { data: any; tick: number }>();
+const KEEP = 30;
+let tick = 0;
+
+/** What stands in an answer in place of a part's shape. */
+type Packed = { shape?: number; detail?: unknown };
+
+/** Puts the large things back into an answer of the server. */
+async function unpack(msg: any): Promise<any> {
+  if (!msg?.shapes) return msg;
+  tick++;
+  for (const [id, data] of Object.entries(msg.shapes)) shapes.set(Number(id), { data, tick });
+  delete msg.shapes;
+  // A state comes by itself or along with an answer.
+  const state = msg.state ?? (msg.timeline ? msg : null);
+  const lists = [msg.bodies, msg.ghostBodies, msg.baseBodies, msg.state?.bodies].filter(Array.isArray) as Packed[][];
+  const ids = [...lists.flat().map((b) => b.shape), ...(state?.sketches || []).map((s: Packed) => s.detail)].filter((x): x is number => typeof x === 'number');
+  const missing = ids.filter((id) => !shapes.has(id));
+  if (missing.length) {
+    const more = await fetch('/api/shapes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: missing }) }).then((r) => r.json());
+    for (const [id, data] of Object.entries(more.shapes || {})) shapes.set(Number(id), { data, tick });
+  }
+  const take = (id: number) => {
+    const s = shapes.get(id);
+    if (!s) throw new Error('A part did not arrive. Reload the page.');
+    s.tick = tick;
+    return s.data;
+  };
+  for (const list of lists) for (const [i, { shape, ...rest }] of list.entries()) if (typeof shape === 'number') list[i] = { ...rest, ...take(shape) };
+  for (const s of state?.sketches || []) s.detail = s.detail === 'open' ? state.activeSketchDetail : typeof s.detail === 'number' ? take(s.detail) : s.detail;
+  for (const [id, s] of shapes) if (s.tick < tick - KEEP) shapes.delete(id);
+  return msg;
+}
+
+/** Shows a state the server sent, set with the connection. */
+let deliver: ((state: AppState) => void) | null = null;
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      'X-Browser': BROWSER,
       ...(init?.headers || {}),
     },
   });
-  const data = await res.json().catch(() => ({}));
+  const data = await unpack(await res.json().catch(() => ({})));
   if (!res.ok) throw Object.assign(new Error(data?.error || `Request failed (${res.status})`), { status: res.status });
+  // Other windows hear of a change by themselves; the one that made it gets it here.
+  if (data.state && init?.method === 'POST') deliver?.(data.state);
   return data as T;
 }
 
@@ -200,15 +244,16 @@ export function connectWebSocket(
   let ws: WebSocket | null = null;
   let closed = false;
   let timer: number | undefined;
+  deliver = onState;
 
   const connect = () => {
     if (closed) return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+    ws = new WebSocket(`${proto}//${window.location.host}/ws?browser=${BROWSER}`);
     ws.onopen = () => onStatus(true);
-    ws.onmessage = (ev) => {
+    ws.onmessage = async (ev) => {
       try {
-        const msg = JSON.parse(ev.data);
+        const msg = await unpack(JSON.parse(ev.data));
         if (msg.type === 'state' && msg.state) onState(msg.state);
         else for (const fn of listeners) fn(msg);
       } catch {
@@ -225,6 +270,7 @@ export function connectWebSocket(
   connect();
   return () => {
     closed = true;
+    deliver = null;
     if (timer) window.clearTimeout(timer);
     ws?.close();
   };

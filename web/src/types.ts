@@ -302,7 +302,16 @@ export type SketchTool =
   | 'split'
   | 'sketchFillet'
   | 'sketchChamfer'
-  | 'offset';
+  | 'offset'
+  | 'slot'
+  | 'mirror'
+  | 'lineMid'
+  | 'rectAligned'
+  | 'circle3'
+  | 'ellipse'
+  | 'arcTangent'
+  | 'arcCenter'
+  | 'polygonOuter';
 
 export type VisualStyle = 'shadedEdges' | 'shaded' | 'wireframe';
 

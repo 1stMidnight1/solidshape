@@ -163,8 +163,8 @@ export const App: React.FC = () => {
   const sketchRef = useRef<SketchTools | null>(null);
   if (!sketchRef.current) {
     sketchRef.current = new SketchTools(rig, {
-      run: async (command, params) => {
-        const r = await api.execute(command, params);
+      run: async (command, params, gesture) => {
+        const r = await api.execute(command, params, undefined, gesture);
         const detail = r.state.activeSketchDetail;
         const frame = sketchFrame(detail);
         // The next step in the queue needs the new geometry before React has drawn it.
@@ -173,6 +173,10 @@ export const App: React.FC = () => {
         return { result: r.result, detail };
       },
       error: (m) => fail(m),
+      hint: (m) => {
+        window.clearTimeout(timer.current);
+        setNotice(m ? { text: m, error: false } : null);
+      },
       setTool: (t) => setTool(t),
     });
   }

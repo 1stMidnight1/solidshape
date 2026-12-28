@@ -130,6 +130,63 @@ export function chainOf(curves: SketchCurve[]): Run[] | null {
   return rest.length ? null : out;
 }
 
+/** Connected curves together, in as many chains as they form. */
+export function chainsOf(curves: SketchCurve[]): Run[][] {
+  const rest = [...curves];
+  const out: Run[][] = [];
+  while (rest.length) {
+    const group = [rest.shift()!];
+    for (let i = 0; i < rest.length; i++) {
+      if (!group[0].start_at || !chainOf([...group, rest[i]])) continue;
+      group.push(...rest.splice(i, 1));
+      i = -1;
+    }
+    out.push(chainOf(group)!);
+  }
+  return out;
+}
+
+/** The round ends of a slot along a chain, each running from its right side to its left. */
+export function slotCaps(chain: Run[], r: number): Array<{ curve: SketchCurve; center: string }> {
+  const first = chain[0];
+  const last = chain[chain.length - 1];
+  if (!first.c.start_at || dist2(first.a, last.b) < NEAR) return [];
+  return [
+    { run: first, at: first.a, start: !first.back },
+    { run: last, at: last.b, start: last.back },
+  ].map(({ run, at, start }) => {
+    const u = inward(run.c, start);
+    const n: Vec2 = [u[1], -u[0]];
+    return {
+      center: String(run.c[start ? 'start' : 'end'] ?? `${run.c.id}.${start ? 'start' : 'end'}`),
+      curve: { type: 'arc', center_at: at, radius: r, start_at: add2(at, n, -r), end_at: add2(at, n, r) } as SketchCurve,
+    };
+  });
+}
+
+/** Direction in which a curve leaves the sketch at one of its ends. */
+export function outward(detail: SketchDetail, at: Vec2): { dir: Vec2; ref: string } | null {
+  for (const c of detail.curves || []) {
+    if (c.helper || !c.start_at || !c.end_at) continue;
+    for (const end of ['start', 'end'] as const) {
+      if (dist2(c[`${end}_at`] as Vec2, at) > NEAR) continue;
+      const u = inward(c, end === 'start');
+      return { dir: [-u[0], -u[1]], ref: String(c[end] ?? `${c.id}.${end}`) };
+    }
+  }
+  return null;
+}
+
+export function tangentArc(from: Vec2, dir: Vec2, to: Vec2): SketchCurve | null {
+  const w = sub2(to, from);
+  const n: Vec2 = [-dir[1], dir[0]];
+  const h = dot2(w, n);
+  if (Math.abs(h) < 1e-6) return null;
+  const k = dot2(w, w) / (2 * h);
+  const arc = { type: 'arc', center_at: add2(from, n, k), radius: Math.abs(k) };
+  return k > 0 ? { ...arc, start_at: from, end_at: to } : { ...arc, start_at: to, end_at: from };
+}
+
 /** Middle of a curve and the unit normal on the left of its own direction. */
 export function middleOf(c: SketchCurve): { at: Vec2; left: Vec2 } {
   if (c.type === 'circle') return { at: add2(c.center_at!, [0, 1], c.radius!), left: [0, -1] };

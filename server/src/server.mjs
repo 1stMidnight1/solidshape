@@ -60,6 +60,9 @@ function freshTabMeta() {
     dimText: {},
     /** sketchId -> curves the engine adds to hold a shape together, like a centre rectangle's diagonals. */
     helpers: {},
+    /** Runs of engine steps that one click or drag made, as [undo depth before, after]: undone as one. */
+    gestures: [],
+    undoDepth: 0,
   };
 }
 
@@ -405,6 +408,16 @@ function markOffsets(detail) {
   }
 }
 
+/** Keeps which undo steps belong to one click or drag in the sketcher. */
+function noteGesture(command, id, before, after) {
+  const meta = tm();
+  if (command === 'edit.undo' || command === 'edit.redo' || after <= before) return;
+  if (!id) return;
+  const last = meta.gestures.at(-1);
+  if (last && last[2] === id && last[1] === before) last[1] = after;
+  else meta.gestures.push([before, after, id]);
+}
+
 function markHelpers(detail, sketchId) {
   const ids = tm().helpers[sketchId];
   if (ids) for (const c of detail.curves || []) if (ids.includes(c.id)) c.helper = true;
@@ -412,6 +425,10 @@ function markHelpers(detail, sketchId) {
 
 async function collectFullState() {
   const { design, bodies: bodySnapshots } = await snapshotBodiesFrom(bridge, false);
+  const meta = tm();
+  meta.undoDepth = design?.undo ?? 0;
+  // What was undone and has been replaced by a new step can't be redone.
+  if (!design?.redo) meta.gestures = meta.gestures.filter(([, to]) => to <= meta.undoDepth);
   // Asked first: reading the planes below syncs the preview file, which moves the revision on.
   // That sync saves the document too, so the engine's own dirty flag says nothing here.
   const dirty = isChanged(activeTab(), design) || metaState.tabs.some((t) => t.unsaved);
@@ -805,7 +822,10 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: 'Missing command id' });
       }
       const outcome = await bridge.runSerial(async () => {
+        const depth = tm().undoDepth;
+        const run = tm().gestures.find(([from, to]) => (command === 'edit.undo' ? to === depth : command === 'edit.redo' && from === depth));
         let result = await bridge.execute(command, params);
+        if (run) for (let i = run[1] - run[0]; i > 1; i--) result = await bridge.execute(command, params).catch(() => result);
         // Saving stores the studio's own data in the file as one design-properties step; undo skips over it.
         if (command === 'edit.undo' && /propert|metadata/i.test(String(result?.undone || ''))) {
           // With nothing before the save there is nothing left to undo.
@@ -817,11 +837,23 @@ const server = http.createServer(async (req, res) => {
         }
         syncedPreviewKey = null;
         const state = await collectFullState();
+        noteGesture(command, body.gesture, depth, state.doc.undo);
         if (command === 'sketch.rectangle.center' && state.activeSketchDetail) {
           const slanted = (c) => c.start_at && c.end_at && Math.abs(c.start_at[0] - c.end_at[0]) > 1e-9 && Math.abs(c.start_at[1] - c.end_at[1]) > 1e-9;
           const made = new Set(result?.created?.curves || []);
           const diagonals = state.activeSketchDetail.curves.filter((c) => made.has(c.id) && slanted(c)).map((c) => c.id);
           (tm().helpers[state.activeSketch] ||= []).push(...diagonals);
+          markHelpers(state.activeSketchDetail, state.activeSketch);
+        }
+        // The axes that hold an ellipse and the second circle that holds a polygon are never shown.
+        const props =
+          command === 'sketch.ellipse'
+            ? (result?.created?.curves || []).filter((id) => !(result.curves || []).includes(id))
+            : command === 'sketch.polygon.circumscribed'
+            ? (result?.created?.curves || []).filter((id) => ![...(result.curves || []), result.support_circle].includes(id))
+            : [];
+        if (props.length && state.activeSketchDetail) {
+          (tm().helpers[state.activeSketch] ||= []).push(...props);
           markHelpers(state.activeSketchDetail, state.activeSketch);
         }
         // The engine does not keep where a dimension's text was put.

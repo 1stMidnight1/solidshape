@@ -17,10 +17,10 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getState: () => requestJson<AppState>('/api/state'),
-  execute: <R = Record<string, any>>(command: string, params: Record<string, unknown> = {}, ui?: FeatureUi) =>
+  execute: <R = Record<string, any>>(command: string, params: Record<string, unknown> = {}, ui?: FeatureUi, gesture?: string) =>
     requestJson<{ result: R; state: AppState }>('/api/execute', {
       method: 'POST',
-      body: JSON.stringify({ command, params, ui }),
+      body: JSON.stringify({ command, params, ui, gesture }),
     }),
   inspectFeature: (feature: number | string) =>
     requestJson<{

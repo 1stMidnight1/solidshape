@@ -466,7 +466,7 @@ export class StudioScene {
       );
       const ends = [
         ...(s.detail.points || []).filter((p) => /^p\d+$/.test(String(p.id)) && !p.link && p.at).map((p) => p.at!),
-        ...(s.detail.curves || []).filter((c) => isDrawn(c) && !isImprint(c) && c.center_at && (c.type === 'circle' || c.type === 'arc')).map((c) => c.center_at!),
+        ...(s.detail.curves || []).filter((c) => isDrawn(c) && !isImprint(c) && c.center_at && (c.type === 'circle' || c.type === 'arc' || c.type === 'ellipse')).map((c) => c.center_at!),
       ];
       if (ends.length) {
         const g = new THREE.BufferGeometry().setFromPoints(ends.map((at) => s.basis.to3(at)));

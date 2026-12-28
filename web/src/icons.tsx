@@ -159,6 +159,22 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M3 10h14" strokeDasharray="2.5 2.5" /></svg>;
     case 'trim':
       return <svg {...s}><path d="M4 16 14 4M4 10h12" /><path d="m11 7 4 4" stroke="var(--ss-accent)" /></svg>;
+    case 'lineMid':
+      return <svg {...s}><path d="M4 16 16 4" /><circle cx="10" cy="10" r="1.8" fill="var(--ss-accent)" stroke="none" /></svg>;
+    case 'rectAligned':
+      return <svg {...s}><path d="M7.5 3.5 17 9l-4.5 7.5L3 11Z" /></svg>;
+    case 'circle3':
+      return <svg {...s}><circle cx="10" cy="10" r="6.2" /><g fill="var(--ss-accent)" stroke="none"><circle cx="5.6" cy="5.6" r="1.7" /><circle cx="14.4" cy="5.6" r="1.7" /><circle cx="10" cy="16.2" r="1.7" /></g></svg>;
+    case 'ellipse':
+      return <svg {...s}><ellipse cx="10" cy="10" rx="7.5" ry="4.5" transform="rotate(-30 10 10)" /><circle cx="10" cy="10" r="1.2" fill="var(--ss-accent)" stroke="none" /></svg>;
+    case 'arcTangent':
+      return <svg {...s}><path d="M3 5h6" /><path d="M9 5a5.5 5.5 0 0 1 0 11" stroke="var(--ss-accent)" /><circle cx="9" cy="5" r="1.3" fill="currentColor" stroke="none" /></svg>;
+    case 'arcCenter':
+      return <svg {...s}><path d="M4 9A8 8 0 0 1 16 9" /><circle cx="10" cy="14.5" r="1.7" fill="var(--ss-accent)" stroke="none" /></svg>;
+    case 'polygonOuter':
+      return <svg {...s}><path d="M10 3.5 15.6 6.8v6.4L10 16.5l-5.6-3.3V6.8Z" /><circle cx="10" cy="10" r="7.6" stroke="var(--ss-accent)" strokeDasharray="3 2" /></svg>;
+    case 'slot':
+      return <svg {...s}><rect x="2.5" y="6" width="15" height="8" rx="4" /><path d="M6.5 10h7" stroke="var(--ss-accent)" strokeDasharray="2 1.5" /></svg>;
     case 'extend':
       return <svg {...s}><path d="M3 10h6M16.5 3.5v13" /><path d="M9 10h7m-3-2.6 3 2.6-3 2.6" stroke="var(--ss-accent)" /></svg>;
     case 'sketchSplit':

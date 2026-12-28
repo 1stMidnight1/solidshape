@@ -580,6 +580,7 @@ input[type="text"], input[type="number"] {
 .ss-ov-lit.thick { stroke-width: 4.6; }
 .ss-ov-lit.owner { stroke: #f2ee77; stroke-width: 4.5; }
 .ss-ov-draft { fill: none; stroke: #4a9fc4; stroke-width: 1.8; }
+.ss-ov-draft.dash { stroke-dasharray: 9 3 2 3; }
 .ss-ov-draft-end { fill: #4a9fc4; }
 .ss-ov-guide { stroke: #f0a41e; stroke-width: 1; stroke-dasharray: 4 3; }
 .ss-ov-snap { fill: none; stroke: #d99a2b; stroke-width: 1.5; }

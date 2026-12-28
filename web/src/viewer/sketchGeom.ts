@@ -94,6 +94,15 @@ export function curvePoints(c: SketchCurve): Vec2[] {
     pts[n] = c.end_at;
     return pts;
   }
+  if (c.type === 'ellipse' && c.center_at && c.major_at && c.minor_radius) {
+    const u = sub2(c.major_at as Vec2, c.center_at);
+    const n = norm2(u);
+    const b = Number(c.minor_radius);
+    return Array.from({ length: 97 }, (_, i) => {
+      const a = ((i % 96) / 96) * Math.PI * 2;
+      return add2(add2(c.center_at!, u, Math.cos(a)), [-n[1], n[0]], Math.sin(a) * b);
+    });
+  }
   if (Array.isArray(c.points) && c.points.length >= 2 && Array.isArray(c.points[0])) return c.points as Vec2[];
   if (c.start_at && c.end_at) return [c.start_at, c.end_at];
   return [];
@@ -399,6 +408,8 @@ export function dimShape(detail: SketchDetail, k: Record<string, unknown>): DimS
     }
     case 'offset_distance': {
       const out = (detail.curves || []).find((c) => String(c.id) === String(k.output));
+      const cap = slotCap(detail, k);
+      if (cap) return { kind: 'diameter', c: cap.center_at!, r: cap.radius!, value: value * 2 };
       return out ? offsetShape(detail, out, value) : null;
     }
     default: {
@@ -410,6 +421,22 @@ export function dimShape(detail: SketchDetail, k: Record<string, unknown>): DimS
       return null;
     }
   }
+}
+
+/** A slot is an offset to both sides, closed by arcs: the arc at one end, when this is one. */
+export function slotCap(detail: SketchDetail, k: Record<string, unknown>): SketchCurve | null {
+  if (k.type !== 'offset_distance') return null;
+  const all = detail.constraints as Array<Record<string, unknown>>;
+  if (!all.some((o) => o.id !== k.id && o.type === k.type && o.param === k.param)) return null;
+  const out = (detail.curves || []).find((c) => String(c.id) === String(k.output));
+  if (!out?.start_at || !out.end_at) return null;
+  const ends = [out.start_at, out.end_at];
+  const caps = (detail.curves || []).filter(
+    (c) =>
+      c.type === 'arc' && c.id !== out.id && c.start_at && c.end_at && Math.abs(c.radius! - Number(k.value)) < 1e-4 &&
+      ends.some((e) => dist2(e, c.start_at!) < 1e-4 || dist2(e, c.end_at!) < 1e-4)
+  );
+  return caps.find((c) => ends[0] && (dist2(ends[0], c.start_at!) < 1e-4 || dist2(ends[0], c.end_at!) < 1e-4)) ?? caps[0] ?? null;
 }
 
 /** The curve an offset was made from is the one lying alongside it at that distance. */
@@ -449,6 +476,7 @@ function offsetShape(detail: SketchDetail, out: SketchCurve, value: number): Dim
 export function dimTextAt(detail: SketchDetail, k: Record<string, unknown>, s: DimShape, px: number): Vec2 {
   const placed = detail.dimText?.[String(k.id)];
   if (placed) return placed;
+  if (k.type === 'offset_distance' && s.kind === 'diameter') return [s.c[0], s.c[1] + s.r + 94 * px];
   if (k.type === 'offset_distance' && s.kind === 'linear') return [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2];
   if (s.kind === 'linear') {
     const legs = chamferLegs(detail, k);
@@ -467,12 +495,12 @@ function chamferLegs(detail: SketchDetail, k: Record<string, unknown>): Vec2 | n
   return (twin && detail.points?.[twin.q as number]?.at) || null;
 }
 
-/** Chamfers made together share their sizes, which are shown on the first one only. */
+/** Slots have one size for both sides; chamfers made together share their sizes, which are shown on the first one only. */
 export function shownDims(detail: SketchDetail) {
   const seen = new Set<unknown>();
   return (detail.constraints || []).filter((k) => {
     if (!/Dimension$/.test(String(k.name))) return false;
-    if (!isLeg(detail, k)) return true;
+    if (!isLeg(detail, k) && k.type !== 'offset_distance') return true;
     if (seen.has(k.param)) return false;
     seen.add(k.param);
     return true;

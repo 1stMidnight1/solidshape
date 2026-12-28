@@ -1,4 +1,4 @@
-import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as THREE from 'three';
 import type {
   Accept,
@@ -81,6 +81,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   const sceneRef = useRef<StudioScene | null>(null);
   const [hover, setHover] = useState<SelectionItem | null>(null);
   const [ready, setReady] = useState(0);
+  const measured = useSyncExternalStore(sketch.subscribe, () => sketch.picks);
 
   const models = useMemo(() => props.pickBodies.filter((b) => b.visible && b.triangles.length).map(bodyModel), [props.pickBodies]);
 
@@ -148,8 +149,8 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   };
 
   // Handlers read the latest props through this, so the listeners are attached once.
-  const live = useRef({ props, world, active, hover, others: sketches });
-  live.current = { props, world, active, hover, others: sketches };
+  const live = useRef({ props, world, active, hover, others: sketches, planes });
+  live.current = { props, world, active, hover, others: sketches, planes };
 
   /* ------------------------------------------------------------ camera */
 
@@ -256,9 +257,10 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   useEffect(() => {
     const faint = props.ghosts.some((g) => g.cut);
     const marks: Mark[] = selection.map((item) => ({ item, style: inDialog ? 'dialog' : 'select', faint }));
+    for (const p of measured) if (p.item) marks.push({ item: p.item, style: 'select' });
     sceneRef.current?.setMarks('marks', marks, models, planes, allSketches);
-  }, [selection, inDialog, models, planes, allSketches, ready]);
-  const shownHover = hover ?? (active && props.listHover?.kind === 'plane' ? null : props.listHover);
+  }, [selection, measured, inDialog, models, planes, allSketches, ready]);
+  const shownHover = hover ?? props.listHover;
   useEffect(() => {
     const on = shownHover && !selection.some((s) => s.kind === shownHover.kind && s.id === shownHover.id);
     sceneRef.current?.setMarks('hover', on ? [{ item: shownHover, style: 'hover' }] : [], models, planes, allSketches);
@@ -274,16 +276,34 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   const pick = (x: number, y: number) => {
     const { world: w, props: p, active: a, others } = live.current;
     if (a && brings(sketch.tool)) return pickAt({ ...w, sketches: others }, x, y, { kinds: sketch.tool === 'use' ? ['edge', 'face', 'vertex', 'sketchCurve', 'sketchPoint'] : ['face', 'edge', 'sketchCurve'] });
-    if (a) return pickAt(w, x, y, { kinds: ['sketchPoint', 'sketchCurve', 'origin', ...(sketch.tool === 'select' ? (['region'] as const) : [])] });
+    if (a) {
+      const own = (...kinds: SelectionItem['kind'][]) => pickAt(w, x, y, { kinds });
+      return (
+        own('sketchPoint', 'origin') ??
+        outside(x, y, ['vertex', 'sketchPoint']) ??
+        own('sketchCurve') ??
+        outside(x, y, ['edge', 'sketchCurve']) ??
+        (sketch.tool === 'select' ? own('region') : null) ??
+        outside(x, y, ['plane'])
+      );
+    }
     return pickAt(w, x, y, p.accept);
   };
+  /** What a sketch can refer to outside itself. */
+  const outside = (x: number, y: number, kinds: SelectionItem['kind'][]) => {
+    const { world: w, active: a, others, planes: all } = live.current;
+    if (!a) return null;
+    const crossing = all.filter((p) => !p.faint && Math.abs(new Basis(p.frame).n.dot(a.basis.n)) < 1 - 1e-6);
+    return pickAt({ ...w, sketches: others, planes: crossing }, x, y, { kinds, borders: sketch.tool === 'select' });
+  };
+  sketch.outside = (x, y) => outside(x, y, ['vertex', 'sketchPoint']) ?? outside(x, y, ['edge', 'sketchCurve']) ?? outside(x, y, ['plane']);
   pump.current = () => {
     const c = cursor.current;
     if (!c) return;
     cursor.current = null;
     if (drawing()) {
-      if (live.current.hover) setHover(null);
       sketch.move(c.x, c.y);
+      if (!same(sketch.hoverItem, live.current.hover)) setHover(sketch.hoverItem);
       return;
     }
     const next = pick(c.x, c.y);
@@ -333,7 +353,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       let entity: string | undefined;
       if (mode === 'drag') {
         const hit = pick(p.x, p.y);
-        entity = hit?.kind === 'sketchPoint' || hit?.kind === 'sketchCurve' ? hit.ref : undefined;
+        entity = (hit?.kind === 'sketchPoint' || hit?.kind === 'sketchCurve') && hit.sketch === live.current.active!.id ? hit.ref : undefined;
         dragFrom = sketch.basis?.hit(rig.ray(p.x, p.y).ray) ?? null;
       }
       press = { ...p, button: e.button, mode, moved: false, pivot: mode === 'orbit' ? pivotAt(p) : new THREE.Vector3(), entity, id: `${Date.now()}` };

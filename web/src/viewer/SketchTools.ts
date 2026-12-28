@@ -1,4 +1,4 @@
-import type { SelectionItem, SketchCurve, SketchDetail, SketchTool, Vec2 } from '../types';
+import type { Frame, SelectionItem, SketchCurve, SketchDetail, SketchTool, Vec2 } from '../types';
 import { toThree, type CameraRig } from './rig';
 import {
   Basis,
@@ -40,6 +40,7 @@ import {
 } from './modify';
 import { copies, countLabels, middleOfAll, newPattern, sweepOf, turned, type CountLabel, type PatternDraft } from './pattern';
 import { MAX_DEGREE, naturalHandles } from './spline';
+import { planConstraint, type Held, type Shape, type Step } from './constrain';
 
 /** Tools that change what is already drawn, instead of drawing. */
 const MODIFY: SketchTool[] = ['trim', 'extend', 'split', 'sketchFillet', 'sketchChamfer', 'offset', 'slot', 'mirror', 'patternLinear', 'patternCircular'];
@@ -61,6 +62,8 @@ export interface SketchHost {
   /** Tells what the tool waits for; null takes it away. */
   hint(message: string | null): void;
   setTool(tool: SketchTool): void;
+  /** Where a plane of the Part Studio lies. */
+  frame(plane: string): Frame | null;
   /** Makes curves of the outline of the sketch's face part of the drawing. */
   adopt(sketch: number, ids: string[]): Promise<void>;
   /** Keeps where the texts of sizes and labels are. */
@@ -125,6 +128,8 @@ export interface PendingDim {
 }
 
 export interface DimPick {
+  /** Something outside the sketch; it gets a name in the sketch when the dimension is made. */
+  item?: SelectionItem;
   ref: string;
   at?: Vec2;
   line?: [Vec2, Vec2];
@@ -149,7 +154,8 @@ export type ValueBox =
       fresh?: boolean;
       lit?: string[];
       /** The box shows twice what the parameter holds: a slot's width. */
-      half?: boolean;
+      /** The engine's size is worked out from the shown one: half of it, or what is left of a full turn. */
+      wrap?: 'half' | 'turn';
       /** Dimension asked for after this one. */
       then?: string;
     };
@@ -209,6 +215,10 @@ export class SketchTools {
   /** Dragged across curves with the trim tool. */
   trail: Vec2[] = [];
   private woken: string[] = [];
+  /** Finds edges, vertices, planes and other sketches under the cursor. Set by the view. */
+  outside: (x: number, y: number) => SelectionItem | null = () => null;
+  /** What the dimension tool would take from outside the sketch. */
+  hoverItem: SelectionItem | null = null;
   private queue: Promise<void> = Promise.resolve();
   /** Commands on their way to the server. */
   busy = 0;
@@ -278,6 +288,7 @@ export class SketchTools {
     this.pattern = null;
     this.held = null;
     this.hoverRef = null;
+    this.hoverItem = null;
     this.hoverAt = null;
     this.extending = null;
     this.trail = [];
@@ -423,7 +434,11 @@ export class SketchTools {
     if (this.box || this.tally) return;
     if (this.rested && Math.hypot(x - this.rested.x, y - this.rested.y) < 3) return;
     this.rested = null;
-    if (this.tool === 'dimension') this.hoverRef = this.entityAt(x, y)?.ref ?? null;
+    if (this.tool === 'dimension') {
+      const e = this.entityAt(x, y);
+      this.hoverItem = e?.item ?? null;
+      this.hoverRef = e && !e.item ? e.ref : null;
+    }
     else if (modifies(this.tool)) this.hoverModify(x, y);
     else if (this.tool !== 'select' && this.tool !== 'constraint') {
       this.snap = this.findSnap(x, y);
@@ -454,6 +469,7 @@ export class SketchTools {
   }
 
   leave() {
+    this.hoverItem = null;
     this.snap = null;
     this.cursor = null;
     this.hoverRef = null;
@@ -1178,10 +1194,9 @@ export class SketchTools {
   /* -------------------------------------------------------------- from the model */
 
   /** A click with Use or Intersection. */
-  bring(item: SelectionItem) {
+  bring(item: SelectionItem, use = this.tool === 'use') {
     const ref = modelRef(item);
     if (!ref) return;
-    const use = this.tool === 'use';
     void this.enqueue(async () => {
       try {
         const { result } = await this.run(use ? 'sketch.project' : 'sketch.intersect', { refs: [ref] });
@@ -1526,7 +1541,155 @@ export class SketchTools {
       const r = d(q.at) + (isImprint(c) ? 0.5 : 0);
       if (r < CURVE_PX && (!best || r < best.d)) best = { d: r, pick: { ref: String(c.id), line: linePair(c) ?? undefined, curve: c } };
     }
-    return best ? (best as { pick: DimPick }).pick : null;
+    if (best) return (best as { pick: DimPick }).pick;
+    const item = this.outside(x, y);
+    return item && this.asPick(item);
+  }
+
+  /** Something outside the sketch as it falls on the sketch plane. */
+  private asPick(item: SelectionItem): DimPick | null {
+    const b = this.basis!;
+    const to = (p: [number, number, number]) => b.to2(toThree(p));
+    const base = { item, ref: `${item.kind}:${item.id}` };
+    const shape = this.shapeOf(item);
+    if (shape === 'point') return item.point ? { ...base, at: to(item.point) } : null;
+    if (shape === 'line') {
+      const line = item.kind === 'plane' ? this.crossing(item.id) : item.ends ? ([to(item.ends[0]), to(item.ends[1])] as [Vec2, Vec2]) : null;
+      return line && { ...base, line };
+    }
+    if (shape === 'round' && item.axis && item.rim) {
+      const c = to(item.axis.origin);
+      return { ...base, curve: { type: 'circle', center_at: c, radius: dist2(c, to(item.rim)) } };
+    }
+    return null;
+  }
+
+  /** The line a plane makes on the sketch plane; null when it is parallel to it. */
+  private crossing(plane: string): [Vec2, Vec2] | null {
+    const frame = this.host.frame(plane);
+    const b = this.basis;
+    if (!frame || !b) return null;
+    const p = new Basis(frame);
+    const n: Vec2 = [p.n.dot(b.x), p.n.dot(b.y)];
+    const l = Math.hypot(...n);
+    if (l < 1e-6) return null;
+    const u: Vec2 = [n[0] / l, n[1] / l];
+    // How far the plane is from the sketch's origin, measured in the sketch plane.
+    const d = p.to3([0, 0]).sub(b.to3([0, 0])).dot(p.n) / l;
+    const at: Vec2 = [u[0] * d, u[1] * d];
+    return [add2(at, [-u[1], u[0]], -75), add2(at, [-u[1], u[0]], 75)];
+  }
+
+  shapeOf(item: SelectionItem): Shape | null {
+    if (item.kind === 'origin' || item.kind === 'vertex' || item.kind === 'sketchPoint') return 'point';
+    if (item.kind === 'plane') return this.crossing(item.id) ? 'line' : null;
+    if (this.isOwn(item)) {
+      const c = this.curve(item.ref!);
+      return !c ? null : c.type === 'line' ? 'line' : c.type === 'circle' || c.type === 'arc' ? 'round' : c.type === 'ellipse' ? 'ellipse' : 'spline';
+    }
+    if (item.kind !== 'edge' && item.kind !== 'sketchCurve') return null;
+    const n = this.basis!.n;
+    if (item.dir) return Math.abs(toThree(item.dir).dot(n)) > 1 - 1e-6 ? 'point' : 'line';
+    if (item.axis) return Math.abs(toThree(item.axis.dir).dot(n)) > 1 - 1e-6 ? 'round' : 'ellipse';
+    return 'spline';
+  }
+  private isOwn(item: SelectionItem) {
+    return (item.kind === 'sketchCurve' || item.kind === 'sketchPoint') && item.sketch === Number(this.detail?.id ?? this.detail?.sketch);
+  }
+
+  /* -------------------------------------------------------------- constraints */
+
+  /** Applies a constraint to what is selected. False: it needs more entities. */
+  constrain(command: string, items: SelectionItem[]): boolean {
+    if (!this.detail || !this.basis) return false;
+    const held: Held[] = [];
+    for (const item of items) {
+      const shape = this.shapeOf(item);
+      if (shape) held.push({ item, shape, own: this.isOwn(item) || item.kind === 'origin' });
+    }
+    const plan = held.length < items.length ? { error: 'This constraint cannot be applied to the selected entities.' } : planConstraint(command, held);
+    if (!plan) return false;
+    if (!Array.isArray(plan)) {
+      this.host.error(plan.error);
+      return true;
+    }
+    void this.enqueue(async () => {
+      const made: string[] = [];
+      try {
+        for (const step of plan) await this.constrainStep(step, held, made);
+      } catch (e) {
+        // References that hold nothing would only be in the way.
+        if (made.length) await this.run('sketch.delete', { entities: made }).catch(() => {});
+        throw e;
+      }
+    });
+    return true;
+  }
+
+  private async constrainStep(step: Step, held: Held[], made: string[]) {
+    const id = (i: number) => this.hold(held[i].item, made);
+    const constrain = (command: string, params: Record<string, unknown>) => this.run(`sketch.constraint.${command}`, params);
+    if (step.do === 'constrain') {
+      const refs: Record<string, string> = {};
+      for (const [k, i] of Object.entries(step.refs)) refs[k] = await id(i);
+      await constrain(step.command, { ...refs, ...step.extra });
+    } else if (step.do === 'list') {
+      const refs: string[] = [];
+      for (const i of step.refs) refs.push(await id(i));
+      await constrain(step.command, { [step.key]: refs, ...step.extra });
+    } else if (step.do === 'center') {
+      const line = await id(step.on);
+      const round = await id(step.round);
+      await constrain('coincident', { a: this.curve(round)?.center ?? `${round}.center`, b: line });
+    } else if (step.do === 'middle') {
+      await constrain('symmetry', { a: await id(step.a), b: await id(step.b), point: await id(step.point), $held: true });
+    } else if (step.do === 'pierce') {
+      const point = await id(step.point);
+      const { item } = held[step.curve];
+      if (item.kind === 'sketchCurve') await constrain('pierce', { point, curve: { sketch: item.sketch, curve: item.ref } });
+      else {
+        const { result } = await this.run('sketch.intersect', { refs: [item.kind === 'plane' ? { plane: planeName(item.id) } : modelRef(item)], $held: true });
+        const at = result.created?.points?.[0];
+        if (!at) throw new Error('The selected edge does not cross the sketch plane at a point.');
+        made.push(at);
+        await constrain('coincident', { a: at, b: point });
+      }
+    } else {
+      const line = this.curve(await id(step.line));
+      const spline = this.curve(await id(step.spline));
+      const near = (p?: Vec2, q?: Vec2) => Boolean(p && q && dist2(p, q) < 1e-6);
+      const end = [spline?.start_at, spline?.end_at].find((p) => near(p, line?.start_at) || near(p, line?.end_at));
+      const handle = end && this.detail?.curves?.find((c) => /^h\d+$/.test(String(c.id)) && (near(c.start_at, end) || near(c.end_at, end)));
+      if (!line || !handle) throw new Error('The line has to end on an end of the spline.');
+      await constrain('perpendicular', { a: handle.id, b: line.id });
+    }
+  }
+
+  /** The name of a pick inside this sketch. Things outside it are projected first, and stay invisible. */
+  private async hold(item: SelectionItem, made: string[] = []): Promise<string> {
+    if (item.kind === 'origin') return 'origin';
+    if (this.isOwn(item)) return item.ref!;
+    const flat = this.asPick(item);
+    const near = (p?: Vec2 | null, q?: Vec2 | null) => Boolean(p && q && dist2(p, q) < 1e-5);
+    if (flat?.at) {
+      const have = (this.detail?.points || []).find((p) => p.link && near(p.at, flat.at));
+      if (have) return String(have.id);
+    }
+    const linked = (this.detail?.curves || []).filter((c) => c.link && c.fixed);
+    const have = linked.find((c) => {
+      if (flat?.curve) return near(c.center_at, flat.curve.center_at) && Math.abs((c.radius ?? 0) - flat.curve.radius!) < 1e-5;
+      const l = flat?.line && linePair(c);
+      if (!l) return false;
+      if (item.kind !== 'plane') return (near(l[0], flat!.line![0]) && near(l[1], flat!.line![1])) || (near(l[0], flat!.line![1]) && near(l[1], flat!.line![0]));
+      const u = norm2(sub2(flat!.line![1], flat!.line![0]));
+      return c.helper && l.every((p) => Math.abs((p[0] - flat!.line![0][0]) * u[1] - (p[1] - flat!.line![0][1]) * u[0]) < 1e-5);
+    });
+    if (have) return String(have.id);
+    const { result } = await this.run('sketch.project', { refs: [item.kind === 'plane' ? { plane: planeName(item.id) } : modelRef(item)], construction: true, $held: true });
+    const id = result.created?.curves?.[0] ?? result.created?.points?.[0];
+    if (!id) throw new Error('Could not project the selected entities into the current sketch.');
+    made.push(String(id));
+    return String(id);
   }
 
   plan(picks: DimPick[], text: Vec2 | null): DimPlan | null {
@@ -1549,7 +1712,7 @@ export class SketchTools {
       const v = norm2(sub2(b.line[1], b.line[0]));
       const entities = [a.ref, b.ref];
       if (Math.abs(u[0] * v[1] - u[1] * v[0]) < 1e-6) return { shape: pointLine(b.line[0], a.line), entities };
-      const shape = lineAngle(a.line, b.line);
+      const shape = lineAngle(a.line, b.line, text);
       return shape && { shape, entities };
     }
     const line = a.line ? a : b.line ? b : null;
@@ -1578,6 +1741,14 @@ export class SketchTools {
     return { shape: { kind: 'linear', a: p, b: q, u: norm2(d), value: dist2(p, q) }, entities };
   }
 
+  /** A plane or the origin chosen in the feature list while dimensioning. */
+  take(item: SelectionItem) {
+    const e = this.asPick(item);
+    if (this.tool !== 'dimension' || !e || this.box || this.picks.length > 1) return;
+    this.picks = [...this.picks, e.item?.kind === 'origin' ? { ref: 'origin', at: [0, 0] } : e];
+    this.emit();
+  }
+
   private clickDimension(x: number, y: number) {
     const e = this.entityAt(x, y);
     const at = this.basis!.hit(this.rig.ray(x, y).ray);
@@ -1593,25 +1764,39 @@ export class SketchTools {
 
   editDimension(k: Record<string, any>, at: Vec2) {
     const text = String(k.expression ?? `${fmt(k.value, 5)} mm`);
-    const whole = text.match(/^\((.+)\) ?\/ ?2$/)?.[1];
-    this.box = { mode: 'edit', id: String(k.id), param: String(k.param), at, value: whole ?? text, half: Boolean(whole) };
+    const half = text.match(/^\((.+)\) ?\/ ?2$/)?.[1];
+    const shape = dimShape(this.detail!, k);
+    const rest = text.match(/^360 deg ?- ?\((.+)\)$/)?.[1];
+    const turn = shape?.kind === 'angle' && shape.reflex ? rest ?? `${fmt(shape.value, 5)} deg` : null;
+    this.box = { mode: 'edit', id: String(k.id), param: String(k.param), at, value: turn ?? half ?? text, wrap: turn ? 'turn' : half ? 'half' : undefined };
     this.emit();
   }
 
   acceptBox(value: string) {
     const box = this.box;
     if (!box || box.mode === 'pending') return;
+    const { picks } = this;
     void this.enqueue(async () => {
       const angle = box.mode === 'new' && box.plan.shape.kind === 'angle';
+      const unit = /deg\)?$/.test(box.value) ? 'deg' : 'mm';
       if (box.mode === 'new') {
+        const entities = [...box.plan.entities];
+        for (const p of picks) {
+          if (!p.item) continue;
+          const id = await this.hold(p.item);
+          entities.forEach((e, i) => {
+            if (e === p.ref) entities[i] = id;
+            else if (e === `${p.ref}.center`) entities[i] = this.curve(id)?.center ?? `${id}.center`;
+          });
+        }
         await this.run('sketch.dimension', {
-          entities: box.plan.entities,
-          value: withUnit(value, angle ? 'deg' : 'mm'),
+          entities,
+          value: box.plan.shape.kind === 'angle' && box.plan.shape.reflex ? rest(withUnit(value, 'deg')) : withUnit(value, angle ? 'deg' : 'mm'),
           orientation: box.plan.orientation,
           text_at: box.at,
         });
-      } else if (withUnit(value) !== box.value) {
-        await this.run('parameters.change', { name: box.param, expression: box.half ? halved(withUnit(value)) : withUnit(value) });
+      } else if (withUnit(value, unit) !== box.value) {
+        await this.run('parameters.change', { name: box.param, expression: box.wrap === 'turn' ? rest(withUnit(value, 'deg')) : box.wrap ? halved(withUnit(value)) : withUnit(value, unit) });
       }
       if (box.mode === 'edit' && box.then) this.ask(box.then);
     });
@@ -1779,6 +1964,7 @@ export function valueOf(text: string): number | null {
 }
 
 /** What the engine calls a picked piece of the model or of another sketch. */
+const planeName = (id: string) => ({ Top: 'XY', Front: 'XZ', Right: 'YZ' })[id] ?? id;
 function modelRef(s: SelectionItem): Record<string, unknown> | string | null {
   if (s.kind === 'edge' || s.kind === 'face' || s.kind === 'vertex') return s.point ? { [s.kind]: s.point, body: s.body } : null;
   if (s.kind === 'sketchCurve') return { sketch: s.sketch, curve: s.ref };
@@ -1789,6 +1975,7 @@ function modelRef(s: SelectionItem): Record<string, unknown> | string | null {
 /** What a command takes for a clicked point. */
 const ref = (s: Snap) => (s.kind === 'free' || s.point === 'origin' ? s.at : s.ref);
 const halved = (size: string) => `(${size})/2`;
+const rest = (angle: string) => `360 deg - (${angle})`;
 
 function arcThrough(a: Vec2, m: Vec2, b: Vec2): SketchCurve | null {
   const d = 2 * (a[0] * (m[1] - b[1]) + m[0] * (b[1] - a[1]) + b[0] * (a[1] - m[1]));

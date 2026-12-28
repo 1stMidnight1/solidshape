@@ -205,6 +205,8 @@ export function edgeItem(m: BodyModel, e: EdgeModel, timeline: TimelineItem[]): 
     point: e.info.mid,
     dir: e.dir ?? undefined,
     axis: e.axis ?? undefined,
+    ends: e.dir && e.info.start && e.info.end ? [e.info.start, e.info.end] : undefined,
+    rim: e.axis ? e.info.mid : undefined,
     feature: ownerFeature(e.info.name) ?? undefined,
   };
 }

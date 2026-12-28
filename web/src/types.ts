@@ -128,6 +128,9 @@ export interface SketchPoint {
   id?: number | string;
   at?: Vec2;
   world?: Vec3;
+  /** Only there to hold a constraint to something outside the sketch. */
+  helper?: boolean;
+  link?: string | null;
   point?: Vec2;
   x?: number;
   y?: number;
@@ -256,6 +259,10 @@ export interface SelectionItem {
   dir?: Vec3;
   /** Cylindrical faces and circular edges. */
   axis?: { origin: Vec3; dir: Vec3 };
+  /** Where a straight edge or sketch line begins and ends. */
+  ends?: [Vec3, Vec3];
+  /** A point on a round edge or curve. */
+  rim?: Vec3;
   sketch?: number;
   /** Curve or point id inside `sketch`. */
   ref?: string;
@@ -272,6 +279,8 @@ export interface Accept {
   straight?: boolean;
   /** Only things with an axis: straight or circular edges, cylindrical faces, sketch lines. */
   axial?: boolean;
+  /** Planes only by their border, so that a click inside them means nothing. */
+  borders?: boolean;
 }
 
 export type DialogKind =

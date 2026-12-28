@@ -103,6 +103,8 @@ export function sketchCurveItem(s: SketchDraw, id: string): SelectionItem {
     sketch: s.id,
     ref: id,
     point: mid ? toCad(s.basis.to3(mid)) : undefined,
+    ends: line ? [toCad(s.basis.to3(line[0])), toCad(s.basis.to3(line[1]))] : undefined,
+    rim: c && !line && c.center_at && c.radius ? toCad(s.basis.to3([c.center_at[0] + c.radius, c.center_at[1]])) : undefined,
     dir,
     axis: c && !line && c.center_at ? { origin: toCad(s.basis.to3(c.center_at)), dir: toCad(s.basis.n) } : undefined,
     feature: s.id,
@@ -219,7 +221,7 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
 
   if (want('plane')) {
     let plane: { t: number; name: string } | null = null;
-    for (const p of w.planes) {
+    for (const p of accept?.borders ? [] : w.planes) {
       const b = new Basis(p.frame);
       const at = b.hit(ray);
       if (at && Math.abs(b.n.dot(ray.direction)) > 0.02 && Math.abs(at[0]) <= p.half && Math.abs(at[1]) <= p.half) {

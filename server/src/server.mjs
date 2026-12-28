@@ -484,11 +484,16 @@ function markPatterns(detail, sketchId) {
 }
 
 function markUsed(detail, sketchId) {
+  const held = new Set(tm().helpers[sketchId]);
+  for (const p of detail.points || []) if (held.has(p.id)) p.helper = true;
   if (!tm().used[sketchId]) return;
   const ids = new Set(tm().used[sketchId]);
   // For a curve with many points the engine only says how many it made.
   for (const c of detail.curves || []) if (ids.has(c.id)) for (const p of c.points || []) ids.add(String(p));
-  for (const e of [...(detail.curves || []), ...(detail.points || [])]) if (e.link && ids.has(e.id)) e.used = true;
+  for (const e of [...(detail.curves || []), ...(detail.points || [])]) if (e.link && ids.has(e.id)) {
+    e.used = true;
+    delete e.helper;
+  }
 }
 
 async function collectFullState() {
@@ -889,7 +894,9 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/execute' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const { command, params = {} } = body || {};
+      const { command } = body || {};
+      // `$held` marks geometry that only holds a constraint to something outside the sketch: it stays invisible.
+      const { $held: isHeld, ...params } = body?.params || {};
       if (!command || typeof command !== 'string') {
         return sendJson(res, 400, { error: 'Missing command id' });
       }
@@ -917,7 +924,11 @@ const server = http.createServer(async (req, res) => {
         const open = openSketch;
         if (open != null) {
           notePattern(command, params, result, open);
-          if (result?.links) (tm().used[open] ||= []).push(...(result.created?.curves || []), ...(result.created?.points || []));
+          const made = [...(result?.created?.curves || []), ...(result?.created?.points || [])];
+          // Undoing gives ids free again.
+          if (tm().helpers[open]) tm().helpers[open] = tm().helpers[open].filter((id) => !made.includes(id));
+          if (isHeld) (tm().helpers[open] ||= []).push(...made);
+          else if (result?.links) (tm().used[open] ||= []).push(...(result.created?.curves || []), ...(result.created?.points || []));
         }
         // Ids of undone sizes are given out again; where the old one's text was says nothing about the new one.
         const texts = body.gesture && tm().dimText[open];

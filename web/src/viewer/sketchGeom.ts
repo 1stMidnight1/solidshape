@@ -83,6 +83,7 @@ export function hiddenPoints(detail: SketchDetail): Set<string> {
   const hidden = new Set(of(curves.filter((c) => c.helper)).filter((id) => !shown.has(id)));
   // A spline taken from the model comes with control points nobody can pull.
   for (const c of curves) if (c.control && c.link) for (const id of (c.points || []).slice(1, -1).map(String)) hidden.add(id);
+  for (const p of detail.points || []) if (p.helper) hidden.add(String(p.id));
   hiddenCache.set(detail, hidden);
   return hidden;
 }
@@ -385,7 +386,8 @@ export const fmt = (v: number, digits = 3) => {
 export type DimShape =
   | { kind: 'linear'; a: Vec2; b: Vec2; /** measuring direction */ u: Vec2; value: number }
   | { kind: 'diameter' | 'radius'; c: Vec2; r: number; value: number; /** From an arc's centre to its middle. */ mid?: Vec2 }
-  | { kind: 'angle'; at: Vec2; d0: Vec2; d1: Vec2; value: number };
+  /** `reach`: how far the lines themselves go from the corner along the two sides. */
+  | { kind: 'angle'; at: Vec2; d0: Vec2; d1: Vec2; reach: [number, number]; value: number; /** Seen from the side where neither line goes: the long way round. */ reflex: boolean };
 
 export interface DimGraphics {
   lines: Array<[Vec2, Vec2]>;
@@ -428,6 +430,10 @@ export function dimShape(detail: SketchDetail, k: Record<string, unknown>): DimS
       const mid: Vec2 | undefined = sweep ? [Math.cos(a0 + sweep / 2), Math.sin(a0 + sweep / 2)] : undefined;
       return { kind: k.type as 'diameter' | 'radius', c: c.center_at, r: c.radius, value, mid };
     }
+    case 'angle': {
+      const [a, b] = [cv(k.a), cv(k.b)].map((c) => c && linePair(c));
+      return a && b ? lineAngle(a, b, detail.dimText?.[String(k.id)], (value * 180) / Math.PI) : null;
+    }
     case 'pattern_spacing': {
       const p = detail.patterns?.find((x) => x.id === k.pattern);
       const a = p && middleOfAll(sourceOf(detail, p));
@@ -444,11 +450,7 @@ export function dimShape(detail: SketchDetail, k: Record<string, unknown>): DimS
     }
     default: {
       const other = cv(k.m) && linePair(cv(k.m)!);
-      if (line && other) {
-        if (String(k.type).includes('angle')) return lineAngle(line, other, value);
-        return pointLine(other[0], line, value);
-      }
-      return null;
+      return line && other ? pointLine(other[0], line, value) : null;
     }
   }
 }
@@ -550,7 +552,8 @@ export function pointLine(p: Vec2, line: [Vec2, Vec2], value?: number): DimShape
   return { kind: 'linear', a: p, b: foot, u, value: value ?? d };
 }
 
-export function lineAngle(l: [Vec2, Vec2], m: [Vec2, Vec2], value?: number): DimShape | null {
+/** The angle between two lines, on the side of their crossing where the text is. */
+export function lineAngle(l: [Vec2, Vec2], m: [Vec2, Vec2], text?: Vec2 | null, value?: number): DimShape | null {
   const d = sub2(l[1], l[0]);
   const e = sub2(m[1], m[0]);
   const det = d[0] * e[1] - d[1] * e[0];
@@ -558,9 +561,22 @@ export function lineAngle(l: [Vec2, Vec2], m: [Vec2, Vec2], value?: number): Dim
   const w = sub2(m[0], l[0]);
   const at = add2(l[0], d, (w[0] * e[1] - w[1] * e[0]) / det);
   const away = (a: Vec2, b: Vec2) => norm2(sub2(dist2(a, at) > dist2(b, at) ? a : b, at));
-  const d0 = away(...l);
-  const d1 = away(...m);
-  return { kind: 'angle', at, d0, d1, value: value ?? (Math.acos(Math.max(-1, Math.min(1, dot2(d0, d1)))) * 180) / Math.PI };
+  let d0 = away(...l);
+  let d1 = away(...m);
+  const between = () => (Math.acos(Math.max(-1, Math.min(1, dot2(d0, d1)))) * 180) / Math.PI;
+  if (text && dist2(text, at) > 1e-6) {
+    const t = sub2(text, at);
+    const k = d0[0] * d1[1] - d0[1] * d1[0];
+    if ((t[0] * d1[1] - t[1] * d1[0]) / k < 0) d0 = [-d0[0], -d0[1]];
+    if ((d0[0] * t[1] - d0[1] * t[0]) / (d0[0] * d1[1] - d0[1] * d1[0]) < 0) d1 = [-d1[0], -d1[1]];
+  }
+  if (value != null && Math.abs(between() - value) > Math.abs(180 - between() - value)) d1 = [-d1[0], -d1[1]];
+  const reach = (line: [Vec2, Vec2], u: Vec2) => Math.max(...line.map((p) => dot2(sub2(p, at), u)));
+  const far: [number, number] = [reach(l, d0), reach(m, d1)];
+  const reflex = far[0] < 1e-6 && far[1] < 1e-6;
+  if (reflex) [d0, d1, far[0], far[1]] = [[-d0[0], -d0[1]], [-d1[0], -d1[1]], reach(l, [-d0[0], -d0[1]]), reach(m, [-d1[0], -d1[1]])];
+  const v = value ?? between();
+  return { kind: 'angle', at, d0, d1, reach: far, value: reflex ? 360 - v : v, reflex };
 }
 
 /** Where a dimension's text goes when nobody placed it: outside the drawing, 45 px off the entity. */
@@ -626,8 +642,25 @@ export function dimGraphics(s: DimShape, text: Vec2, px: number, label?: string)
     let a0 = Math.atan2(s.d0[1], s.d0[0]);
     let a1 = Math.atan2(s.d1[1], s.d1[0]);
     if (((a1 - a0 + Math.PI * 4) % (Math.PI * 2)) > Math.PI) [a0, a1] = [a1, a0];
+    if (s.reflex) [a0, a1] = [a1, a0];
     while (a1 < a0) a1 += Math.PI * 2;
-    g.arcs.push({ c: s.at, r, a0, a1 });
+    // The arc leaves room for the text and has its arrows inside, or outside when it is short.
+    let at = Math.atan2(text[1] - s.at[1], text[0] - s.at[0]);
+    while (at < a0) at += Math.PI * 2;
+    const pad = ((Math.abs(Math.sin(at)) * (g.label.length * 4 + 10) + Math.abs(Math.cos(at)) * 13) * px) / r;
+    const roomy = (a1 - a0) * r > 2 * pad * r + 32 * px;
+    if (roomy) g.arcs.push({ c: s.at, r, a0, a1: Math.max(a0, at - pad) }, { c: s.at, r, a0: Math.min(a1, at + pad), a1 });
+    else g.arcs.push({ c: s.at, r, a0: a0 - (18 * px) / r, a1: a0 }, { c: s.at, r, a0: a1, a1: a1 + (18 * px) / r });
+    const on = (a: number): Vec2 => add2(s.at, [Math.cos(a), Math.sin(a)], r);
+    const out = roomy ? 1 : -1;
+    // The heads are straight; tilted by half their length they stay on the arc.
+    const tilt = ((7.5 * px) / r) * out;
+    const along = (a: number, k: number): Vec2 => [-Math.sin(a) * k, Math.cos(a) * k];
+    g.arrows.push({ at: on(a0), dir: along(a0 + tilt, -out) }, { at: on(a1), dir: along(a1 - tilt, out) });
+    // A line that ends short of the arc is carried on to it.
+    [s.d0, s.d1].forEach((u, i) => {
+      if (s.reach[i] < r - 5 * px) g.lines.push([add2(s.at, u, s.reach[i] + 4 * px), add2(s.at, u, r + 5 * px)]);
+    });
   } else {
     const w = sub2(text, s.c);
     const d = len2(w);

@@ -32,7 +32,7 @@ import { ViewCube } from './viewer/ViewCube';
 import { Viewport, type GhostDraw, type ViewportHandle } from './viewer/Viewport';
 import { CameraRig, VIEWS, uprightView, type StandardView } from './viewer/rig';
 import { SketchTools, brings } from './viewer/SketchTools';
-import { Basis, isDrawn, sketchFrame } from './viewer/sketchGeom';
+import { Basis, DEFAULT_FRAMES, isDrawn, sketchFrame } from './viewer/sketchGeom';
 import type { SceneTheme } from './viewer/scene';
 
 const EMPTY: AppState = {
@@ -160,6 +160,8 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const frames = useRef(new Map<string, Frame>());
+  frames.current = new Map([...Object.entries(DEFAULT_FRAMES), ...state.planes.map((p): [string, Frame] => [p.name, p.frame])]);
   const sketchRef = useRef<SketchTools | null>(null);
   if (!sketchRef.current) {
     sketchRef.current = new SketchTools(rig, {
@@ -178,6 +180,7 @@ export const App: React.FC = () => {
         setNotice(m ? { text: m, error: false } : null);
       },
       setTool: (t) => setTool(t),
+      frame: (plane) => frames.current.get(plane) ?? null,
       adopt: async (sketchId, ids) => {
         const r = await api.updateMeta({ adopt: { sketch: sketchId, ids } });
         setState(r.state);
@@ -191,14 +194,16 @@ export const App: React.FC = () => {
   useEffect(() => sketch.setTool(tool), [sketch, tool]);
   /** What is selected goes to the tool: Offset and Sketch fillet start with it. */
   const chooseTool = (t: SketchTool) => {
+    const own = selection.filter((s) => s.sketch === state.activeSketch);
     if (brings(t) && selection.length) {
-      // Only things of the sketch itself can be selected here.
       setSelection([]);
       setTool('select');
-      fail('Could not project the selected entities into the current sketch.');
+      // Things of the sketch itself have nothing to be projected.
+      if (own.length || selection.some((s) => s.kind === 'plane' || s.kind === 'origin')) fail('Could not project the selected entities into the current sketch.');
+      else for (const s of selection) sketch.bring(s, t === 'use');
       return;
     }
-    sketch.preset = selection.flatMap((s) => (s.ref && (s.kind === 'sketchCurve' || s.kind === 'sketchPoint') ? [s.ref] : []));
+    sketch.preset = own.flatMap((s) => (s.ref && (s.kind === 'sketchCurve' || s.kind === 'sketchPoint') ? [s.ref] : []));
     setSelection([]);
     setTool(t);
   };
@@ -338,18 +343,12 @@ export const App: React.FC = () => {
   /* ------------------------------------------------------------ selecting */
 
   const applyConstraint = useCallback(
-    async (c: ConstraintTool, picks: SelectionItem[]): Promise<boolean> => {
-      const params = constraintParams(c.command, picks);
-      if (!params) return false;
-      try {
-        await run(`sketch.constraint.${c.command}`, params);
-      } catch (e) {
-        fail(e);
-      }
+    (c: ConstraintTool, picks: SelectionItem[]): boolean => {
+      if (!sketch.constrain(c.command, picks)) return false;
       setSelection([]);
       return true;
     },
-    [run, fail]
+    [sketch]
   );
 
   const toggle = (list: SelectionItem[], item: SelectionItem) => (list.some((s) => same(s, item)) ? list.filter((s) => !same(s, item)) : [...list, item]);
@@ -369,7 +368,7 @@ export const App: React.FC = () => {
       }
       const next = toggle(selection, item);
       setSelection(next);
-      if (inSketch && tool === 'constraint' && constraint) void applyConstraint(constraint, next);
+      if (inSketch && tool === 'constraint' && constraint) applyConstraint(constraint, next);
     },
     [waiting, moving, session, feature, selection, inSketch, tool, constraint, createSketch, applyConstraint, sketch]
   );
@@ -389,16 +388,22 @@ export const App: React.FC = () => {
         feature.pick(item);
         return;
       }
-      if (inSketch && !moving) return;
+      if (inSketch && !moving) {
+        if (!['plane', 'origin'].includes(item.kind)) return;
+        if (tool === 'dimension') sketch.take(item);
+        else if (tool !== 'select' && tool !== 'constraint') return;
+        else onPick(item);
+        return;
+      }
       onPick(item);
     },
-    [session, feature, state.timeline, inSketch, moving, onPick]
+    [session, feature, state.timeline, inSketch, moving, tool, sketch, onPick]
   );
 
   const chooseConstraint = useCallback(
-    async (c: ConstraintTool) => {
+    (c: ConstraintTool) => {
       setConstraint(c);
-      if (await applyConstraint(c, selection)) return;
+      if (applyConstraint(c, selection)) return;
       setTool('constraint');
     },
     [applyConstraint, selection]
@@ -464,7 +469,7 @@ export const App: React.FC = () => {
     if ((k === 'delete' || k === 'backspace') && !session) {
       e.preventDefault();
       if (inSketch) {
-        const refs = selection.filter((s) => s.ref && s.kind !== 'origin').map((s) => s.ref);
+        const refs = selection.filter((s) => s.ref && s.kind !== 'origin' && s.sketch === state.activeSketch).map((s) => s.ref);
         setSelection([]);
         if (refs.length) run('sketch.delete', { entities: refs }).catch(fail);
       } else {
@@ -484,7 +489,7 @@ export const App: React.FC = () => {
     }
     if (e.shiftKey) {
       const c = inSketch && CONSTRAINTS.find((x) => x.key === `shift+${k}`);
-      if (c) void chooseConstraint(c);
+      if (c) chooseConstraint(c);
       else if (k === 's') void open('sketch');
       else if (k === 'e') void open('extrude');
       else if (k === 'w') void open('revolve');
@@ -499,7 +504,7 @@ export const App: React.FC = () => {
       const c = CONSTRAINTS.find((x) => x.key === k);
       if (t) chooseTool(t);
       else if (k === 'q') setConstruction((v) => !v);
-      else if (c) void chooseConstraint(c);
+      else if (c) chooseConstraint(c);
     } else if (k === 'p') void meta({ showAllPlanes: state.hiddenPlanes.length > 0 });
   };
   useEffect(() => {
@@ -698,7 +703,7 @@ export const App: React.FC = () => {
               }}
               onExtrude={() => void open('extrude')}
               onRevolve={() => void open('revolve')}
-              onConstraint={(c) => void chooseConstraint(c)}
+              onConstraint={(c) => chooseConstraint(c)}
             />
           ) : (
             <FeatureToolbar {...history} active={session?.kind ?? null} onOpen={(k) => void open(k)} />
@@ -938,29 +943,6 @@ export const App: React.FC = () => {
     </div>
   );
 };
-
-/** Turns the picked sketch entities into what a constraint needs; null while something is still missing. */
-function constraintParams(command: string, picks: SelectionItem[]): Record<string, unknown> | null {
-  const points = picks.filter((s) => s.kind === 'sketchPoint' || s.kind === 'origin').map((s) => (s.kind === 'origin' ? 'origin' : s.ref!));
-  const curves = picks.filter((s) => s.kind === 'sketchCurve').map((s) => s.ref!);
-  const all = [...points, ...curves];
-  switch (command) {
-    case 'horizontal':
-    case 'vertical':
-      return points.length >= 2 ? { points } : curves.length ? { line: curves[0] } : null;
-    case 'fix':
-      return all.length ? { entities: all } : null;
-    case 'midpoint':
-      return points.length && curves.length ? { point: points[0], line: curves[0] } : null;
-    case 'symmetry': {
-      const line = curves[curves.length - 1];
-      const rest = all.filter((r) => r !== line);
-      return line && rest.length >= 2 ? { a: rest[0], b: rest[1], line } : null;
-    }
-    default:
-      return all.length >= 2 ? { a: all[0], b: all[1] } : null;
-  }
-}
 
 function frameAt(arrow: { origin: [number, number, number]; dir: [number, number, number] }, base: SelectionItem | undefined, state: AppState): Frame {
   const own = base && planeFrame({ state, bodies: state.bodies, editing: false }, base);

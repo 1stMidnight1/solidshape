@@ -212,8 +212,11 @@ export const CONSTRAINTS: Array<ConstraintTool & { key: string }> = [
   { label: 'Perpendicular', command: 'perpendicular', key: 'shift+l' },
   { label: 'Equal', command: 'equal', key: 'e' },
   { label: 'Midpoint', command: 'midpoint', key: 'shift+m' },
+  { label: 'Normal', command: 'normal', key: 'shift+k' },
+  { label: 'Pierce', command: 'pierce', key: 'shift+g' },
   { label: 'Symmetric', command: 'symmetry', key: 'shift+q' },
   { label: 'Fix', command: 'fix', key: 'shift+j' },
+  { label: 'Curvature', command: 'curvature', key: 'shift+u' },
 ];
 
 /** Tools that share a button, in the order of its menu. */
@@ -335,7 +338,7 @@ export const SketchToolbar: React.FC<
           active: p.tool === 'constraint',
           off: !p.ready,
           run: () => p.onConstraint(p.constraint ?? CONSTRAINTS[0]),
-          menu: [...list, { separator: true, label: '' }, gap('Pierce'), gap('Normal'), gap('Curvature')],
+          menu: [...list, gap('Flow')],
         },
       ]}
     />

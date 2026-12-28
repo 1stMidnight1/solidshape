@@ -720,6 +720,12 @@ export const App: React.FC = () => {
     const input = el?.tagName === 'INPUT' ? (el as HTMLInputElement).type : null;
     const typing = el && ((input && input !== 'checkbox') || ['TEXTAREA', 'SELECT'].includes(el.tagName));
     const combo = comboOf(e);
+    // A box that had something to take back did that itself; the next Escape closes its dialog.
+    if (typing && combo === 'esc' && el!.closest('.ss-dlg')) {
+      el!.blur();
+      perform('cancel');
+      return;
+    }
     if (typing && !/^(ctrl|alt)\+/.test(combo)) return;
     // The keys of a text box itself: copying, undoing, moving by words.
     if (typing && !['search', 'save', 'openFile', 'tabs', 'quickTabs'].some((id) => actionsOf(combo, ['General']).includes(id))) return;
@@ -1466,7 +1472,7 @@ export const App: React.FC = () => {
                   if (!file) return;
                   resetDialogs();
                   notify(`Importing ${file.name}…`);
-                  setState((await api.importTab(await api.upload(file), file.name.replace(/\.\w+$/, ''))).state);
+                  setState((await api.importTab(await api.upload(file), file.name.replace(/\.\w+$/, ''), file.name)).state);
                   setNotice(null);
                   view.current?.fit();
                 })

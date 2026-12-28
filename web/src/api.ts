@@ -88,7 +88,7 @@ export const api = {
     }),
   duplicateTab: (id: string) => requestJson<{ state: AppState }>('/api/tabs/duplicate', { method: 'POST', body: JSON.stringify({ id }) }),
   /** A STEP or mesh file, already sent with `upload`, as a new Part Studio. */
-  importTab: (path: string, name: string) => requestJson<{ state: AppState }>('/api/tabs/import', { method: 'POST', body: JSON.stringify({ path, name }) }),
+  importTab: (path: string, name: string, file: string) => requestJson<{ state: AppState }>('/api/tabs/import', { method: 'POST', body: JSON.stringify({ path, name, file }) }),
   closeTab: (id: string) =>
     requestJson<{ state: AppState }>('/api/tabs/close', {
       method: 'POST',

@@ -292,7 +292,6 @@ async function openDocument(filePath) {
 const SHAPES = /\.(step|stp|stl|3mf|obj)$/i;
 
 async function freshDocument(name, units = metaState.units) {
-  dropSnapshots();
   metaState.tabs = [{ id: `ps-${Date.now()}`, name: 'Part Studio 1', type: 'part-studio', filePath: null, meta: freshTabMeta() }];
   metaState.activeTabId = metaState.tabs[0].id;
   metaState.displayName = name;
@@ -302,18 +301,35 @@ async function freshDocument(name, units = metaState.units) {
 }
 
 /** Brings the parts of a STEP or mesh file into the open studio, as one feature. */
-async function insertShape(file) {
+async function insertShape(file, called = path.basename(file)) {
   const had = ((await bridge.inspect(false))?.bodies || []).map((b) => b.name);
-  const r = await bridge.execute(/\.st(e?)p$/i.test(file) ? 'file.insert_step' : 'file.insert_mesh', { path: file }, 600000);
+  const r = await bridge.execute(/\.st(e?)p$/i.test(file) ? 'file.insert_step' : 'file.insert_mesh', { path: file }, 600000).catch((e) => {
+    const why = String(e.message).replaceAll(file, '').replace(/^[\s:]*(invalid input[\s:]*)?/i, '');
+    throw new Error(`${called} could not be read: ${why}`);
+  });
   const n = ((await bridge.inspect(false))?.timeline || []).filter((t) => /^Import \d+$/.test(t.name)).length + 1;
   await bridge.execute('timeline.rename', { feature: r.feature, name: `Import ${n}` }).catch(() => {});
   await nameParts(r.feature, had);
   syncedPreviewKey = null;
 }
 
+/** Runs what replaces the whole document. If that fails, the old document comes back. */
+async function replaceDocument(work) {
+  await saveActiveTabSnapshot();
+  const was = { ...metaState };
+  try {
+    await work();
+  } catch (e) {
+    Object.assign(metaState, was);
+    await loadTab(activeTab());
+    throw e;
+  }
+  dropSnapshots(was.tabs);
+}
+
 /** Working copies of the studios that are not on screen. */
-function dropSnapshots() {
-  for (const t of metaState.tabs) {
+function dropSnapshots(tabs = metaState.tabs) {
+  for (const t of tabs) {
     if (!t.filePath) continue;
     try {
       fs.unlinkSync(t.filePath);
@@ -1475,7 +1491,7 @@ const server = http.createServer(async (req, res) => {
         metaState.activeTabId = tab.id;
         await loadTab(tab);
         try {
-          await insertShape(body.path);
+          await insertShape(body.path, body.file);
         } catch (e) {
           metaState.tabs.splice(metaState.tabs.indexOf(tab), 1);
           metaState.activeTabId = back;
@@ -1630,7 +1646,9 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const units = body.units || 'mm';
       const outcome = await bridge.runSerial(async () => {
+        const old = metaState.tabs;
         await freshDocument(body.name || 'Untitled document', units);
+        dropSnapshots(old);
         return { state: await collectFullState() };
       });
       broadcast({ type: 'state', state: outcome.state });
@@ -1644,8 +1662,10 @@ const server = http.createServer(async (req, res) => {
         const name = path.basename(filePath, path.extname(filePath));
         if (SHAPES.test(filePath)) {
           // A model without a history starts a new document; saving never touches the file it came from.
-          await freshDocument(name);
-          await insertShape(filePath);
+          await replaceDocument(async () => {
+            await freshDocument(name);
+            await insertShape(filePath);
+          });
         } else {
           await openDocument(filePath);
           metaState.currentFilePath = filePath;
@@ -1691,7 +1711,8 @@ const server = http.createServer(async (req, res) => {
         bridge.execute(entry.cmd, {
           path: target,
           ...(body.bodies?.length ? { bodies: body.bodies } : {}),
-          ...(body.quality ? { quality: body.quality } : {}),
+          // STEP keeps the exact shapes, so it has no quality.
+          ...(body.quality && format !== 'step' ? { quality: body.quality } : {}),
         })
       );
       return sendJson(res, 200, { ok: true, path: target, format, result });

@@ -201,6 +201,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       const ui = r.ui;
       const kind = ui?.kind;
       const d = kind && FEATURES[kind];
+      if (/^Import /.test(item.name) && !ui) throw new Error(`${item.name} holds an imported shape. There is nothing to edit in it, but other features can change it.`);
       if (!ui || !kind || !d) throw new Error(`${item.name} was not made in SolidShape, so its dialog cannot be reopened.`);
       const models = r.baseBodies.map(bodyModel);
       const sels = asNow(ui.sels, models, state);

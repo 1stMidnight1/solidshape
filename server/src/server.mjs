@@ -684,8 +684,10 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
   if (soon && open.length) {
     const quick = async (list) => {
       const missing = list.filter((b) => !roughs.has(b.key));
-      for (const [i, b] of (await readQuickly(br, missing)).entries()) keepRough(missing[i].key, { ...b, rough: true });
-      return list.map((b) => ({ ...roughs.get(b.key), name: b.name }));
+      const have = new Map(list.map((b) => [b.key, roughs.get(b.key)]));
+      for (const [i, b] of (await readQuickly(br, missing)).entries()) have.set(missing[i].key, { ...b, rough: true });
+      for (const [key, body] of have) keepRough(key, body);
+      return list.map((b) => ({ ...have.get(b.key), name: b.name }));
     };
     for (const b of await quick(open.filter((b) => b.key && !faceCount.has(b.name)))) faceCount.set(b.name, b.shape.faces.length);
     const slow = open.filter((b) => b.key);
@@ -771,8 +773,9 @@ async function readInSteps(br, names, valid) {
 /** Parts by their triangles only, until they are read in full. */
 const roughs = new Map();
 function keepRough(key, body) {
+  roughs.delete(key);
   roughs.set(key, body);
-  if (roughs.size > 60) roughs.delete(roughs.keys().next().value);
+  if (roughs.size > 200) roughs.delete(roughs.keys().next().value);
 }
 
 let refining = false;

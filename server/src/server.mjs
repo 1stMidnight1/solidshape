@@ -107,10 +107,18 @@ function freshTabMeta() {
   };
 }
 
+/** A tab. The `id` is new every time a document is opened; the `key` stays, for whatever points at the tab. */
+function makeTab({ id = `ps-${Date.now()}`, name = 'Part Studio 1', type, key, folder, ...rest } = {}) {
+  return { id, key: key || crypto.randomUUID().slice(0, 8), name, type: type || 'part-studio', folder: folder || null, filePath: null, meta: freshTabMeta(), ...rest };
+}
+/** What belongs to the document and not to one of its tabs: { folders: [{ id, name }], comments }. */
+const freshShared = (saved) => ({ folders: [], comments: [], ...(saved && typeof saved === 'object' ? saved : {}) });
+
 const metaState = {
   displayName: 'Untitled document',
   units: 'mm',
-  tabs: [{ id: 'ps-1', name: 'Part Studio 1', type: 'part-studio', filePath: null, meta: freshTabMeta() }],
+  tabs: [makeTab({ id: 'ps-1' })],
+  shared: freshShared(),
   activeTabId: 'ps-1',
   currentFilePath: null,
   defaultProjectsDir: DEFAULT_PROJECTS_DIR,
@@ -149,7 +157,7 @@ async function ownData(file) {
   const own = readOwn(file);
   if (own) return own;
   const saved = (await bridge.execute('document.metadata', {}).catch(() => null))?.metadata ?? {};
-  return { ui: saved[UI_METADATA_KEY], studios: saved[STUDIOS_METADATA_KEY]?.list };
+  return { ui: saved[UI_METADATA_KEY], shared: null, studios: saved[STUDIOS_METADATA_KEY]?.list };
 }
 function unpackTabMeta(saved) {
   const meta = freshTabMeta();
@@ -249,12 +257,13 @@ async function saveDocument(target) {
   const folder = studiosFolder(target);
   const taken = new Set();
   const studios = metaState.tabs.map((t) => {
-    if (t.id === metaState.activeTabId) return { name: t.name, file: null };
+    const is = { name: t.name, type: t.type, key: t.key, folder: t.folder };
+    if (t.id === metaState.activeTabId) return { ...is, file: null };
     const base = t.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'Part Studio';
     let file = `${base}.sc`;
     for (let i = 2; taken.has(file.toLowerCase()); i++) file = `${base} (${i}).sc`;
     taken.add(file.toLowerCase());
-    return { name: t.name, file, from: t.filePath };
+    return { ...is, file, from: t.filePath };
   });
   if (taken.size) fs.mkdirSync(folder, { recursive: true });
   for (const s of studios) {
@@ -264,7 +273,7 @@ async function saveDocument(target) {
     else s.file = '';
     delete s.from;
   }
-  await writeStudio(target, { id: metaState.docId, ui: packTabMeta(tm()), studios });
+  await writeStudio(target, { id: metaState.docId, ui: packTabMeta(tm()), studios, shared: metaState.shared });
   metaState.fileTime = fs.statSync(target).mtimeMs;
   for (const t of metaState.tabs) t.unsaved = false;
   activeTab().savedRevision = (await bridge.inspect())?.revision ?? null;
@@ -313,7 +322,7 @@ async function openDocument(filePath) {
   const stamp = Date.now();
   const tabs = [];
   for (const [i, s] of studios.entries()) {
-    const tab = { id: `ps-${stamp}-${i}`, name: String(s.name || `Part Studio ${i + 1}`), type: 'part-studio', filePath: null, meta: freshTabMeta() };
+    const tab = makeTab({ id: `ps-${stamp}-${i}`, name: String(s.name || `Part Studio ${i + 1}`), type: s.type, key: s.key, folder: s.folder });
     tabs.push(tab);
     if (s.file === null) {
       tab.meta = unpackTabMeta(saved.ui);
@@ -327,6 +336,7 @@ async function openDocument(filePath) {
     }
   }
   metaState.tabs = tabs;
+  metaState.shared = freshShared(saved.shared);
   metaState.currentFilePath = filePath;
   metaState.displayName = path.basename(filePath, path.extname(filePath));
   metaState.fileTime = fs.statSync(filePath).mtimeMs;
@@ -341,7 +351,7 @@ async function openDocument(filePath) {
 /* ---------------------------------------------------------------- autosave and history */
 
 /** What cannot be done to an older state. */
-const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|parameters|tabs\/(create|import|duplicate|rename|close)|file\/save)$/;
+const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|parameters|tabs\/(create|import|duplicate|rename|close|arrange)|file\/save)$/;
 
 /** What was done since the last line of the history, as far as the features themselves do not tell. */
 const told = new Set();
@@ -404,7 +414,7 @@ async function noteState() {
   const { done } = await twin.start(() => previewBridge.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
   const written = done.catch(() => bridge.runSerial(() => bridge.execute('file.save_as', { path: copy, overwrite: true })));
   const own = { ui: JSON.parse(JSON.stringify(packTabMeta(tab.meta))) };
-  const tabs = metaState.tabs.map((t) => ({ t, name: t.name, type: t.type, mark: t.mark, file: t === tab ? copy : t.filePath }));
+  const tabs = metaState.tabs.map((t) => ({ t, name: t.name, type: t.type, key: t.key, folder: t.folder, mark: t.mark, file: t === tab ? copy : t.filePath }));
   const now = {
     t: Date.now(),
     name: metaState.displayName,
@@ -413,6 +423,7 @@ async function noteState() {
     units: metaState.units,
     dirty: !metaState.currentFilePath || isChanged(tab, await bridge.inspect()) || metaState.tabs.some((t) => t.unsaved),
     active: metaState.tabs.indexOf(tab),
+    shared: JSON.parse(JSON.stringify(metaState.shared)),
   };
   return async () => {
     await written;
@@ -421,7 +432,7 @@ async function noteState() {
       let mark = s.t === tab ? null : s.mark;
       if (!mark && s.file && fs.existsSync(s.file)) mark = await history.keep(s.file, s.t === tab ? own : null);
       if (s.t !== tab && s.t.filePath === s.file) s.t.mark = mark;
-      now.studios.push({ name: s.name, type: s.type, mark: mark ?? null });
+      now.studios.push({ name: s.name, type: s.type, key: s.key, folder: s.folder, mark: mark ?? null });
     }
     await fs.promises.rm(copy, { force: true });
     await history.write(now, what);
@@ -497,7 +508,7 @@ async function loadStudios(entry) {
   const was = { ...metaState };
   const stamp = Date.now();
   const tabs = entry.studios.map((s, i) => {
-    const tab = { id: `ps-${stamp}-${i}`, name: s.name, type: s.type || 'part-studio', filePath: null, meta: freshTabMeta(), mark: s.mark };
+    const tab = makeTab({ id: `ps-${stamp}-${i}`, name: s.name, type: s.type, key: s.key, folder: s.folder, mark: s.mark });
     if (s.mark && fs.existsSync(history.file(s.mark))) {
       tab.filePath = tabSnapshotPath(tab.id);
       fs.copyFileSync(history.file(s.mark), tab.filePath);
@@ -524,6 +535,7 @@ async function carryOn() {
   const now = history.now;
   if (!now) return;
   if (now.path && !now.dirty && fs.existsSync(now.path)) return openDocument(now.path);
+  metaState.shared = freshShared(now.shared);
   await loadStudios(now);
   metaState.displayName = now.name;
   metaState.currentFilePath = now.path;
@@ -569,7 +581,8 @@ const SHAPES = /\.(step|stp|stl|3mf|obj)$/i;
 
 async function freshDocument(name, units = metaState.units) {
   await turnTo(crypto.randomUUID());
-  metaState.tabs = [{ id: `ps-${Date.now()}`, name: 'Part Studio 1', type: 'part-studio', filePath: null, meta: freshTabMeta() }];
+  metaState.tabs = [makeTab()];
+  metaState.shared = freshShared();
   metaState.activeTabId = metaState.tabs[0].id;
   metaState.displayName = name;
   metaState.currentFilePath = null;
@@ -1200,7 +1213,9 @@ async function collectFullState(exact = false) {
       defaultProjectsDir: metaState.defaultProjectsDir,
       viewing: metaState.viewing,
     },
-    tabs: metaState.tabs.map((t) => ({ id: t.id, name: t.name, type: t.type })),
+    tabs: metaState.tabs.map((t) => ({ id: t.id, key: t.key, name: t.name, type: t.type, folder: metaState.shared.folders.some((f) => f.id === t.folder) ? t.folder : null })),
+    tabFolders: metaState.shared.folders,
+    comments: slots.get('comments', metaState.shared.comments),
     activeTabId: metaState.activeTabId,
     activeSketch: design?.active_sketch ?? null,
     activeSketchDetail,
@@ -1835,6 +1850,8 @@ const server = http.createServer(async (req, res) => {
   res.packed = !isNear(req) && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
 
   try {
+    // A window in view only mode may look at everything, which includes what is hidden.
+    if (req.headers['x-view-only'] && req.method === 'POST' && (CHANGING.test(pathname) || /^\/api\/(file\/(new|open)|history\/(version|restore|recover|forget))$/.test(pathname))) return sendJson(res, 423, { error: 'This window is in view only mode.' });
     if (metaState.viewing && req.method === 'POST' && CHANGING.test(pathname)) return sendJson(res, 423, { error: 'This is an older state of the document. Restore it to change it.' });
 
     if (pathname === '/api/health' && req.method === 'GET') {
@@ -2138,13 +2155,7 @@ const server = http.createServer(async (req, res) => {
       const outcome = await bridge.runSerial(async () => {
         await saveActiveTabSnapshot();
         const count = metaState.tabs.filter((t) => t.type === type).length + 1;
-        const newTab = {
-          id: `ps-${Date.now()}`,
-          name: body.name || `Part Studio ${count}`,
-          type,
-          filePath: null,
-          meta: freshTabMeta(),
-        };
+        const newTab = makeTab({ name: body.name || `Part Studio ${count}`, type, folder: activeTab().folder });
         // Onshape puts the new tab right after the one you were on.
         metaState.tabs.splice(metaState.tabs.findIndex((t) => t.id === metaState.activeTabId) + 1, 0, newTab);
         metaState.activeTabId = newTab.id;
@@ -2164,7 +2175,7 @@ const server = http.createServer(async (req, res) => {
       const outcome = await bridge.runSerial(async () => {
         const back = metaState.activeTabId;
         await saveActiveTabSnapshot();
-        const tab = { id: `ps-${Date.now()}`, name: String(body.name || 'Import').slice(0, 60), type: 'part-studio', filePath: null, meta: freshTabMeta() };
+        const tab = makeTab({ name: String(body.name || 'Import').slice(0, 60), folder: activeTab().folder });
         metaState.tabs.splice(metaState.tabs.indexOf(activeTab()) + 1, 0, tab);
         metaState.activeTabId = tab.id;
         await loadTab(tab);
@@ -2194,7 +2205,7 @@ const server = http.createServer(async (req, res) => {
         const names = new Set(metaState.tabs.map((t) => t.name));
         let name = `Copy of ${from.name}`;
         for (let i = 2; names.has(name); i++) name = `Copy of ${from.name} (${i})`;
-        const tab = { id: `ps-${Date.now()}`, name, type: from.type, filePath: null, meta: freshTabMeta() };
+        const tab = makeTab({ name, type: from.type, folder: from.folder });
         told.add(`Insert new tab : ${name}`);
         if (from.filePath && fs.existsSync(from.filePath)) {
           tab.filePath = tabSnapshotPath(tab.id);
@@ -2243,6 +2254,67 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { state });
     }
 
+    // Order and folders of the tabs: { ids, before, folder } moves tabs, { name, id?, ids? } makes or renames a folder, { unpack } takes one away.
+    if (pathname === '/api/tabs/arrange' && req.method === 'POST') {
+      const { ids = [], before, folder, name, id, unpack } = await readJsonBody(req);
+      const { shared } = metaState;
+      let into = folder;
+      if (unpack) {
+        const gone = shared.folders.find((f) => f.id === unpack);
+        shared.folders = shared.folders.filter((f) => f !== gone);
+        for (const t of metaState.tabs) if (t.folder === unpack) t.folder = null;
+        told.add(`Unpack tab folder : ${gone?.name}`);
+      } else if (name != null) {
+        const text = String(name).trim().slice(0, 60);
+        const old = shared.folders.find((f) => f.id === id);
+        if (old && text) {
+          told.add(`Rename tab folder : ${old.name} to ${text}`);
+          old.name = text;
+        } else if (!old) {
+          into = crypto.randomUUID().slice(0, 8);
+          const taken = new Set(shared.folders.map((f) => f.name));
+          let n = 1;
+          while (taken.has(`Folder ${n}`)) n++;
+          shared.folders.push({ id: into, name: text || `Folder ${n}` });
+          told.add(`Insert tab folder : ${text || `Folder ${n}`}`);
+        }
+      }
+      const moved = metaState.tabs.filter((t) => ids.includes(t.id));
+      if (moved.length) {
+        if (into !== undefined) for (const t of moved) t.folder = into;
+        if (before !== undefined) {
+          const rest = metaState.tabs.filter((t) => !ids.includes(t.id));
+          const at = before == null ? rest.length : rest.findIndex((t) => t.id === before);
+          metaState.tabs = [...rest.slice(0, at), ...moved, ...rest.slice(at)];
+        }
+        if (name == null) told.add(`Move tab : ${moved.map((t) => t.name).join(', ')}`);
+      }
+      touchDocument();
+      const state = await bridge.runSerial(() => collectFullState());
+      broadcast({ type: 'state', state }, res);
+      return sendJson(res, 200, { state, folder: into ?? null });
+    }
+
+    // Comments stay when an older state is looked at or restored. { add }, { id, reply }, { id, text }, { id, done } or { id, remove }.
+    if (pathname === '/api/comments' && req.method === 'POST') {
+      const { id, add, reply, text, done, remove, by } = await readJsonBody(req);
+      const list = metaState.shared.comments;
+      const sign = (what) => ({ text: String(what).trim().slice(0, 5000), by: String(by || '').slice(0, 60), t: Date.now() });
+      const one = list.find((c) => c.id === id);
+      if (add) list.push({ id: list.reduce((n, c) => Math.max(n, c.id), 0) + 1, ...sign(add.text), tab: add.tab ?? null, on: (add.on || []).slice(0, 20), replies: [] });
+      else if (!one) return sendJson(res, 404, { error: 'This comment was deleted.' });
+      else if (remove) metaState.shared.comments = list.filter((c) => c !== one);
+      else if (reply) one.replies.push(sign(reply));
+      else {
+        if (text) one.text = String(text).trim().slice(0, 5000);
+        if (typeof done === 'boolean') one.done = done;
+      }
+      touchDocument();
+      const state = await bridge.runSerial(() => collectFullState());
+      broadcast({ type: 'state', state }, res);
+      return sendJson(res, 200, { state });
+    }
+
     if (pathname === '/api/tabs/close' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const outcome = await bridge.runSerial(async () => {
@@ -2270,6 +2342,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/meta' && req.method === 'POST') {
       const body = await readJsonBody(req);
+      if (req.headers['x-view-only'] && Object.keys(body).some((k) => !/^(toggleHide|show$|isolated$)/.test(k))) return sendJson(res, 423, { error: 'This window is in view only mode.' });
       if (body.displayName && metaState.viewing) return sendJson(res, 423, { error: 'Go back to the current state to rename the document.' });
       if (body.composite && metaState.viewing) return sendJson(res, 423, { error: 'Go back to the current state to change composite parts.' });
       if (body.displayName) renameDocument(String(body.displayName).trim().slice(0, 120));

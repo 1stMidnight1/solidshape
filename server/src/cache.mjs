@@ -148,7 +148,7 @@ const KEEP = 12;
 export const forgetBrowser = (id) => browsers.delete(id);
 
 /** Fields of a state that are sent only when they change. */
-export const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites'];
+export const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites', 'comments'];
 
 /** The shapes in an answer or a message. */
 function shapesIn(data) {

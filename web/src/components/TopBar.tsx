@@ -27,6 +27,9 @@ interface TopBarProps {
   theme: SavedThemeConfig;
   onTheme: (cfg: SavedThemeConfig) => void;
   onError: (m: string) => void;
+  /** This window only looks. */
+  viewOnly: boolean;
+  onViewOnly: (on: boolean) => void;
 }
 
 const TopBarView: React.FC<TopBarProps> = ({
@@ -50,6 +53,8 @@ const TopBarView: React.FC<TopBarProps> = ({
   theme,
   onTheme,
   onError,
+  viewOnly,
+  onViewOnly,
 }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(docName);
@@ -70,13 +75,13 @@ const TopBarView: React.FC<TopBarProps> = ({
       { label: 'Open / Save As…', shortcut: keyOf('openFile'), onClick: onOpenSave },
       { label: 'Save', shortcut: keyOf('save'), onClick: onSaveQuick },
       { separator: true, label: '' },
-      { label: 'Rename document', onClick: () => { setDraft(docName); setEditing(true); } },
+      { label: 'Rename document', disabled: viewOnly, onClick: () => { setDraft(docName); setEditing(true); } },
       { label: 'Document details…', shortcut: keyOf('docDetails'), onClick: onDocDetails },
       { label: `Workspace units: ${units.toUpperCase()}`, shortcut: keyOf('units'), onClick: onToggleUnits },
       { separator: true, label: '' },
       { label: 'Export…', shortcut: keyOf('export'), onClick: onExport },
       { label: 'Copy workspace…', tooltip: 'Save it under another name', onClick: onOpenSave },
-      { label: 'Switch to view only mode', disabled: true, tooltip: 'Not available' },
+      { label: viewOnly ? 'Leave view only mode' : 'Switch to view only mode', tooltip: 'For this window; ?view at the end of the address opens one like that', onClick: () => onViewOnly(!viewOnly) },
       { separator: true, label: '' },
       { label: 'Keyboard shortcuts', shortcut: keyOf('help'), onClick: onHelp },
     ]);
@@ -118,6 +123,7 @@ const TopBarView: React.FC<TopBarProps> = ({
             type="button"
             className="ss-doc-title-btn"
             title="Click to rename document"
+            disabled={viewOnly}
             onClick={() => { setDraft(docName); setEditing(true); }}
           >
             {docName}
@@ -126,6 +132,12 @@ const TopBarView: React.FC<TopBarProps> = ({
         )}
 
         <span className="ss-branch-badge" title="Active workspace">Main</span>
+        {viewOnly ? (
+          <button type="button" className="ss-view-only" title="Nothing can be changed in this window. Click to edit again." onClick={() => onViewOnly(false)}>
+            <Icon name="eye" size={14} />
+            View only
+          </button>
+        ) : null}
       </div>
 
       <Devices connected={connected} engine={`SolidCraft ${engineVersion}`} projectsDir={projectsDir} menu={device} onMenu={onDevice} theme={theme} onTheme={onTheme} onKeys={onHelp} onError={onError} />

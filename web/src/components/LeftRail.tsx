@@ -5,8 +5,12 @@ import { tipOf } from '../keys';
 
 interface LeftRailProps {
   historyOpen: boolean;
+  commentsOpen: boolean;
+  /** Comments nobody has resolved. */
+  comments: number;
   viewing: boolean;
   onHistory: () => void;
+  onComments: () => void;
   onVersion: () => void;
   onOpenFiles: () => void;
   onDocDetails: () => void;
@@ -16,8 +20,11 @@ interface LeftRailProps {
 
 const LeftRailView: React.FC<LeftRailProps> = ({
   historyOpen,
+  commentsOpen,
+  comments,
   viewing,
   onHistory,
+  onComments,
   onVersion,
   onOpenFiles,
   onDocDetails,
@@ -45,11 +52,12 @@ const LeftRailView: React.FC<LeftRailProps> = ({
       </button>
       <button
         type="button"
-        className="ss-rail-btn"
-        disabled
-        title="Comments (not available in SolidCraft)"
+        className={`ss-rail-btn ${commentsOpen ? 'active' : ''}`}
+        title={tipOf(comments ? `Comments (${comments} open)` : 'Comments', 'comments')}
+        onClick={onComments}
       >
         <Icon name="comment" size={16} />
+        {comments ? <i className="count">{comments}</i> : null}
       </button>
       <button
         type="button"

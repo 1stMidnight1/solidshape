@@ -278,7 +278,10 @@ export interface AppState {
   isolated: string[] | null;
   folders: FolderItem[];
   params: ParameterItem[];
+  /** What the Properties dialog holds, by part; '' is the Part Studio. */
+  props: Record<string, PropertyValues>;
 }
+export type PropertyValues = Record<string, string | boolean | number | undefined> & { /** Kilograms, instead of what the material gives. */ mass?: number };
 
 export type SelectionKind =
   | 'face'
@@ -409,7 +412,7 @@ export type DialogKind =
   | 'appearances'
   | 'variables'
   | 'sectionView'
-  | 'settings';
+
 
 export type SketchTool =
   | 'select'

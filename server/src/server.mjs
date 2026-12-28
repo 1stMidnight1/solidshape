@@ -11,6 +11,8 @@ import { readImages, readWires } from './images.mjs';
 import { readOwn, writeWithOwn } from './scfile.mjs';
 import { classifyBodyGeometry } from './geometry.mjs';
 import { History } from './history.mjs';
+import { devices } from './device.mjs';
+import { exportModel } from './exports.mjs';
 
 const PORT = Number(process.env.PORT || 4040);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -20,6 +22,7 @@ const DEFAULT_PROJECTS_DIR = process.env.SOLIDSHAPE_PROJECTS_DIR || path.join(RO
 const TAB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-tabs-'));
 /** Files chosen in the browser, and pictures read back from designs. */
 const UPLOAD_DIR = path.join(TAB_CACHE_DIR, 'uploads');
+const EXPORT_DIR = path.join(TAB_CACHE_DIR, 'exports');
 const PREVIEW_SYNC_FILE = path.join(TAB_CACHE_DIR, '_preview_sync.sc');
 const PREVIEW_WIRES_FILE = path.join(TAB_CACHE_DIR, '_preview_wires.sc');
 
@@ -992,6 +995,7 @@ async function collectFullState() {
     isolated: tm().isolated,
     folders: (design?.timeline_folders || []).map((f) => ({ id: f.id, name: f.name, features: f.features || [] })),
     params: paramsList,
+    props: tm().props,
   };
 }
 
@@ -1165,6 +1169,7 @@ function forgetLook(name) {
   tm().hiddenBodies.delete(name);
   delete tm().bodyColors[name];
   delete tm().bodyOpacity[name];
+  delete tm().props[name];
 }
 
 /** Dialog values and looks go by name, so they follow a part or feature to its new one. */
@@ -2007,6 +2012,10 @@ const server = http.createServer(async (req, res) => {
       if (body.setBodyOpacity?.name != null && typeof body.setBodyOpacity?.opacity === 'number') {
         for (const n of [body.setBodyOpacity.name].flat()) tm().bodyOpacity[n] = Math.max(0.05, Math.min(1, body.setBodyOpacity.opacity));
       }
+      if (body.setProps?.props) {
+        tm().props[String(body.setProps.name ?? '')] = body.setProps.props;
+        told.add(`Edit properties : ${body.setProps.name || activeTab().name}`);
+      }
       if (Object.keys(body).some((k) => k !== 'displayName')) touchDocument();
       const state = await bridge.runSerial(() => collectFullState());
       broadcast({ type: 'state', state });
@@ -2083,40 +2092,42 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, outcome);
     }
 
+    // Runs on the preview worker, so the document can be worked on meanwhile. With `folder` the file stays there.
     if (pathname === '/api/file/export' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const format = String(body.format || 'step').toLowerCase();
-      const cmdMap = {
-        step: { cmd: 'file.export_step', ext: '.step' },
-        stl: { cmd: 'file.export_stl', ext: '.stl' },
-        '3mf': { cmd: 'file.export_3mf', ext: '.3mf' },
-        obj: { cmd: 'file.export_obj', ext: '.obj' },
-      };
-      const entry = cmdMap[format];
-      if (!entry) return sendJson(res, 400, { error: `Unsupported export format: ${format}` });
-      const target = safeResolveProjectPath(body.path || fileName(metaState.displayName), entry.ext, new RegExp(`\\${entry.ext}$`, 'i'));
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      const result = await bridge.runSerial(() =>
-        bridge.execute(entry.cmd, {
-          path: target,
-          ...(body.bodies?.length ? { bodies: body.bodies } : {}),
-          // STEP keeps the exact shapes, so it has no quality.
-          ...(body.quality && format !== 'step' ? { quality: body.quality } : {}),
-        })
+      const meta = tm();
+      const looks = Object.fromEntries(
+        Object.keys({ ...meta.bodyColors, ...meta.bodyOpacity }).map((n) => [n, { color: meta.bodyColors[n] ?? '#8cb8d4', opacity: meta.bodyOpacity[n] ?? 1 }])
       );
-      return sendJson(res, 200, { ok: true, path: target, format, result });
+      await bridge.runSerial(() => syncPreviewFile());
+      let file = await previewBridge.runSerial(async () => {
+        await openPreviewSnapshot(null);
+        return exportModel(previewBridge, EXPORT_DIR, { ...body, looks });
+      });
+      if (body.folder) {
+        const folder = safeResolveProjectPath(body.folder, '');
+        fs.mkdirSync(folder, { recursive: true });
+        const target = path.join(folder, path.basename(file));
+        if (fs.existsSync(target) && !body.overwrite) return sendJson(res, 409, { error: `${path.basename(target)} already exists in ${folder}.`, exists: true });
+        fs.copyFileSync(file, target);
+        fs.rmSync(path.dirname(file), { recursive: true, force: true });
+        file = target;
+      }
+      return sendJson(res, 200, { path: file, name: path.basename(file) });
     }
 
     if (pathname === '/api/file/download' && req.method === 'GET') {
       const target = url.searchParams.get('path');
       if (!target || !fs.existsSync(target)) return sendJson(res, 404, { error: 'File not found' });
-      const allowedExt = /\.(sc|solidcraft|json|step|stp|stl|3mf|obj)$/i;
+      const allowedExt = /\.(sc|solidcraft|json|step|stp|igs|stl|3mf|obj|glb|usdz|3dm|zip)$/i;
       if (!allowedExt.test(target)) return sendJson(res, 403, { error: 'Disallowed file extension' });
       const resolved = path.resolve(target);
       res.writeHead(200, {
         'Content-Type': 'application/octet-stream',
         'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(resolved))}`,
       });
+      // An export is made for one download.
+      if (resolved.startsWith(EXPORT_DIR + path.sep)) res.on('finish', () => fs.rm(path.dirname(resolved), { recursive: true, force: true }, () => {}));
       return fs.createReadStream(resolved).pipe(res);
     }
 
@@ -2185,6 +2196,8 @@ const server = http.createServer(async (req, res) => {
       broadcast({ type: 'state', state: outcome.state });
       return sendJson(res, 200, outcome);
     }
+
+    if (pathname === '/api/devices' && req.method === 'GET') return sendJson(res, 200, await devices(req));
 
     if (pathname === '/api/prefs' && req.method === 'GET') return sendJson(res, 200, prefs);
 

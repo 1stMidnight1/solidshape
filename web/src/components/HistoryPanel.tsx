@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Modal } from './Modal';
 import { Icon } from '../icons';
 import { api, onServer } from '../api';
 import type { AppState, HistoryEntry, HistoryList, MenuEntry } from '../types';
@@ -11,38 +12,6 @@ export function when(t: number) {
   const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   return `${time} ${ago === 0 ? 'Today' : ago === 1 ? 'Yesterday' : d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}`;
 }
-
-/** A question or form in the middle of the screen. */
-const Modal: React.FC<{ title: string; action: string; onAction: () => void; onClose: () => void; children: React.ReactNode }> = ({ title, action, onAction, onClose, children }) => (
-  <div className="ss-modal-backdrop" onMouseDown={onClose}>
-    <form
-      className="ss-modal"
-      role="dialog"
-      aria-label={title}
-      onMouseDown={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        e.nativeEvent.stopImmediatePropagation();
-        if (e.key === 'Escape') onClose();
-      }}
-      onSubmit={(e) => {
-        e.preventDefault();
-        onAction();
-      }}
-    >
-      <h2>{title}</h2>
-      {children}
-      <footer>
-        <button type="submit" className="ss-primary-btn">
-          {action}
-        </button>
-        <button type="button" className="ss-secondary-btn" onClick={onClose}>
-          Cancel
-        </button>
-      </footer>
-    </form>
-  </div>
-);
 
 /** What the "Create version" and "Properties" forms are about: a change, a version, or with no entry the state now. */
 export interface VersionForm {

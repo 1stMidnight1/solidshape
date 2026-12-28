@@ -33,6 +33,14 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="m7.5 5.5 5 4.5-5 4.5" /></svg>;
     case 'chevronLeft':
       return <svg {...s}><path d="m12.5 5.5-5 4.5 5 4.5" /></svg>;
+    case 'host':
+      return <svg {...s}><rect x="3" y="3.5" width="14" height="5.6" rx="1" /><rect x="3" y="11" width="14" height="5.6" rx="1" /><path d="M6 6.3h.01M6 13.8h.01M9.5 6.3h4.5M9.5 13.8h4.5" /></svg>;
+    case 'client':
+      return <svg {...s}><rect x="4" y="4" width="12" height="8.5" rx="1" /><path d="M2 15.5h16" /></svg>;
+    case 'arrowRight':
+      return <svg {...s}><path d="M3 10h13M11.5 5.5 16 10l-4.5 4.5" /></svg>;
+    case 'caret':
+      return <svg {...s} fill="currentColor" stroke="none"><path d="M2.5 6h15L10 15.5Z" /></svg>;
     case 'check':
       return <svg {...s} strokeWidth={2.2}><path d="m4 10.5 4 4 8-9" /></svg>;
     case 'x':

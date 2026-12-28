@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { api, chooseFiles, connectWebSocket, download, onServer, shapeOfImage } from './api';
+import { ExportDialog } from './components/ExportDialog';
+import { Properties } from './components/Properties';
 import { TopBar } from './components/TopBar';
+import type { DeviceMenu } from './components/Devices';
 import { LeftRail } from './components/LeftRail';
 import { HistoryPanel, VersionDialog, when, type VersionForm } from './components/HistoryPanel';
 import { RightRail } from './components/RightRail';
@@ -63,9 +66,10 @@ const EMPTY: AppState = {
   isolated: null,
   folders: [],
   params: [],
+  props: {},
 };
 
-const UTILITY: DialogKind[] = ['measure', 'massProps', 'export', 'openSave', 'docDetails', 'appearances', 'variables', 'sectionView', 'settings', 'times'];
+const UTILITY: DialogKind[] = ['measure', 'massProps', 'openSave', 'docDetails', 'appearances', 'variables', 'sectionView', 'times'];
 /** Panels that let the model be clicked while they are open. */
 const CORNER: DialogKind[] = ['measure', 'massProps'];
 const SHAPE_FILES = '.step,.stp,.stl,.3mf,.obj';
@@ -109,6 +113,11 @@ export const App: React.FC = () => {
   const [themeConfig, setThemeConfig] = useState<SavedThemeConfig>(loadThemeConfig);
   const [selection, setSelection] = useState<SelectionItem[]>([]);
   const [listHover, setListHover] = useState<SelectionItem | null>(null);
+  /** Parts to export; none stands for the whole studio. */
+  const [exporting, setExporting] = useState<string[] | null>(null);
+  /** The part whose properties are open, or '' for the studio. */
+  const [describing, setDescribing] = useState<string | null>(null);
+  const [device, setDevice] = useState<DeviceMenu>(null);
   const [utility, setUtility] = useState<DialogKind | null>(null);
   const [waiting, setWaiting] = useState<string | null>(null);
   /** An existing sketch that let go of its plane and waits for another one. */
@@ -584,10 +593,10 @@ export const App: React.FC = () => {
   };
   const pickedBodies = () => [...new Set(selection.map((s) => s.body).filter((b): b is string => Boolean(b)))];
   /** Does what a shortcut stands for; false when it means nothing right now. */
-  const toTab = (id: string) => {
+  const toTab = async (id: string) => {
     if (id === state.activeTabId) return;
     resetDialogs();
-    api.switchTab(id).then((r) => setState(r.state)).catch(fail);
+    await api.switchTab(id).then((r) => setState(r.state)).catch(fail);
   };
   const addTab = (type: TabItem['type']) => {
     resetDialogs();
@@ -789,9 +798,13 @@ export const App: React.FC = () => {
       case 'units':
         void run('document.units', { units: state.doc.units === 'mm' ? 'in' : 'mm' }).catch(fail);
         return true;
-      case 'export':
-      case 'docDetails':
       case 'settings':
+        setDevice((d) => (d === 'client' ? null : 'client'));
+        return true;
+      case 'export':
+        setExporting([...new Set(selected.current.map((s) => s.body).filter((b): b is string => Boolean(b)))]);
+        return true;
+      case 'docDetails':
       case 'massProps':
       case 'variables':
       case 'appearances':
@@ -976,10 +989,8 @@ export const App: React.FC = () => {
       setSubject({ bodies, feature: null });
       setUtility('material');
     },
-    exportBodies: (names) => {
-      setSelection(names.map(bodyItem));
-      setUtility('export');
-    },
+    exportBodies: setExporting,
+    properties: setDescribing,
     exportSketch: (t) =>
       void api
         .ask<string | { dxf: string }>('sketch.export_dxf', { sketch: t.id, units: state.doc.units })
@@ -1259,10 +1270,15 @@ export const App: React.FC = () => {
         onNew={newDoc}
         onOpenSave={() => void open('openSave')}
         onSaveQuick={() => void save()}
-        onExport={() => void open('export')}
+        onExport={() => setExporting([])}
         onDocDetails={() => void open('docDetails')}
         onToggleUnits={() => void perform('units')}
-        onOpenSettings={() => void open('settings')}
+        projectsDir={state.doc.defaultProjectsDir}
+        device={device}
+        onDevice={setDevice}
+        theme={themeConfig}
+        onTheme={setThemeConfig}
+        onError={(m) => notify(m, true)}
         onHelp={() => setPopup({ kind: 'help', x: 0, y: 0 })}
       />
 
@@ -1535,11 +1551,8 @@ export const App: React.FC = () => {
                   kind={utility}
                   state={state}
                   selection={selection}
-                  theme={themeConfig}
-                  onTheme={setThemeConfig}
                   onState={setState}
                   onNotice={notify}
-                  onKeys={() => setPopup({ kind: 'help', x: 0, y: 0 })}
                   onClose={() => setUtility(null)}
                 />
               ) : null}
@@ -1596,6 +1609,8 @@ export const App: React.FC = () => {
             activeTabId={state.activeTabId}
             onSelectTab={toTab}
             onAddTab={addTab}
+            onTabProperties={(id) => void toTab(id).then(() => setDescribing(''))}
+            onExportTab={(id) => void toTab(id).then(() => setExporting([]))}
             onRenameTab={(id, name) => void api.renameTab(id, name).then((r) => setState(r.state)).catch(fail)}
             onCloseTab={(id) => {
               resetDialogs();
@@ -1612,6 +1627,36 @@ export const App: React.FC = () => {
       </div>
 
       {menu ? <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} /> : null}
+      {exporting ? <ExportDialog state={state} parts={exporting} onDone={notify} onError={fail} onClose={() => setExporting(null)} /> : null}
+      {describing != null ? (
+        <Properties
+          key={describing}
+          part={describing || null}
+          name={describing || (state.tabs.find((t) => t.id === state.activeTabId)?.name ?? '')}
+          props={state.props[describing] ?? {}}
+          onClose={() => setDescribing(null)}
+          onSave={async ({ name, props, material, mass }) => {
+            try {
+              if (!describing) {
+                const tab = state.tabs.find((t) => t.id === state.activeTabId)!;
+                if (tab.name !== name) setState((await api.renameTab(tab.id, name)).state);
+                return void setState((await api.updateMeta({ setProps: { name: '', props } })).state);
+              }
+              // One name for each part, so what is stored under it cannot get mixed up.
+              const body = name !== describing && state.bodies.some((b) => b.name === name) ? describing : name;
+              if (body !== describing) await run('body.rename', { body: describing, name: body });
+              if (material) await run('material.assign', { bodies: [body], material });
+              if (mass !== undefined) await run('body.mass', { body, mass });
+              setState((await api.updateMeta({ setProps: { name: body, props } })).state);
+              if (body !== name) throw new Error(`There is already a part called ${name}.`);
+              setDescribing((d) => (d == null ? d : body));
+            } catch (e) {
+              fail(e);
+              throw e;
+            }
+          }}
+        />
+      ) : null}
       {versionForm ? (
         <VersionDialog
           {...versionForm}

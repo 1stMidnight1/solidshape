@@ -25,6 +25,7 @@ export interface Actions {
   appearance(name: string): void;
   material(names: string[]): void;
   exportBodies(names: string[]): void;
+  properties(name: string): void;
   exportSketch(t: TimelineItem): void;
   exportFace(s: SelectionItem): void;
   exportFlat(name: string): void;
@@ -123,6 +124,7 @@ export function bodyMenu(names: string[], state: AppState, a: Actions): MenuEntr
   const one = names.length === 1;
   return tidy([
     one && item('Rename', () => a.rename(`b${names[0]}`), { shortcut: keyOf('rename') }),
+    one && item('Properties…', () => a.properties(names[0])),
     item('Assign material…', () => a.material(names), { shortcut: keyOf('material') }),
     one && item('Edit appearance…', () => a.appearance(names[0]), { shortcut: keyOf('appearances') }),
     item('Export…', () => a.exportBodies(names), { shortcut: keyOf('export') }),

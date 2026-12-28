@@ -86,3 +86,16 @@ Desktop Compute Host (This Windows PC)
 - **Looking back.** Opening an older state loads it as the document; until "Return to Main" or "Restore to Main…" the server refuses every change to it. Restoring adds a line to the history and takes nothing away.
 - **Unsaved work.** New and Open no longer ask. A document with work that is in no file is listed under Open and save → Not saved, for 30 days if it never had a file.
 - **Engine crash.** The engine is started again with the last noted state. Undo starts anew then.
+
+## Features made of several steps
+
+Some Onshape options have no single SolidCraft command. The dialog's `build` then returns more than one:
+
+- `before`: steps that run first, such as a plane or a sketch drawn for the feature (`draw`). The server notes them in `parts`, leaves them out of the feature list and deletes, moves and edits them along with the feature. Sketches the engine itself makes for a picked face are hidden the same way (`faceSketches`).
+- `iso`: how many isocurves to show. The preview worker computes them and the viewport draws them over the preview only.
+
+A feature whose values were measured from other geometry (`follow.ts`, `isWorkedOut`) is built again when something above it changes.
+
+## Host and client
+
+The top bar shows the computer that runs the CAD engine (host) and the one with the browser (client), from `/api/devices`. The client's settings popup holds what belongs to this browser: colors, keyboard shortcuts, units and view. The host's popup is a placeholder.

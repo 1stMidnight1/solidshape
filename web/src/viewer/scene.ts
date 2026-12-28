@@ -375,7 +375,7 @@ export class StudioScene {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private layers: Record<string, THREE.Group> = {};
-  private labels: Array<{ mesh: THREE.Mesh; anchor: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3; w: number; h: number; dx: number; dy: number; /** Name of a plane, dimmed by the planes in front of it. */ shade?: number }> = [];
+  private labels: Array<{ mesh: THREE.Mesh; anchor: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3; w: number; h: number; dx: number; dy: number; /** Name of a plane, dimmed by the planes in front of it. */ shade?: number; /** Largest model size of a pixel of the label: from there on it shrinks with its plane. */ most?: number }> = [];
   private planeQuads: Array<{ basis: Basis; half: number }> = [];
   private silhouetteModels: Array<{ m: BodyModel; edge: string; order?: number }> = [];
   private ghostModels: Array<{ m: BodyModel; edge: string; order?: number }> = [];
@@ -544,7 +544,7 @@ export class StudioScene {
     mesh.frustumCulled = false;
     mesh.quaternion.setFromRotationMatrix(basis.matrix());
     this.add(layer, mesh);
-    this.labels.push({ mesh, anchor: c[0], x: basis.x, y: basis.y, w, h, dx: 1.5 + w / 2, dy: 0.5 - h / 2, shade: layer === 'planes' ? strength : undefined });
+    this.labels.push({ mesh, anchor: c[0], x: basis.x, y: basis.y, w, h, dx: 1.5 + w / 2, dy: 0.5 - h / 2, shade: layer === 'planes' ? strength : undefined, most: Math.min((0.47 * Math.abs(x1 - x0)) / w, (0.24 * Math.abs(y1 - y0)) / h) });
     this.seen = -1;
   }
 
@@ -627,8 +627,9 @@ export class StudioScene {
   private activeId?: number;
 
   /** Curves in space that an open dialog is about to make. */
-  setWires(list: Vec3[][]) {
+  setWires(list: Vec3[][], fine: Vec3[][] = []) {
     this.clear('wires');
+    this.add('wires', fatLines(fine.flatMap((l) => chain(l.map(toThree))), COLORS.select, { width: 1, order: 11, opacity: 0.8 }));
     this.add('wires', fatLines(list.flatMap((l) => chain(l.map(toThree))), COLORS.select, { width: 2.2, order: 12, through: true }));
   }
 
@@ -837,8 +838,9 @@ export class StudioScene {
         for (const o of g.children) if (o.userData.lift) o.position.copy(toward);
       }
       for (const l of this.labels) {
-        l.mesh.position.copy(l.anchor).addScaledVector(l.x, l.dx * px).addScaledVector(l.y, l.dy * px);
-        l.mesh.scale.set(l.w * px, l.h * px, 1);
+        const k = Math.min(px, l.most ?? px);
+        l.mesh.position.copy(l.anchor).addScaledVector(l.x, l.dx * k).addScaledVector(l.y, l.dy * k);
+        l.mesh.scale.set(l.w * k, l.h * k, 1);
         if (l.shade != null) (l.mesh.material as THREE.MeshBasicMaterial).opacity = l.shade * 0.87 ** this.planesBefore(l.mesh.position);
       }
       for (const g of Object.values(this.layers)) {

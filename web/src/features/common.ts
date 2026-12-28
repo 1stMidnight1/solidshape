@@ -49,6 +49,8 @@ export interface Step {
   params: Record<string, any>;
   /** One of several of which some may come to nothing. */
   may?: boolean;
+  /** Makes it a hidden sketch with these curves; later steps know it as "@0" and its curves as "@0*". */
+  draw?: Step[];
 }
 
 export interface Build {
@@ -69,6 +71,8 @@ export interface Build {
   /** The number the arrow drags, and which way is positive. */
   drag?: string;
   flip?: string;
+  /** Isoparametric curves to show on its faces: how many each way. */
+  iso?: number;
   /** Sketches the feature uses up: hidden once it is accepted. */
   consumes: number[];
 }
@@ -221,16 +225,21 @@ export function adaptOp(v: Values, s: Sels, c: Ctx, touched: Set<string>): Value
 /* ---------------------------------------------------------------- field pieces */
 
 export const GAP = 'Not available in SolidCraft';
-export const LOFT_MAGNITUDE = 'SolidCraft has one fixed magnitude';
+export const LOFT_MAGNITUDE = 'SolidCraft has one fixed magnitude for solid lofts';
+const NOT_HERE = 'Not possible in SolidCraft';
 export const LOFT_ENDS: Option[] = [
   { id: 'none', label: 'None' },
   { id: 'normal', label: 'Normal to profile' },
-  { id: 'tangent', label: 'Tangent to profile', off: GAP },
-  { id: 'matchTangent', label: 'Match tangent', off: GAP },
-  { id: 'matchCurvature', label: 'Match curvature', off: GAP },
-  { id: 'normalDir', label: 'Normal direction', off: GAP },
-  { id: 'tangentDir', label: 'Tangent direction', off: GAP },
+  { id: 'tangent', label: 'Tangent to profile', off: NOT_HERE },
+  { id: 'matchTangent', label: 'Match tangent' },
+  { id: 'matchCurvature', label: 'Match curvature' },
+  { id: 'normalDir', label: 'Normal direction', off: NOT_HERE },
+  { id: 'tangentDir', label: 'Tangent direction', off: NOT_HERE },
+  { id: 'angle', label: 'At an angle' },
 ];
+/** "Show isocurves", with how many each way. */
+export const isoField = (label = 'Show isocurves'): Field => ({ t: 'check', key: 'iso', label, kids: [{ t: 'num', key: 'isoN', label: 'Count', unit: '' }] });
+export const isoOf = (v: Values): { iso?: number } => (v.iso ? { iso: Math.min(100, count(v.isoN)) } : {});
 export const bodyTabs = (...off: string[]): Field => ({
   t: 'tabs',
   key: 'body',
@@ -361,6 +370,7 @@ export function outward(b: BodySnapshot, face: number | undefined, at: Vec3): { 
 /** A direction from an edge, a sketch line, or the normal of something flat. */
 export function direction(s: SelectionItem, c: Ctx): Vec3 | null {
   if (s.dir) return s.dir;
+  if (s.kind === 'face' && s.surfaceType !== 'plane' && s.axis) return s.axis.dir;
   if (s.kind === 'plane') {
     const f = planeFrame(c, s);
     return f && frameNormal(f);

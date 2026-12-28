@@ -2,6 +2,8 @@ import React, { useRef, useState } from 'react';
 import { Icon } from '../icons';
 import { keyOf } from '../keys';
 import type { MenuEntry } from '../types';
+import { Devices, type DeviceMenu } from './Devices';
+import type { SavedThemeConfig } from '../themes';
 
 interface TopBarProps {
   docName: string;
@@ -17,8 +19,13 @@ interface TopBarProps {
   onExport: () => void;
   onDocDetails: () => void;
   onToggleUnits: () => void;
-  onOpenSettings: () => void;
   onHelp: () => void;
+  projectsDir: string;
+  device: DeviceMenu;
+  onDevice: (m: DeviceMenu) => void;
+  theme: SavedThemeConfig;
+  onTheme: (cfg: SavedThemeConfig) => void;
+  onError: (m: string) => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -35,8 +42,13 @@ export const TopBar: React.FC<TopBarProps> = ({
   onExport,
   onDocDetails,
   onToggleUnits,
-  onOpenSettings,
   onHelp,
+  projectsDir,
+  device,
+  onDevice,
+  theme,
+  onTheme,
+  onError,
 }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(docName);
@@ -61,8 +73,8 @@ export const TopBar: React.FC<TopBarProps> = ({
       { label: 'Document details…', shortcut: keyOf('docDetails'), onClick: onDocDetails },
       { label: `Workspace units: ${units.toUpperCase()}`, shortcut: keyOf('units'), onClick: onToggleUnits },
       { separator: true, label: '' },
-      { label: 'Export STEP / STL / 3MF / OBJ…', shortcut: keyOf('export'), onClick: onExport },
-      { label: 'Copy workspace…', disabled: true, tooltip: 'Use Open / Save As to make a copy' },
+      { label: 'Export…', shortcut: keyOf('export'), onClick: onExport },
+      { label: 'Copy workspace…', tooltip: 'Save it under another name', onClick: onOpenSave },
       { label: 'Switch to view only mode', disabled: true, tooltip: 'Not available' },
       { separator: true, label: '' },
       { label: 'Keyboard shortcuts', shortcut: keyOf('help'), onClick: onHelp },
@@ -115,29 +127,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <span className="ss-branch-badge" title="Active workspace">Main</span>
       </div>
 
-      <div className="ss-topbar-right">
-        <span
-          className="ss-engine-pill"
-          title={connected ? `Connected to SolidCraft v${engineVersion} compute host (${units})` : 'Reconnecting…'}
-        >
-          <span className={`ss-dot ${connected ? '' : 'offline'}`} />
-          {units}
-        </span>
-
-        <button type="button" className="ss-secondary-btn" title="Save project (.sc)" onClick={onSaveQuick}>
-          <Icon name="save" size={14} />
-          Save
-        </button>
-
-        <button type="button" className="ss-primary-btn" title="Export STEP, STL, 3MF, or OBJ" onClick={onExport}>
-          <Icon name="export" size={14} />
-          Export
-        </button>
-
-        <button type="button" className="ss-icon-btn" title="Settings & Themes" onClick={onOpenSettings}>
-          <Icon name="settings" size={17} />
-        </button>
-      </div>
+      <Devices connected={connected} engine={`SolidCraft ${engineVersion}`} projectsDir={projectsDir} menu={device} onMenu={onDevice} theme={theme} onTheme={onTheme} onKeys={onHelp} onError={onError} />
     </header>
   );
 };

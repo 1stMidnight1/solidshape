@@ -278,7 +278,10 @@ export interface AppState {
   isolated: string[] | null;
   folders: FolderItem[];
   params: ParameterItem[];
+  /** What the Properties dialog holds, by part; '' is the Part Studio. */
+  props: Record<string, PropertyValues>;
 }
+export type PropertyValues = Record<string, string | boolean | number | undefined> & { /** Kilograms, instead of what the material gives. */ mass?: number };
 
 export type SelectionKind =
   | 'face'
@@ -398,6 +401,7 @@ export type DialogKind =
   | 'tab'
   | 'bend'
   | 'jog'
+  | 'cornerBreak'
   | 'measure'
   | 'massProps'
   | 'times'
@@ -409,7 +413,7 @@ export type DialogKind =
   | 'appearances'
   | 'variables'
   | 'sectionView'
-  | 'settings';
+
 
 export type SketchTool =
   | 'select'
@@ -470,12 +474,14 @@ export interface MenuEntry {
 export interface PreviewRequest {
   command: string;
   params: Record<string, unknown>;
-  before?: Array<{ command: string; params: Record<string, unknown> }>;
+  before?: Array<{ command: string; params: Record<string, unknown>; draw?: Array<{ command: string; params: Record<string, unknown> }> }>;
   or?: { command: string; params: Record<string, unknown> };
   steps?: Array<{ command: string; params: Record<string, unknown>; may?: boolean }>;
   setup?: Array<{ command: string; params: Record<string, unknown> }>;
   editing?: { id: number; position: number } | null;
   finalPreview?: boolean;
+  /** Isoparametric curves wanted on the faces it makes. */
+  iso?: number;
   /** Same shape as its own body: the translucent tool volume of Add, Remove and Intersect. */
   ghost?: { command: string; params: Record<string, unknown> } | null;
 }
@@ -487,6 +493,7 @@ export interface PreviewResponse {
   ghostBodies?: BodySnapshot[];
   /** The sketch in space it makes. */
   drawn?: SketchDetail | null;
+  iso?: Vec3[][];
   /** The picture it puts on a face. */
   picture?: PictureItem | null;
   feature?: number | null;

@@ -108,7 +108,9 @@ const history = (p: Shared): Tool[] => [
   { icon: 'redo', tip: tipOf('Redo', 'redo'), off: !p.canRedo, run: p.onRedo },
   '|',
 ];
-const gap = (label: string): MenuEntry => ({ label, disabled: true, tooltip: 'Not available in SolidCraft' });
+/** For tools with a near equivalent, see docs/greyed-out-options.md. */
+const LATER = 'SolidCraft does this in another way; not built yet';
+const gap = (label: string, tooltip = 'Not available in SolidCraft'): MenuEntry => ({ label, disabled: true, tooltip });
 
 export const FeatureToolbar: React.FC<Shared & { active: DialogKind | null; onOpen: (k: DialogKind) => void }> = (p) => {
   const tool = (kind: DialogKind, icon: string, tip: string, menu?: MenuEntry[]): Tool => ({
@@ -191,11 +193,11 @@ export const FeatureToolbar: React.FC<Shared & { active: DialogKind | null; onOp
           go('Routing curve', 'routingCurve'),
           { separator: true, label: '' },
           go('Mate connector', 'mateConnector'),
-          gap('Derived'),
+          gap('Derived', LATER),
           go('Variable', 'variables'),
-          gap('Query variable'),
-          gap('Composite part'),
-          gap('Tag'),
+          gap('Query variable', LATER),
+          gap('Composite part', LATER),
+          gap('Tag', LATER),
         ]),
         '|',
         tool('frame', 'frame', 'Frame', [
@@ -203,7 +205,7 @@ export const FeatureToolbar: React.FC<Shared & { active: DialogKind | null; onOp
           go('Frame trim', 'frameTrim'),
           go('Gusset', 'gusset'),
           go('End cap', 'endCap'),
-          gap('Cut list'),
+          gap('Cut list', LATER),
         ]),
         tool('sheetMetal', 'sheetMetal', 'Sheet metal model', [
           go('Sheet metal model', 'sheetMetal'),
@@ -212,13 +214,13 @@ export const FeatureToolbar: React.FC<Shared & { active: DialogKind | null; onOp
           go('Tab', 'tab'),
           go('Bend', 'bend'),
           go('Jog', 'jog'),
-          gap('Form'),
-          gap('Sheet metal loft'),
-          gap('Make joint'),
-          gap('Corner'),
-          gap('Bend relief'),
-          gap('Corner break'),
-          gap('Finish sheet metal model'),
+          gap('Form', LATER),
+          gap('Sheet metal loft', LATER),
+          gap('Make joint', LATER),
+          gap('Corner', 'Set the corner relief in the sheet metal model'),
+          gap('Bend relief', 'Set the bend relief in the sheet metal model'),
+          go('Corner break', 'cornerBreak'),
+          gap('Finish sheet metal model', 'Not needed: the flat pattern is always up to date'),
         ]),
         { icon: 'customFeature', tip: 'Custom features (FeatureScript does not run in SolidCraft)', off: true },
       ]}

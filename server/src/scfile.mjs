@@ -37,19 +37,23 @@ export function readOwn(file) {
   }
 }
 
-function ownEntry(data) {
-  const text = Buffer.from(JSON.stringify(data));
+const ownEntry = (data) => entryOf(OWN, Buffer.from(JSON.stringify(data)));
+function entryOf(name, text) {
   const raw = zlib.deflateRawSync(text);
   const head = Buffer.alloc(46);
   head.writeUInt32LE(0x02014b50, 0);
   head.writeUInt16LE(20, 4);
   head.writeUInt16LE(20, 6);
+  // Names are UTF-8.
+  head.writeUInt16LE(0x800, 8);
   head.writeUInt16LE(8, 10);
   head.writeUInt16LE(33, 14);
   head.writeUInt32LE(zlib.crc32(text), 16);
   head.writeUInt32LE(text.length, 24);
-  return { name: OWN, head, raw };
+  return { name, head, raw };
 }
+/** Files, as { name, data }, in one zip. */
+export const zip = (files) => pack(files.map((f) => entryOf(f.name, f.data)));
 
 /** Copies a design to `to` with the studio's data in it. */
 export async function writeWithOwn(from, to, data) {

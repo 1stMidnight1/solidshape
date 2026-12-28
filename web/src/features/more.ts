@@ -9,6 +9,8 @@ import {
   detailOf,
   direction,
   edgeRefs,
+  isoField,
+  isoOf,
   nextPart,
   operation,
   opOf,
@@ -40,6 +42,7 @@ export const WAY: Accept = { kinds: ['edge', 'sketchCurve', 'face', 'plane'], st
 const BODIES: Accept = { kinds: ['body'] };
 const FACES: Accept = { kinds: ['face'] };
 const NEW_ADD: Field = { t: 'tabs', key: 'op', tight: true, options: [{ id: 'new', label: 'New' }, { id: 'add', label: 'Add' }] };
+const NO_TRIMS = 'SolidCraft trims both walls back to the blend, or neither';
 const CORNERS_ONLY = 'SolidCraft works this out by itself';
 
 export const nextSurface = (c: Ctx, skip = 0) => {
@@ -86,6 +89,7 @@ export function surface(v: Values, s: Sels, c: Ctx, command: string, params: Rec
     arrow: more.arrow,
     drag: more.drag,
     flip: more.flip,
+    iso: more.iso,
   };
 }
 
@@ -195,29 +199,56 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
   faceBlend: {
     title: 'Face blend',
     icon: 'faceBlend',
-    defaults: { section: 'rolling', measure: 'radius', radius: '5 mm', control: 'circular', trim: 'walls' },
+    defaults: { section: 'rolling', measure: 'radius', radius: '5 mm', asym: false, radius2: '5 mm', flip: false, control: 'circular', trim: 'walls', isoN: '10' },
     fields: () => [
       { t: 'box', key: 'side1', label: 'Side 1', accept: FACES, max: 1 },
       { t: 'box', key: 'side2', label: 'Side 2', accept: FACES, max: 1 },
       { t: 'check', key: 'propagation', label: 'Propagation', off: 'SolidCraft blends the two picked faces only' },
-      { t: 'select', key: 'section', label: 'Cross section', options: [{ id: 'rolling', label: 'Rolling ball' }, { id: 'swept', label: 'Swept profile', off: GAP }] },
+      { t: 'select', key: 'section', label: 'Cross section', options: [{ id: 'rolling', label: 'Rolling ball' }, { id: 'swept', label: 'Swept profile', off: 'SolidCraft rolls a ball along the faces' }] },
       { t: 'select', key: 'measure', label: 'Measurement', options: [{ id: 'radius', label: 'Radius' }, { id: 'width', label: 'Width' }] },
       { t: 'num', key: 'radius', label: 'Radius', unit: 'mm' },
-      { t: 'check', key: 'asym', label: 'Asymmetric', off: GAP },
+      { t: 'check', key: 'asym', label: 'Asymmetric', kids: [{ t: 'num', key: 'radius2', label: 'Second radius', unit: 'mm', flip: 'flip' }] },
       {
         t: 'select', key: 'control', label: 'Control',
-        options: [{ id: 'circular', label: 'Circular' }, { id: 'conic', label: 'Conic', off: GAP }, { id: 'curvature', label: 'Curvature' }, { id: 'chamfer', label: 'Chamfer', off: GAP }],
+        options: [{ id: 'circular', label: 'Circular' }, { id: 'conic', label: 'Conic', off: 'SolidCraft rounds are circular or curvature-continuous' }, { id: 'curvature', label: 'Curvature' }, { id: 'chamfer', label: 'Chamfer' }],
       },
-      { t: 'select', key: 'trim', label: 'Trim type', options: [{ id: 'walls', label: 'Walls' }, { id: 'short', label: 'Short', off: GAP }, { id: 'long', label: 'Long', off: GAP }, { id: 'none', label: 'No trim', off: GAP }] },
-      { t: 'check', key: 'detach', label: 'Detached', off: GAP },
-      { t: 'check', key: 'iso', label: 'Show isocurves', off: GAP },
+      { t: 'select', key: 'trim', label: 'Trim type', options: [{ id: 'walls', label: 'Walls' }, { id: 'short', label: 'Short', off: NO_TRIMS }, { id: 'long', label: 'Long', off: NO_TRIMS }, { id: 'none', label: 'No trim' }] },
+      { t: 'check', key: 'detach', label: 'Detached' },
+      isoField(),
     ],
-    build: (v, s) => {
+    build: (v, s, c) => {
       const [a, b] = [s.side1?.[0], s.side2?.[0]];
       if (!a || !b) return null;
-      if (a.body !== b.body) return 'Both sides must be on the same part.';
       const type = v.measure === 'width' ? 'chord' : v.control === 'curvature' ? 'curvature' : undefined;
-      return { command: 'solid.fillet', params: { between_faces: [a.point, b.point], body: a.body, radius: v.radius, type }, op: 'modify', consumes: [] };
+      const [ba, bb] = [bodyOf(c, a.body), bodyOf(c, b.body)];
+      const alone = v.detach || v.trim === 'none';
+      if (a.body !== b.body || alone) {
+        if (v.asym && v.control !== 'chamfer') return 'Between separate surfaces, SolidCraft blends are symmetric.';
+        if (a.body !== b.body && !isSurface(ba) && !isSurface(bb)) return 'Both sides must be on the same part, or one of them on a surface.';
+        const blend = (p: { body?: string; point?: Vec3 }, q: { body?: string; point?: Vec3 }, trim: string) =>
+          v.control === 'chamfer'
+            ? { command: 'surface.chamfer', params: { a: p, b: q, distance: v.radius, ...(v.asym ? { distance2: v.radius2, flip: v.flip } : {}), trim } }
+            : { command: 'surface.fillet', params: { a: p, b: q, radius: v.radius, type, trim } };
+        const own = (x: SelectionItem) => ({ body: x.body, point: x.point });
+        if (a.body !== b.body) return { ...blend(own(a), own(b), alone ? 'none' : 'both'), op: alone ? 'new' : 'modify', consumes: [], ...isoOf(v) };
+        // Copies of the two faces are blended, and only the blend stays.
+        const names = [nextSurface(c), nextSurface(c, 1)];
+        const copy = (x: SelectionItem, body_name: string) => ({ command: 'surface.offset', params: { faces: [x.point], body: x.body, distance: 0, body_name } });
+        return {
+          before: [copy(a, names[0]), copy(b, names[1]), blend({ body: names[0], point: a.point }, { body: names[1], point: b.point }, 'none')],
+          command: 'solid.remove', params: { bodies: names }, op: 'modify', consumes: [], ...isoOf(v),
+        };
+      }
+      if (v.control === 'chamfer') {
+        const edges = ba ? edgesOf(ba, a.ref).filter((e) => facesBeside(ba, e).some((f) => f.name === b.ref)) : [];
+        if (!edges.length) return 'SolidCraft chamfers faces of one part only where they share an edge.';
+        return { command: 'solid.chamfer', params: { edges: edges.map((e) => ({ body: a.body, index: e.index })), distance: v.radius, tangent_chain: false, ...(v.asym ? { distance2: v.radius2, flip: v.flip } : {}) }, op: 'modify', flip: 'flip', consumes: [] };
+      }
+      if (v.asym) {
+        if (type) return 'SolidCraft takes one of Width, Curvature and Asymmetric at a time.';
+        return { command: 'solid.fillet', params: { between_faces: [a.point, b.point], body: a.body, type: 'two_distance', distance: v.radius, distance2: v.radius2, flip: v.flip }, op: 'modify', flip: 'flip', consumes: [], ...isoOf(v) };
+      }
+      return { command: 'solid.fillet', params: { between_faces: [a.point, b.point], body: a.body, radius: v.radius, type }, op: 'modify', consumes: [], ...isoOf(v) };
     },
   },
 
@@ -225,29 +256,36 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
     title: 'Body draft',
     icon: 'bodyDraft',
     defaults: { scope: 'parts', angle: '3 deg', flip: false, both: true, corner: 'extend', keep: true },
-    fields: () => [
-      { t: 'select', key: 'scope', label: 'Draft scope', options: [{ id: 'parts', label: 'Parts to draft' }, { id: 'faces', label: 'Faces to draft', off: GAP }, { id: 'edges', label: 'Edges to hold', off: GAP }] },
-      { t: 'box', key: 'seeds', label: 'Parts', accept: BODIES, max: 1 },
-      { t: 'box', key: 'skip', label: 'Faces to exclude', accept: FACES, optional: true },
-      { t: 'check', key: 'self', label: 'Draft on self', off: GAP },
+    fields: (v) => [
+      { t: 'select', key: 'scope', label: 'Draft scope', options: [{ id: 'parts', label: 'Parts to draft' }, { id: 'faces', label: 'Faces to draft' }, { id: 'edges', label: 'Edges to hold', off: 'SolidCraft holds the outline at the parting entity' }] },
+      ...((v.scope === 'faces'
+        ? [{ t: 'box', key: 'only', label: 'Faces', accept: FACES }]
+        : [
+            { t: 'box', key: 'seeds', label: 'Parts', accept: BODIES, max: 1 },
+            { t: 'box', key: 'skip', label: 'Faces to exclude', accept: FACES, optional: true },
+          ]) as Field[]),
+      { t: 'check', key: 'self', label: 'Draft on self', off: 'SolidCraft always drafts away from the parting entity' },
       { t: 'box', key: 'pull', label: 'Pull direction', accept: WAY, max: 1, optional: true },
       { t: 'box', key: 'parting', label: 'Parting entity', accept: { kinds: ['plane', 'face'], planar: true }, max: 1 },
       { t: 'num', key: 'angle', label: 'Angle', unit: 'deg' },
       { t: 'check', key: 'both', label: 'Symmetric' },
-      { t: 'select', key: 'corner', label: 'Corner type', options: [{ id: 'extend', label: 'Extend' }, { id: 'plane', label: 'Plane', off: GAP }] },
+      { t: 'select', key: 'corner', label: 'Corner type', options: [{ id: 'extend', label: 'Extend' }, { id: 'plane', label: 'Plane', off: CORNERS_ONLY }] },
       { t: 'check', key: 'keep', label: 'Keep material' },
     ],
     build: (v, s, c) => {
       const p = s.parting?.[0] && flat(c, s.parting[0]);
-      const body = s.seeds?.[0]?.body;
+      const body = (v.scope === 'faces' ? s.only : s.seeds)?.[0]?.body;
       if (!p || !body) return null;
+      if (v.scope === 'faces' && s.only.some((f) => f.body !== body)) return 'Pick faces of one part.';
+      // The engine drafts a whole part, but for the walls it is told to leave.
+      const left = v.scope === 'faces' ? (bodyOf(c, body)?.faces || []).filter((f) => !s.only.some((o) => o.ref === f.name) && !(f.plane_normal && Math.abs(dot(f.plane_normal, p.normal)) > 0.9999)).map((f) => f.point ?? f.centroid) : (s.skip || []).map((f) => f.point);
       const pull = s.pull?.[0] ? direction(s.pull[0], c) : null;
       if (pull && Math.abs(dot(pull, p.normal)) < 0.9999) return 'SolidCraft drafts square to the parting entity: pick a pull direction that points out of it.';
       return {
         command: 'solid.parting_draft',
         params: {
           plane: { origin: p.origin, normal: pull ?? p.normal }, body, angle: v.angle, ...(v.both ? {} : { angle2: '0.01 deg' }),
-          method: v.keep ? 'enlarge' : 'shrink', ...(s.skip?.length ? { exclude: s.skip.map((f) => f.point) } : {}),
+          method: v.keep ? 'enlarge' : 'shrink', ...(left.length ? { exclude: left } : {}),
         },
         op: 'modify',
         consumes: [],
@@ -334,11 +372,11 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
     defaults: { body: 'solid', op: 'add', thick: '2.5 mm', dx: '0 mm', dy: '0 mm', turn: '0 deg', anchor: false },
     fields: () => [
       { t: 'tabs', key: 'body', options: [{ id: 'solid', label: 'Solid' }, { id: 'surface', label: 'Surface', off: GAP }, { id: 'split', label: 'Split', off: GAP }] },
-      { t: 'tabs', key: 'op', tight: true, options: [{ id: 'new', label: 'New' }, { id: 'add', label: 'Add' }, { id: 'remove', label: 'Remove' }, { id: 'intersect', label: 'Intersect', off: GAP }] },
+      { t: 'tabs', key: 'op', tight: true, options: [{ id: 'new', label: 'New' }, { id: 'add', label: 'Add' }, { id: 'remove', label: 'Remove' }, { id: 'intersect', label: 'Intersect' }] },
       { t: 'box', key: 'profiles', label: 'Tools', accept: { kinds: ['region'] }, whole: true },
       { t: 'box', key: 'target', label: 'Target', accept: FACES, max: 1 },
       { t: 'num', key: 'thick', label: 'Thickness', unit: 'mm' },
-      { t: 'check', key: 'trim', label: 'Trim to target', off: GAP },
+      { t: 'check', key: 'trim', label: 'Trim to target', off: 'SolidCraft wraps only what lies on the target' },
       {
         t: 'check', key: 'anchor', label: 'Specify anchor points',
         kids: [{ t: 'num', key: 'dx', label: 'Shift across', unit: 'mm' }, { t: 'num', key: 'dy', label: 'Shift up', unit: 'mm' }, { t: 'num', key: 'turn', label: 'Angle', unit: 'deg' }],
@@ -351,19 +389,20 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       if (!f) return null;
       const { exact_regions, ...picks } = p.params;
       const params = {
-        ...picks, depth: v.thick, mode: v.op === 'remove' ? 'deboss' : 'emboss', face: f.point, targets: [f.body],
+        ...picks, depth: v.thick, mode: v.op === 'remove' || v.op === 'intersect' ? 'deboss' : 'emboss', face: f.point, targets: [f.body],
         ...(v.anchor ? { offset_x: v.dx, offset_y: v.dy, angle: v.turn } : {}),
       };
-      if (v.op !== 'new') return { command: 'solid.emboss', params, op: 'modify', consumes: p.consumes };
-      // On a copy of the target, which is then taken away again.
+      if (v.op !== 'new' && v.op !== 'intersect') return { command: 'solid.emboss', params, op: 'modify', consumes: p.consumes };
+      // On a copy of the target, which is then taken away again. What is cut out of the copy is what both have in common.
       const copy = `${f.body} (2)`;
+      const both = v.op === 'intersect';
       return {
         before: [
           { command: 'solid.move', params: { bodies: [f.body], translate: [0, 0, 0], copy: true } },
           { command: 'solid.emboss', params: { ...params, targets: [copy] } },
         ],
         command: 'solid.combine',
-        params: { target: copy, tools: [f.body], operation: 'cut', keep_tools: true },
+        params: { target: both ? f.body : copy, tools: [both ? copy : f.body], operation: 'cut', keep_tools: !both },
         op: 'modify',
         consumes: p.consumes,
       };
@@ -458,12 +497,12 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
   boundarySurface: {
     title: 'Boundary surface',
     icon: 'boundarySurface',
-    defaults: { op: 'new', mergeAll: false, cont: 'g0' },
+    defaults: { op: 'new', mergeAll: false, cont: 'g0', isoN: '10' },
     fields: (v) => [
       NEW_ADD,
       { t: 'box', key: 'u', label: 'U profiles', accept: CURVES, whole: true, list: 'Edges and curves' },
       { t: 'box', key: 'w', label: 'V profiles', accept: CURVES, whole: true, optional: true, list: 'Edges and curves' },
-      { t: 'check', key: 'iso', label: 'Show isocurves', off: GAP },
+      isoField(),
       ...scope(v),
     ],
     build: (v, s, c) => {
@@ -471,20 +510,20 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       const consumes = sketchesOf([...(s.u || []), ...(s.w || [])]);
       if (u.length + w.length < 2) return null;
       if (u.length === 1 || (!u.length && w.length < 2)) return 'Pick at least two U profiles.';
-      return surface(v, s, c, 'surface.boundary', { u: u.length ? u : w, ...(u.length && w.length ? { v: w } : {}) }, { consumes });
+      return surface(v, s, c, 'surface.boundary', { u: u.length ? u : w, ...(u.length && w.length ? { v: w } : {}) }, { consumes, ...isoOf(v) });
     },
   },
 
   fill: {
     title: 'Fill',
     icon: 'fill',
-    defaults: { op: 'new', mergeAll: false, cont: 'g0', guides: false },
+    defaults: { op: 'new', mergeAll: false, cont: 'g0', guides: false, isoN: '10' },
     fields: (v) => [
       NEW_ADD,
       { t: 'box', key: 'edges', label: 'Edges', accept: CURVES, whole: true },
       { t: 'select', key: 'cont', label: 'Continuity', options: CONTINUITY },
       { t: 'check', key: 'guides', label: 'Guides', kids: [{ t: 'box', key: 'pts', label: 'Vertices', accept: { kinds: ['vertex', 'sketchPoint', 'origin'] } }] },
-      { t: 'check', key: 'iso', label: 'Show isocurves', off: GAP },
+      isoField(),
       ...scope(v),
     ],
     build: (v, s, c) => {
@@ -495,18 +534,18 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
         if (list.length < 3 || list.length > 4) return 'Edges and sketch curves together fill loops of three or four sides.';
         // Opposite sides pair up.
         const at = list.map((x) => chainRef(c, x));
-        return surface(v, s, c, 'surface.boundary', { u: [at[0], at[2]], v: [at[1], ...(at[3] ? [at[3]] : [])] }, { consumes: sketchesOf(drawn) });
+        return surface(v, s, c, 'surface.boundary', { u: [at[0], at[2]], v: [at[1], ...(at[3] ? [at[3]] : [])] }, { consumes: sketchesOf(drawn), ...isoOf(v) });
       }
       if (drawn.length) {
         const ids = sketchesOf(drawn);
         if (ids.length > 1) return 'All curves must come from the same sketch.';
         const curves = drawn.flatMap((x) => curvesOf(c, x));
         const inSpace = curves.some((k) => /^w/.test(k));
-        if (inSpace) return surface(v, s, c, 'surface.patch', { sketch: ids[0], profiles_3d: [0] }, { consumes: ids });
-        return surface(v, s, c, 'surface.patch', { sketch: ids[0], profiles: [{ curves }] }, { consumes: ids });
+        if (inSpace) return surface(v, s, c, 'surface.patch', { sketch: ids[0], profiles_3d: [0] }, { consumes: ids, ...isoOf(v) });
+        return surface(v, s, c, 'surface.patch', { sketch: ids[0], profiles: [{ curves }] }, { consumes: ids, ...isoOf(v) });
       }
       const points = v.guides ? (s.pts || []).map((p) => p.point) : [];
-      return surface(v, s, c, 'surface.patch', { body: list[0].body, edges: list.map((e) => e.point), ...(v.cont === 'g0' ? {} : { continuity: v.cont }), ...(points.length ? { points } : {}) });
+      return surface(v, s, c, 'surface.patch', { body: list[0].body, edges: list.map((e) => e.point), ...(v.cont === 'g0' ? {} : { continuity: v.cont }), ...(points.length ? { points } : {}) }, isoOf(v));
     },
   },
 
@@ -556,7 +595,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
   ruledSurface: {
     title: 'Ruled surface',
     icon: 'ruledSurface',
-    defaults: { op: 'new', type: 'normal', angle: '0 deg', dist: '25 mm', flip: false, corner: 'round', mergeAll: false },
+    defaults: { op: 'new', type: 'normal', angle: '0 deg', dist: '25 mm', flip: false, corner: 'round', mergeAll: false, isoN: '10' },
     fields: (v) => [
       NEW_ADD,
       { t: 'box', key: 'edges', label: 'Edges and curves for ruled surface path', accept: { kinds: ['edge'] } },
@@ -570,8 +609,8 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       { t: 'box', key: 'faces', label: 'Reference faces', accept: FACES, max: 1, optional: true },
       { t: 'box', key: 'overrides', label: 'Vertex overrides', accept: { kinds: ['vertex'] }, optional: true, off: GAP },
       { t: 'check', key: 'cubic', label: 'Use cubic interpolation', off: GAP },
-      { t: 'check', key: 'lines', label: 'Show ruled lines', off: GAP },
-      { t: 'select', key: 'corner', label: 'Corner type', options: [{ id: 'round', label: 'Spun corner' }, { id: 'mitre', label: 'Extended corner' }, { id: 'loft', label: 'Lofted corner', off: GAP }, { id: 'none', label: 'No corner', off: GAP }] },
+      isoField('Show ruled lines'),
+      { t: 'select', key: 'corner', label: 'Corner type', options: [{ id: 'round', label: 'Spun corner' }, { id: 'mitre', label: 'Extended corner' }, { id: 'loft', label: 'Lofted corner', off: GAP }, { id: 'none', label: 'No corner' }] },
       ...scope(v),
     ],
     build: (v, s, c) => {
@@ -586,7 +625,14 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       } else if (!turn) params.mode = v.type;
       else Object.assign(params, { mode: 'angle', angle: v.type === 'normal' ? v.angle : `90 deg + ${v.angle}` });
       if (s.faces?.length) params.face = s.faces[0].point;
-      return surface(v, s, c, 'surface.ruled', params, { flip: 'flip' });
+      if (v.corner === 'none') {
+        // A strip along each edge by itself.
+        const strips = list.map((e, i) => ({ command: 'surface.ruled', params: { ...params, corners: 'mitre', body: e.body, edges: [e.point], body_name: nextSurface(c, i) } }));
+        if (strips.length > 1 && v.op === 'add') return 'Without corners the strips do not hang together. Use New.';
+        if (strips.length > 1) return { before: strips.slice(0, -1), ...strips[strips.length - 1], op: 'modify', flip: 'flip', consumes: [], ...isoOf(v) };
+        params.corners = 'mitre';
+      }
+      return surface(v, s, c, 'surface.ruled', params, { flip: 'flip', ...isoOf(v) });
     },
   },
 

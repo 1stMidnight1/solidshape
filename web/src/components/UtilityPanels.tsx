@@ -3,23 +3,17 @@ import { Icon } from '../icons';
 import { api } from '../api';
 import { followAll } from '../features/follow';
 import { DialogFrame } from '../features/FeatureDialog';
-import { THEME_PRESETS, type SavedThemeConfig } from '../themes';
 import type { AppState, DialogKind, HistoryList, SelectionItem } from '../types';
 import { when } from './HistoryPanel';
 
 const PART_SWATCHES = ['#8cb8d4', '#7fa898', '#c4a47a', '#b97f7f', '#9a8fc0', '#a8a8a8', '#d4c46a', '#6fb07a', '#5a7fa8', '#e0e0e0'];
-const ACCENT_SWATCHES = ['#68b873', '#92b372', '#3e94ff', '#35a7a0', '#b58be0', '#e08a4a', '#e05a6a'];
 
 interface UtilityPanelProps {
   kind: DialogKind;
   state: AppState;
   selection: SelectionItem[];
-  theme: SavedThemeConfig;
-  onTheme: (cfg: SavedThemeConfig) => void;
   onState: (s: AppState) => void;
   onNotice: (msg: string, error?: boolean) => void;
-  /** Opens the list of keyboard shortcuts. */
-  onKeys: () => void;
   onClose: () => void;
 }
 
@@ -28,12 +22,8 @@ export const UtilityPanel: React.FC<UtilityPanelProps> = (props) => {
   switch (props.kind) {
     case 'variables':
       return <Variables {...props} />;
-    case 'settings':
-      return <Settings {...props} />;
     case 'appearances':
       return <Appearances {...props} />;
-    case 'export':
-      return <Export {...props} />;
     case 'openSave':
       return <Projects {...props} />;
     case 'docDetails':
@@ -107,56 +97,6 @@ const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onCl
   );
 };
 
-/** Saving by itself is a setting of the server: it holds for every window. */
-const AutoSave: React.FC<Pick<UtilityPanelProps, 'onNotice'>> = ({ onNotice }) => {
-  const [on, setOn] = useState<boolean | null>(null);
-  const { run } = useRun(onNotice);
-  useEffect(() => {
-    void run(async () => setOn((await api.prefs()).autoSave));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return (
-    <label className="ss-panel-row" title="Changes are always kept in the history. This also brings the document's own file up to date.">
-      <span className="grow">Save files automatically</span>
-      <input type="checkbox" checked={on ?? false} disabled={on == null} onChange={(e) => void run(async () => setOn((await api.setPrefs({ autoSave: e.target.checked })).autoSave))} />
-    </label>
-  );
-};
-
-const Settings: React.FC<UtilityPanelProps> = ({ theme, onTheme, onNotice, onKeys, onClose }) => (
-  <DialogFrame title="Settings" wide onCancel={onClose}>
-    <div className="ss-panel-head">Files</div>
-    <AutoSave onNotice={onNotice} />
-    <div className="ss-panel-head">Keyboard</div>
-    <div className="ss-panel-row">
-      <span className="grow">Keyboard shortcuts</span>
-      <button type="button" className="ss-secondary-btn" onClick={onKeys}>
-        Customize…
-      </button>
-    </div>
-    <div className="ss-panel-head">Color theme</div>
-    {THEME_PRESETS.map((p) => (
-      <button key={p.id} type="button" className={`ss-theme-card ${theme.presetId === p.id ? 'active' : ''}`} onClick={() => onTheme({ presetId: p.id })}>
-        <span className="row">
-          <b>{p.label}</b>
-          <i style={{ background: p.vars['--ss-accent'] }} />
-        </span>
-        <small>{p.description}</small>
-      </button>
-    ))}
-    <div className="ss-panel-head">Accent color</div>
-    <div className="ss-swatches">
-      {ACCENT_SWATCHES.map((hex) => (
-        <button key={hex} type="button" title={hex} className={theme.customAccent === hex ? 'on' : ''} style={{ background: hex }} onClick={() => onTheme({ ...theme, customAccent: hex })} />
-      ))}
-      <input type="color" title="Any color" value={theme.customAccent || '#68b873'} onChange={(e) => onTheme({ ...theme, customAccent: e.target.value })} />
-      <button type="button" className="ss-secondary-btn reset" onClick={() => onTheme({ presetId: theme.presetId })}>
-        Reset
-      </button>
-    </div>
-  </DialogFrame>
-);
-
 const Appearances: React.FC<UtilityPanelProps> = ({ state, selection, onState, onNotice, onClose }) => {
   const [name, setName] = useState(selection.find((s) => s.body)?.body ?? state.bodies[0]?.name ?? '');
   const { run } = useRun(onNotice);
@@ -189,67 +129,6 @@ const Appearances: React.FC<UtilityPanelProps> = ({ state, selection, onState, o
         <span className="grow">Opacity</span>
         <input type="range" min={0.1} max={1} step={0.05} value={body.opacity} onChange={(e) => void set({ setBodyOpacity: { name, opacity: Number(e.target.value) } })} />
       </label>
-    </DialogFrame>
-  );
-};
-
-const Export: React.FC<UtilityPanelProps> = ({ state, selection, onNotice, onClose }) => {
-  // Only what is selected, or everything.
-  const picked = [...new Set(selection.map((s) => s.body).filter((b): b is string => Boolean(b)))];
-  const [all, setAll] = useState(!picked.length);
-  const bodies = all ? [] : picked;
-  const [format, setFormat] = useState<'step' | 'stl' | '3mf' | 'obj'>('step');
-  const [path, setPath] = useState(`${picked.length === 1 ? picked[0] : state.doc.name}.step`);
-  const [done, setDone] = useState('');
-  const { busy, run } = useRun(onNotice);
-  return (
-    <DialogFrame
-      title="Export"
-      wide
-      canAccept={!busy}
-      onAccept={() =>
-        void run(async () => {
-          const r = await api.exportFile(format, path || undefined, 'standard', bodies);
-          setDone(r.path);
-          onNotice(`Exported to ${r.path}`);
-        })
-      }
-      onCancel={onClose}
-    >
-      {picked.length ? (
-        <div className="ss-panel-row">
-          <span className="grow">Parts</span>
-          <select className="ss-input" value={all ? 'all' : 'some'} onChange={(e) => setAll(e.target.value === 'all')}>
-            <option value="some">{picked.join(', ')}</option>
-            <option value="all">All parts</option>
-          </select>
-        </div>
-      ) : null}
-      <div className="ss-panel-row">
-        <span className="grow">Format</span>
-        <select
-          className="ss-input"
-          value={format}
-          onChange={(e) => {
-            const f = e.target.value as typeof format;
-            setFormat(f);
-            setPath(path.replace(/\.\w+$/, `.${f}`));
-          }}
-        >
-          <option value="step">STEP</option>
-          <option value="stl">STL</option>
-          <option value="3mf">3MF</option>
-          <option value="obj">OBJ</option>
-        </select>
-      </div>
-      <div className="ss-panel-row">
-        <input className="ss-input" title="File name, or a full path anywhere on this computer" value={path} onChange={(e) => setPath(e.target.value)} />
-      </div>
-      {done ? (
-        <a className="ss-secondary-btn" href={`/api/file/download?path=${encodeURIComponent(done)}`}>
-          Download {done.split(/[\\/]/).pop()}
-        </a>
-      ) : null}
     </DialogFrame>
   );
 };

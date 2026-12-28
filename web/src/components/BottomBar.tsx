@@ -8,6 +8,8 @@ interface BottomBarProps {
   onSelectTab: (id: string) => void;
   onAddTab: (type: TabItem['type']) => void;
   onRenameTab: (id: string, name: string) => void;
+  onTabProperties: (id: string) => void;
+  onExportTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onDuplicateTab: (id: string) => void;
   onImport: () => void;
@@ -20,6 +22,8 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   onSelectTab,
   onAddTab,
   onRenameTab,
+  onTabProperties,
+  onExportTab,
   onCloseTab,
   onDuplicateTab,
   onImport,
@@ -73,6 +77,8 @@ export const BottomBar: React.FC<BottomBarProps> = ({
                   setRenamingId(tab.id);
                 },
               },
+              { label: 'Properties…', onClick: () => onTabProperties(tab.id) },
+              { label: 'Export…', onClick: () => onExportTab(tab.id) },
               { label: 'Duplicate', onClick: () => onDuplicateTab(tab.id) },
               {
                 label: 'Delete',

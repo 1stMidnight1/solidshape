@@ -16,9 +16,16 @@ import { FEATURES } from './defs';
  */
 const WORKED_OUT = new Set<DialogKind>([
   ...(Object.keys(CURVE_FEATURES) as DialogKind[]),
-  'transform', 'moveFace', 'enclose', 'plane', 'mutualTrim', 'thread', 'bodyDraft', 'deleteFace', 'linearPattern', 'circularPattern', 'curvePattern', 'draft',
+  'transform', 'moveFace', 'enclose', 'plane', 'mutualTrim', 'thread', 'bodyDraft', 'deleteFace', 'linearPattern', 'circularPattern', 'curvePattern', 'draft', 'jog', 'faceBlend',
 ]);
-const isWorkedOut = (kind: DialogKind, v: Values) => WORKED_OUT.has(kind) || (kind === 'extrude' && v.end === 'part');
+const isWorkedOut = (kind: DialogKind, v: Values) =>
+  WORKED_OUT.has(kind) ||
+  ((kind === 'flange' || kind === 'bend') && ((v.end && v.end !== 'blind') || (v.angleType && v.angleType !== 'angle') || ['centre', 'inner', 'middle'].includes(v.align))) ||
+  (kind === 'sheetMetal' && v.type === 'extrude' && v.end !== 'blind') ||
+  (kind === 'hole' && v.end === 'next') ||
+  (kind === 'gusset' && v.shape === 'rectangle') ||
+  (kind === 'endCap' && v.shape && v.shape !== 'match') ||
+  (kind === 'extrude' && (v.dir || v.end === 'part' || (v.end === 'next' && v.gap) || (v.second && ['next', 'part'].includes(v.end2)) || (v.body === 'surface' && v.startOn && v.startType === 'entity')));
 
 /** What a feature was built from, in short; it changes when the geometry it was worked out from does. */
 export function signature(b: Build): string {

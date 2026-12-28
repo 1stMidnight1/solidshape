@@ -1,12 +1,13 @@
 import type { Accept, Callout, DialogKind, SelectionItem, Vec3 } from '../types';
 import { bodyModel } from '../viewer/bodyModel';
 import { throughAll } from '../viewer/pick';
+import { toCad } from '../viewer/rig';
 import { Basis, frameNormal, sketchFrame } from '../viewer/sketchGeom';
-import { type Values, type Option, type Field, type Ctx, type FeatureDef, approx, signed, count, detailOf, planeRef, planeFrame, bodyNames, type Profile, profile, centroidOf, along, operation, adaptOp, GAP, LOFT_MAGNITUDE, LOFT_ENDS, bodyTabs, OP_TABS, PROFILES, PLANAR, AXIS, scope, opOf, axisRef, patternFields, seedBox, seeds, facePoints, edgeRefs, edgeArrow, direction, lineRef, pointRef, type Build, type Sels, type Step } from './common';
-import { curvesOf, flat, MORE, nextSurface, pathOf, sketchesOf, skipField, skipped, surface } from './more';
+import { type Values, type Option, type Field, type Ctx, type FeatureDef, approx, signed, count, detailOf, planeRef, planeFrame, bodyNames, type Profile, profile, centroidOf, along, operation, adaptOp, GAP, LOFT_MAGNITUDE, LOFT_ENDS, bodyTabs, isoField, isoOf, OP_TABS, PROFILES, PLANAR, AXIS, scope, opOf, axisRef, patternFields, seedBox, seeds, facePoints, edgeRefs, edgeArrow, direction, lineRef, pointRef, type Build, type Sels, type Step } from './common';
+import { curvesOf, flat, MORE, nextSurface, pathOf, sketchesOf, skipField, skipped, surface, WAY } from './more';
 import { CURVE_FEATURES, connectorFrame } from './curves';
 import { METAL_FEATURES } from './metal';
-import { bodyOf, dot, facesBeside, edgesOf, isSurface, rayHit, size, sub, unit } from './shape';
+import { bodyOf, dot, facesBeside, edgesOf, isSurface, normalAt, rayHit, tangentFaces, size, sub, unit } from './shape';
 import { at, inOrder, tracesOf } from './trace';
 
 export * from './common';
@@ -30,24 +31,41 @@ const wallBox = (v: Values, verb: string): Field =>
   v.body === 'solid'
     ? { t: 'box', key: 'profiles', label: `Faces and sketch regions to ${verb}`, accept: PROFILES, whole: true }
     : { t: 'box', key: 'profiles', label: v.body === 'thin' ? `Faces and sketch curves to ${verb}` : `Edges and sketch curves to ${verb}`, accept: WALLS, whole: true };
-const thinFields = (v: Values, both: boolean): Field[] =>
+const thinFields = (v: Values): Field[] =>
   v.body !== 'thin'
     ? []
     : [
         { t: 'check', key: 'mid', label: 'Mid plane' },
         { t: 'num', key: 'thick', label: v.mid ? 'Thickness' : 'Thickness 1', unit: 'mm', flip: v.mid ? undefined : 'thinFlip' },
-        ...(v.mid ? [] : [{ t: 'num', key: 'thick2', label: 'Thickness 2', unit: 'mm', off: both ? undefined : GAP } as Field]),
+        ...(v.mid ? [] : [{ t: 'num', key: 'thick2', label: 'Thickness 2', unit: 'mm' } as Field]),
       ];
 const THIN = { mid: false, thick: '5 mm', thick2: '0 mm', thinFlip: false };
 const opTabs = (v: Values): Field[] => (v.body === 'surface' ? [{ ...OP_TABS, options: OP_TABS.t === 'tabs' ? OP_TABS.options.filter((o) => o.id === 'new' || o.id === 'add') : [] } as Field] : [OP_TABS]);
 /** The walls of a surface feature, or those made thick. */
-function walls(v: Values, s: Sels, c: Ctx, command: string, params: Record<string, any>, more: Partial<Build>): Build {
+function walls(v: Values, s: Sels, c: Ctx, command: string, params: Record<string, any>, more: Partial<Build>): Build | string {
   if (v.body === 'surface') return surface(v.op === 'add' ? v : { ...v, op: 'new' }, s, c, command, params, more);
   const tmp = nextSurface(c);
+  const first = [...(more.before || []), { command, params: { ...params, body_name: tmp } }];
+  if (!v.mid && approx(v.thick2, c) > 0) {
+    // Each side grows from the walls by itself.
+    if (v.op === 'intersect') return 'SolidCraft cannot intersect with walls of two thicknesses. Set Thickness 2 to 0.';
+    const side = (thickness: string, op: Record<string, any>) => ({ command: 'surface.thicken', params: { bodies: [tmp], thickness, ...op } });
+    const [out, back] = [signed(v.thick, v.thinFlip), signed(v.thick2, !v.thinFlip)];
+    const drop = { command: 'solid.remove', params: { bodies: [tmp] } };
+    const rest = { op: 'modify' as const, consumes: more.consumes || [] };
+    if (v.op !== 'new') return { ...more, before: [...first, side(out, operation(v, s, c)), side(back, operation(v, s, c))], ...drop, ...rest };
+    return {
+      ...more,
+      before: [...first, side(out, { operation: 'new_body', body_name: 'Thin side 1' }), side(back, { operation: 'new_body', body_name: 'Thin side 2' }), drop],
+      command: 'solid.combine',
+      params: { target: 'Thin side 1', tools: ['Thin side 2'], operation: 'join' },
+      ...rest,
+    };
+  }
   return {
     ...more,
     before: [
-      { command, params: { ...params, body_name: tmp } },
+      ...first,
       { command: 'surface.thicken', params: { bodies: [tmp], thickness: signed(v.thick, v.thinFlip && !v.mid), symmetric: v.mid || undefined, ...operation(v, s, c) } },
     ],
     command: 'solid.remove',
@@ -56,6 +74,14 @@ function walls(v: Values, s: Sels, c: Ctx, command: string, params: Record<strin
     consumes: more.consumes || [],
   };
 }
+/** What goes with an end condition of a loft. */
+const endFields = (v: Values, key: 'start' | 'end', name: string): Field[] =>
+  v[`${key}End`] === 'none'
+    ? []
+    : [
+        ...(v[`${key}End`] === 'angle' ? [{ t: 'num', key: `${key}Angle`, label: `${name} angle`, unit: 'deg' } as Field] : []),
+        { t: 'num', key: `${key}Mag`, label: `${name} magnitude`, unit: '', off: v[`${key}End`] === 'angle' || v.body !== 'solid' ? undefined : LOFT_MAGNITUDE },
+      ];
 /** How an extrude or a second side ends on something. */
 function endOn(to: SelectionItem | undefined, c: Ctx): unknown {
   if (!to) return null;
@@ -66,14 +92,75 @@ function endOn(to: SelectionItem | undefined, c: Ctx): unknown {
 const END_FACE: Accept = { kinds: ['face', 'plane'] };
 const END_POINT: Accept = { kinds: ['vertex', 'sketchPoint', 'origin'] };
 
-const extrudeEnd = (key: string, scopeOff: boolean): Option[] => [
+const EXTRUDE_END: Option[] = [
   { id: 'blind', label: 'Blind' },
-  { id: 'next', label: 'Up to next', off: key === 'end2' ? GAP : undefined },
+  { id: 'next', label: 'Up to next' },
   { id: 'face', label: 'Up to face' },
-  { id: 'part', label: 'Up to part', off: key === 'end2' ? GAP : undefined },
+  { id: 'part', label: 'Up to part' },
   { id: 'vertex', label: 'Up to vertex' },
   { id: 'all', label: 'Through all' },
 ];
+
+/** The first thing a profile meets on its way, or the first place on one part. */
+function meets(p: Profile, way: Vec3, c: Ctx, body?: string): Vec3 | null {
+  const hits = c.bodies.filter((b) => (body ? b.name === body : b.visible)).map((b) => rayHit(b, p.origin, way)).filter((q): q is Vec3 => Boolean(q));
+  const far = (q: Vec3) => size(sub(q, p.origin));
+  return hits.length ? hits.reduce((a, b) => (far(b) < far(a) ? b : a)) : null;
+}
+const NOTHING_MET = 'The extrusion does not meet a part there. Try the other direction.';
+
+/** An extrusion that leans: the profile moves along a helper line without turning. */
+function slanted(v: Values, s: Sels, c: Ctx, p: Profile, d: Vec3): Build | string | null {
+  if (v.startOn) return 'A starting offset works along the normal of the profile only.';
+  if (v.draft) return 'Draft works along the normal of the profile only.';
+  if (Array.isArray(p.params.faces)) return 'Along a slanted direction, extrude one face at a time.';
+  const lean = dot(d, p.normal);
+  /** How far along the direction one side goes: a length to work with, or the reason there is none. */
+  const reach = (end: string, depth: string, to: SelectionItem | undefined, way: number): string | number | null => {
+    if (end === 'blind') return depth;
+    if (end === 'all') {
+      const all = c.bodies.flatMap((b) => b.positions as unknown as Vec3[]).map((q) => way * dot(sub(q, p.origin), p.normal) / lean);
+      return Math.max(1, ...all) * 1.01 + 1;
+    }
+    let spot: Vec3 | null | undefined;
+    if (end === 'next' || end === 'part') {
+      if (end === 'part' && !to) return null;
+      spot = meets(p, along([0, 0, 0], d, way), c, to?.body);
+      if (!spot) return -1;
+    } else {
+      if (!to) return null;
+      const f = to.kind === 'plane' || to.kind === 'face' ? flat(c, to) : null;
+      if (f && Math.abs(Math.abs(dot(f.normal, p.normal)) - 1) > 1e-6) return -2;
+      spot = f?.origin ?? to.point;
+      if (!spot) return null;
+    }
+    return (way * dot(sub(spot, p.origin), p.normal)) / lean;
+  };
+  const sym = v.symmetric && (v.end === 'blind' || v.end === 'all');
+  const one = reach(v.end, v.depth, s.to?.[0], 1);
+  const two = sym ? one : v.second ? reach(v.end2, v.depth2, s.to2?.[0], -1) : 0;
+  if (one == null || two == null) return null;
+  if (one === -2 || two === -2) return 'Along a slanted direction, the extrusion can only end on a face parallel to the profile.';
+  if ((typeof one === 'number' && one <= 0) || (typeof two === 'number' && two < 0)) return NOTHING_MET;
+  const gap = v.gap && ['next', 'face', 'part', 'vertex'].includes(v.end) ? signed(v.gapDist, !v.gapFlip) : null;
+  const text = (l: string | number) => (typeof l === 'number' ? `${Number(l.toFixed(6))} mm` : l);
+  const half = sym && v.end === 'blind' ? 0.5 : 1;
+  const end = (l: string, way: number) => p.origin.map((o, i) => `${Number(o.toFixed(6))} mm + (${l}) * ${Number((d[i] * way * half).toFixed(9))}`);
+  const helper: Step = {
+    command: 'sketch.create3d', params: {},
+    draw: [{ command: 'sketch.line3d', params: { points: [two === 0 ? p.origin : end(text(two), -1), end(gap ? `${text(one)} + (${gap})` : text(one), 1)] } }],
+  };
+  const params = { ...p.params, path_sketch: '@0', path: ['@0*'], orientation: 'parallel' };
+  const show: Partial<Build> = {
+    before: [helper],
+    arrow: { origin: along(p.origin, d, v.end === 'blind' ? approx(v.depth, c, 25) * half : 0), dir: d },
+    drag: v.end === 'blind' ? 'depth' : undefined,
+    flip: 'flip',
+    consumes: p.consumes,
+  };
+  if (v.body !== 'solid') return walls(v, s, c, 'surface.sweep', params, show);
+  return { command: 'solid.sweep', params: { ...params, ...operation(v, s, c) }, op: opOf(v), consumes: p.consumes, ...show };
+}
 
 export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   extrude: {
@@ -82,25 +169,25 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     defaults: {
       body: 'solid', op: 'new', end: 'blind', flip: false, depth: '25 mm', startOn: false, start: '0 mm', symmetric: false,
       draft: false, draftAngle: '3 deg', draftFlip: false, second: false, end2: 'blind', depth2: '25 mm', mergeAll: false, ...THIN,
-      gap: false, gapDist: '0 mm', gapFlip: false, startType: 'blind',
+      gap: false, gapDist: '0 mm', gapFlip: false, startType: 'blind', dir: false,
     },
     adapt: adaptOp,
     fields: (v) => [
       bodyTabs(),
       ...opTabs(v),
       wallBox(v, 'extrude'),
-      ...thinFields(v, true),
-      { t: 'select', key: 'end', options: extrudeEnd('end', true), flip: 'flip' },
+      ...thinFields(v),
+      { t: 'select', key: 'end', options: EXTRUDE_END, flip: 'flip' },
       ...(v.end === 'blind' ? [{ t: 'num', key: 'depth', label: 'Depth', unit: 'mm', plusMinus: true } as Field] : []),
       ...(v.end === 'face' ? [{ t: 'box', key: 'to', label: 'Up to face', accept: END_FACE, max: 1 } as Field] : []),
       ...(v.end === 'part' ? [{ t: 'box', key: 'to', label: 'Up to surface or part', accept: { kinds: ['body'] }, max: 1 } as Field] : []),
       ...(v.end === 'vertex' ? [{ t: 'box', key: 'to', label: 'Up to vertex', accept: END_POINT, max: 1 } as Field] : []),
       ...(['next', 'face', 'part', 'vertex'].includes(v.end)
-        ? [{ t: 'check', key: 'gap', label: 'Offset distance', off: v.end === 'next' ? GAP : undefined, kids: [{ t: 'num', key: 'gapDist', label: 'Offset distance', unit: 'mm', flip: 'gapFlip' }] } as Field]
+        ? [{ t: 'check', key: 'gap', label: 'Offset distance', kids: [{ t: 'num', key: 'gapDist', label: 'Offset distance', unit: 'mm', flip: 'gapFlip' }] } as Field]
         : []),
-      { t: 'check', key: 'dir', label: 'Direction', off: 'SolidCraft extrudes along the sketch normal only', expand: true },
+      { t: 'check', key: 'dir', label: 'Direction', expand: true, kids: [{ t: 'box', key: 'way', label: 'Extrude direction', accept: WAY, max: 1 }] },
       { t: 'check', key: 'startOn', label: 'Starting offset', expand: true, kids: [
-        { t: 'select', key: 'startType', options: [{ id: 'blind', label: 'Blind' }, { id: 'entity', label: 'Entity', off: v.body === 'surface' ? GAP : undefined }] },
+        { t: 'select', key: 'startType', options: [{ id: 'blind', label: 'Blind' }, { id: 'entity', label: 'Entity' }] },
         v.startType === 'entity' ? { t: 'box', key: 'from', label: 'Start entity', accept: { kinds: ['face', 'plane', 'vertex', 'sketchPoint'] }, max: 1 } : { t: 'num', key: 'start', label: 'Distance', unit: 'mm' },
       ] },
       ...(v.end === 'blind' || v.end === 'all' ? [{ t: 'check', key: 'symmetric', label: 'Symmetric' } as Field] : []),
@@ -111,9 +198,10 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
             {
               t: 'check', key: 'second', label: 'Second end position', expand: true,
               kids: [
-                { t: 'select', key: 'end2', options: extrudeEnd('end2', true) },
+                { t: 'select', key: 'end2', options: EXTRUDE_END },
                 ...(v.end2 === 'blind' ? [{ t: 'num', key: 'depth2', label: 'Depth', unit: 'mm' }] : []),
                 ...(v.end2 === 'face' ? [{ t: 'box', key: 'to2', label: 'Up to face', accept: END_FACE, max: 1 }] : []),
+                ...(v.end2 === 'part' ? [{ t: 'box', key: 'to2', label: 'Up to surface or part', accept: { kinds: ['body'] }, max: 1 }] : []),
                 ...(v.end2 === 'vertex' ? [{ t: 'box', key: 'to2', label: 'Up to vertex', accept: END_POINT, max: 1 }] : []),
               ],
             } as Field,
@@ -124,35 +212,53 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const p = v.body === 'solid' ? profile(s.profiles, c) : wallCurves(s.profiles, c);
       if (!p || typeof p === 'string') return p;
       const params: Record<string, any> = { ...p.params };
-      const sign = v.flip ? -1 : 1;
+      let flip = Boolean(v.flip);
+      if (v.dir) {
+        const way = s.way?.[0] && direction(s.way[0], c);
+        if (!way) return null;
+        const d = unit(way);
+        const lean = dot(d, p.normal);
+        if (Math.abs(lean) < 1e-4) return 'The direction lies in the plane of the profile.';
+        if (Math.abs(lean) < 1 - 1e-9) return slanted(v, s, c, p, along([0, 0, 0], d, flip ? -1 : 1));
+        // Along the normal, a direction only says which side is the front.
+        flip = flip !== lean < 0;
+      }
+      const sign = flip ? -1 : 1;
       let reach = approx(v.depth, c, 25);
       if (v.end === 'blind') params.distance = v.depth;
-      else if (v.end === 'next') params.to_next = true;
+      else if (v.end === 'next' && !v.gap) params.to_next = true;
       else if (v.end === 'all') params.through_all = true;
       else {
         const to = s.to?.[0];
-        if (!to) return null;
-        if (v.end === 'part') {
-          const b = bodyOf(c, to.body);
-          const hit = b && rayHit(b, p.origin, along([0, 0, 0], p.normal, sign));
-          if (!hit) return 'The extrusion does not meet that part. Try the other direction.';
-          params.to = hit;
+        if (!to && v.end !== 'next') return null;
+        if (v.end === 'part' || v.end === 'next') {
+          params.to = meets(p, along([0, 0, 0], p.normal, sign), c, v.end === 'part' ? to!.body : undefined);
+          if (!params.to) return NOTHING_MET;
         } else params.to = endOn(to, c);
-        if (v.end !== 'vertex' && v.body !== 'surface' && to.kind !== 'plane') params.extend_to_face = true;
+        if (v.end !== 'vertex' && v.body !== 'surface' && to?.kind !== 'plane') params.extend_to_face = true;
         if (v.gap) params.to_offset = signed(v.gapDist, !v.gapFlip);
       }
-      params.direction = v.symmetric && (v.end === 'blind' || v.end === 'all') ? 'symmetric' : v.flip ? 'negative' : 'positive';
+      params.direction = v.symmetric && (v.end === 'blind' || v.end === 'all') ? 'symmetric' : flip ? 'negative' : 'positive';
       if (v.symmetric) reach /= 2;
       if (v.second && !v.symmetric) {
         if (v.end2 === 'all') params.through_all2 = true;
         else if (v.end2 === 'blind') params.distance2 = v.depth2;
         else if (v.body === 'surface') return 'The second end of a surface can only be blind.';
-        else if (!s.to2?.length) return null;
+        else if (v.end2 === 'next' || v.end2 === 'part') {
+          if (v.end2 === 'part' && !s.to2?.length) return null;
+          params.to2 = meets(p, along([0, 0, 0], p.normal, -sign), c, v.end2 === 'part' ? s.to2[0].body : undefined);
+          if (!params.to2) return NOTHING_MET;
+        } else if (!s.to2?.length) return null;
         else params.to2 = endOn(s.to2[0], c);
       }
       if (v.startOn && v.startType === 'entity') {
         if (!s.from?.length) return null;
-        params.from = endOn(s.from[0], c);
+        const from = s.from[0];
+        if (v.body === 'surface') {
+          const spot = from.kind === 'plane' ? planeFrame(c, from)?.origin : from.point;
+          if (!spot) return null;
+          params.start_offset = `${Number(dot(sub(spot, p.origin), p.normal).toFixed(6))} mm`;
+        } else params.from = endOn(from, c);
       } else if (v.startOn) params.start_offset = v.start;
       if (v.draft) params.taper = signed(v.draftAngle, !v.draftFlip);
       if (v.body === 'thin') {
@@ -189,7 +295,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       bodyTabs(),
       ...opTabs(v),
       wallBox(v, 'revolve'),
-      ...thinFields(v, false),
+      ...thinFields(v),
       { t: 'box', key: 'axis', label: 'Revolve axis', accept: AXIS, max: 1, clock: true },
       { t: 'check', key: 'full', label: 'Full revolve' },
       ...(v.full
@@ -223,13 +329,13 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   sweep: {
     title: 'Sweep',
     icon: 'sweep',
-    defaults: { body: 'solid', op: 'new', keep: 'perpendicular', twistOn: false, twist: '0 deg', scaleOn: false, scale: '1', mergeAll: false, ...THIN },
+    defaults: { body: 'solid', op: 'new', keep: 'perpendicular', fullPath: true, twistOn: false, twist: '0 deg', scaleOn: false, scale: '1', mergeAll: false, ...THIN },
     adapt: adaptOp,
     fields: (v) => [
       bodyTabs(),
       ...opTabs(v),
       wallBox(v, 'sweep'),
-      ...thinFields(v, false),
+      ...thinFields(v),
       { t: 'box', key: 'path', label: 'Sweep path', accept: { kinds: ['sketchCurve', 'edge'] }, whole: true },
       { t: 'check', key: 'fullPath', label: 'Extend to full path', off: 'SolidCraft always sweeps along the whole path' },
       {
@@ -237,11 +343,12 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         options: [
           { id: 'perpendicular', label: 'None' },
           { id: 'parallel', label: 'Keep profile orientation' },
-          { id: 'faces', label: 'Lock profile faces', off: GAP },
+          { id: 'faces', label: 'Lock profile faces' },
           { id: 'direction', label: 'Lock profile direction' },
         ],
       },
       ...(v.keep === 'direction' ? [{ t: 'box', key: 'lock', label: 'Direction', accept: { kinds: ['edge', 'sketchCurve', 'face', 'plane'], straight: true }, max: 1 } as Field] : []),
+      ...(v.keep === 'faces' ? [{ t: 'box', key: 'lockFaces', label: 'Faces to lock', accept: { kinds: ['face'], planar: true }, max: 1 } as Field] : []),
       { t: 'check', key: 'twistOn', label: 'Twist', kids: [{ t: 'num', key: 'twist', label: 'Twist angle', unit: 'deg' }] },
       { t: 'check', key: 'scaleOn', label: 'Scale', kids: [{ t: 'num', key: 'scale', label: 'End scale', unit: '' }] },
       ...scope(v),
@@ -253,8 +360,9 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       if (!path.length) return null;
       if (path.some((e) => (e.kind === 'edge') !== (path[0].kind === 'edge'))) return 'Edges and curves cannot be combined in one path. Join them with a composite curve.';
       let orientation: unknown = v.keep;
-      if (v.keep === 'direction') {
-        orientation = s.lock?.[0] && direction(s.lock[0], c);
+      if (v.keep === 'direction' || v.keep === 'faces') {
+        // Along a flat face, keeping to it is keeping to its normal.
+        orientation = v.keep === 'faces' ? s.lockFaces?.[0]?.normal : s.lock?.[0] && direction(s.lock[0], c);
         if (!orientation) return null;
       }
       const params: Record<string, any> = { ...p.params, orientation, ...pathOf(c, path) };
@@ -269,27 +377,27 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   loft: {
     title: 'Loft',
     icon: 'loft',
-    defaults: { body: 'solid', op: 'new', startEnd: 'none', startMag: '1', endEnd: 'none', endMag: '1', mergeAll: false, ...THIN },
+    defaults: { body: 'solid', op: 'new', startEnd: 'none', startMag: '1', startAngle: '0 deg', endEnd: 'none', endMag: '1', endAngle: '0 deg', isoN: '10', mergeAll: false, ...THIN },
     fields: (v) => [
       bodyTabs(),
       ...opTabs(v),
       v.body === 'solid'
         ? { t: 'box', key: 'profiles', label: 'Profiles', accept: { kinds: ['region', 'face', 'sketchPoint'], planar: true }, whole: true, list: 'Faces and sketch regions' }
         : { t: 'box', key: 'profiles', label: 'Profiles', accept: { kinds: ['region', 'sketchCurve', 'edge'] }, whole: true, list: 'Edges and sketch curves' },
-      ...thinFields(v, false),
+      ...thinFields(v),
       {
         t: 'group', key: 'ends', label: 'End conditions',
         kids: [
           { t: 'select', key: 'startEnd', label: 'Start profile condition', stack: true, options: LOFT_ENDS },
-          ...(v.startEnd === 'normal' ? [{ t: 'num', key: 'startMag', label: 'Start magnitude', unit: '', off: LOFT_MAGNITUDE } as Field] : []),
+          ...endFields(v, 'start', 'Start'),
           { t: 'select', key: 'endEnd', label: 'End profile condition', stack: true, options: LOFT_ENDS },
-          ...(v.endEnd === 'normal' ? [{ t: 'num', key: 'endMag', label: 'End magnitude', unit: '', off: LOFT_MAGNITUDE } as Field] : []),
+          ...endFields(v, 'end', 'End'),
         ],
       },
       { t: 'check', key: 'guides', label: 'Guides and continuity', kids: [{ t: 'box', key: 'rails', label: 'Guides', accept: { kinds: ['sketchCurve'] }, whole: true }] },
       { t: 'check', key: 'path', label: 'Path', kids: [{ t: 'box', key: 'center', label: 'Path', accept: { kinds: ['sketchCurve'] }, whole: true }] },
       { t: 'check', key: 'connections', label: 'Connections', expand: true, kids: [{ t: 'box', key: 'joins', label: 'Vertices, one on each profile in turn', accept: { kinds: ['sketchPoint'] } }] },
-      { t: 'check', key: 'iso', label: 'Show isocurves', off: GAP },
+      isoField(),
       ...scope(v),
     ],
     build: (v, s, c) => {
@@ -306,10 +414,28 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         return p && typeof p !== 'string' ? { sketch: x.sketch, ...(p.params.profiles ? { profiles: p.params.profiles } : {}) } : { sketch: x.sketch };
       });
       const params: Record<string, any> = { sections };
-      const ends = [v.startEnd, v.endEnd].map((x) => (x === 'normal' ? 'g1' : 'g0'));
-      if (ends.includes('g1')) {
+      const how = [v.startEnd, v.endEnd] as string[];
+      for (const [i, item] of [list[0], list[list.length - 1]].entries()) {
+        const on = item.kind === 'face' || item.kind === 'edge';
+        if (/^match/.test(how[i])) {
+          if (!on) return 'Match tangent and Match curvature need a face or edge of a part as the profile.';
+          const b = bodyOf(c, item.body);
+          const f = item.kind === 'face' && b?.faces.find((x) => x.name === item.ref || x.index === item.index);
+          const walls = b && f ? edgesOf(b, f.name).flatMap((e) => (e.mid ? facesBeside(b, e).filter((x) => x.name !== f.name).map((x) => normalAt(b, x, e.mid!)) : [])) : [];
+          if (walls.some((n) => Math.abs(dot(n, item.normal!)) > 0.02)) return 'SolidCraft matches the walls of a part only where they stand square to the profile.';
+        } else if (how[i] === 'normal' && item.kind === 'edge') return 'For edges of a part, use Match tangent.';
+      }
+      const ends = how.map((x) => (x === 'matchCurvature' ? 'g2' : x === 'normal' || x === 'matchTangent' ? 'g1' : 'g0'));
+      const smoothEnds = ends.some((x) => x !== 'g0');
+      if (how.includes('angle')) {
+        if (smoothEnds) return 'SolidCraft cannot combine At an angle with another end condition.';
+        params.leave = (['start', 'end'] as const).map((k, i) => (how[i] === 'angle' ? { angle: approx(v[`${k}Angle`], c, 0), strength: Math.min(2.99, Math.max(0.01, approx(v[`${k}Mag`], c, 1))) } : null));
+      }
+      if (smoothEnds || params.leave) {
         if (v.guides && s.rails?.length) return 'SolidCraft cannot combine guides with end conditions.';
-        params.continuity = ends;
+        if (smoothEnds) params.continuity = ends;
+        const crown = [v.startMag, v.endMag].map((m, i) => (ends[i] === 'g0' ? 0 : Math.min(3, Math.max(-0.9, approx(m, c, 1) - 1))));
+        if (smoothEnds && v.body !== 'solid' && crown.some(Boolean)) params.crown = crown;
       }
       if (v.guides && s.rails?.length) {
         // Curves that meet make one guide together.
@@ -327,7 +453,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       }
       if (v.path) {
         if (!s.center?.length) return null;
-        if (params.rails || params.continuity) return 'SolidCraft cannot combine a path with guides or end conditions.';
+        if (params.rails || params.continuity || params.leave) return 'SolidCraft cannot combine a path with guides or end conditions.';
         const p = pathOf(c, s.center);
         if (p.path.some((x: unknown) => typeof x !== 'string')) return 'The path must come from one sketch.';
         params.centerline = { sketch: p.path_sketch, curves: p.path };
@@ -348,8 +474,8 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         }
         params.connectors = rows;
       }
-      if (v.body !== 'solid') return walls(v, s, c, 'surface.loft', params, { consumes: [...consumes] });
-      return { command: 'solid.loft', params: { ...params, exact_regions: true, ...operation(v, s, c) }, op: opOf(v), consumes: [...consumes] };
+      if (v.body !== 'solid') return walls(v, s, c, 'surface.loft', params, { consumes: [...consumes], ...isoOf(v) });
+      return { command: 'solid.loft', params: { ...params, exact_regions: true, ...operation(v, s, c) }, op: opOf(v), consumes: [...consumes], ...isoOf(v) };
     },
   },
 
@@ -450,7 +576,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     defaults: { measure: 'offset', type: 'two', d1: '5 mm', d2: '5 mm', angle: '45 deg', flip: false, tangent: true },
     fields: (v) => [
       { t: 'box', key: 'edges', label: 'Entities to chamfer', accept: { kinds: ['edge', 'face'] } },
-      { t: 'select', key: 'measure', label: 'Measurement', options: [{ id: 'offset', label: 'Offset' }, { id: 'tangent', label: 'Tangent', off: GAP }] },
+      { t: 'select', key: 'measure', label: 'Measurement', options: [{ id: 'offset', label: 'Offset' }, { id: 'tangent', label: 'Tangent' }] },
       {
         t: 'select', key: 'type', label: 'Chamfer type', stack: true,
         options: [{ id: 'equal', label: 'Equal distance' }, { id: 'two', label: 'Two distances' }, { id: 'angle', label: 'Distance and angle' }],
@@ -458,19 +584,37 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       { t: 'num', key: 'd1', label: v.type === 'two' ? 'Distance 1' : 'Distance', unit: 'mm', plusMinus: true, flip: v.type === 'equal' ? undefined : 'flip' },
       ...(v.type === 'two' ? [{ t: 'num', key: 'd2', label: 'Distance 2', unit: 'mm', plusMinus: true } as Field] : []),
       ...(v.type === 'angle' ? [{ t: 'num', key: 'angle', label: 'Angle', unit: 'deg', plusMinus: true } as Field] : []),
-      ...(v.type === 'equal' ? [] : [{ t: 'box', key: 'overrides', label: 'Direction overrides', accept: { kinds: ['edge'] }, optional: true, off: GAP } as Field]),
+      ...(v.type === 'equal' ? [] : [{ t: 'box', key: 'overrides', label: 'Direction overrides', accept: { kinds: ['edge'] }, optional: true } as Field]),
       { t: 'check', key: 'tangent', label: 'Tangent propagation' },
     ],
     build: (v, s, c) => {
       const edges = edgeRefs(s.edges, c);
       if (!edges.length) return null;
-      return {
+      if (v.measure === 'tangent') {
+        // Next to flat faces, and faces that run straight up to the edge, both come to the same.
+        for (const x of s.edges.filter((q) => q.kind === 'edge')) {
+          const b = bodyOf(c, x.body);
+          const e = b?.edges.find((q) => q.index === x.index);
+          const bent = b && e ? facesBeside(b, e).some((f) => f.surface_type !== 'plane' && !(x.axis && /cylinder|cone/.test(String(f.surface_type)))) : false;
+          if (bent) return 'Next to a rounded face SolidCraft measures along the face: use Offset.';
+        }
+      }
+      const cut = (list: unknown[], flip: boolean, body?: string): Step => ({
         command: 'solid.chamfer',
         params: {
-          edges, distance: v.d1, tangent_chain: v.tangent,
-          ...(v.type === 'two' ? { distance2: v.d2, flip: v.flip } : {}),
-          ...(v.type === 'angle' ? { angle: v.angle, flip: v.flip } : {}),
+          edges: list, ...(body ? { body } : {}), distance: v.d1, tangent_chain: v.tangent,
+          ...(v.type === 'two' ? { distance2: v.d2, flip } : {}),
+          ...(v.type === 'angle' ? { angle: v.angle, flip } : {}),
         },
+      });
+      const same = (a: { body?: unknown; index?: unknown }, b: { body?: unknown; index?: unknown }) => a.body === b.body && a.index === b.index;
+      const other = v.type === 'equal' ? [] : edgeRefs(s.overrides || [], c);
+      const rest = edges.filter((e) => !other.some((o) => same(o, e)));
+      const steps = [...(rest.length ? [cut(rest, v.flip)] : []), // Found by place: the first cut gives the edges new numbers.
+        ...(other.length ? [cut(s.overrides.map((x) => x.point), !v.flip, s.overrides[0].body)] : [])];
+      return {
+        ...steps[steps.length - 1],
+        ...(steps.length > 1 ? { before: steps.slice(0, -1) } : {}),
         op: 'modify',
         arrow: edgeArrow(s.edges[0], c),
         drag: 'd1',
@@ -488,16 +632,17 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       { t: 'box', key: 'neutral', label: 'Neutral plane', accept: PLANAR, max: 1 },
       { t: 'box', key: 'faces', label: 'Entities to draft', accept: { kinds: ['face'] } },
       { t: 'num', key: 'angle', label: 'Draft angle', unit: 'deg', flip: 'flip' },
-      { t: 'check', key: 'tangent', label: 'Tangent propagation', off: 'SolidCraft drafts the picked faces only' },
-      { t: 'check', key: 'refillet', label: 'Reapply fillet', off: GAP },
+      { t: 'check', key: 'tangent', label: 'Tangent propagation' },
+      { t: 'check', key: 'refillet', label: 'Reapply fillet', off: 'Draft before you fillet: SolidCraft keeps rounds as they are' },
     ],
     build: (v, s, c) => {
       if (!s.neutral?.length || !s.faces?.length) return null;
       const n = s.neutral[0];
+      const b = bodyOf(c, s.faces[0].body);
       return {
         command: 'solid.draft',
         params: {
-          faces: facePoints(s.faces), body: s.faces[0].body, angle: signed(v.angle, v.flip),
+          faces: v.tangent && b ? tangentFaces(b, s.faces.map((f) => f.ref!)).map((f) => f.point ?? f.centroid) : facePoints(s.faces), body: s.faces[0].body, angle: signed(v.angle, v.flip),
           neutral: n.kind === 'face' ? { origin: n.point, normal: n.normal } : planeRef(c, n),
         },
         op: 'modify',
@@ -574,7 +719,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     autoTitle: (v) => {
       const mm = (t: string) => String(t).replace(/\s+/g, ' ').trim();
       const size = v.type === 'tapped' ? threadName(v, 2) : `Ø ${mm(v.dia)}`;
-      return `${size} ${v.end === 'all' ? 'THRU' : `↧ ${mm(v.depth)}`}`;
+      return v.end === 'all' ? `${size} THRU` : v.end === 'blind' ? `${size} ↧ ${mm(v.depth)}` : size;
     },
     fields: (v) => [
       { t: 'tabs', key: 'standard', options: [{ id: 'inch', label: 'Inch' }, { id: 'metric', label: 'Metric' }] },
@@ -608,7 +753,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       { t: 'select', key: 'start', label: 'Start plane', options: [{ id: 'part', label: 'Start from part' }, { id: 'sketch', label: 'Start from sketch plane' }] },
       {
         t: 'select', key: 'end', label: 'Termination', flip: 'flip',
-        options: [{ id: 'blind', label: 'Blind' }, { id: 'next', label: 'Up to next', off: GAP }, { id: 'entity', label: 'Up to entity' }, { id: 'all', label: 'Through all' }],
+        options: [{ id: 'blind', label: 'Blind' }, { id: 'next', label: 'Up to next' }, { id: 'entity', label: 'Up to entity' }, { id: 'all', label: 'Through all' }],
       },
       ...(v.end === 'entity' ? [{ t: 'box', key: 'to', label: 'Up to entity', accept: { kinds: ['face', 'plane', 'vertex', 'sketchPoint'] }, max: 1 } as Field] : []),
       ...(v.end !== 'blind' ? [] : ([{ t: 'num', key: 'depth', label: 'Hole depth', unit: 'mm', plusMinus: true, icon: 'holeDepth' }, { t: 'select', key: 'tip', label: 'Tip angle', icon: 'holeTip', options: TIPS }] as Field[])),
@@ -632,6 +777,16 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         if (!s.to?.length) return null;
         params.to = endOn(s.to[0], c);
       }
+      let singly: Step[] = [];
+      if (v.end === 'next') {
+        const stops = refs.map((r) => holeEnd(c, id, String(r), v.flip, bodyNames(s.scope)));
+        if (stops.some((q) => !q)) return 'A hole does not come out of a part there. Use Through all.';
+        const frame = frameNormal(sketchFrame(d)!);
+        const level = stops.every((q) => Math.abs(dot(sub(q!, stops[0]!), frame)) < 1e-3);
+        params.to = stops[0];
+        // Walls of different depths take a hole each.
+        if (!level) singly = refs.map((r, i) => ({ command: 'solid.hole', params: { points: [r], to: stops[i] } }));
+      }
       if (v.type === 'tapped') Object.assign(params, { thread: threadName(v), ...(v.threadClass && !isPipe(v) ? { thread_class: v.cls } : {}), ...(v.tapAll ? {} : { thread_depth: v.tapDepth }) });
       // The drill that belongs to an inch thread is the engine's own.
       if (v.type === 'tapped' && v.standard === 'inch' && Math.abs(approx(v.dia, c, 0) - tapDrill(v)) < 1e-6) delete params.diameter;
@@ -639,14 +794,15 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       else if (v.style !== 'simple') params.type = v.style;
       if (v.style === 'counterbore') Object.assign(params, { cb_diameter: v.cbDia, cb_depth: v.cbDepth });
       if (v.style === 'countersink') Object.assign(params, { cs_diameter: v.csDia, cs_angle: v.csAngle });
-      return { command: 'solid.hole', params, op: 'remove', flip: 'flip', consumes: [id], callout: holeCallout(v, pts, id, c) };
+      const each = singly.map((x) => ({ ...x, params: { ...params, ...x.params } }));
+      return { command: 'solid.hole', params, ...(each.length ? { before: each.slice(0, -1), ...each[each.length - 1] } : {}), op: 'remove', flip: 'flip', consumes: [id], callout: holeCallout(v, pts, id, c) };
     },
   },
 
   linearPattern: {
     title: 'Linear pattern',
     icon: 'patternLinear',
-    defaults: { type: 'part', op: 'new', dist: '25 mm', n: '2', flip: false, centered: false, second: false, dist2: '25 mm', n2: '2', flip2: false, centered2: false, reapply: false },
+    defaults: { type: 'part', op: 'new', dist: '25 mm', n: '2', flip: false, centered: false, second: false, dist2: '25 mm', n2: '2', flip2: false, centered2: false, reapply: true },
     fields: (v) => [
       ...patternFields('pattern'),
       ...seedBox(v, 'pattern'),
@@ -686,7 +842,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   circularPattern: {
     title: 'Circular pattern',
     icon: 'patternCircular',
-    defaults: { type: 'part', op: 'new', angle: '360 deg', n: '4', flip: false, equal: true, centered: false, reapply: false },
+    defaults: { type: 'part', op: 'new', angle: '360 deg', n: '4', flip: false, equal: true, centered: false, reapply: true },
     fields: (v) => [
       ...patternFields('pattern'),
       ...seedBox(v, 'pattern'),
@@ -718,7 +874,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   mirror: {
     title: 'Mirror',
     icon: 'mirror',
-    defaults: { type: 'part', op: 'new', reapply: false },
+    defaults: { type: 'part', op: 'new', reapply: true },
     fields: (v) => [
       ...patternFields('mirror'),
       ...seedBox(v, 'mirror'),
@@ -1161,6 +1317,35 @@ function mirrored(p: Vec3, axis: { origin: Vec3; dir: Vec3 }): Vec3 {
 }
 
 /** What Onshape writes next to a hole while its dialog is open. */
+/** Where a hole at a sketch point first comes out of the part it goes into. */
+function holeEnd(c: Ctx, sketch: number, ref: string, flip: boolean, scope: string[]): Vec3 | null {
+  const d = detailOf(c, sketch);
+  const frame = sketchFrame(d);
+  const at = d?.points?.find((p) => String(p.id) === ref);
+  if (!frame || !at?.at) return null;
+  const from = toCad(new Basis(frame).to3(at.at));
+  const n = frameNormal(frame);
+  let best: { near: number; out: Vec3 } | null = null;
+  // Into the material, on whichever side of the sketch it is.
+  for (const k of [-1, 1]) {
+    const way = n.map((x) => x * k * (flip ? -1 : 1)) as Vec3;
+    for (const b of c.bodies.filter((x) => (scope.length ? scope.includes(x.name) : x.visible) && !isSurface(x))) {
+      const hits: Vec3[] = [];
+      for (let p: Vec3 | null = along(from, way, 1e-4); p && hits.length < 200; ) {
+        const h = rayHit(b, p, way);
+        if (h) hits.push(h);
+        p = h && along(h, way, 1e-4);
+      }
+      const inside = hits.length % 2 === 1;
+      const out = hits[inside ? 0 : 1];
+      if (!out) continue;
+      const near = inside ? 0 : size(sub(hits[0], from));
+      if (!best || near < best.near - 1e-6) best = { near, out };
+    }
+    if (best) break;
+  }
+  return best?.out ?? null;
+}
 function holeCallout(v: Values, pts: SelectionItem[], sketch: number, c: Ctx): Callout | null {
   const d = detailOf(c, sketch);
   const frame = sketchFrame(d);

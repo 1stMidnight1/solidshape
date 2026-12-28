@@ -13,6 +13,31 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+export interface ExportJob {
+  format: 'step' | 'iges' | '3dm' | 'glb' | 'usd' | 'obj' | '3mf' | 'stl';
+  name: string;
+  /** Empty for all of them. */
+  bodies: string[];
+  yUp: boolean;
+  ascii: boolean;
+  unit: string;
+  quality: 'coarse' | 'medium' | 'fine' | 'custom';
+  /** Millimetres a mesh may be off, for custom quality. */
+  chord: number;
+  separate: boolean;
+  /** Where on the host the file stays; without it the file waits for one download. */
+  folder?: string;
+}
+
+async function replacing<T>(send: (overwrite: boolean) => Promise<T>): Promise<T | null> {
+  try {
+    return await send(false);
+  } catch (e) {
+    if ((e as { status?: number }).status !== 409) throw e;
+    return window.confirm(`${(e as Error).message} Replace it?`) ? send(true) : null;
+  }
+}
+
 export const api = {
   getState: () => requestJson<AppState>('/api/state'),
   execute: <R = Record<string, any>>(command: string, params: Record<string, unknown> = {}, ui?: FeatureUi, gesture?: string) =>
@@ -110,6 +135,8 @@ export const api = {
   /** Drops such a document for good. */
   forget: (doc: string) => requestJson<Pick<HistoryList, 'loose'>>('/api/history/forget', { method: 'POST', body: JSON.stringify({ doc }) }),
   /** What holds for every window and computer: saving by itself, and the keys that were changed. */
+  /** Names of the computer the server runs on and of the one asking. */
+  devices: () => requestJson<{ host: string; client: string | null; same: boolean }>('/api/devices'),
   prefs: () => requestJson<Prefs>('/api/prefs'),
   setPrefs: (prefs: Partial<Prefs>) => requestJson<Prefs>('/api/prefs', { method: 'POST', body: JSON.stringify(prefs) }),
   newFile: (name = 'Untitled document', units = 'mm') =>
@@ -130,24 +157,14 @@ export const api = {
       body: JSON.stringify({ path: filePath }),
     }),
   /** Asks before it writes over another file; null when the answer was no. */
-  saveFile: async (filePath?: string): Promise<{ path: string; state: AppState } | null> => {
-    const send = (overwrite: boolean) =>
+  saveFile: (filePath?: string) =>
+    replacing((overwrite) =>
       requestJson<{ path: string; state: AppState }>('/api/file/save', {
         method: 'POST',
         body: JSON.stringify({ path: filePath, overwrite }),
-      });
-    try {
-      return await send(false);
-    } catch (e) {
-      if ((e as { status?: number }).status !== 409) throw e;
-      return window.confirm(`${(e as Error).message} Replace it?`) ? send(true) : null;
-    }
-  },
-  exportFile: (format: 'step' | 'stl' | '3mf' | 'obj', filePath?: string, quality?: string, bodies?: string[]) =>
-    requestJson<{ ok: boolean; path: string; format: string }>('/api/file/export', {
-      method: 'POST',
-      body: JSON.stringify({ format, path: filePath, quality, bodies }),
-    }),
+      })
+    ),
+  exportFile: (job: ExportJob) => replacing((overwrite) => requestJson<{ path: string; name: string }>('/api/file/export', { method: 'POST', body: JSON.stringify({ ...job, overwrite }) })),
   /** Sends a file chosen in the browser to where the model is computed. */
   upload: (file: File) => requestJson<{ path: string }>(`/api/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }).then((r) => r.path),
   /** Font families installed where the model is computed. */

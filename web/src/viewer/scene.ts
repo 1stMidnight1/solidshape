@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
-import type { Callout, Frame, SelectionItem, SketchCurve, SketchDetail, VisualStyle } from '../types';
+import type { Callout, Frame, PictureItem, SelectionItem, SketchCurve, SketchDetail, Vec3, VisualStyle } from '../types';
 import { findEdge, findFace, ownerFeature, type BodyModel } from './bodyModel';
 import { definedCurves } from './defined';
 import { toThree, type CameraRig } from './rig';
@@ -180,6 +180,8 @@ const chain = (pts: THREE.Vector3[]) => {
   for (let i = 0; i + 1 < pts.length; i++) out.push(...pts[i].toArray(), ...pts[i + 1].toArray());
   return out;
 };
+/** Curves in space of a sketch, each with its points. */
+export const wiresOf = (s: { detail: SketchDetail }) => (s.detail.wires || []).map((w) => ({ id: w.id, pts: (w.pts || [w.start, w.end]).map(toThree) }));
 export const curve3 = (c: SketchCurve, basis: Basis) => curvePoints(c).map((p) => basis.to3(p));
 
 export function planeCorners(basis: Basis, half: number): THREE.Vector3[] {
@@ -294,7 +296,7 @@ export class StudioScene {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
     this.renderer.localClippingEnabled = true;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
-    for (const name of ['bodies', 'ghosts', 'silhouette', 'planes', 'sketches', 'active', 'marks', 'hover', 'marksTurn', 'hoverTurn', 'callout']) {
+    for (const name of ['bodies', 'images', 'ghosts', 'silhouette', 'planes', 'sketches', 'wires', 'active', 'marks', 'hover', 'marksTurn', 'hoverTurn', 'callout']) {
       this.layers[name] = new THREE.Group();
       this.scene.add(this.layers[name]);
     }
@@ -354,6 +356,7 @@ export class StudioScene {
         this.add('bodies', lift(fatLines(m.outline, line, { clip: this.clip, order: 4, opacity: opacity < 1 ? Math.max(0.35, opacity) : 1 })));
         this.silhouetteModels.push({ m, edge: line });
       }
+      if (style !== 'wireframe') this.add('bodies', lift(fatLines(m.threads, edge, { clip: this.clip, order: 4, width: 1, opacity: 0.5 * opacity })));
     }
     this.lastQ.set(9, 9, 9, 9);
   }
@@ -447,6 +450,24 @@ export class StudioScene {
     this.seen = -1;
   }
 
+  setImages(list: PictureItem[]) {
+    this.clear('images');
+    for (const p of list) {
+      const [a, b, d] = p.corners.map((c) => toThree(c));
+      const c = b.clone().add(d).sub(a);
+      const g = new THREE.BufferGeometry().setFromPoints([a, b, c, d]);
+      g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+      g.setIndex([0, 1, 2, 0, 2, 3]);
+      const map = new THREE.TextureLoader().load(p.url, () => (this.dirty = true));
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = 8;
+      // Just in front of the face it lies on.
+      const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map, transparent: true, opacity: p.opacity, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      mesh.renderOrder = 2;
+      this.add('images', mesh);
+    }
+  }
+
   setSketches(list: SketchDraw[]) {
     this.clear('sketches');
     for (const s of list) {
@@ -459,6 +480,7 @@ export class StudioScene {
         if (!isDrawn(c)) continue;
         (c.construction ? dashed : solid).push(...chain(curve3(c, s.basis)));
       }
+      for (const w of wiresOf(s)) solid.push(...chain(w.pts));
       this.add(
         'sketches',
         fatLines(solid, COLORS.sketchDone, { width: 1.4, order: 5, late: true }),
@@ -487,9 +509,18 @@ export class StudioScene {
     this.seen = -1;
   }
 
+  private activeId?: number;
+
+  /** Curves in space that an open dialog is about to make. */
+  setWires(list: Vec3[][]) {
+    this.clear('wires');
+    this.add('wires', fatLines(list.flatMap((l) => chain(l.map(toThree))), COLORS.select, { width: 2.2, order: 12, through: true }));
+  }
+
   /** The sketch being edited: its plane outline, regions and curves, drawn through the model. */
   setActiveSketch(s: SketchDraw | null, rect: number[]) {
     this.clear('active');
+    this.activeId = s?.id;
     if (!s) return;
     this.addPlane('active', s.name, s.basis, rect, COLORS.sketchPlane, 0);
     for (const r of sketchRegions(s.detail)) {
@@ -560,6 +591,14 @@ export class StudioScene {
       if (e) {
         this.add(layer, fatLines(e.e.segs.flatMap((p) => p.toArray()), color, { width: hover ? 2.6 : 3.4, order: 12, through: true, clip: this.clip }));
       }
+    } else if ((item.kind === 'vertex' || (item.kind === 'sketchPoint' && item.sketch !== this.activeId) || item.kind === 'origin') && item.point) {
+      const dot = new THREE.Points(
+        new THREE.BufferGeometry().setFromPoints([toThree(item.point)]),
+        new THREE.PointsMaterial({ color, size: 9 * this.renderer.getPixelRatio(), sizeAttenuation: false, alphaMap: disc(), alphaTest: 0.5, transparent: true, depthWrite: false, depthTest: false })
+      );
+      dot.renderOrder = 13;
+      dot.frustumCulled = false;
+      this.add(layer, dot);
     } else if (item.kind === 'body') {
       const m = models.find((x) => x.snap.name === item.body);
       if (!m) return;
@@ -602,6 +641,7 @@ export class StudioScene {
     const pos = (s.detail.curves || [])
       .filter((c) => (ref == null ? isDrawn(c) && !c.construction : c.id === ref))
       .flatMap((c) => chain(curve3(c, s.basis)));
+    for (const w of wiresOf(s)) if (ref == null || w.id === ref) pos.push(...chain(w.pts));
     this.add(layer, fatLines(pos, color, { width: hover ? 2.4 : 2.8, order: 12, through: true }));
   }
 

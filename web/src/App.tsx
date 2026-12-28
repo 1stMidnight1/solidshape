@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, connectWebSocket } from './api';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { api, connectWebSocket, shapeOfImage } from './api';
 import { TopBar } from './components/TopBar';
 import { LeftRail } from './components/LeftRail';
 import { RightRail } from './components/RightRail';
@@ -8,10 +8,14 @@ import { LeftPanel, isSketch } from './components/LeftPanel';
 import { BottomBar } from './components/BottomBar';
 import { ContextMenu } from './components/ContextMenu';
 import { SearchPalette } from './components/SearchPalette';
+import { followAll } from './features/follow';
 import { UtilityPanel, type Section } from './components/UtilityPanels';
 import { FEATURES, planeFrame, planeRef } from './features/defs';
+import { tracesOfDetail } from './features/trace';
 import { FeatureDialog } from './features/FeatureDialog';
+import { TextDialog } from './features/TextDialog';
 import { SketchDialog } from './features/SketchDialog';
+import { ConstraintManager, looseEnds, ProfileInspector } from './features/SketchInspect';
 import { accepts, nextName, useFeature } from './features/useFeature';
 import { applyThemeConfig, loadThemeConfig, saveThemeConfig, type SavedThemeConfig } from './themes';
 import type {
@@ -32,7 +36,7 @@ import { ViewCube } from './viewer/ViewCube';
 import { Viewport, type GhostDraw, type ViewportHandle } from './viewer/Viewport';
 import { CameraRig, VIEWS, uprightView, type StandardView } from './viewer/rig';
 import { SketchTools, brings } from './viewer/SketchTools';
-import { Basis, isDrawn, sketchFrame } from './viewer/sketchGeom';
+import { Basis, DEFAULT_FRAMES, isDrawn, sketchFrame } from './viewer/sketchGeom';
 import type { SceneTheme } from './viewer/scene';
 
 const EMPTY: AppState = {
@@ -102,7 +106,15 @@ export const App: React.FC = () => {
   const [construction, setConstruction] = useState(false);
   const [constraint, setConstraint] = useState<ConstraintTool | null>(null);
   const [showConstraints, setShowConstraints] = useState(false);
+  const [showExpressions, setShowExpressions] = useState(false);
+  const [final, setFinal] = useState(false);
+  const [inspector, setInspector] = useState<'profile' | 'constraints' | null>(null);
+  const [endAt, setEndAt] = useState(-1);
+  const [listedSigns, setListedSigns] = useState<string[]>([]);
+  const [finished, setFinished] = useState<BodySnapshot[] | null>(null);
 
+  const latest = useRef(state);
+  latest.current = state;
   const view = useRef<ViewportHandle | null>(null);
   const rig = useMemo(() => new CameraRig(), []);
   const setState = useCallback((next: AppState) => setRawState((prev) => mergeState(prev, next)), []);
@@ -121,11 +133,12 @@ export const App: React.FC = () => {
 
   const run = useCallback(
     async (command: string, params: Record<string, unknown> = {}) => {
+      const at = command === 'sketch.finish' ? (latest.current.timeline.find((t) => t.id === latest.current.activeSketch)?.pos ?? Infinity) : /^timeline\.(delete|suppress)$/.test(command) ? 0 : Infinity;
       const r = await api.execute(command, params);
       setState(r.state);
-      return r;
+      return Number.isFinite(at) ? { ...r, state: await followAll(r.state, at, `follow-${Date.now()}`, setState, fail) } : r;
     },
-    [setState]
+    [setState, fail]
   );
   const meta = useCallback(
     (payload: Record<string, unknown>) =>
@@ -160,6 +173,8 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const frames = useRef(new Map<string, Frame>());
+  frames.current = new Map([...Object.entries(DEFAULT_FRAMES), ...state.planes.map((p): [string, Frame] => [p.name, p.frame])]);
   const sketchRef = useRef<SketchTools | null>(null);
   if (!sketchRef.current) {
     sketchRef.current = new SketchTools(rig, {
@@ -178,6 +193,7 @@ export const App: React.FC = () => {
         setNotice(m ? { text: m, error: false } : null);
       },
       setTool: (t) => setTool(t),
+      frame: (plane) => frames.current.get(plane) ?? null,
       adopt: async (sketchId, ids) => {
         const r = await api.updateMeta({ adopt: { sketch: sketchId, ids } });
         setState(r.state);
@@ -189,22 +205,54 @@ export const App: React.FC = () => {
   }
   const sketch = sketchRef.current;
   useEffect(() => sketch.setTool(tool), [sketch, tool]);
+  const lettering = useSyncExternalStore(sketch.subscribe, () => sketch.lettering);
   /** What is selected goes to the tool: Offset and Sketch fillet start with it. */
   const chooseTool = (t: SketchTool) => {
+    const own = selection.filter((s) => s.sketch === state.activeSketch);
     if (brings(t) && selection.length) {
-      // Only things of the sketch itself can be selected here.
       setSelection([]);
       setTool('select');
-      fail('Could not project the selected entities into the current sketch.');
+      // Things of the sketch itself have nothing to be projected.
+      if (own.length || selection.some((s) => s.kind === 'plane' || s.kind === 'origin')) fail('Could not project the selected entities into the current sketch.');
+      else for (const s of selection) sketch.bring(s, t === 'use');
       return;
     }
-    sketch.preset = selection.flatMap((s) => (s.ref && (s.kind === 'sketchCurve' || s.kind === 'sketchPoint') ? [s.ref] : []));
+    sketch.preset = own.flatMap((s) => (s.ref && (s.kind === 'sketchCurve' || s.kind === 'sketchPoint') ? [s.ref] : []));
     setSelection([]);
     setTool(t);
   };
   useEffect(() => {
     sketch.construction = construction;
   }, [sketch, construction]);
+
+  /** A drawing goes in at once; a picture is put where its rectangle is drawn. */
+  const chooseFile = (kind: 'drawing' | 'image') => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.className = 'ss-file';
+    input.accept = kind === 'drawing' ? '.dxf,.svg' : '.png,.jpg,.jpeg,.svg';
+    input.style.display = 'none';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      input.remove();
+      if (!file) return;
+      try {
+        const [path, ratio] = await Promise.all([api.upload(file), kind === 'image' ? shapeOfImage(file) : 1]);
+        if (kind === 'drawing') await sketch.insertDrawing(path);
+        else {
+          setSelection([]);
+          setTool('image');
+          sketch.picture = { path, ratio };
+        }
+      } catch (e) {
+        fail(e);
+      }
+    };
+    input.oncancel = () => input.remove();
+    document.querySelector('.ss-file')?.remove();
+    document.body.append(input);
+    input.click();
+  };
 
   const feature = useFeature(state, setState, fail);
   const { session } = feature;
@@ -338,18 +386,12 @@ export const App: React.FC = () => {
   /* ------------------------------------------------------------ selecting */
 
   const applyConstraint = useCallback(
-    async (c: ConstraintTool, picks: SelectionItem[]): Promise<boolean> => {
-      const params = constraintParams(c.command, picks);
-      if (!params) return false;
-      try {
-        await run(`sketch.constraint.${c.command}`, params);
-      } catch (e) {
-        fail(e);
-      }
+    (c: ConstraintTool, picks: SelectionItem[]): boolean => {
+      if (!sketch.constrain(c.command, picks)) return false;
       setSelection([]);
       return true;
     },
-    [run, fail]
+    [sketch]
   );
 
   const toggle = (list: SelectionItem[], item: SelectionItem) => (list.some((s) => same(s, item)) ? list.filter((s) => !same(s, item)) : [...list, item]);
@@ -369,7 +411,7 @@ export const App: React.FC = () => {
       }
       const next = toggle(selection, item);
       setSelection(next);
-      if (inSketch && tool === 'constraint' && constraint) void applyConstraint(constraint, next);
+      if (inSketch && tool === 'constraint' && constraint) applyConstraint(constraint, next);
     },
     [waiting, moving, session, feature, selection, inSketch, tool, constraint, createSketch, applyConstraint, sketch]
   );
@@ -389,16 +431,22 @@ export const App: React.FC = () => {
         feature.pick(item);
         return;
       }
-      if (inSketch && !moving) return;
+      if (inSketch && !moving) {
+        if (!['plane', 'origin'].includes(item.kind)) return;
+        if (tool === 'dimension') sketch.take(item);
+        else if (tool !== 'select' && tool !== 'constraint') return;
+        else onPick(item);
+        return;
+      }
       onPick(item);
     },
-    [session, feature, state.timeline, inSketch, moving, onPick]
+    [session, feature, state.timeline, inSketch, moving, tool, sketch, onPick]
   );
 
   const chooseConstraint = useCallback(
-    async (c: ConstraintTool) => {
+    (c: ConstraintTool) => {
       setConstraint(c);
-      if (await applyConstraint(c, selection)) return;
+      if (applyConstraint(c, selection)) return;
       setTool('constraint');
     },
     [applyConstraint, selection]
@@ -464,9 +512,15 @@ export const App: React.FC = () => {
     if ((k === 'delete' || k === 'backspace') && !session) {
       e.preventDefault();
       if (inSketch) {
-        const refs = selection.filter((s) => s.ref && s.kind !== 'origin').map((s) => s.ref);
+        const refs = selection.filter((s) => s.ref && s.kind !== 'origin' && s.sketch === state.activeSketch).map((s) => s.ref!);
         setSelection([]);
-        if (refs.length) run('sketch.delete', { entities: refs }).catch(fail);
+        const ends = refs.flatMap((r) => [sketch.curve(r)?.start, sketch.curve(r)?.end]).filter(Boolean);
+        // A picture goes with its rectangle.
+        const pictures = (state.images || []).filter((p) => p.sketch === state.activeSketch && p.frame.some((f) => ends.includes(f)));
+        void (async () => {
+          for (const p of pictures) await run('canvas.delete', { canvas: p.id });
+          if (refs.length) await run('sketch.delete', { entities: sketch.whole(refs) });
+        })().catch(fail);
       } else {
         const ids = selection.filter((s) => s.kind === 'feature' || s.kind === 'sketch').map((s) => s.feature);
         setSelection([]);
@@ -484,7 +538,7 @@ export const App: React.FC = () => {
     }
     if (e.shiftKey) {
       const c = inSketch && CONSTRAINTS.find((x) => x.key === `shift+${k}`);
-      if (c) void chooseConstraint(c);
+      if (c) chooseConstraint(c);
       else if (k === 's') void open('sketch');
       else if (k === 'e') void open('extrude');
       else if (k === 'w') void open('revolve');
@@ -499,7 +553,7 @@ export const App: React.FC = () => {
       const c = CONSTRAINTS.find((x) => x.key === k);
       if (t) chooseTool(t);
       else if (k === 'q') setConstruction((v) => !v);
-      else if (c) void chooseConstraint(c);
+      else if (c) chooseConstraint(c);
     } else if (k === 'p') void meta({ showAllPlanes: state.hiddenPlanes.length > 0 });
   };
   useEffect(() => {
@@ -527,12 +581,34 @@ export const App: React.FC = () => {
 
   /* ------------------------------------------------------------ what is shown */
 
+  const newPicture = (session && feature.preview?.picture) || null;
+  const pictures = useMemo(() => {
+    const rest = (state?.images || []).filter((p) => !session?.editing || p.sketch !== session.editing.id);
+    return newPicture ? [...rest, { ...newPicture, sketch: null }] : rest;
+  }, [state?.images, newPicture, session?.editing]);
+  const inSpace = feature.preview?.drawn;
+  const drawn = useMemo(() => (inSpace ? tracesOfDetail(inSpace).map((t) => t.pts) : null), [inSpace]);
+  useEffect(() => {
+    if (inSketch) return;
+    setFinal(false);
+    setInspector(null);
+  }, [inSketch]);
+  const ends = useMemo(() => (inspector === 'profile' ? looseEnds(state?.activeSketchDetail ?? null) : null), [inspector, state?.activeSketchDetail]);
+  // While an earlier sketch is open, the finished part keeps up with it.
+  useEffect(() => {
+    if (!inSketch || !final) return setFinished(null);
+    let on = true;
+    api.finalBodies().then((r) => on && setFinished(r.bodies)).catch((e) => on && fail(e));
+    return () => {
+      on = false;
+    };
+  }, [inSketch, final, state?.doc.revision, fail]);
   const shown = useMemo(() => {
     const hidden = new Set(state.bodies.filter((b) => !b.visible).map((b) => b.name));
     const vis = (list: BodySnapshot[]) => list.filter((b) => !hidden.has(b.name));
     const base = vis(session?.base ?? state.bodies);
     const p = feature.preview;
-    let bodies = base;
+    let bodies = finished ? vis(finished) : base;
     let ghosts: GhostDraw[] = [];
     let names = session?.base ? base : state.bodies;
     // Extrudes are see-through, a revolve nearly solid; the slider moves either from there.
@@ -557,7 +633,7 @@ export const App: React.FC = () => {
     }
     const before = new Set((session?.base ?? state.bodies).map((b) => b.name));
     return { base, bodies, ghosts, names, coming: new Set(names.filter((b) => !before.has(b.name)).map((b) => b.name)) };
-  }, [state.bodies, session?.base, session, feature.preview, feature.final, feature.opacity, theme.part]);
+  }, [state.bodies, session?.base, session, feature.preview, feature.final, feature.opacity, theme.part, finished]);
 
   const limit = session?.editing?.featurePos ?? Infinity;
   const posOf = useMemo(() => new Map(state.timeline.map((t) => [t.id, t.pos])), [state.timeline]);
@@ -643,6 +719,11 @@ export const App: React.FC = () => {
     });
   };
 
+  const showEnd = (i: number) => {
+    const end = ends?.[i];
+    setEndAt(i);
+    if (end && sketch.basis) rig.animateTo({ target: sketch.basis.to3(end.at) });
+  };
   const openMenu = (x: number, y: number, entries: MenuEntry[]) => setMenu({ x, y, entries });
   const history = {
     canUndo: state.doc.undo > 0,
@@ -698,7 +779,8 @@ export const App: React.FC = () => {
               }}
               onExtrude={() => void open('extrude')}
               onRevolve={() => void open('revolve')}
-              onConstraint={(c) => void chooseConstraint(c)}
+              onInsert={(kind) => chooseFile(kind)}
+              onConstraint={(c) => chooseConstraint(c)}
             />
           ) : (
             <FeatureToolbar {...history} active={session?.kind ?? null} onOpen={(k) => void open(k)} />
@@ -750,11 +832,13 @@ export const App: React.FC = () => {
                 sketch={sketch}
                 bodies={shown.bodies}
                 ghosts={shown.ghosts}
+                wires={drawn}
                 pickBodies={shown.base}
                 timeline={state.timeline}
                 planes={planes}
                 hiddenPlanes={state.hiddenPlanes}
                 sketches={state.sketches}
+                images={pictures}
                 shownSketches={drawnSketches}
                 activeSketch={inSketch && !moving ? state.activeSketchDetail : null}
                 theme={theme}
@@ -767,6 +851,9 @@ export const App: React.FC = () => {
                 arrow={feature.build?.arrow ?? null}
                 callout={feature.build?.callout ?? null}
                 showConstraints={showConstraints}
+                showExpressions={showExpressions}
+                listedSigns={listedSigns}
+                loose={ends ? { ends, at: endAt } : null}
                 onPick={onPick}
                 onEmpty={() => {
                   if (!session && !waiting && !moving) setSelection([]);
@@ -807,12 +894,18 @@ export const App: React.FC = () => {
               />
 
               {session ? <FeatureDialog f={feature} /> : null}
-              {inSketch || waiting ? (
+              {lettering ? (
+                <TextDialog key={lettering.link ?? 'new'} start={lettering} onAccept={(v) => sketch.writeText(v)} onCancel={() => sketch.cancelText()} />
+              ) : inSketch || waiting ? (
                 <SketchDialog
                   name={waiting ?? sketchItem?.name ?? 'Sketch'}
                   plane={waiting || moving ? null : sketchItem?.ui?.sels?.plane?.[0] ?? { kind: 'plane', id: '?', label: 'Sketch plane' }}
                   showConstraints={showConstraints}
                   onShowConstraints={setShowConstraints}
+                  showExpressions={showExpressions}
+                  onShowExpressions={setShowExpressions}
+                  final={final}
+                  onFinal={setFinal}
                   onAccept={() => void finishSketch().catch(fail)}
                   onCancel={() => {
                     if (waiting) {
@@ -847,6 +940,12 @@ export const App: React.FC = () => {
                       .catch(fail);
                   }}
                   editing={!waiting && state.timeline.some((t) => t.rolled_back)}
+                  onInspect={(x, y) =>
+                    openMenu(x, y, [
+                      { label: 'Profile inspector…', onClick: () => { setEndAt(-1); setInspector('profile'); } },
+                      { label: 'Constraint manager…', onClick: () => { setShowConstraints(true); setInspector('constraints'); } },
+                    ])
+                  }
                   onClearPlane={() => {
                     setTool('select');
                     setMoving(true);
@@ -855,6 +954,19 @@ export const App: React.FC = () => {
                     if (sketchItem) run('timeline.rename', { feature: sketchItem.id, name }).catch(fail);
                     else setWaiting(name);
                   }}
+                />
+              ) : null}
+              {inSketch && ends ? <ProfileInspector ends={ends} at={endAt} onAt={showEnd} onClose={() => setInspector(null)} /> : null}
+              {inSketch && inspector === 'constraints' && state.activeSketchDetail ? (
+                <ConstraintManager
+                  detail={state.activeSketchDetail}
+                  selection={selection}
+                  onListed={setListedSigns}
+                  onDelete={(ids) => {
+                    setSelection(selection.filter((s) => !ids.includes(String(s.ref))));
+                    run('sketch.delete', { entities: ids }).catch(fail);
+                  }}
+                  onClose={() => setInspector(null)}
                 />
               ) : null}
               {utility ? (
@@ -939,29 +1051,7 @@ export const App: React.FC = () => {
   );
 };
 
-/** Turns the picked sketch entities into what a constraint needs; null while something is still missing. */
-function constraintParams(command: string, picks: SelectionItem[]): Record<string, unknown> | null {
-  const points = picks.filter((s) => s.kind === 'sketchPoint' || s.kind === 'origin').map((s) => (s.kind === 'origin' ? 'origin' : s.ref!));
-  const curves = picks.filter((s) => s.kind === 'sketchCurve').map((s) => s.ref!);
-  const all = [...points, ...curves];
-  switch (command) {
-    case 'horizontal':
-    case 'vertical':
-      return points.length >= 2 ? { points } : curves.length ? { line: curves[0] } : null;
-    case 'fix':
-      return all.length ? { entities: all } : null;
-    case 'midpoint':
-      return points.length && curves.length ? { point: points[0], line: curves[0] } : null;
-    case 'symmetry': {
-      const line = curves[curves.length - 1];
-      const rest = all.filter((r) => r !== line);
-      return line && rest.length >= 2 ? { a: rest[0], b: rest[1], line } : null;
-    }
-    default:
-      return all.length >= 2 ? { a: all[0], b: all[1] } : null;
-  }
-}
-
+/** Height of a picture over its width. */
 function frameAt(arrow: { origin: [number, number, number]; dir: [number, number, number] }, base: SelectionItem | undefined, state: AppState): Frame {
   const own = base && planeFrame({ state, bodies: state.bodies, editing: false }, base);
   if (own) return { ...own, origin: arrow.origin };

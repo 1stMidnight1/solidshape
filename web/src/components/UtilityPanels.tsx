@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from '../icons';
 import { api } from '../api';
+import { followAll } from '../features/follow';
 import { DialogFrame } from '../features/FeatureDialog';
 import { THEME_PRESETS, type SavedThemeConfig } from '../themes';
 import type { AppState, DialogKind, SelectionItem } from '../types';
@@ -72,7 +73,11 @@ const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onCl
   const [name, setName] = useState('');
   const [expr, setExpr] = useState('10 mm');
   const { run } = useRun(onNotice);
-  const manage = (payload: Parameters<typeof api.manageParameter>[0]) => run(async () => onState((await api.manageParameter(payload)).state));
+  const manage = (payload: Parameters<typeof api.manageParameter>[0]) => run(async () => {
+      const r = await api.manageParameter(payload);
+      onState(r.state);
+      await followAll(r.state, 0, `follow-${Date.now()}`, onState, (m) => onNotice(m, true));
+    });
   // Sizes the engine names itself (d1, d2…) belong to sketches and features, not to this table.
   const own = state.params.filter((p) => !/^d\d+$/.test(p.name));
   return (

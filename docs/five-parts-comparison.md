@@ -96,51 +96,43 @@ the same preview and the same result.
 
 ## What is still different
 
-The five parts use only some of the tools. These sketch tools are still greyed out: Transform, Text,
-Spline control point, Conic, and DXF and image insert. SolidCraft has commands for nearly all of
-them. Elliptical arc has no SolidCraft command.
+Since the five parts were made, every tool of the Part Studio and sketch toolbars has been added, each
+checked by clicking through it in SolidShape. [`command-mapping.md`](command-mapping.md) lists them all,
+with the ones SolidCraft cannot do.
 
-The other sketch tools were added after the five parts, each drawn first in Onshape and then with the
-same clicks in SolidShape: Trim, Extend, Split, Offset, Slot, Sketch fillet, Sketch chamfer, Mirror,
-Midpoint line, Aligned rectangle, 3 point circle, Ellipse, Tangent arc, Center point arc, both
-polygons, Spline, Bezier, Linear pattern, Circular pattern, Use and Intersection. What still differs
-there:
+Sketching:
 
-- Onshape labels a finished polygon with its number of sides ("8x"), which can be edited. SolidShape
-  has no such label; the number is set while drawing.
+- Onshape labels a finished polygon with its number of sides ("8x"), which can be edited. In SolidShape
+  the number is set while drawing.
 - The directions of a linear sketch pattern stay level and upright; in Onshape they can be turned.
 - Use on an edge of the sketch's own face can be undone but not redone.
 - A fillet whose size box is dismissed takes two undos: one brings the size back, one removes the fillet.
+- Onshape shows an over-constrained sketch in red. SolidShape refuses the constraint that would cause it.
+- An elliptical arc is held as a weighted spline, and a new rho lays the conic again on the same points.
+- Lines tied down only by angles, tangency or symmetry turn white later than in Onshape, once both
+  ends are fixed.
 
-Behaviour:
+Parts:
 
 - Onshape lets some incomplete dialogs be accepted and makes a failed feature. SolidShape keeps ✓
   grey until the feature can be built.
-- Onshape shows an over-constrained sketch in red. SolidShape refuses the constraint that would cause it.
 - Pattern instances that miss the part are red ghosts in Onshape. SolidShape leaves them out.
+- The path of a loft may not have corners.
+- Wrap makes solids only.
+- Editing a decal moves its row to the end of the feature list.
+- A tapped hole through several parts is tapped in all of them; Onshape can leave a clearance hole in the
+  first ones.
 - A selected plane has no corner handles for resizing it.
 - The hole dialog starts on Metric.
-- Lines tied down only by angles, tangency or symmetry turn white later than in Onshape, once both
-  ends are fixed.
 
 Looks:
 
 - Icons, fonts and colours differ on purpose.
+- Threads are drawn as a fine line round the shaft or hole.
 - Arrows on very short dimensions are placed differently.
 - Loft faces are shaded slightly differently.
 - A long selection name with an error is not cut short with an icon.
 - The dimension tool does not highlight the row of the feature that owns the picked edge.
 
-Greyed out because SolidCraft 0.75 or SolidShape has no equivalent yet:
-
-- **Sketch:** Disable imprinting, Show expressions, Show errors.
-- **Extrude:** Direction, Up to part.
-- **Fillet:** Full round, Asymmetric, Partial fillet, Variable fillet.
-- **Chamfer:** Direction overrides.
-- **Patterns and mirror:** Reapply features, Skip instances, curve pattern.
-- **Plane:** Flip normal.
-- **Loft:** Path, Connections, Show isocurves, the magnitude, and every end condition except None and
-  Normal to profile.
-- **Hole:** PEM, tolerances, thread class, inch clearance and tapped sizes, Start from sketch plane,
-  Up to next and Up to entity.
-- **Feature list:** folders and regeneration times.
+Options inside a dialog that SolidCraft has no equivalent for are greyed out, with the reason in their
+tooltip.

@@ -1,9 +1,10 @@
-import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as THREE from 'three';
 import type {
   Accept,
   BodySnapshot,
   Callout,
+  PictureItem,
   PlaneItem,
   PreviewArrow,
   SelectionItem,
@@ -11,13 +12,14 @@ import type {
   SketchSummary,
   TimelineItem,
   Vec2,
+  Vec3,
   VisualStyle,
 } from '../types';
 import { bodyModel, findFace } from './bodyModel';
 import { Overlay } from './Overlay';
 import { hitFace, pickAt, type PickWorld } from './pick';
 import { VIEWS, toThree, uprightView, type CameraRig, type StandardView } from './rig';
-import { StudioScene, type Mark, type PlaneDraw, type SceneTheme, type SketchDraw } from './scene';
+import { StudioScene, wiresOf, type Mark, type PlaneDraw, type SceneTheme, type SketchDraw } from './scene';
 import { brings, draws, type SketchTools } from './SketchTools';
 import { Basis, DEFAULT_FRAMES, curvePoints, frameNormal, isImprint, sketchFrame } from './sketchGeom';
 
@@ -43,11 +45,14 @@ interface ViewportProps {
   sketch: SketchTools;
   bodies: BodySnapshot[];
   ghosts: GhostDraw[];
+  /** Curves in space of the open dialog. */
+  wires: Vec3[][] | null;
   /** What the cursor picks against: the model before the open feature, not its preview. */
   pickBodies: BodySnapshot[];
   timeline: TimelineItem[];
   planes: PlaneItem[];
   hiddenPlanes: string[];
+  images?: PictureItem[];
   sketches: SketchSummary[];
   /** Ids of the finished sketches to draw; the rest only light up when hovered in the list. */
   shownSketches: Set<number>;
@@ -63,6 +68,9 @@ interface ViewportProps {
   arrow: PreviewArrow | null;
   callout: Callout | null;
   showConstraints: boolean;
+  showExpressions: boolean;
+  listedSigns?: string[];
+  loose?: { ends: Array<{ at: Vec2; curve: string }>; at: number } | null;
   onPick: (item: SelectionItem) => void;
   onEmpty: () => void;
   onContextMenu: (x: number, y: number) => void;
@@ -81,6 +89,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   const sceneRef = useRef<StudioScene | null>(null);
   const [hover, setHover] = useState<SelectionItem | null>(null);
   const [ready, setReady] = useState(0);
+  const measured = useSyncExternalStore(sketch.subscribe, () => sketch.picks);
 
   const models = useMemo(() => props.pickBodies.filter((b) => b.visible && b.triangles.length).map(bodyModel), [props.pickBodies]);
 
@@ -148,8 +157,8 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   };
 
   // Handlers read the latest props through this, so the listeners are attached once.
-  const live = useRef({ props, world, active, hover, others: sketches });
-  live.current = { props, world, active, hover, others: sketches };
+  const live = useRef({ props, world, active, hover, others: sketches, planes });
+  live.current = { props, world, active, hover, others: sketches, planes };
 
   /* ------------------------------------------------------------ camera */
 
@@ -159,6 +168,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     if (planes.length) box.union(new THREE.Box3(new THREE.Vector3(-half, -half, -half), new THREE.Vector3(half, half, half)));
     for (const s of [...sketches, ...(active ? [active] : [])]) {
       for (const c of s.detail.curves || []) for (const p of curvePoints(c)) box.expandByPoint(s.basis.to3(p));
+      for (const w of wiresOf(s)) for (const p of w.pts) box.expandByPoint(p);
     }
     if (box.isEmpty()) return [];
     const { min, max } = box;
@@ -193,6 +203,8 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
 
   useEffect(() => {
     const scene = new StudioScene(canvasRef.current!, rig);
+    // Lets click tests find a model point on the screen.
+    Object.assign(canvasRef.current!, { locate: (p: Vec3) => rig.project(toThree(p)) });
     sceneRef.current = scene;
     const size = () => {
       const r = wrapRef.current!.getBoundingClientRect();
@@ -232,6 +244,10 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   }, [props.bodies, visualStyle, theme, clip, ready]);
   useEffect(() => sceneRef.current?.setPlanes(planes, theme.planeBorder), [planes, theme, ready]);
   useEffect(() => sceneRef.current?.setSketches(sketches), [sketches, ready]);
+  useEffect(() => sceneRef.current?.setWires(props.wires || []), [props.wires, ready]);
+  // A picture in a sketch is seen as long as the sketch is.
+  const images = JSON.stringify((props.images || []).filter((p) => p.sketch == null || p.sketch === active?.id || props.shownSketches.has(p.sketch)));
+  useEffect(() => sceneRef.current?.setImages(JSON.parse(images)), [images, ready]);
   const note = JSON.stringify(props.callout);
   useEffect(() => sceneRef.current?.setCallout(JSON.parse(note)), [note, ready]);
   useEffect(() => {
@@ -256,9 +272,10 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   useEffect(() => {
     const faint = props.ghosts.some((g) => g.cut);
     const marks: Mark[] = selection.map((item) => ({ item, style: inDialog ? 'dialog' : 'select', faint }));
+    for (const p of measured) if (p.item) marks.push({ item: p.item, style: 'select' });
     sceneRef.current?.setMarks('marks', marks, models, planes, allSketches);
-  }, [selection, inDialog, models, planes, allSketches, ready]);
-  const shownHover = hover ?? (active && props.listHover?.kind === 'plane' ? null : props.listHover);
+  }, [selection, measured, inDialog, models, planes, allSketches, ready]);
+  const shownHover = hover ?? props.listHover;
   useEffect(() => {
     const on = shownHover && !selection.some((s) => s.kind === shownHover.kind && s.id === shownHover.id);
     sceneRef.current?.setMarks('hover', on ? [{ item: shownHover, style: 'hover' }] : [], models, planes, allSketches);
@@ -274,16 +291,35 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   const pick = (x: number, y: number) => {
     const { world: w, props: p, active: a, others } = live.current;
     if (a && brings(sketch.tool)) return pickAt({ ...w, sketches: others }, x, y, { kinds: sketch.tool === 'use' ? ['edge', 'face', 'vertex', 'sketchCurve', 'sketchPoint'] : ['face', 'edge', 'sketchCurve'] });
-    if (a) return pickAt(w, x, y, { kinds: ['sketchPoint', 'sketchCurve', 'origin', ...(sketch.tool === 'select' ? (['region'] as const) : [])] });
+    if (a) {
+      const own = (...kinds: SelectionItem['kind'][]) => pickAt(w, x, y, { kinds });
+      return (
+        own('sketchPoint', 'origin') ??
+        outside(x, y, ['vertex', 'sketchPoint']) ??
+        own('sketchCurve') ??
+        outside(x, y, ['edge', 'sketchCurve']) ??
+        (sketch.tool === 'select' ? own('region') : null) ??
+        outside(x, y, ['plane'])
+      );
+    }
     return pickAt(w, x, y, p.accept);
   };
+  /** What a sketch can refer to outside itself. */
+  const outside = (x: number, y: number, kinds: SelectionItem['kind'][]) => {
+    const { world: w, active: a, others, planes: all } = live.current;
+    if (!a) return null;
+    const crossing = all.filter((p) => !p.faint && Math.abs(new Basis(p.frame).n.dot(a.basis.n)) < 1 - 1e-6);
+    return pickAt({ ...w, sketches: others, planes: crossing }, x, y, { kinds, borders: sketch.tool === 'select' });
+  };
+  sketch.outside = (x, y) => outside(x, y, ['vertex', 'sketchPoint']) ?? outside(x, y, ['edge', 'sketchCurve']) ?? outside(x, y, ['plane']);
   pump.current = () => {
     const c = cursor.current;
     if (!c) return;
     cursor.current = null;
+    sketch.at = c;
     if (drawing()) {
-      if (live.current.hover) setHover(null);
       sketch.move(c.x, c.y);
+      if (!same(sketch.hoverItem, live.current.hover)) setHover(sketch.hoverItem);
       return;
     }
     const next = pick(c.x, c.y);
@@ -333,7 +369,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       let entity: string | undefined;
       if (mode === 'drag') {
         const hit = pick(p.x, p.y);
-        entity = hit?.kind === 'sketchPoint' || hit?.kind === 'sketchCurve' ? hit.ref : undefined;
+        entity = (hit?.kind === 'sketchPoint' || hit?.kind === 'sketchCurve') && hit.sketch === live.current.active!.id ? hit.ref : undefined;
         dragFrom = sketch.basis?.hit(rig.ray(p.x, p.y).ray) ?? null;
       }
       press = { ...p, button: e.button, mode, moved: false, pivot: mode === 'orbit' ? pivotAt(p) : new THREE.Vector3(), entity, id: `${Date.now()}` };
@@ -398,7 +434,12 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         cursor.current = p;
         return;
       }
-      if (was.moved && was.mode === 'drag' && was.entity) sketch.dragged(was.entity, was.id);
+      if (was.moved && was.mode === 'drag' && was.entity) {
+        // Moves that came while the server was busy were skipped.
+        const to = sketch.basis?.hit(rig.ray(p.x, p.y).ray);
+        if (dragFrom && to && Math.hypot(to[0] - dragFrom[0], to[1] - dragFrom[1]) > 1e-9) void sketch.drag(was.entity, dragFrom, to, was.id);
+        sketch.dragged(was.entity, was.id);
+      }
       if (was.moved) return;
       if (was.button === 2) {
         live.current.props.onContextMenu(e.clientX, e.clientY);
@@ -422,10 +463,15 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       if (live.current.hover) setHover(null);
       if (drawing()) sketch.leave();
     };
-    const dbl = () => {
+    const dbl = (e: MouseEvent) => {
       if (live.current.active && sketch.tool === 'line' && sketch.points.length) {
         sketch.points = [];
         sketch.emit();
+      }
+      if (live.current.active && sketch.tool === 'select') {
+        const p = at(e);
+        const item = pick(p.x, p.y);
+        if (item?.kind === 'sketchCurve' && item.sketch === live.current.active.id && item.ref) sketch.editText(item.ref);
       }
     };
     const noMenu = (e: MouseEvent) => e.preventDefault();
@@ -465,6 +511,9 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         originVisible={originVisible || Boolean(active)}
         arrow={props.arrow}
         showConstraints={props.showConstraints}
+        showExpressions={props.showExpressions}
+        listedSigns={props.listedSigns}
+        loose={props.loose}
         onFlip={props.onFlip}
         onArrowDrag={props.onArrowDrag}
         onSelectDimension={props.onSelectDimension}

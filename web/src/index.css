@@ -569,6 +569,7 @@ input[type="text"], input[type="number"] {
 .ss-ov-arrow .hit { fill: transparent; }
 .ss-ov-arrow .shape { fill: transparent; stroke: #e9eef0; stroke-width: 1.6; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .ss-ov-arrow .edge { fill: none; stroke: rgba(80, 85, 90, 0.55); stroke-width: 3.2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.ss-ov-arrow.dim { opacity: 0.35; }
 .ss-ov-arrow:hover .shape { stroke: var(--ss-accent); }
 
 .ss-ov-node { fill: #4a90e2; stroke: #1c1c1c; stroke-width: 0.7; }
@@ -596,11 +597,19 @@ input[type="text"], input[type="number"] {
 .ss-ov-guide { stroke: #f0a41e; stroke-width: 1; stroke-dasharray: 4 3; }
 .ss-ov-snap { fill: none; stroke: #d99a2b; stroke-width: 1.5; }
 .ss-ov-snap-dot { fill: #f5c48a; }
-.ss-ov-glyph rect { fill: #e4e4e4; stroke: #6b6b6b; stroke-width: 0.6; }
-.ss-ov-glyph path { fill: none; stroke: #222; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-.ss-ov-glyph.sel rect { fill: #f0a41e; }
+.ss-ov-glyph rect { fill: #4e4e4e; }
+.ss-ov-glyph path { fill: none; stroke: #fff; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.ss-ov-glyph.outer rect { fill: #e3f1fb; }
+.ss-ov-glyph.brief rect { fill-opacity: 0.8; }
+.ss-ov-glyph.outer path, .ss-ov-glyph.sel path, .ss-ov-glyph.hot path { stroke: #222; }
+.ss-ov-glyph.hot rect { fill: #fbdc83; }
+.ss-ov-glyph.sel rect { fill: #f7ab0c; }
+.ss-ov-glyph.outer.hot rect { fill: #a9d5f0; }
+.ss-ov-glyph.outer.sel rect { fill: #82c4e8; }
+.ss-ov-sign { pointer-events: auto; cursor: pointer; }
+.ss-ov-stalk { stroke: #b9b9b9; stroke-width: 1; }
 .ss-ov-glyph.near rect { fill: #9a9a9a; fill-opacity: 0.85; stroke: none; }
-.ss-ov-glyph.near > * { scale: 1.33; }
+.ss-ov-glyph.near > * { scale: 1.11; }
 
 .ss-ov-dim { color: #e6e6e6; }
 .ss-ov-dim .line { fill: none; stroke: currentColor; stroke-width: 1; }
@@ -865,7 +874,7 @@ input[type="text"], input[type="number"] {
 .box + .ss-dlg-row.check + .ss-dlg-row.check { margin-top: 2px; }
 .ss-dlg-row.select { height: 28px; padding: 0 27px 0 5px; gap: 5px; }
 .ss-dlg-row.select:has(> .ss-dlg-side) { padding-right: 0; }
-.ss-dlg .body > .select:first-child { height: 26px; }
+.ss-dlg .body > .select:first-child:not(.stack) { height: 26px; }
 .ss-dlg-row.select.bare { padding-left: 0; }
 .ss-dlg-row.select.bare .ss-drop > button { padding-left: 6px; }
 .box + .ss-dlg-row.select.bare { margin-top: 5px; }
@@ -968,6 +977,14 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-selbox.inner .item { height: 22px; padding: 0 4px 0 5px; }
 .ss-selbox.off, .ss-selbox.off .cap { color: var(--ss-text-disabled); border-color: var(--ss-border-strong); cursor: default; }
 
+.ss-text-tools { display: flex; gap: 3px; margin: 6px 6px 0; }
+.ss-text-tools button:not([aria-haspopup]):not([role]) { width: 26px; height: 26px; background: none; border: 1px solid transparent; border-radius: 2px; font-size: 14px; cursor: pointer; }
+.ss-text-tools > button:hover { background: var(--ss-bg-control); }
+.ss-text-tools > button.on:not([aria-haspopup]):not([role]) { background: var(--ss-accent-solid); color: #fff; }
+.ss-text-show { margin: 6px; padding: 5px 8px; height: 34px; overflow: hidden; background: #c8cccf; color: #15181a; font-size: 19px; line-height: 24px; white-space: nowrap; }
+.ss-text-words { display: block; width: calc(100% - 12px); height: 74px; margin: 0 6px; padding: 5px 7px; resize: none; background: var(--ss-bg-control); border: 1px solid var(--ss-text-secondary); color: inherit; font: inherit; font-size: 14px; }
+.ss-text-words:focus { outline: 1px solid var(--ss-accent); }
+.ss-text-count { margin: 4px 8px 2px; text-align: right; font-size: 11px; opacity: 0.7; }
 .ss-drop { position: relative; flex: 1; min-width: 0; }
 .ss-drop > button { display: flex; align-items: center; width: 100%; height: 26px; padding: 0 6px 0 4px; background: none; border: none; border-bottom: 1px solid var(--ss-text-secondary); font-size: 14px; text-align: left; cursor: pointer; }
 .ss-drop > button:hover { background: var(--ss-bg-control); }
@@ -1110,7 +1127,7 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
   cursor: not-allowed;
 }
 .ss-menu .mark { width: 14px; display: inline-flex; justify-content: center; }
-.ss-menu.tools { min-width: 179px; padding: 1px 0; border-color: #c9cbc9; }
+.ss-menu.tools { max-height: calc(100vh - 90px); min-width: 179px; padding: 1px 0; border-color: #c9cbc9; }
 .ss-menu.tools .ss-menu-item { height: 33px; padding: 0 12px 0 8px; font-size: 14px; }
 .ss-menu.tools .ss-menu-label { gap: 6px; }
 .ss-menu.tools .mark { width: 18px; }
@@ -1176,3 +1193,53 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 @media (max-width: 820px) {
   .ss-engine-pill, .ss-tools kbd { display: none; }
 }
+
+/* A file picker inside a feature dialog. */
+.ss-dlg-row.file { padding: 4px 8px; }
+.ss-file-pick { display: flex; align-items: center; gap: 6px; width: 100%; height: 26px; padding: 0 8px; border: 1px solid var(--ss-border); border-radius: 3px; cursor: pointer; overflow: hidden; white-space: nowrap; }
+.ss-file-pick:hover { border-color: var(--ss-accent); }
+.ss-file-pick input { display: none; }
+
+/* ==================== Sketch inspectors ==================== */
+.ss-dlg footer .final.diag { width: 24px; display: flex; align-items: center; justify-content: center; }
+.ss-dlg footer .final.diag:disabled { opacity: 0.45; cursor: default; }
+.ss-dlg.probe { z-index: 11; }
+.ss-dlg.probe.ends { left: 119px; top: 216px; max-height: calc(100% - 228px); }
+.ss-dlg.probe.signs { left: calc(var(--ss-dialog-w) + 2px); }
+.ss-dlg.probe .ss-dlg-row.box { min-height: 0; margin-bottom: 6px; }
+.ss-probe-row { display: flex; align-items: center; gap: 6px; width: 100%; height: 24px; padding: 0 6px; background: none; border: none; color: var(--ss-text-primary); font: inherit; text-align: left; }
+button.ss-probe-row { cursor: pointer; }
+button.ss-probe-row:hover { background: var(--ss-bg-control); }
+button.ss-probe-row.on { background: var(--ss-accent-select); }
+.ss-probe-row.in { padding-left: 20px; }
+.ss-probe-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-probe-row .ss-icon-btn.small { width: 17px; height: 20px; }
+.ss-probe-list { max-height: 260px; overflow-y: auto; }
+.ss-probe-list section + section { border-top: 1px solid var(--ss-text-muted); }
+.ss-probe-buttons { display: flex; justify-content: flex-end; gap: 5px; padding: 2px 5px 5px; }
+.ss-probe-buttons.mid { justify-content: center; }
+.ss-probe-buttons button { height: 26px; padding: 0 8px; border-radius: 3px; }
+.ss-probe-buttons button:disabled { opacity: 0.45; cursor: default; }
+.ss-danger-btn { border: none; background: #c92f3c; color: #fff; font-size: 13px; cursor: pointer; }
+.ss-danger-btn:hover:not(:disabled) { background: #dd3f4c; }
+.ss-probe-head { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 32px; padding: 0 6px; background: none; border: none; border-bottom: 1px solid var(--ss-text-secondary); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.ss-probe-head i { border: 4px solid transparent; border-top-color: currentColor; margin-top: 4px; }
+.ss-probe-head i.open { rotate: 180deg; margin-top: -4px; }
+.ss-probe-filters { padding: 7px 6px 4px; border-bottom: 1px solid var(--ss-text-secondary); }
+.ss-probe-filters b { display: block; margin: 7px 0 3px; font-size: 12px; font-weight: 600; }
+.ss-probe-filters .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; }
+.ss-probe-filters .grid button { display: flex; align-items: center; justify-content: center; height: 28px; background: none; border: 1px solid transparent; border-radius: 3px; cursor: pointer; }
+.ss-probe-filters .grid button:hover { background: var(--ss-bg-control); }
+.ss-probe-filters .grid button.on { background: var(--ss-accent-select); border-color: var(--ss-accent); }
+.ss-probe-switch { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.ss-probe-switch input { position: absolute; opacity: 0; }
+.ss-probe-switch i { flex: none; position: relative; width: 36px; height: 19px; border-radius: 10px; background: var(--ss-text-muted); transition: background 0.12s; }
+.ss-probe-switch i::after { content: ''; position: absolute; left: 1px; top: 1px; width: 17px; height: 17px; border-radius: 50%; background: #d4d4d4; transition: left 0.12s; }
+.ss-probe-switch input:checked + i { background: var(--ss-accent); }
+.ss-probe-switch input:checked + i::after { left: 18px; }
+.ss-sign { flex: none; }
+.ss-sign path { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.ss-ov-loose { pointer-events: none; }
+.ss-ov-loose path { fill: none; stroke: #f5c48a; stroke-width: 3.4; }
+.ss-ov-loose circle { fill: #e5484d; stroke: none; }
+.ss-ov-loose.on circle { fill-opacity: 0.6; stroke: #fff; stroke-width: 1.5; }

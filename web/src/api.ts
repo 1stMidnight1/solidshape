@@ -28,6 +28,8 @@ export const api = {
       position: number | null;
       featurePos: number | null;
       ui: FeatureUi | null;
+      /** What it was built from, in short. */
+      sig: string | null;
       baseBodies: BodySnapshot[];
     }>('/api/feature/inspect', {
       method: 'POST',
@@ -39,7 +41,14 @@ export const api = {
     name: string;
     ui: FeatureUi;
     consumes: number[];
+    before?: PreviewRequest['before'];
+    or?: PreviewRequest['or'];
+    steps?: PreviewRequest['steps'];
+    setup?: PreviewRequest['setup'];
     editing: number | null;
+    sig?: string;
+    /** Changes with the same mark are undone together. */
+    gesture?: string;
   }) =>
     requestJson<{ result: Record<string, any>; state: AppState }>('/api/feature/commit', {
       method: 'POST',
@@ -51,6 +60,8 @@ export const api = {
       body: JSON.stringify(payload),
       signal,
     }),
+  /** The part with the sketch that is open finished and every later feature applied. */
+  finalBodies: () => requestJson<{ bodies: BodySnapshot[] }>('/api/final', { method: 'POST', body: '{}' }),
   manageParameter: (payload: {
     action: 'add' | 'change' | 'delete';
     name: string;
@@ -116,6 +127,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ format, path: filePath, quality }),
     }),
+  /** Sends a file chosen in the browser to where the model is computed. */
+  upload: (file: File) => requestJson<{ path: string }>(`/api/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }).then((r) => r.path),
+  /** Font families installed where the model is computed. */
+  fonts: () => requestJson<{ fonts: string[] }>('/api/fonts').then((r) => r.fonts),
   measure: (params: Record<string, unknown> = {}) =>
     requestJson<{ result: unknown }>('/api/measure', {
       method: 'POST',
@@ -160,3 +175,13 @@ export function connectWebSocket(
     ws?.close();
   };
 }
+
+/** Height over width of a picture file. */
+export const shapeOfImage = (file: File) =>
+  new Promise<number>((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => resolve(img.naturalHeight / (img.naturalWidth || 1) || 1);
+    img.onerror = () => reject(new Error('This file is not a picture.'));
+    img.src = url;
+  });

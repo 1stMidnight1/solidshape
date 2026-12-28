@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import type { AppState, BodySnapshot, DialogKind, PreviewResponse, SelectionItem, TimelineItem } from '../types';
-import { bodyModel, edgeItem, faceItem, findEdge, findFace, ownerFeature } from '../viewer/bodyModel';
+import { bodyModel, ownerFeature } from '../viewer/bodyModel';
+import { asNow, followAll, signature } from './follow';
 import { FEATURES, allFields, holeSize, hostBody, requiredBoxes, type Build, type Ctx, type Field, type Sels, type Values } from './defs';
 import { bodyItem } from '../viewer/bodyModel';
 
@@ -44,13 +45,17 @@ const boxFields = (fields: Field[], v: Values) => allFields(fields, v).filter((f
 
 export function accepts(f: Extract<Field, { t: 'box' }>, s: SelectionItem): boolean {
   const a = f.accept;
-  if (s.kind === 'sketch') return Boolean(f.whole);
+  // A curve in space has no regions and no plane.
+  if (s.kind === 'sketch') return Boolean(f.whole) && !(s.space && (a.flat || !a.kinds.some((k) => k === 'sketchCurve' || k === 'sketchPoint')));
   if (!a.kinds.includes(s.kind)) return false;
   if (s.kind === 'face') {
     if (a.planar && s.surfaceType !== 'plane') return false;
     if (a.axial && !s.axis) return false;
   }
   if ((s.kind === 'edge' || s.kind === 'sketchCurve') && a.straight && !s.dir) return false;
+  if (s.kind === 'edge' && a.round && !s.axis) return false;
+  if ((s.kind === 'edge' || s.kind === 'sketchCurve') && a.axial && !s.axis && !s.dir) return false;
+  if (a.flat && s.space) return false;
   return true;
 }
 
@@ -87,7 +92,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
 
   // Live preview, rerun whenever what would be sent changes.
   const editing = session?.editing ?? null;
-  const key = build ? JSON.stringify([build.command, build.params, editing, final]) : '';
+  const key = build ? JSON.stringify([build.command, build.params, build.before, build.steps, build.setup, editing, final]) : '';
   useEffect(() => {
     if (!build) {
       stopPreview();
@@ -112,6 +117,10 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
           {
             command: build.command,
             params: own ? { ...build.params, body_name: own } : build.params,
+            before: build.before,
+            or: build.or,
+            steps: build.steps,
+            setup: build.setup,
             editing: editing && { id: editing.id, position: editing.position },
             finalPreview: final,
             ghost: tool ? { command: build.command, params: { ...rest, operation: 'new_body' } } : null,
@@ -144,10 +153,10 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     (s: Session, c: Ctx): Session => {
       const d = FEATURES[s.kind]!;
       let values = s.values;
-      if (d.adapt && !s.editing) values = { ...values, ...d.adapt(values, s.sels, c, s.touched) };
+      if (d.adapt && (!s.editing || s.kind === 'thread')) values = { ...values, ...d.adapt(values, s.sels, c, s.touched) };
       let sels = s.sels;
       if (!s.editing && !s.touched.has('scope') && 'op' in values && values.op !== 'new') {
-        const host = hostBody(s.sels.profiles, c) ?? c.bodies.filter((b) => b.visible)[0]?.name;
+        const host = hostBody(s.sels.profiles, c) ?? Object.values(s.sels).flat().find((x) => x.body)?.body ?? c.bodies.filter((b) => b.visible)[0]?.name;
         if (host && sels.scope?.[0]?.body !== host) sels = { ...sels, scope: [bodyItem(host)] };
       }
       if (s.kind === 'hole' && !s.touched.has('scope') && sels.points?.length && !sels.scope?.length) {
@@ -194,22 +203,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       const d = kind && FEATURES[kind];
       if (!ui || !kind || !d) throw new Error(`${item.name} was not made in SolidShape, so its dialog cannot be reopened.`);
       const models = r.baseBodies.map(bodyModel);
-      const sels: Sels = {};
-      for (const [k, list] of Object.entries(ui.sels)) {
-        sels[k] = list.map((s) => {
-          // The model may have changed since: take the entity as it is now.
-          if (s.kind === 'face') {
-            const f = findFace(models, s);
-            const now = f && faceItem(f.m, f.face, state.timeline);
-            return now ? { ...now, point: s.point && f.m.faces.get(f.face)?.surface_type !== 'plane' ? now.point : now.point ?? s.point } : s;
-          }
-          if (s.kind === 'edge') {
-            const e = findEdge(models, s);
-            return e ? edgeItem(e.m, e.e, state.timeline) : s;
-          }
-          return s;
-        });
-      }
+      const sels = asNow(ui.sels, models, state);
       const values = { ...d.defaults, ...ui.values };
       const c: Ctx = { state, bodies: r.baseBodies, editing: true };
       const boxes = boxFields(d.fields(values, sels, c), values);
@@ -222,7 +216,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         values,
         sels,
         focus: boxes[0]?.key ?? null,
-        touched: new Set(['op', 'scope', 'flip']),
+        touched: new Set(['op', 'scope', 'flip', 'size']),
         started: true,
         editing: { id: item.id, position: r.position ?? item.pos, featurePos: r.featurePos ?? item.pos },
         base: r.baseBodies,
@@ -243,9 +237,19 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         const touched = new Set(s.touched).add(key);
         // A cut goes into the material, so choosing Remove turns the arrow round until the user turns it back.
         if (key === 'op' && s.kind === 'extrude' && !touched.has('flip')) values.flip = value === 'remove' || value === 'intersect';
-        if (s.kind === 'hole' && ['standard', 'type', 'size', 'bolt', 'fit', 'pitch'].includes(key)) Object.assign(values, holeSize(values, key));
-        const next = { ...s, values, touched };
+        if (s.kind === 'hole' && ['standard', 'type', 'size', 'bolt', 'fit', 'pitch', 'tap'].includes(key)) Object.assign(values, holeSize(values, key));
+        const had = boxFields(FEATURES[s.kind]!.fields(s.values, s.sels, ctx), s.values);
         const fs = boxFields(FEATURES[s.kind]!.fields(values, s.sels, ctx), values);
+        // A box that now asks for something else lets go of what it held.
+        const sels = { ...s.sels };
+        for (const f of fs) {
+          const before = had.find((h) => h.key === f.key);
+          if (before && before.label !== f.label && sels[f.key]?.length) sels[f.key] = sels[f.key].filter((x) => accepts(f, x));
+        }
+        const next = { ...s, values, touched, sels };
+        // What a choice asks for is picked next.
+        const asked = fs.find((f) => f.key !== 'scope' && !f.optional && !sels[f.key]?.length && had.find((h) => h.key === f.key)?.label !== f.label);
+        if (asked && (sels[s.focus!]?.length || !fs.some((f) => f.key === s.focus))) return { ...next, focus: asked.key };
         const keep = fs.some((f) => f.key === s.focus);
         const empty = fs.find((f) => f.key !== 'scope' && !s.sels[f.key]?.length);
         return { ...next, focus: keep && !(empty && !['depth', 'flip'].includes(key) && !s.sels[s.focus!]?.length) ? s.focus : empty?.key ?? fs[0]?.key ?? null };
@@ -295,16 +299,24 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       };
       if (!CARRY.includes(session.kind)) delete lastSizes[session.kind];
       localStorage.setItem(SIZES_KEY, JSON.stringify(lastSizes));
+      const gesture = `feature-${Date.now()}`;
       const r = await api.commitFeature({
         command: build.command,
         params: build.params,
         name: session.name,
         ui: { kind: session.kind, values: session.values, sels: session.sels },
         consumes: build.consumes,
+        before: build.before,
+        or: build.or,
+        steps: build.steps,
+        setup: build.setup,
         editing: session.editing?.id ?? null,
+        sig: signature(build),
+        gesture,
       });
       onState(r.state);
       close();
+      if (session.editing) await followAll(r.state, r.state.timeline.find((t) => t.id === (r.result.feature ?? session.editing!.id))?.pos ?? 0, gesture, onState, onError);
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
       setPreview((p) => ({ ...(p || {}), ok: false, error: m }));

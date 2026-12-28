@@ -57,6 +57,8 @@ export interface BodySnapshot {
   triFaceIds: number[];
   edgeSegments: [Vec3, Vec3, number, number][];
   edgePolylines: EdgePolyline[];
+  /** Threads that are noted on a round face, not cut into it. */
+  threads?: Array<{ designation: string; radius: number; pitch: number; internal: boolean; hand: string; starts: number; axis_point: Vec3; axis: Vec3; start: number; end: number }>;
 }
 
 export interface TimelineItem {
@@ -111,6 +113,12 @@ export interface SketchCurve {
   /** A spline pulled towards its points instead of passing through them. */
   control?: boolean;
   degree?: number;
+  knots?: number[];
+  weights?: number[];
+  /** A conic: where its end tangents meet, and how far it reaches towards that. */
+  apex?: string;
+  apex_at?: Vec2;
+  rho?: number;
   /** Closed; the first point is repeated at the end. */
   periodic?: boolean;
   tangent_handles?: Array<{ at: Vec2; curve: string; point: string }>;
@@ -128,6 +136,9 @@ export interface SketchPoint {
   id?: number | string;
   at?: Vec2;
   world?: Vec3;
+  /** Only there to hold a constraint to something outside the sketch. */
+  helper?: boolean;
+  link?: string | null;
   point?: Vec2;
   x?: number;
   y?: number;
@@ -153,7 +164,6 @@ export interface SketchDetail {
   name?: string;
   plane?: Frame | string;
   world_plane?: Frame;
-  glyphs?: Array<{ id: string; at: Vec2; name: string; dimension: boolean; failing: boolean }>;
   dimText?: Record<string, Vec2>;
   frame?: { origin?: Vec3; x?: Vec3; y?: Vec3; z?: Vec3; normal?: Vec3 };
   origin?: Vec3;
@@ -167,6 +177,10 @@ export interface SketchDetail {
   dimensions?: Array<{ id?: string; value?: number; expression?: string; [k: string]: unknown }>;
   constraints?: Array<{ id?: string; name?: string; type?: string; [k: string]: unknown }>;
   failing?: unknown[];
+  /** Curves in space. */
+  wires?: Array<{ id: string; start: Vec3; end: Vec3; link?: string | null; points?: number; pts?: Vec3[]; construction?: boolean }>;
+  /** Texts and things brought in from outside. */
+  links?: Array<{ id: string; kind: string; source: { text?: string; font?: string; height?: number; style?: { bold?: boolean; italic?: boolean; path?: string } } }>;
   [k: string]: unknown;
 }
 
@@ -197,6 +211,20 @@ export interface TabItem {
   type: 'part-studio' | 'assembly' | 'variable-studio';
 }
 
+/** A picture on a plane or a face. */
+export interface PictureItem {
+  id: number;
+  name: string;
+  url: string;
+  opacity: number;
+  /** The sketch whose rectangle holds it. */
+  sketch: number | null;
+  /** Points of that rectangle. */
+  frame: string[];
+  /** Bottom left, bottom right, top left. */
+  corners: [Vec3, Vec3, Vec3];
+}
+
 export interface AppState {
   engine: {
     connected: boolean;
@@ -222,6 +250,7 @@ export interface AppState {
   sketches: SketchSummary[];
   bodies: BodySnapshot[];
   planes: PlaneItem[];
+  images?: PictureItem[];
   hiddenPlanes: string[];
   isolatedBody: string | null;
   massProperties: Record<string, unknown> | null;
@@ -256,9 +285,15 @@ export interface SelectionItem {
   dir?: Vec3;
   /** Cylindrical faces and circular edges. */
   axis?: { origin: Vec3; dir: Vec3 };
+  /** Where a straight edge or sketch line begins and ends. */
+  ends?: [Vec3, Vec3];
+  /** A point on a round edge or curve. */
+  rim?: Vec3;
   sketch?: number;
   /** Curve or point id inside `sketch`. */
   ref?: string;
+  /** A curve in space or an end of one. */
+  space?: boolean;
   regionKey?: string;
   regionPoint?: Vec2;
   feature?: number;
@@ -272,6 +307,12 @@ export interface Accept {
   straight?: boolean;
   /** Only things with an axis: straight or circular edges, cylindrical faces, sketch lines. */
   axial?: boolean;
+  /** Of those, only round ones. */
+  round?: boolean;
+  /** Sketch curves must lie in the plane of their sketch. */
+  flat?: boolean;
+  /** Planes only by their border, so that a click inside them means nothing. */
+  borders?: boolean;
 }
 
 export type DialogKind =
@@ -297,6 +338,43 @@ export type DialogKind =
   | 'linearPattern'
   | 'circularPattern'
   | 'plane'
+  | 'enclose'
+  | 'faceBlend'
+  | 'bodyDraft'
+  | 'thread'
+  | 'curvePattern'
+  | 'wrap'
+  | 'decal'
+  | 'modifyFillet'
+  | 'replaceFace'
+  | 'offsetSurface'
+  | 'boundarySurface'
+  | 'fill'
+  | 'extendSurface'
+  | 'ruledSurface'
+  | 'mutualTrim'
+  | 'helix'
+  | 'fitSpline'
+  | 'projectedCurve'
+  | 'bridgingCurve'
+  | 'compositeCurve'
+  | 'intersectionCurve'
+  | 'trimCurve'
+  | 'isocline'
+  | 'offsetCurve'
+  | 'isoparametricCurve'
+  | 'routingCurve'
+  | 'mateConnector'
+  | 'frame'
+  | 'frameTrim'
+  | 'gusset'
+  | 'endCap'
+  | 'sheetMetal'
+  | 'flange'
+  | 'hem'
+  | 'tab'
+  | 'bend'
+  | 'jog'
   | 'measure'
   | 'massProps'
   | 'export'
@@ -338,7 +416,13 @@ export type SketchTool =
   | 'patternLinear'
   | 'patternCircular'
   | 'use'
-  | 'intersect';
+  | 'intersect'
+  | 'arcElliptical'
+  | 'conic'
+  | 'splinePoint'
+  | 'transform'
+  | 'text'
+  | 'image';
 
 export type VisualStyle = 'shadedEdges' | 'shaded' | 'wireframe';
 
@@ -360,6 +444,10 @@ export interface MenuEntry {
 export interface PreviewRequest {
   command: string;
   params: Record<string, unknown>;
+  before?: Array<{ command: string; params: Record<string, unknown> }>;
+  or?: { command: string; params: Record<string, unknown> };
+  steps?: Array<{ command: string; params: Record<string, unknown>; may?: boolean }>;
+  setup?: Array<{ command: string; params: Record<string, unknown> }>;
   editing?: { id: number; position: number } | null;
   finalPreview?: boolean;
   /** Same shape as its own body: the translucent tool volume of Add, Remove and Intersect. */
@@ -371,6 +459,10 @@ export interface PreviewResponse {
   stale?: boolean;
   bodies?: BodySnapshot[] | null;
   ghostBodies?: BodySnapshot[];
+  /** The sketch in space it makes. */
+  drawn?: SketchDetail | null;
+  /** The picture it puts on a face. */
+  picture?: PictureItem | null;
   feature?: number | null;
   created?: string[];
   error?: string | null;

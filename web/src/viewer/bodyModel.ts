@@ -22,6 +22,7 @@ export interface BodyModel {
   edges: EdgeModel[];
   /** Every visible edge as segment pairs. */
   outline: number[];
+  threads: number[];
   verts: THREE.Vector3[];
   box: THREE.Box3;
 }
@@ -40,6 +41,31 @@ export function splitTopLevel(name: string): string[] {
   }
   parts.push(name.slice(start));
   return parts;
+}
+
+/** The crest of a thread, as a line wound round the face it stands on. */
+function threadLine(t: NonNullable<BodySnapshot['threads']>[number]): number[] {
+  const TURN = 32;
+  const axis = toThree(t.axis).normalize();
+  const x = new THREE.Vector3(Math.abs(axis.x) < 0.9 ? 1 : 0, Math.abs(axis.x) < 0.9 ? 0 : 1, 0).cross(axis).normalize();
+  const y = axis.clone().cross(x).multiplyScalar(t.hand === 'left' ? -1 : 1);
+  const o = toThree(t.axis_point);
+  const [from, long] = [Math.min(t.start, t.end), Math.abs(t.end - t.start)];
+  const n = Math.min(Math.floor((long / t.pitch) * TURN), 400 * TURN);
+  // Clear of the flat facets the face is drawn with.
+  const r = t.radius * (t.internal ? 0.985 : 1.004);
+  const at = (i: number) => {
+    const a = (i / TURN) * Math.PI * 2;
+    return o.clone().addScaledVector(axis, from + (i / TURN) * t.pitch).addScaledVector(x, r * Math.cos(a)).addScaledVector(y, r * Math.sin(a));
+  };
+  const out: number[] = [];
+  let p = at(0);
+  for (let i = 1; i <= n; i++) {
+    const q = at(i);
+    out.push(p.x, p.y, p.z, q.x, q.y, q.z);
+    p = q;
+  }
+  return out;
 }
 
 const cache = new WeakMap<BodySnapshot, BodyModel>();
@@ -99,14 +125,14 @@ export function bodyModel(snap: BodySnapshot): BodyModel {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
 
+  const rim = openRim(snap);
   const edges: EdgeModel[] = [];
   const vmap = new Map<string, THREE.Vector3>();
   const polyByIndex = new Map(snap.edgePolylines.map((e) => [e.index, e.segments]));
   for (const info of snap.edges) {
     // A name with one face in it is the seam of a closed surface, not an edge anyone drew.
-    if (splitTopLevel(info.name || '').length < 2) continue;
     const segs = (polyByIndex.get(info.index) || []).flatMap(([a, b]) => [toThree(a), toThree(b)]);
-    if (!segs.length) continue;
+    if (!segs.length || (splitTopLevel(info.name || '').length < 2 && !rim(segs))) continue;
     let total = 0;
     for (let i = 0; i < segs.length; i += 2) total += segs[i].distanceTo(segs[i + 1]);
     let dir: Vec3 | null = null;
@@ -127,6 +153,7 @@ export function bodyModel(snap: BodySnapshot): BodyModel {
 
   const model: BodyModel = {
     snap,
+    threads: (snap.threads || []).flatMap(threadLine),
     geometry,
     faceOf,
     faces,
@@ -137,6 +164,28 @@ export function bodyModel(snap: BodySnapshot): BodyModel {
   };
   cache.set(snap, model);
   return model;
+}
+
+/** Tells the open border of a surface, where the mesh has a triangle on one side only. */
+function openRim(snap: BodySnapshot): (segs: THREE.Vector3[]) => boolean {
+  if (snap.volumeMm3 != null) return () => false;
+  const key = (p: Vec3) => p.map((c) => Math.round(c * 1e3)).join(',');
+  const sides = new Map<string, [THREE.Vector3, THREE.Vector3] | null>();
+  for (const t of snap.triangles) {
+    for (let k = 0; k < 3; k++) {
+      const [a, b] = [snap.positions[t[k]], snap.positions[t[(k + 1) % 3]]];
+      const id = [key(a), key(b)].sort().join('|');
+      sides.set(id, sides.has(id) ? null : [toThree(a), toThree(b)]);
+    }
+  }
+  const open = [...sides.values()].filter((s): s is [THREE.Vector3, THREE.Vector3] => Boolean(s)).map(([a, b]) => new THREE.Line3(a, b));
+  const near = new THREE.Vector3();
+  return (segs) => {
+    const i = Math.floor(segs.length / 4) * 2;
+    const mid = segs[i].clone().lerp(segs[i + 1], 0.5);
+    const slack = segs[i].distanceTo(segs[i + 1]) * 0.1 + 0.02;
+    return open.some((l) => l.closestPointToPoint(mid, true, near).distanceTo(mid) < slack);
+  };
 }
 
 function circleAxis(segs: THREE.Vector3[]): { origin: Vec3; dir: Vec3 } | null {
@@ -205,6 +254,8 @@ export function edgeItem(m: BodyModel, e: EdgeModel, timeline: TimelineItem[]): 
     point: e.info.mid,
     dir: e.dir ?? undefined,
     axis: e.axis ?? undefined,
+    ends: e.dir && e.info.start && e.info.end ? [e.info.start, e.info.end] : undefined,
+    rim: e.axis ? e.info.mid : undefined,
     feature: ownerFeature(e.info.name) ?? undefined,
   };
 }
@@ -216,6 +267,8 @@ export function vertexItem(m: BodyModel, v: THREE.Vector3): SelectionItem {
     id: `${m.snap.name}@${at.map((c) => c.toFixed(3)).join(',')}`,
     label: `Vertex of ${m.snap.name}`,
     body: m.snap.name,
+    // The edges that meet there tell it apart when the part changes.
+    ref: m.edges.filter((e) => [e.info.start, e.info.end].some((p) => p && toThree(p).distanceTo(v) < 1e-3)).map((e) => e.info.name).join(' + '),
     point: at,
   };
 }

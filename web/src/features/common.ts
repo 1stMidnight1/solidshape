@@ -1,0 +1,373 @@
+/** What the feature dialogs are made of: fields, values and selections as the engine takes them. */
+import type {
+  Accept,
+  AppState,
+  BodySnapshot,
+  Callout,
+  DialogKind,
+  PreviewArrow,
+  PreviewOp,
+  SelectionItem,
+  SketchDetail,
+  Vec2,
+  Vec3,
+} from '../types';
+import * as THREE from 'three';
+import { bodyModel, splitTopLevel } from '../viewer/bodyModel';
+import { throughAll } from '../viewer/pick';
+import { toCad } from '../viewer/rig';
+import { Basis, DEFAULT_FRAMES, frameNormal, linePair, ownRegions, sketchFrame, sketchRegions } from '../viewer/sketchGeom';
+
+export type Values = Record<string, any>;
+export type Sels = Record<string, SelectionItem[]>;
+
+export interface Option {
+  id: string;
+  label: string;
+  /** Why it cannot be used; grays it out. */
+  off?: string;
+}
+export type Field =
+  | { t: 'tabs'; key: string; options: Option[]; tight?: boolean }
+  | { t: 'box'; key: string; label: string; accept: Accept; max?: number; optional?: boolean; clock?: boolean; flip?: string; whole?: boolean; off?: string; /** Items as expandable rows in an order that can be changed; the caption of what is inside one. */ list?: string }
+  | { t: 'select'; key: string; options: Option[]; label?: string; flip?: string; /** Caption above a full-width list. */ stack?: boolean; /** Caption right-aligned next to a fixed-width list. */ right?: boolean; /** A drawing instead of a caption. */ icon?: string }
+  | { t: 'num'; key: string; label: string; unit?: 'mm' | 'deg' | ''; flip?: string; turn?: boolean; plusMinus?: boolean; /** A drawing instead of the caption, which becomes its tooltip. */ icon?: string; off?: string }
+  | { t: 'text'; key: string; label: string; off?: string }
+  | { t: 'file'; key: string; label: string; types: string }
+  | { t: 'group'; key: string; label: string; kids: Field[] }
+  | { t: 'check'; key: string; label: string; off?: string; kids?: Field[]; expand?: boolean };
+
+export interface Ctx {
+  state: AppState;
+  /** The model the feature works on: before it, when editing. */
+  bodies: BodySnapshot[];
+  editing: boolean;
+}
+
+export interface Step {
+  command: string;
+  params: Record<string, any>;
+  /** One of several of which some may come to nothing. */
+  may?: boolean;
+}
+
+export interface Build {
+  command: string;
+  params: Record<string, any>;
+  op: PreviewOp;
+  /** Commands that go before it and belong to the same feature. */
+  before?: Step[];
+  /** Tried when the engine refuses `command`. */
+  or?: Step;
+  /** Commands that prepare the engine and make no feature. */
+  setup?: Step[];
+  /** Drawn into a sketch in space instead of running `command`. */
+  steps?: Step[];
+  arrow?: PreviewArrow | null;
+  /** A note drawn next to the feature, lying in the sketch plane. */
+  callout?: Callout | null;
+  /** The number the arrow drags, and which way is positive. */
+  drag?: string;
+  flip?: string;
+  /** Sketches the feature uses up: hidden once it is accepted. */
+  consumes: number[];
+}
+
+export interface FeatureDef {
+  title: string;
+  icon: string;
+  defaults: Values;
+  fields: (v: Values, s: Sels, c: Ctx) => Field[];
+  build: (v: Values, s: Sels, c: Ctx) => Build | string | null;
+  /** Reacts to a first selection, the way Onshape switches New to Add. */
+  adapt?: (v: Values, s: Sels, c: Ctx, touched: Set<string>) => Values;
+  /** Title that follows the values. */
+  autoTitle?: (v: Values) => string;
+}
+
+/* ---------------------------------------------------------------- values */
+
+export const UNITS: Record<string, number> = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8 };
+/** A number to place previews with; the engine evaluates the expression itself. */
+export function approx(text: unknown, c: Ctx, fallback = 0): number {
+  const t = String(text ?? '').trim();
+  const m = t.match(/^([-+]?[\d.]+)\s*([a-z"°]*)$/i);
+  if (m) return Number(m[1]) * (UNITS[m[2].toLowerCase()] ?? 1);
+  const p = c.state.params.find((x) => x.name === t.replace(/^#/, ''));
+  return p?.value ?? fallback;
+}
+/** Finishes what was typed: a bare number gets its unit. Null: not something that can be evaluated. */
+export function tidy(text: string, unit: string): string | null {
+  const t = text.trim().replace(/#/g, '');
+  if (!t) return null;
+  if (/^[-+]?(\d+\.?\d*|\.\d+)$/.test(t)) return unit ? `${Number(t)} ${unit}` : String(Number(t));
+  if (/^[-+]?(\d+\.?\d*|\.\d+)\s*(mm|cm|m|in|ft|deg|rad|°|")$/.test(t)) return t.replace(/^([-+]?[\d.]+)\s*/, '$1 ').replace('°', 'deg').replace('"', 'in');
+  return /^[\w\s.+\-*/()^,]+$/.test(t) && /[a-z0-9)]$/i.test(t) ? t : null;
+}
+export const neg = (e: string) => {
+  const m = e.match(/^-\s*([\d.]+\s*\w*)$/);
+  if (m) return m[1];
+  return /^[\d.]+\s*\w*$/.test(e) ? `-${e}` : `-(${e})`;
+};
+export const signed = (e: string, minus: boolean) => (minus ? neg(e) : e);
+export const count = (v: unknown) => Math.max(1, Math.round(Number(String(v).match(/[\d.]+/)?.[0] ?? 1)));
+
+/* ---------------------------------------------------------------- selections */
+
+export function detailOf(c: Ctx, id: number | undefined): SketchDetail | null {
+  return c.state.sketches.find((s) => Number(s.id) === id)?.detail ?? null;
+}
+export function planeRef(c: Ctx, s: SelectionItem): unknown {
+  if (s.kind === 'face') return { face: s.point, body: s.body, index: s.index };
+  return ({ Top: 'XY', Front: 'XZ', Right: 'YZ' } as Record<string, string>)[s.id] ?? s.id;
+}
+export function planeFrame(c: Ctx, s: SelectionItem) {
+  return DEFAULT_FRAMES[s.id] ?? c.state.planes.find((p) => p.name === s.id)?.frame ?? null;
+}
+export const bodyNames = (list: SelectionItem[] | undefined) => (list || []).map((s) => s.body!).filter(Boolean);
+export const nextPart = (c: Ctx) => {
+  const used = new Set(c.bodies.map((b) => b.name));
+  let n = 1;
+  while (used.has(`Part ${n}`)) n++;
+  return `Part ${n}`;
+};
+
+export interface Profile {
+  params: Record<string, any>;
+  consumes: number[];
+  origin: Vec3;
+  normal: Vec3;
+}
+/** Sketch regions, a whole sketch or planar faces, as the engine's profile arguments. */
+export function profile(list: SelectionItem[] | undefined, c: Ctx): Profile | string | null {
+  if (!list?.length) return null;
+  const faces = list.filter((s) => s.kind === 'face');
+  if (faces.length) {
+    if (faces.length !== list.length) return 'Part faces and sketch regions cannot be combined in one feature.';
+    const f = faces[0];
+    return {
+      params: faces.length === 1 ? { face: f.point, face_body: f.body } : { faces: faces.map((x) => x.point), face_body: f.body },
+      consumes: [],
+      origin: centroidOf(f, c) ?? f.point!,
+      normal: f.normal ?? [0, 0, 1],
+    };
+  }
+  const id = list[0].sketch!;
+  if (list.some((s) => s.sketch !== id)) return 'All regions must come from the same sketch.';
+  const detail = detailOf(c, id);
+  const frame = sketchFrame(detail);
+  if (!detail || !frame) return null;
+  const regions = sketchRegions(detail);
+  const params: Record<string, any> = { sketch: id };
+  const whole = list.some((s) => s.kind === 'sketch');
+  const own = ownRegions(detail);
+  let first = whole ? own[0] : regions[0];
+  // Asked for the whole sketch, the engine leaves out regions with nothing but edges taken from the model.
+  const linked = new Set((detail.curves || []).filter((x) => x.link).map((x) => String(x.id)));
+  const passedOver = own.some((r) => r.key.split('#')[0].split('+').every((x) => linked.has(x)));
+  if (!whole || passedOver || (own.length && own.length < regions.length)) {
+    const picks = whole ? own : list.map((s) => regions.find((r) => r.key === s.regionKey));
+    if (picks.some((r) => !r)) return 'A selected region no longer exists in the sketch.';
+    first = picks[0]!;
+    params.exact_regions = true;
+    params.profiles = picks.map((r) => {
+      const curves = r!.key.split('#')[0].split('+');
+      const same = regions.filter((x) => x.key.split('#')[0] === r!.key.split('#')[0]).length;
+      return same === 1 ? { curves } : { point: r!.point };
+    });
+  }
+  if (!first) return `${detail.name ?? 'The sketch'} has no closed region.`;
+  const basis = new Basis(frame);
+  return { params, consumes: [id], origin: toCad(basis.to3(middle(first.outer))), normal: frameNormal(frame) };
+}
+export function middle(p: Vec2[]): Vec2 {
+  const xs = p.map((q) => q[0]);
+  const ys = p.map((q) => q[1]);
+  return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+}
+export function centroidOf(s: SelectionItem, c: Ctx): Vec3 | null {
+  const b = c.bodies.find((x) => x.name === s.body);
+  return b?.faces.find((f) => f.name === s.ref || f.index === s.index)?.centroid ?? null;
+}
+export const along = (o: Vec3, n: Vec3, k: number): Vec3 => [o[0] + n[0] * k, o[1] + n[1] * k, o[2] + n[2] * k];
+
+/** The part a profile sits on, which Add and Remove work on by default. */
+export function hostBody(list: SelectionItem[] | undefined, c: Ctx): string | null {
+  const s = list?.[0];
+  if (!s) return null;
+  if (s.kind === 'face') return s.body ?? null;
+  const t = c.state.timeline.find((x) => x.id === s.sketch);
+  const plane = t?.ui?.sels?.plane?.[0];
+  return plane?.kind === 'face' && c.bodies.some((b) => b.name === plane.body) ? plane.body! : null;
+}
+
+export const OPS: Record<string, string> = { new: 'new_body', add: 'join', remove: 'cut', intersect: 'intersect' };
+export function operation(v: Values, s: Sels, c: Ctx): Record<string, any> {
+  if (v.op === 'new') return { operation: OPS.new, ...(c.editing ? {} : { body_name: nextPart(c) }) };
+  const scope = v.mergeAll ? c.bodies.map((b) => b.name) : bodyNames(s.scope);
+  return { operation: OPS[v.op], ...(scope.length ? { targets: scope } : {}) };
+}
+/** New becomes Add for a profile that sits on a part, with that part as the scope. */
+export function adaptOp(v: Values, s: Sels, c: Ctx, touched: Set<string>): Values {
+  const host = hostBody(s.profiles, c);
+  return touched.has('op') ? {} : { op: host ? 'add' : 'new' };
+}
+
+/* ---------------------------------------------------------------- field pieces */
+
+export const GAP = 'Not available in SolidCraft';
+export const LOFT_MAGNITUDE = 'SolidCraft has one fixed magnitude';
+export const LOFT_ENDS: Option[] = [
+  { id: 'none', label: 'None' },
+  { id: 'normal', label: 'Normal to profile' },
+  { id: 'tangent', label: 'Tangent to profile', off: GAP },
+  { id: 'matchTangent', label: 'Match tangent', off: GAP },
+  { id: 'matchCurvature', label: 'Match curvature', off: GAP },
+  { id: 'normalDir', label: 'Normal direction', off: GAP },
+  { id: 'tangentDir', label: 'Tangent direction', off: GAP },
+];
+export const bodyTabs = (...off: string[]): Field => ({
+  t: 'tabs',
+  key: 'body',
+  options: [
+    { id: 'solid', label: 'Solid' },
+    { id: 'surface', label: 'Surface', off: off.includes('surface') ? GAP : undefined },
+    { id: 'thin', label: 'Thin', off: off.includes('thin') ? GAP : undefined },
+  ],
+});
+export const OP_TABS: Field = {
+  t: 'tabs',
+  key: 'op',
+  tight: true,
+  options: [
+    { id: 'new', label: 'New' },
+    { id: 'add', label: 'Add' },
+    { id: 'remove', label: 'Remove' },
+    { id: 'intersect', label: 'Intersect' },
+  ],
+};
+export const PROFILES: Accept = { kinds: ['region', 'face'], planar: true };
+export const PLANAR: Accept = { kinds: ['plane', 'face'], planar: true };
+export const AXIS: Accept = { kinds: ['edge', 'sketchCurve', 'face'], axial: true };
+export const scope = (v: Values): Field[] =>
+  v.op === 'new'
+    ? []
+    : [
+        { t: 'check', key: 'mergeAll', label: 'Merge with all' },
+        ...(v.mergeAll ? [] : [{ t: 'box', key: 'scope', label: 'Merge scope', accept: { kinds: ['body'] } } as Field]),
+      ];
+export const opOf = (v: Values): PreviewOp => (v.op === 'new' ? 'new' : v.op);
+
+/** An axis pick as the engine takes it. */
+export function axisRef(s: SelectionItem): unknown {
+  if (s.kind === 'sketchCurve') return { sketch: s.sketch, curve: s.ref };
+  return { [s.kind]: s.point, body: s.body };
+}
+
+export const patternFields = (what: string): Field[] => [
+  {
+    t: 'select',
+    key: 'type',
+    options: [
+      { id: 'part', label: `Part ${what}` },
+      { id: 'feature', label: `Feature ${what}` },
+      { id: 'face', label: `Face ${what}` },
+    ],
+  },
+];
+export const seedBox = (v: Values, verb: string): Field[] =>
+  v.type === 'part'
+    ? [OP_TABS, { t: 'box', key: 'seeds', label: `Entities to ${verb}`, accept: { kinds: ['body'] } }]
+    : v.type === 'feature'
+    ? [{ t: 'box', key: 'features', label: `Features to ${verb}`, accept: { kinds: ['feature'] } }]
+    : [{ t: 'box', key: 'faces', label: `Faces to ${verb}`, accept: { kinds: ['face'] } }];
+export function seeds(v: Values, s: Sels): Record<string, any> | null {
+  if (v.type === 'part') return s.seeds?.length ? { bodies: bodyNames(s.seeds), join: v.op === 'add' } : null;
+  if (v.type === 'feature') return s.features?.length ? { features: s.features.map((f) => f.id) } : null;
+  return s.faces?.length ? { faces: s.faces.map((f) => f.point), body: s.faces[0].body } : null;
+}
+
+/** A point pick as the engine follows it. */
+export function pointRef(s: SelectionItem): Record<string, any> {
+  if (s.kind === 'vertex') return { vertex: s.point, body: s.body };
+  if (s.kind === 'sketchPoint' && !s.space) return { sketch: s.sketch, point: s.ref };
+  return { point: s.point ?? [0, 0, 0] };
+}
+/** An edge or curve pick as construction commands take it. */
+export const lineRef = (s: SelectionItem): Record<string, any> => (s.kind === 'edge' ? { edge: s.point, body: s.body } : s.kind === 'sketchCurve' ? { sketch: s.sketch, curve: s.ref } : { face: s.point, body: s.body });
+
+export const facePoints = (list: SelectionItem[]) => list.map((f) => f.point);
+/** Edges, with a face standing for all the edges around it. */
+export function edgeRefs(list: SelectionItem[] | undefined, c: Ctx): Array<{ body: string; index: number }> {
+  const out: Array<{ body: string; index: number }> = [];
+  for (const s of list || []) {
+    if (s.kind === 'edge') out.push({ body: s.body!, index: s.index! });
+    else {
+      const b = c.bodies.find((x) => x.name === s.body);
+      for (const e of b?.edges || []) {
+        const sides = String(e.name).split('|');
+        if (sides.length > 1 && s.ref && String(e.name).includes(s.ref) && b!.edgeSegments.length) out.push({ body: b!.name, index: e.index });
+      }
+    }
+  }
+  return out.filter((e, i) => out.findIndex((x) => x.body === e.body && x.index === e.index) === i);
+}
+/** The fillet and chamfer arrow starts at an edge and leans into the part's corner. */
+export function edgeArrow(s: SelectionItem | undefined, c: Ctx): PreviewArrow | null {
+  if (!s?.point) return null;
+  const b = c.bodies.find((x) => x.name === s.body);
+  const e = b?.edges.find((x) => x.index === s.index);
+  if (s.kind === 'face') return null;
+  if (!b || !e) return null;
+  const at = (e.mid ?? s.point) as Vec3;
+  const sides = splitTopLevel(e.name || '').map((n) => outward(b, b.faces.find((f) => f.name === n)?.index, at));
+  const [p, q] = sides;
+  if (!p || !q) return null;
+  const sum: Vec3 = [p.n[0] + q.n[0], p.n[1] + q.n[1], p.n[2] + q.n[2]];
+  const len = Math.hypot(...sum);
+  if (len < 1e-6) return null;
+  // Into the material at an outside corner, out of it at an inside one.
+  const inside = p.n[0] * q.t[0] + p.n[1] * q.t[1] + p.n[2] * q.t[2] > 1e-3;
+  const k = (inside ? 1 : -1) / len;
+  return { origin: at, dir: [sum[0] * k, sum[1] * k, sum[2] * k] };
+}
+/** Normal of a face next to a point on its rim, and the way from there into the face. */
+export function outward(b: BodySnapshot, face: number | undefined, at: Vec3): { n: Vec3; t: Vec3 } | null {
+  let best = Infinity;
+  let out: { n: Vec3; t: Vec3 } | null = null;
+  b.triangles.forEach((tri, i) => {
+    if (b.triFaceIds[i] !== face) return;
+    const [x, y, z] = tri.map((k) => b.positions[k]);
+    const mid: Vec3 = [(x[0] + y[0] + z[0]) / 3, (x[1] + y[1] + z[1]) / 3, (x[2] + y[2] + z[2]) / 3];
+    const near = (u: Vec3, v: Vec3) => Math.hypot((u[0] + v[0]) / 2 - at[0], (u[1] + v[1]) / 2 - at[1], (u[2] + v[2]) / 2 - at[2]);
+    const d = Math.min(near(x, y), near(y, z), near(z, x), ...[x, y, z].map((v) => Math.hypot(v[0] - at[0], v[1] - at[1], v[2] - at[2])));
+    if (d >= best) return;
+    const u: Vec3 = [y[0] - x[0], y[1] - x[1], y[2] - x[2]];
+    const w: Vec3 = [z[0] - x[0], z[1] - x[1], z[2] - x[2]];
+    const n: Vec3 = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    const l = Math.hypot(...n);
+    if (l < 1e-9) return;
+    best = d;
+    out = { n: [n[0] / l, n[1] / l, n[2] / l], t: [mid[0] - at[0], mid[1] - at[1], mid[2] - at[2]] };
+  });
+  return out;
+}
+
+/** A direction from an edge, a sketch line, or the normal of something flat. */
+export function direction(s: SelectionItem, c: Ctx): Vec3 | null {
+  if (s.dir) return s.dir;
+  if (s.kind === 'plane') {
+    const f = planeFrame(c, s);
+    return f && frameNormal(f);
+  }
+  if (s.kind === 'sketchCurve') {
+    const d = detailOf(c, s.sketch);
+    const k = d?.curves?.find((x) => x.id === s.ref);
+    const frame = sketchFrame(d);
+    const l = k && linePair(k);
+    if (!l || !frame) return null;
+    const b = new Basis(frame);
+    return toCad(b.to3(l[1]).sub(b.to3(l[0])).normalize());
+  }
+  return s.normal ?? null;
+}

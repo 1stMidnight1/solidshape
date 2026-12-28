@@ -22,7 +22,7 @@ export function middleOfAll(curves: SketchCurve[]): Vec2 | null {
   return [mid(0), mid(1)];
 }
 
-function moved(c: SketchCurve, f: (p: Vec2) => Vec2): SketchCurve {
+export function moved(c: SketchCurve, f: (p: Vec2) => Vec2): SketchCurve {
   const at = (p: Vec2 | undefined) => p && f(p);
   return {
     type: c.type,
@@ -30,6 +30,10 @@ function moved(c: SketchCurve, f: (p: Vec2) => Vec2): SketchCurve {
     minor_radius: c.minor_radius,
     control: c.control,
     degree: c.degree,
+    knots: c.knots,
+    weights: c.weights,
+    rho: c.rho,
+    apex_at: at(c.apex_at),
     periodic: c.periodic,
     start_at: at(c.start_at),
     end_at: at(c.end_at),

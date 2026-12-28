@@ -1433,6 +1433,27 @@ function markOffsets(detail) {
 }
 
 /** Keeps which undo steps belong to one click or drag in the sketcher. */
+/**
+ * A sketch on a face gets the outline of that face, which the engine lets go when the sketch moves to another plane.
+ * What was tied to it is kept tied: the outline is first made an ordinary projection.
+ */
+async function keepOutline(sketch) {
+  const d = await bridge.call('sketch.inspect', { sketch });
+  const steps = [];
+  for (const link of d?.links || []) {
+    if (!link.auto_face || !link.source?.at) continue;
+    const mine = (list) => new Set((list || []).flatMap((c, i) => (c.link === link.id ? [i] : [])));
+    const [points, curves] = [mine(d.points), mine(d.curves)];
+    const ids = new Set([...points].map((i) => d.points[i].id));
+    const held =
+      (d.constraints || []).some((k) => [k.p, k.q].some((i) => points.has(i)) || [k.a, k.b, k.c, k.l].some((i) => curves.has(i))) ||
+      (d.curves || []).some((c) => c.link !== link.id && [c.start, c.end, c.center].some((id) => ids.has(id))) ||
+      (tm().used[d.id ?? sketch] || []).some((id) => ids.has(id) || d.curves.some((c) => c.link === link.id && c.id === id));
+    if (held) steps.push(['sketch.repair_link', { link: link.id, ref: { face: link.source.at, body: link.source.body } }]);
+  }
+  return steps;
+}
+
 function noteGesture(command, id, before, after) {
   const meta = tm();
   if (command === 'edit.undo' || command === 'edit.redo' || after <= before) return;
@@ -2671,7 +2692,9 @@ const server = http.createServer(async (req, res) => {
         const steps = /^edit\.(undo|redo)$/.test(command) ? new Set((await bridge.inspect())?.timeline?.map((t) => t.id)) : null;
         const was = activeTab().type === 'assembly' && !steps ? (await placements(bridge)).list : null;
         const run = tm().gestures.find(([from, to]) => (command === 'edit.undo' ? to === depth : command === 'edit.redo' && from === depth));
-        const result = await bridge.run(Array(run ? run[1] - run[0] : 1).fill([command, params]), { also: lookAfter(command) });
+        const first = command === 'sketch.redefine' && openSketch != null ? await keepOutline(openSketch) : [];
+        if (first.length) body.gesture ||= `plane-${Date.now()}`;
+        const result = await bridge.run([...first, ...Array(run ? run[1] - run[0] : 1).fill([command, params])], { also: lookAfter(command) });
         if (renaming) {
           tm().renames = tm().renames.filter((r) => r.on);
           tm().renames.push({ ...renaming, depth: depthOf(await bridge.inspect()), on: true });

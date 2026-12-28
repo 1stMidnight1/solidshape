@@ -80,6 +80,8 @@ export const FeatureDialog: React.FC<{ f: FeatureApi }> = ({ f }) => {
     <DialogFrame
       key={`${s.kind}-${s.editing?.id ?? 'new'}`}
       title={s.name}
+      // Accepted: it only comes back if the engine refuses.
+      cls={f.busy && !f.error ? 'leaving' : ''}
       invalid={f.invalid}
       canAccept={Boolean(f.build) && !f.error && !f.busy}
       onAccept={() => void f.accept()}

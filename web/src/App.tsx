@@ -1368,9 +1368,9 @@ export const App: React.FC = () => {
               onToggleSketch={(id) => void meta({ toggleHideSketch: id })}
               onToggleBody={(name) => void meta({ toggleHideBody: name })}
               onLeaveIsolate={() => act.isolate(null)}
-              onRenameFeature={(t, name) => void run('timeline.rename', { feature: t.id, name }).catch(fail)}
-              onRenameBody={(name, next) => void run('body.rename', { body: name, name: next }).catch(fail)}
-              onRenameFolder={(group, name) => void run('timeline.rename_group', { group, name }).catch(fail)}
+              onRenameFeature={(t, name) => run('timeline.rename', { feature: t.id, name }).catch(fail)}
+              onRenameBody={(name, next) => run('body.rename', { body: name, name: next }).catch(fail)}
+              onRenameFolder={(group, name) => run('timeline.rename_group', { group, name }).catch(fail)}
               onRollTo={act.rollTo}
               onRollToEnd={() => act.rollTo('end')}
               onMove={(features, after, group) => void run('timeline.move_many', { features, after, ...(group != null ? { group } : {}), allow_errors: true }).catch(fail)}

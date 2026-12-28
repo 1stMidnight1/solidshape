@@ -542,6 +542,9 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
       ) : null}
       {sketch.trail.length > 1 ? <path className="ss-ov-draft" d={pathOf(sketch.trail.map(p2))} /> : null}
 
+      {sketch.laid.flat().map((c, i) => (
+        <path key={`laid${i}`} className={`ss-ov-laid ${c.construction ? 'dash' : ''}`} d={pathOf(curvePoints(c).map(p2))} />
+      ))}
       {drafts.map((c, i) => {
         const pts = curvePoints(c).map(p2);
         return (

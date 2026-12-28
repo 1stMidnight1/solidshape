@@ -44,6 +44,7 @@ export const SHORTCUTS: Shortcut[] = [
     ['measure', 'Measure', '['],
     ['massProps', 'Mass and section properties'],
     ['variables', 'Variable table'],
+    ['configurations', 'Configurations'],
     ['appearances', 'Appearances'],
     ['material', 'Assign material'],
   ]),

@@ -1109,13 +1109,14 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   derived: {
     title: 'Derived',
     icon: 'derived',
-    defaults: { studio: '' },
+    defaults: { studio: '', config: '' },
     adapt: (v, _s, c) => (!v.studio && sources(c).length === 1 ? { studio: sources(c)[0].key } : {}),
     fields: (v, _s, c) => {
       const from = sources(c);
-      const vars = from.find((t) => t.key === v.studio)?.vars ?? [];
+      const { vars = [], configs = [] } = from.find((t) => t.key === v.studio) ?? {};
       return [
         { t: 'select', key: 'studio', label: 'Part Studio', stack: true, options: from.length ? from.map((t) => ({ id: t.key, label: t.name })) : [{ id: '', label: 'There is no other Part Studio' }] },
+        ...(configs.length ? [{ t: 'select', key: 'config', label: 'Configuration', options: [{ id: '', label: 'The one shown there' }, ...configs.map((r) => ({ id: String(r.id), label: r.name }))] } as Field] : []),
         ...(vars.length ? [{ t: 'group', key: 'vars', label: 'Variables', kids: vars.map((x) => ({ t: 'num', key: `set:${x.name}`, label: `#${x.name}`, unit: /deg|rad/.test(x.unit ?? '') ? 'deg' : x.unit ? 'mm' : '', preset: x.expression })) } as Field] : []),
       ];
     },
@@ -1123,7 +1124,8 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const from = sources(c).find((t) => t.key === v.studio);
       if (!from) return v.studio ? 'This Part Studio was deleted.' : null;
       const own = from.vars.filter((x) => v[`set:${x.name}`] != null && v[`set:${x.name}`] !== x.expression).map((x) => [x.name, v[`set:${x.name}`]]);
-      return { command: 'component.insert_design', params: { path: `@studio:${from.key}`, ...(own.length ? { parameters: Object.fromEntries(own) } : {}) }, op: 'new', consumes: [] };
+      const config = from.configs.find((r) => String(r.id) === v.config) ?? null;
+      return { command: 'component.insert_design', params: { path: `@studio:${from.key}`, ...(config ? { configuration: config.id } : {}), ...(own.length ? { parameters: Object.fromEntries(own) } : {}) }, op: 'new', consumes: [] };
     },
   },
 

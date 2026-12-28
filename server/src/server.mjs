@@ -199,8 +199,8 @@ function tabSnapshotPath(tabId) {
 }
 
 /** What a file and the history keep of a tab besides its design. */
-const factsOf = (t) => ({ name: t.name, type: t.type, key: t.key, vars: t.vars, rev: t.rev, from: t.from });
-const isTab = (t) => ({ type: t.type, key: t.key, vars: t.vars, rev: t.rev, from: t.from });
+const factsOf = (t) => ({ name: t.name, type: t.type, key: t.key, vars: t.vars, rev: t.rev, from: t.from, configs: t.configs });
+const isTab = (t) => ({ type: t.type, key: t.key, vars: t.vars, rev: t.rev, from: t.from, configs: t.configs });
 /** A studio that changed is in a new state. */
 function noteRev(tab, design) {
   if (tab.revAt === design.revision) return;
@@ -384,6 +384,8 @@ function tellOf(command, params) {
   else if (command === 'body.rename') told.add(`Rename : ${params.body} to ${params.name}`);
   else if (command === 'material.assign') told.add('Assign material');
   else if (command === 'document.units') told.add('Edit : Units');
+  else if (command === 'config.activate') told.add(`Show configuration : ${params.row}`);
+  else if (command.startsWith('config.')) told.add('Edit : Configurations');
   else if (command === 'timeline.group') told.add('Insert folder');
   else if (command === 'timeline.move_many') told.add('Move features');
   else if (/^timeline\.(ungroup|rename_group)$/.test(command)) told.add('Edit : Folder');
@@ -768,7 +770,7 @@ async function withStudio(job) {
   const { path: _, ...params } = job.params;
   const component = job.editing != null ? tm().built[job.editing?.id ?? job.editing]?.component : null;
   // The component stays the same one, with whatever comes after it.
-  const again = component != null ? { command: 'component.relink', params: { component, path: file, parameters: params.parameters ?? null } } : null;
+  const again = component != null ? { command: 'component.relink', params: { component, path: file, parameters: params.parameters ?? null, configuration: params.configuration ?? null } } : null;
   return { ...job, params: { ...params, path: file }, again, source: key };
 }
 /** Takes inserted variables out again. Those still in use stay, as this studio's own. */
@@ -802,7 +804,7 @@ function lookAfter(command) {
   if (drawing && bridge.memo.has(PARAMETERS) && /^sketch\.(line|point|circle|arc|ellipse|conic)(\.|$)/.test(command)) return [WHOLE, ['timeline.inspect', { features: [openSketch] }], ['sketch.inspect', {}]];
   if (drawing) return [WHOLE, ['parameters.list', {}], ['timeline.inspect', { features: [openSketch] }], ['sketch.inspect', {}]];
   const opens = openSketch != null || /^sketch\.(create|create3d|edit|open|redefine)$/.test(command);
-  return [WHOLE, ['parameters.list', {}], ['timeline.inspect', { features: 'all' }], ['model.body_features', {}], ['model.threads', {}], ...(opens ? [['sketch.inspect', {}]] : [])];
+  return [WHOLE, ['parameters.list', {}], ['config.table', {}], ['timeline.inspect', { features: 'all' }], ['model.body_features', {}], ['model.threads', {}], ...(opens ? [['sketch.inspect', {}]] : [])];
 }
 
 /**
@@ -1251,7 +1253,7 @@ async function collectFullState(exact = false) {
   const design = await bridge.inspect();
   openSketch = design.active_sketch ?? null;
   // Everything at once, unless it came along with the change.
-  await bridge.ask([['parameters.list', {}], ...(openSketch != null ? [['sketch.inspect', {}]] : [])]);
+  await bridge.ask([['parameters.list', {}], ['config.table', {}], ...(openSketch != null ? [['sketch.inspect', {}]] : [])]);
   if (design?.units) metaState.units = design.units;
   const meta = tm();
   meta.undoDepth = design?.undo ?? 0;
@@ -1279,6 +1281,8 @@ async function collectFullState(exact = false) {
 
   const [listed, drawing] = await bridge.ask([['parameters.list', {}], ...(openSketch != null ? [['sketch.inspect', {}]] : [])]);
   const params = listed?.parameters || [];
+  const configs = await configurations(timeline);
+  activeTab().configs = configs.rows.map(({ id, name }) => ({ id, name }));
   // Other studios can use these without this one being open.
   activeTab().vars = params.filter((p) => p.source === 'user').map(({ name, expression, unit, comment }) => ({ name, expression, unit, comment, was: activeTab().vars?.find((v) => v.name === name)?.was }));
   const lookAt = async (list) => {
@@ -1375,6 +1379,7 @@ async function collectFullState(exact = false) {
       // What one that takes parts from it can set.
       vars: t.vars?.map(({ name, expression, unit }) => ({ name, expression, unit })) ?? [],
       from: Object.keys(t.from || {}),
+      configs: t.configs ?? [],
     })),
     activeTabId: metaState.activeTabId,
     activeSketch: design?.active_sketch ?? null,
@@ -1390,8 +1395,26 @@ async function collectFullState(exact = false) {
     params: slots.get('params', params),
     props: slots.get('props', tm().props),
     uses: tm().uses,
+    configs: slots.get('configs', configs),
     composites: slots.get('composites', tm().composites),
   };
+}
+
+/** The table of configurations: rows that set the same variables, and features that not all of them have. */
+async function configurations(timeline) {
+  const [table] = await bridge.ask([['config.table', {}]]);
+  const columns = (table?.targets || [])
+    .map(({ key, target }) => (target.param ? { key, label: `#${target.param}`, param: target.param } : target.suppress != null ? { key, label: timeline.find((t) => t.id === target.suppress)?.name ?? key, feature: target.suppress } : null))
+    .filter(Boolean);
+  return { active: table?.active ?? null, columns, rows: (table?.rows || []).map(({ id, name, values }) => ({ id, name, values })) };
+}
+/** Keeps the table and the design the same: what was changed in one is changed in the other. */
+async function matchConfig(command, params) {
+  const [table] = await bridge.ask([['config.table', {}]]);
+  if (!table?.active || table.matches) return;
+  if (/^config\./.test(command)) {
+    if (command === 'config.row' && params.values) await bridge.execute('config.activate', { row: table.active, reply: 'short' });
+  } else await bridge.execute('config.update_from_design', {});
 }
 
 /** Gives curves in space their points. */
@@ -2155,6 +2178,7 @@ const server = http.createServer(async (req, res) => {
         const studio = body.studio && (metaState.tabs.find((t) => t.key === body.studio)?.name ?? 'Variable Studio');
         told.add(studio ? `${body.action === 'insert' ? 'Insert' : 'Remove'} : ${studio}` : `Edit : Variable #${body.new_name || body.name}`);
         let result;
+        const depth = (await bridge.inspect()).undo;
         if (body.action === 'add') {
           result = await bridge.execute('parameters.add', {
             name: body.name,
@@ -2190,7 +2214,9 @@ const server = http.createServer(async (req, res) => {
         } else {
           throw new Error(`Unknown parameter action: ${body.action}`);
         }
+        if (body.expression != null) await matchConfig('parameters.change');
         const state = await collectFullState();
+        if (state.doc.undo > depth + 1) noteGesture('parameters', `config-${Date.now()}`, depth, state.doc.undo);
         return { result, state };
       });
       broadcast({ type: 'state', state: outcome.state }, res);
@@ -2300,6 +2326,10 @@ const server = http.createServer(async (req, res) => {
         // Ids of undone sizes are given out again; where the old one's text was says nothing about the new one.
         const texts = body.gesture && tm().dimText[open];
         if (texts) for (const id of [...(result?.created?.dimensions || []), ...(params.pattern || !result?.pattern ? [] : [result.pattern, `${result.pattern}:2`])]) delete texts[id];
+        if (command === 'timeline.suppress' || (command === 'config.row' && params.values)) {
+          body.gesture ||= `config-${Date.now()}`;
+          await matchConfig(command, params);
+        }
         const state = await collectFullState();
         noteGesture(command, body.gesture, depth, state.doc.undo);
         if (command === 'sketch.rectangle.center' && state.activeSketchDetail) {

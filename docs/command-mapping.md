@@ -68,4 +68,4 @@ others) are worked out again when something earlier in the list changes.
 
 ## Not built yet
 
-SolidCraft has these or something close: assemblies, drawings, configurations, Query variable, Tag, Cut list, and in sheet metal Form, Loft, Make joint, Corner and Bend relief.
+SolidCraft has these or something close: assemblies, drawings, Query variable, Tag, Cut list, and in sheet metal Form, Loft, Make joint, Corner and Bend relief.

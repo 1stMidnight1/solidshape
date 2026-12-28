@@ -11,6 +11,8 @@ export interface Actions {
   edit(t: TimelineItem): void;
   rename(key: string): void;
   suppress(ids: number[], on: boolean): void;
+  /** Lets configurations have a feature or not. */
+  configure(id: number): void;
   remove(ids: number[]): void;
   removeBodies(names: string[]): void;
   editComposite(c: CompositePart): void;
@@ -79,6 +81,7 @@ export function featureMenu(t: TimelineItem, picked: TimelineItem[], state: AppS
     one && isSketch(t) && item('Export as DXF…', () => a.exportSketch(t)),
     SEP,
     item(picked.every((x) => x.suppressed) ? 'Unsuppress' : 'Suppress', () => a.suppress(ids, !picked.every((x) => x.suppressed)), { shortcut: keyOf('suppress') }),
+    one && !state.configs.columns.some((c) => c.feature === t.id) && item('Configure suppression…', () => a.configure(t.id)),
     SEP,
     item('Zoom to selection', () => a.zoomTo(picked.map(rowItem)), { shortcut: keyOf('zoomTo') }),
     one && (isPlane(t) || isSketch(t)) && item('View normal to', () => a.normalTo(rowItem(t)), { shortcut: keyOf('normal') }),

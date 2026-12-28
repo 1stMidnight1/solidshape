@@ -6,7 +6,7 @@ import type { DialogKind } from '../types';
 
 const PANELS: Array<{ icon: string; tip: string; kind?: DialogKind; id?: string }> = [
   { icon: 'appearance', tip: 'Appearances', kind: 'appearances' },
-  { icon: 'config', tip: 'Configurations (planned: SolidCraft supports them)' },
+  { icon: 'config', tip: 'Configurations', kind: 'configurations' },
   { icon: 'variable', tip: 'Variable table', kind: 'variables' },
 ];
 const ANALYSIS: typeof PANELS = [

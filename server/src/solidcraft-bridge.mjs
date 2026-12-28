@@ -24,7 +24,7 @@ const DEFAULT_CLI_CANDIDATES = [
 ].filter(Boolean);
 
 /** Commands that change nothing. Their answers hold until the next one that does. */
-const READ = /^(document\.(inspect|revision)|parameters\.list|timeline\.(inspect|dependents)|model\.(mesh|edges|faces|threads|body_features)|sketch\.inspect|material\.list|assembly\.mass_properties|inspect\.(measure|isocurve)|engine\.\w+|(sketch|sheet)\.export_dxf|file\.(export|export_face_dxf|save_mesh|save_as)|canvas\.list)$/;
+const READ = /^(document\.(inspect|revision)|parameters\.list|timeline\.(inspect|dependents)|model\.(mesh|edges|faces|threads|body_features)|sketch\.inspect|material\.list|assembly\.mass_properties|inspect\.(measure|isocurve)|engine\.\w+|(sketch|sheet)\.export_dxf|file\.(export|export_face_dxf|save_mesh|save_as)|canvas\.list|config\.table|component\.(list|links)|joint\.list|assembly\.bom)$/;
 /** Of those, the ones that are not worth remembering or write a file. */
 const ONCE = /^(file|sketch\.export|sheet)|isocurve/;
 

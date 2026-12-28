@@ -896,7 +896,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const p = s.plane[0];
       return {
         command: 'solid.mirror',
-        params: { ...rest, plane: p.kind === 'face' ? { face: p.point, body: p.body } : planeRef(c, p), ...(v.type === 'part' ? { combine: Boolean(join) } : {}) },
+        params: { ...rest, plane: planeRef(c, p), ...(v.type === 'part' ? { combine: Boolean(join) } : {}) },
         op: v.type === 'part' ? 'new' : 'modify',
         consumes: [],
       };

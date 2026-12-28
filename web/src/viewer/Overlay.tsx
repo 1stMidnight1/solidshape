@@ -7,7 +7,7 @@ import { valueOf, type PatternView, type SketchTools } from './SketchTools';
 import type { ShiftGrip } from './shift';
 import { Icon } from '../icons';
 import { sharpCorners } from './modify';
-import { bare, Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isPulled, linePair, middleAt, shownDims, type DimShape } from './sketchGeom';
+import { bare, Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isDriven, isPulled, linePair, middleAt, shownDims, type DimShape } from './sketchGeom';
 import { planeCorners, type PlaneDraw } from './scene';
 
 type P = { x: number; y: number };
@@ -241,7 +241,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   const p2 = (p: Vec2) => rig.project(basis.to3(p));
   const picked = new Set(selection.filter((s) => s.sketch === detail.id || s.sketch === detail.sketch).map((s) => s.ref));
   // While a number is typed the pattern's original is not marked.
-  const dimRefs = new Set(sketch.tally && !sketch.shift ? [] : sketch.picks.map((p) => p.ref));
+  const dimRefs = new Set(sketch.tally && !sketch.shift ? [] : sketch.picks.flatMap((p) => (p.corner ? [p.corner.pair.a, p.corner.pair.b] : [p.ref])));
 
   const dims = shownDims(detail);
   const defined = new Map<string, boolean>();
@@ -282,9 +282,9 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
     setNear(ids.length ? { ids, ...sketch.at } : null);
   }, [over, pointed]);
   const tied = signs.find((g) => g.id === pointed)?.parts ?? [];
-  const lit = [...dimRefs, ...tied, sketch.extending?.ref, target, ...((box?.mode === 'edit' && box.lit) || [])].filter((r): r is string => Boolean(r));
+  const lit = [...new Set([...dimRefs, ...tied, sketch.extending?.ref, target, ...((box?.mode === 'edit' && box.lit) || [])])].filter((r): r is string => Boolean(r));
   // With the size box open the picked geometry shows what the size belongs to.
-  const measured = box?.mode === 'new' ? sketch.picks.map((p) => p.ref) : [];
+  const measured = box?.mode === 'new' ? [...new Set(sketch.picks.map((p) => p.ref))] : [];
   /** Follows the pointer until it is let go; one step at a time while the server is busy. */
   const dragOver = (to: (at: Vec2, done: boolean, id: string) => unknown, clicked?: () => void) => (e: React.PointerEvent) => {
     if (e.button !== 0) return;
@@ -412,10 +412,11 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
             shape={shape}
             text={text}
             label={showExpressions ? expressionOf(k) : undefined}
+            driven={isDriven(k)}
             px={px}
             basis={basis}
             rig={rig}
-            cls={picked.has(id) ? 'sel' : hover?.ref === id ? 'hot' : ''}
+            cls={`${isDriven(k) ? 'driven' : ''} ${picked.has(id) ? 'sel' : hover?.ref === id ? 'hot' : ''}`}
             onMove={(e) => {
               const r = (e.target as Element).ownerDocument.querySelector('.ss-overlay')!.getBoundingClientRect();
               if (sketch.tool === 'dimension') sketch.move(e.clientX - r.left, e.clientY - r.top);
@@ -800,11 +801,13 @@ const Dimension: React.FC<{
   valueOnly?: boolean;
   /** Written instead of the size. */
   label?: string;
+  /** Only measures. */
+  driven?: boolean;
   onDown?: (e: React.PointerEvent) => void;
   onMove?: (e: React.PointerEvent) => void;
   onDouble?: () => void;
-}> = ({ shape, text, px, basis, rig, cls = '', bare, valueOnly, label, onDown, onMove, onDouble }) => {
-  const g = dimGraphics(shape, text, px, label);
+}> = ({ shape, text, px, basis, rig, cls = '', bare, valueOnly, label, driven, onDown, onMove, onDouble }) => {
+  const g = dimGraphics(shape, text, px, label, driven);
   const p2 = (p: Vec2) => rig.project(basis.to3(p));
   const arrows = g.arrows.map(({ at, dir }) => {
     const back: Vec2 = [at[0] - dir[0] * 15 * px, at[1] - dir[1] * 15 * px];

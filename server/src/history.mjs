@@ -153,8 +153,7 @@ export class History {
       }
       const top = () => (stack.at(-1)?.undo?.load === load ? stack.at(-1).undo.depth : -1);
       while (top() > depth) stack.pop();
-      // The engine counts no further than about a hundred steps.
-      if (top() === depth && depth < 100) stack.pop();
+      if (top() === depth) stack.pop();
       else if (top() < 0) {
         const there = to == null ? null : this.entries.find((x) => x.id === to);
         const at = stack.indexOf(there);

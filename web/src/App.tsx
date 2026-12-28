@@ -659,6 +659,24 @@ export const App: React.FC = () => {
     [waiting, moving, session, feature, selection, inSketch, tool, constraint, createSketch, applyConstraint, sketch, utility, assembly]
   );
 
+  /** A box adds to what is selected. */
+  const onPickMany = useCallback(
+    (items: SelectionItem[]) => {
+      if (waiting || moving || utility === 'sectionView' || (inSketch && brings(tool))) return;
+      if (session) {
+        const box = feature.fields.find((f) => f.t === 'box' && f.key === session.focus);
+        if (box?.t !== 'box' || box.max === 1) return;
+        const have = session.sels[box.key] || [];
+        for (const s of items) if (!have.some((h) => same(h, s))) feature.pick(s);
+        return;
+      }
+      const next = [...selection, ...items.filter((s) => !selection.some((h) => same(h, s)))];
+      setSelection(next);
+      if (inSketch && tool === 'constraint' && constraint) applyConstraint(constraint, next);
+    },
+    [waiting, moving, utility, inSketch, tool, session, feature, selection, constraint, applyConstraint]
+  );
+
   /** A row in the feature list: while a dialog is open it goes into the box that wants it. */
   const onRow = useCallback(
     (item: SelectionItem) => {
@@ -676,7 +694,7 @@ export const App: React.FC = () => {
       }
       if (inSketch && !moving) {
         if (!['plane', 'origin'].includes(item.kind)) return;
-        if (tool === 'dimension') sketch.take(item);
+        if (tool === 'dimension' || tool === 'mirror') sketch.take(item);
         else if (tool !== 'select' && tool !== 'constraint') return;
         else onPick(item);
         return;
@@ -1141,7 +1159,7 @@ export const App: React.FC = () => {
       const pictures = (state.images || []).filter((p) => p.sketch === state.activeSketch && p.frame.some((f) => ends.includes(f)));
       void (async () => {
         for (const p of pictures) await run('canvas.delete', { canvas: p.id });
-        if (refs.length) await run('sketch.delete', { entities: sketch.whole(refs) });
+        if (refs.length) await sketch.remove(refs);
       })().catch(fail);
     },
     toFolder: (ids) => {
@@ -1753,6 +1771,7 @@ export const App: React.FC = () => {
                 listedSigns={listedSigns}
                 loose={ends ? { ends, at: endAt } : null}
                 onPick={onPick}
+                onPickMany={onPickMany}
                 onEmpty={() => {
                   if (!session && !waiting && !moving && utility !== 'sectionView') setSelection([]);
                 }}
@@ -1868,7 +1887,7 @@ export const App: React.FC = () => {
                   onListed={setListedSigns}
                   onDelete={(ids) => {
                     setSelection(selection.filter((s) => !ids.includes(String(s.ref))));
-                    run('sketch.delete', { entities: ids }).catch(fail);
+                    void sketch.remove(ids);
                   }}
                   onClose={() => setInspector(null)}
                 />
@@ -1961,7 +1980,7 @@ export const App: React.FC = () => {
                   onPick={(s) => {
                     setOthers(null);
                     setListHover(null);
-                    onPick(s);
+                    if (!inSketch || !sketch.takeOther(s)) onPick(s);
                   }}
                   onClose={() => {
                     setOthers(null);

@@ -60,6 +60,9 @@ export class Twin {
     return job;
   }
 
+  /** Both have just opened the same file. */
+  opened = false;
+
   /** The last preview that became part of the document: { first, mark }, its feature and that one's mark here. */
   taken = null;
 
@@ -73,6 +76,7 @@ export class Twin {
   follow(steps) {
     const { main, copy } = this;
     const opens = /^(doc\.open|file\.new)$/.test(steps[0][0]);
+    this.opened = opens;
     if (opens) {
       this.forget();
       this.ok = true;

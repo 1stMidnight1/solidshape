@@ -189,8 +189,16 @@ function tabSnapshotPath(tabId) {
 async function saveActiveTabSnapshot() {
   const snap = tabSnapshotPath(metaState.activeTabId);
   const tab = activeTab();
-  tab.unsaved ||= isChanged(tab, await bridge.inspect());
-  await writeStudio(snap, { ui: packTabMeta(tab.meta) });
+  const design = await bridge.inspect();
+  tab.unsaved ||= isChanged(tab, design);
+  const own = { ui: packTabMeta(tab.meta) };
+  // A studio that was only looked at is still what its file says.
+  const from = tab.loaded?.revision === design.revision && recallFile(tab.loaded.file) ? tab.loaded.file : null;
+  if (from) {
+    const marks = marksOf(bridge, design);
+    await writeWithOwn(from, snap, own);
+    rememberFile(snap, marks);
+  } else await writeStudio(snap, own);
   tab.filePath = snap;
   tab.mark = null;
 }
@@ -222,6 +230,7 @@ async function loadTab(tab) {
   }
   const design = await bridge.inspect();
   tab.savedRevision = design?.revision ?? null;
+  tab.loaded = { file: tab.filePath, revision: design?.revision };
   tab.known = known(design);
 }
 
@@ -657,12 +666,13 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes) 
       let known = findShape(key);
       // The preview before this change has read it already.
       const mine = taken && made.includes(taken.first);
+      const both = mine || (br === bridge && twin.ok && twin.opened);
       if (!known && mine) {
         known = findShape(keyOf(made, own, at, (id) => (id === taken.first ? taken.mark : marks.get(id))));
         if (known) keepShape(key, known);
       }
       if (known) found.set(name, known);
-      else open.push({ name, key, threads: own, mine });
+      else open.push({ name, key, threads: own, mine, both });
     }
   };
   look();
@@ -671,8 +681,8 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes) 
     await reading.catch(() => {});
     look();
   }
-  // Both engines have the new parts then, so each reads half of them.
-  const half = open.filter((b) => b.mine).slice(0, open.length >> 1);
+  // Parts that are in both engines are read by both, half of them each.
+  const half = open.filter((b) => b.both).slice(0, open.length >> 1);
   const rest = open.filter((b) => !half.includes(b));
   const parts = await Promise.all([rest.length ? read(br, rest) : [], half.length ? previewBridge.runSerial(() => read(previewBridge, half)).catch(() => read(br, half)) : []]);
   for (const b of parts.flat()) found.set(b.name, b);
@@ -2445,17 +2455,30 @@ wss.on('connection', async (ws, req) => {
   }
 });
 
+/** Starts an engine. Its first save of a part loads the writer and takes about a second, which nobody should have to wait for later. */
+async function warmUp(br) {
+  await br.start();
+  const file = path.join(path.dirname(PREVIEW_SYNC_FILE), `warm-${nextId()}.sc`);
+  try {
+    await br.execute('solid.box', { length: 1, width: 1, height: 1 });
+    await br.execute('file.save_as', { path: file, overwrite: true });
+  } catch (e) {
+    console.warn('[Engine] could not warm up:', e.message);
+  }
+  await br.execute('file.new', {});
+  fs.rmSync(file, { force: true });
+}
+
 async function main() {
   if (!cliPath) {
     console.error('[solidshape-server] ERROR: solidcraft-cli not found in bin/');
     process.exit(1);
   }
-  await Promise.all([bridge.start(), previewBridge.start()]);
+  await Promise.all([bridge, previewBridge].map(warmUp));
   await bridge.runSerial(() => seedSampleIfEnabled());
   await bridge.runSerial(resume).catch((e) => console.warn('[History] could not carry on:', e.message));
-  // The engine's first save loads its writer and takes about a second; do it before anyone waits on a preview.
-  await bridge.runSerial(() => syncPreviewFile(bridge)).catch(() => {});
-  await bridge.runSerial(() => twin.wait(() => previewBridge.execute('file.save_as', { path: PREVIEW_WIRES_FILE, overwrite: true }))).catch(() => {});
+  // The copy loads the document before the first preview needs it.
+  await bridge.runSerial(() => twin.wait(() => {})).catch(() => {});
   server.listen(PORT, HOST, () => {
     console.log(`[solidshape-server] Listening on http://${HOST}:${PORT}`);
     console.log(`[solidshape-server] Dual SolidCraft workers active (main + isolated preview)`);

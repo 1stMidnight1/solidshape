@@ -216,6 +216,46 @@ export const CONSTRAINTS: Array<ConstraintTool & { key: string }> = [
   { label: 'Fix', command: 'fix', key: 'shift+j' },
 ];
 
+/** Tools that share a button, in the order of its menu. */
+const GROUPS: Array<Array<{ tool: SketchTool; label: string; icon: string; key?: string }>> = [
+  [
+    { tool: 'line', label: 'Line', icon: 'line', key: 'l' },
+    { tool: 'lineMid', label: 'Midpoint line', icon: 'lineMid' },
+  ],
+  [
+    { tool: 'rectCorner', label: 'Corner rectangle', icon: 'rect', key: 'g' },
+    { tool: 'rectCenter', label: 'Center point rectangle', icon: 'rectCenter', key: 'r' },
+    { tool: 'rectAligned', label: 'Aligned rectangle', icon: 'rectAligned' },
+  ],
+  [
+    { tool: 'circle', label: 'Center point circle', icon: 'circle', key: 'c' },
+    { tool: 'circle3', label: '3 point circle', icon: 'circle3' },
+    { tool: 'ellipse', label: 'Ellipse', icon: 'ellipse' },
+  ],
+  [
+    { tool: 'arc3pt', label: '3 point arc', icon: 'arc', key: 'a' },
+    { tool: 'arcTangent', label: 'Tangent arc', icon: 'arcTangent' },
+    { tool: 'arcCenter', label: 'Center point arc', icon: 'arcCenter' },
+  ],
+  [
+    { tool: 'polygon', label: 'Inscribed polygon', icon: 'polygon' },
+    { tool: 'polygonOuter', label: 'Circumscribed polygon', icon: 'polygonOuter' },
+  ],
+  [
+    { tool: 'sketchFillet', label: 'Fillet', icon: 'sketchFillet', key: 'shift+f' },
+    { tool: 'sketchChamfer', label: 'Chamfer', icon: 'sketchChamfer' },
+  ],
+  [
+    { tool: 'trim', label: 'Trim', icon: 'trim', key: 'm' },
+    { tool: 'extend', label: 'Extend', icon: 'extend', key: 'x' },
+    { tool: 'split', label: 'Split', icon: 'sketchSplit' },
+  ],
+  [
+    { tool: 'offset', label: 'Offset', icon: 'offset', key: 'o' },
+    { tool: 'slot', label: 'Slot', icon: 'slot' },
+  ],
+];
+
 export const SketchToolbar: React.FC<
   Shared & {
     /** Off until the sketch has a plane. */
@@ -230,17 +270,22 @@ export const SketchToolbar: React.FC<
     onConstraint: (c: ConstraintTool) => void;
   }
 > = (p) => {
-  const [rect, setRect] = React.useState<SketchTool>('rectCorner');
   const pick = (t: SketchTool) => () => p.onTool(p.tool === t ? 'select' : t);
   const tool = (t: SketchTool, icon: string, tip: string, menu?: MenuEntry[]): Tool => ({ icon, tip, menu, active: p.tool === t, off: !p.ready, run: pick(t) });
-  const entry = (label: string, t: SketchTool, shortcut?: string): MenuEntry => ({ label, shortcut, checked: p.tool === t, onClick: () => p.onTool(t) });
-  const setRectTool = (t: SketchTool) => () => {
-    setRect(t);
-    p.onTool(t);
-  };
+  // A button with a menu becomes the tool last chosen from it.
+  const [last, setLast] = React.useState<Record<string, SketchTool>>({});
   React.useEffect(() => {
-    if (p.tool === 'rectCorner' || p.tool === 'rectCenter') setRect(p.tool);
+    const row = GROUPS.findIndex((g) => g.some((x) => x.tool === p.tool));
+    if (row >= 0) setLast((l) => ({ ...l, [row]: p.tool }));
   }, [p.tool]);
+  const group = (first: SketchTool, more: MenuEntry[] = []): Tool => {
+    const row = GROUPS.findIndex((g) => g[0].tool === first);
+    const now = GROUPS[row].find((x) => x.tool === last[row]) ?? GROUPS[row][0];
+    return tool(now.tool, now.icon, now.key ? `${now.label} (${now.key})` : now.label, [
+      ...GROUPS[row].map((x) => ({ label: x.label, shortcut: x.key, icon: x.icon, onClick: () => p.onTool(x.tool) })),
+      ...more,
+    ]);
+  };
   const list = CONSTRAINTS.map((c) => ({ label: c.label, shortcut: c.key, checked: p.constraint?.command === c.command, onClick: () => p.onConstraint(c) }));
   return (
     <Toolbar
@@ -252,25 +297,21 @@ export const SketchToolbar: React.FC<
         { icon: 'extrude', tip: 'Extrude (shift+e)', off: !p.ready, run: p.onExtrude },
         { icon: 'revolve', tip: 'Revolve (shift+w)', off: !p.ready, run: p.onRevolve },
         '|',
-        tool('line', 'line', 'Line (l)', [entry('Line', 'line', 'l'), planned('Midpoint line')]),
-        tool(rect, rect === 'rectCenter' ? 'rectCenter' : 'rect', rect === 'rectCenter' ? 'Center point rectangle (r)' : 'Corner rectangle (g)', [
-          { label: 'Corner rectangle', shortcut: 'g', checked: p.tool === 'rectCorner', onClick: setRectTool('rectCorner') },
-          { label: 'Center point rectangle', shortcut: 'r', checked: p.tool === 'rectCenter', onClick: setRectTool('rectCenter') },
-          planned('Aligned rectangle'),
-        ]),
-        tool('circle', 'circle', 'Center point circle (c)', [entry('Center point circle', 'circle', 'c'), planned('3 point circle'), planned('Ellipse')]),
-        tool('arc3pt', 'arc', '3 point arc (a)', [entry('3 point arc', 'arc3pt', 'a'), planned('Tangent arc'), planned('Center point arc'), gap('Elliptical arc')]),
-        tool('polygon', 'polygon', 'Inscribed polygon', [entry('Inscribed polygon', 'polygon'), planned('Circumscribed polygon')]),
+        group('line'),
+        group('rectCorner'),
+        group('circle'),
+        group('arc3pt', [gap('Elliptical arc'), gap('Conic')]),
+        group('polygon'),
         { icon: 'spline', tip: 'Spline (planned)', off: true, menu: [planned('Spline'), planned('Bezier'), planned('Spline point')] },
         tool('point', 'point', 'Point'),
         { icon: 'text', tip: 'Text (planned)', off: true },
         { icon: 'project', tip: 'Use (planned)', off: true, menu: [planned('Use'), planned('Intersection')] },
         { icon: 'construction', tip: 'Construction (q)', active: p.construction, off: !p.ready, run: p.onConstruction },
         '|',
-        { icon: 'sketchFillet', tip: 'Sketch fillet (planned)', off: true, menu: [planned('Sketch fillet'), planned('Sketch chamfer')] },
-        { icon: 'trim', tip: 'Trim (planned)', off: true, menu: [planned('Trim'), planned('Extend'), planned('Split')] },
-        { icon: 'offset', tip: 'Offset (planned)', off: true, menu: [planned('Offset'), planned('Slot')] },
-        { icon: 'mirror', tip: 'Mirror (planned)', off: true },
+        group('sketchFillet'),
+        group('trim'),
+        group('offset'),
+        tool('mirror', 'mirror', 'Mirror'),
         { icon: 'patternLinear', tip: 'Linear pattern (planned)', off: true, menu: [planned('Linear pattern'), planned('Circular pattern'), planned('Transform')] },
         { icon: 'dxf', tip: 'Insert DXF or DWG (planned)', off: true, menu: [planned('Insert DXF or DWG'), planned('Insert image')] },
         '|',

@@ -60,6 +60,9 @@ function freshTabMeta() {
     dimText: {},
     /** sketchId -> curves the engine adds to hold a shape together, like a centre rectangle's diagonals. */
     helpers: {},
+    /** Runs of engine steps that one click or drag made, as [undo depth before, after]: undone as one. */
+    gestures: [],
+    undoDepth: 0,
   };
 }
 
@@ -88,7 +91,8 @@ const UI_METADATA_KEY = 'app.solidshape.ui';
 const STUDIOS_METADATA_KEY = 'app.solidshape.studios';
 const METADATA_LIMIT = 60_000;
 
-function packTabMeta(meta) {
+function packTabMeta({ gestures, undoDepth, ...meta }) {
+  // Undo steps are not part of the file, so neither is how they are grouped.
   const data = {
     ...meta,
     hiddenBodies: [...meta.hiddenBodies],
@@ -374,6 +378,50 @@ async function annotateTimeline(timeline) {
   });
 }
 
+/**
+ * The engine calls an offset curve settled as soon as its distance is, even while the curve it
+ * follows can still move. Offset curves take that from their source instead.
+ */
+function markOffsets(detail) {
+  const curves = detail?.curves || [];
+  const constraints = detail?.constraints || [];
+  const ends = (c) => [c.start, c.end].filter(Boolean);
+  for (const k of constraints) {
+    if (k.type !== 'offset_distance') continue;
+    const first = curves.find((c) => c.id === k.output);
+    if (!first) continue;
+    const chain = new Set([first]);
+    const points = new Set(ends(first));
+    for (let size = 0; size !== chain.size; ) {
+      size = chain.size;
+      for (const c of curves) {
+        if (chain.has(c) || !ends(c).some((p) => points.has(p))) continue;
+        chain.add(c);
+        for (const p of ends(c)) points.add(p);
+      }
+    }
+    const source = (c) => c && !chain.has(c) && !c.fully_constrained;
+    const loose =
+      constraints.some((p) => p.type === 'parallel' && chain.has(curves[p.b]) && source(curves[p.a])) ||
+      [...chain].some((c) => c.center && curves.some((o) => o.center === c.center && source(o)));
+    for (const c of chain) {
+      c.offset = true;
+      if (loose) c.fully_constrained = false;
+    }
+    if (loose) for (const p of detail.points || []) if (points.has(p.id)) p.fixed = p.fully_constrained = false;
+  }
+}
+
+/** Keeps which undo steps belong to one click or drag in the sketcher. */
+function noteGesture(command, id, before, after) {
+  const meta = tm();
+  if (command === 'edit.undo' || command === 'edit.redo' || after <= before) return;
+  if (!id) return;
+  const last = meta.gestures.at(-1);
+  if (last && last[2] === id && last[1] === before) last[1] = after;
+  else meta.gestures.push([before, after, id]);
+}
+
 function markHelpers(detail, sketchId) {
   const ids = tm().helpers[sketchId];
   if (ids) for (const c of detail.curves || []) if (ids.includes(c.id)) c.helper = true;
@@ -381,6 +429,10 @@ function markHelpers(detail, sketchId) {
 
 async function collectFullState() {
   const { design, bodies: bodySnapshots } = await snapshotBodiesFrom(bridge, false);
+  const meta = tm();
+  meta.undoDepth = design?.undo ?? 0;
+  // What was undone and has been replaced by a new step can't be redone.
+  if (!design?.redo) meta.gestures = meta.gestures.filter(([, to]) => to <= meta.undoDepth);
   // Asked first: reading the planes below syncs the preview file, which moves the revision on.
   // That sync saves the document too, so the engine's own dirty flag says nothing here.
   const dirty = isChanged(activeTab(), design) || metaState.tabs.some((t) => t.unsaved);
@@ -403,6 +455,7 @@ async function collectFullState() {
       activeSketchDetail.glyphs = glyphs?.glyphs || [];
       activeSketchDetail.dimText = tm().dimText[design.active_sketch] || {};
       markHelpers(activeSketchDetail, design.active_sketch);
+      markOffsets(activeSketchDetail);
     } catch {
       activeSketchDetail = null;
     }
@@ -773,7 +826,10 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: 'Missing command id' });
       }
       const outcome = await bridge.runSerial(async () => {
+        const depth = tm().undoDepth;
+        const run = tm().gestures.find(([from, to]) => (command === 'edit.undo' ? to === depth : command === 'edit.redo' && from === depth));
         let result = await bridge.execute(command, params);
+        if (run) for (let i = run[1] - run[0]; i > 1; i--) result = await bridge.execute(command, params).catch(() => result);
         // Saving stores the studio's own data in the file as one design-properties step; undo skips over it.
         if (command === 'edit.undo' && /propert|metadata/i.test(String(result?.undone || ''))) {
           // With nothing before the save there is nothing left to undo.
@@ -785,11 +841,26 @@ const server = http.createServer(async (req, res) => {
         }
         syncedPreviewKey = null;
         const state = await collectFullState();
+        noteGesture(command, body.gesture, depth, state.doc.undo);
         if (command === 'sketch.rectangle.center' && state.activeSketchDetail) {
           const slanted = (c) => c.start_at && c.end_at && Math.abs(c.start_at[0] - c.end_at[0]) > 1e-9 && Math.abs(c.start_at[1] - c.end_at[1]) > 1e-9;
           const made = new Set(result?.created?.curves || []);
           const diagonals = state.activeSketchDetail.curves.filter((c) => made.has(c.id) && slanted(c)).map((c) => c.id);
           (tm().helpers[state.activeSketch] ||= []).push(...diagonals);
+          markHelpers(state.activeSketchDetail, state.activeSketch);
+        }
+        // The axes that hold an ellipse and the second circle that holds a polygon are never shown.
+        const props =
+          command === 'sketch.ellipse'
+            ? (result?.created?.curves || []).filter((id) => !(result.curves || []).includes(id))
+            : command === 'sketch.polygon.circumscribed'
+            ? (result?.created?.curves || []).filter((id) => ![...(result.curves || []), result.support_circle].includes(id))
+            : // Cutting a corner of a polygon keeps the whole sides as construction lines beside the cut ones.
+            command === 'sketch.fillet' || command === 'sketch.chamfer.two_distance'
+            ? (result?.created?.curves || []).filter((id) => !result.curves?.includes(id) && state.activeSketchDetail?.curves?.some((c) => c.id === id && c.type === 'line' && c.construction))
+            : [];
+        if (props.length && state.activeSketchDetail) {
+          (tm().helpers[state.activeSketch] ||= []).push(...props);
           markHelpers(state.activeSketchDetail, state.activeSketch);
         }
         // The engine does not keep where a dimension's text was put.

@@ -91,6 +91,8 @@ export interface FeatureUi {
 export interface SketchCurve {
   /** Added by the engine to hold a shape together; never shown. */
   helper?: boolean;
+  /** Made by the Offset tool. */
+  offset?: boolean;
   id?: number | string;
   type?: string;
   kind?: string;
@@ -294,7 +296,22 @@ export type SketchTool =
   | 'polygon'
   | 'point'
   | 'dimension'
-  | 'constraint';
+  | 'constraint'
+  | 'trim'
+  | 'extend'
+  | 'split'
+  | 'sketchFillet'
+  | 'sketchChamfer'
+  | 'offset'
+  | 'slot'
+  | 'mirror'
+  | 'lineMid'
+  | 'rectAligned'
+  | 'circle3'
+  | 'ellipse'
+  | 'arcTangent'
+  | 'arcCenter'
+  | 'polygonOuter';
 
 export type VisualStyle = 'shadedEdges' | 'shaded' | 'wireframe';
 

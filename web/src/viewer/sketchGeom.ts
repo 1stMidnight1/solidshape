@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { legText } from './modify';
 import type { Frame, SketchCurve, SketchDetail, Vec2, Vec3 } from '../types';
 import { toThree } from './rig';
 
@@ -65,6 +66,14 @@ export const isImprint = (c: SketchCurve) => Boolean(c.link) && Boolean(c.fixed)
 /** Drawn by hand: neither imprinted nor added by the engine to hold a shape together. */
 export const isDrawn = (c: SketchCurve) => !c.helper && !isImprint(c);
 
+/** Points that only belong to curves nobody sees, like the ends of the axes that hold an ellipse. */
+export function hiddenPoints(detail: SketchDetail): Set<string> {
+  const of = (list: SketchCurve[]) => list.flatMap((c) => [c.start, c.end, c.center].filter(Boolean).map(String));
+  const curves = detail.curves || [];
+  const shown = new Set(of(curves.filter(isDrawn)));
+  return new Set(of(curves.filter((c) => c.helper)).filter((id) => !shown.has(id)));
+}
+
 export function arcSweep(c: SketchCurve): { a0: number; sweep: number } {
   const [cx, cy] = c.center_at!;
   const a0 = Math.atan2(c.start_at![1] - cy, c.start_at![0] - cx);
@@ -92,6 +101,15 @@ export function curvePoints(c: SketchCurve): Vec2[] {
     pts[0] = c.start_at;
     pts[n] = c.end_at;
     return pts;
+  }
+  if (c.type === 'ellipse' && c.center_at && c.major_at && c.minor_radius) {
+    const u = sub2(c.major_at as Vec2, c.center_at);
+    const n = norm2(u);
+    const b = Number(c.minor_radius);
+    return Array.from({ length: 97 }, (_, i) => {
+      const a = ((i % 96) / 96) * Math.PI * 2;
+      return add2(add2(c.center_at!, u, Math.cos(a)), [-n[1], n[0]], Math.sin(a) * b);
+    });
   }
   if (Array.isArray(c.points) && c.points.length >= 2 && Array.isArray(c.points[0])) return c.points as Vec2[];
   if (c.start_at && c.end_at) return [c.start_at, c.end_at];
@@ -352,7 +370,7 @@ export const fmt = (v: number, digits = 3) => {
 /** What a dimension measures, resolved to sketch coordinates. */
 export type DimShape =
   | { kind: 'linear'; a: Vec2; b: Vec2; /** measuring direction */ u: Vec2; value: number }
-  | { kind: 'diameter' | 'radius'; c: Vec2; r: number; value: number }
+  | { kind: 'diameter' | 'radius'; c: Vec2; r: number; value: number; /** From an arc's centre to its middle. */ mid?: Vec2 }
   | { kind: 'angle'; at: Vec2; d0: Vec2; d1: Vec2; value: number };
 
 export interface DimGraphics {
@@ -391,7 +409,16 @@ export function dimShape(detail: SketchDetail, k: Record<string, unknown>): DimS
     case 'diameter':
     case 'radius': {
       const c = cv(k.c ?? k.a ?? k.l);
-      return c?.center_at && c.radius ? { kind: k.type as 'diameter' | 'radius', c: c.center_at, r: c.radius, value } : null;
+      if (!c?.center_at || !c.radius) return null;
+      const { a0, sweep } = c.type === 'arc' ? arcSweep(c) : { a0: 0, sweep: 0 };
+      const mid: Vec2 | undefined = sweep ? [Math.cos(a0 + sweep / 2), Math.sin(a0 + sweep / 2)] : undefined;
+      return { kind: k.type as 'diameter' | 'radius', c: c.center_at, r: c.radius, value, mid };
+    }
+    case 'offset_distance': {
+      const out = (detail.curves || []).find((c) => String(c.id) === String(k.output));
+      const cap = slotCap(detail, k);
+      if (cap) return { kind: 'diameter', c: cap.center_at!, r: cap.radius!, value: value * 2 };
+      return out ? offsetShape(detail, out, value) : null;
     }
     default: {
       const other = cv(k.m) && linePair(cv(k.m)!);
@@ -402,6 +429,90 @@ export function dimShape(detail: SketchDetail, k: Record<string, unknown>): DimS
       return null;
     }
   }
+}
+
+/** A slot is an offset to both sides, closed by arcs: the arc at one end, when this is one. */
+export function slotCap(detail: SketchDetail, k: Record<string, unknown>): SketchCurve | null {
+  if (k.type !== 'offset_distance') return null;
+  const all = detail.constraints as Array<Record<string, unknown>>;
+  if (!all.some((o) => o.id !== k.id && o.type === k.type && o.param === k.param)) return null;
+  const out = (detail.curves || []).find((c) => String(c.id) === String(k.output));
+  if (!out?.start_at || !out.end_at) return null;
+  const ends = [out.start_at, out.end_at];
+  const caps = (detail.curves || []).filter(
+    (c) =>
+      c.type === 'arc' && c.id !== out.id && c.start_at && c.end_at && Math.abs(c.radius! - Number(k.value)) < 1e-4 &&
+      ends.some((e) => dist2(e, c.start_at!) < 1e-4 || dist2(e, c.end_at!) < 1e-4)
+  );
+  return caps.find((c) => ends[0] && (dist2(ends[0], c.start_at!) < 1e-4 || dist2(ends[0], c.end_at!) < 1e-4)) ?? caps[0] ?? null;
+}
+
+/** The curve an offset was made from is the one lying alongside it at that distance. */
+function offsetShape(detail: SketchDetail, out: SketchCurve, value: number): DimShape | null {
+  const line = linePair(out);
+  const near = (d: number) => Math.abs(Math.abs(d) - value) < 1e-4;
+  let best: { d: number; shape: DimShape } | null = null;
+  for (const c of detail.curves || []) {
+    if (c === out || c.helper) continue;
+    let a: Vec2;
+    let u: Vec2;
+    const own = linePair(c);
+    if (line && own) {
+      const e = norm2(sub2(own[1], own[0]));
+      const f = norm2(sub2(line[1], line[0]));
+      if (Math.abs(e[0] * f[1] - e[1] * f[0]) > 1e-6) continue;
+      const n: Vec2 = [-e[1], e[0]];
+      const h = dot2(sub2(line[0], own[0]), n);
+      if (!near(h)) continue;
+      a = [(own[0][0] + own[1][0]) / 2, (own[0][1] + own[1][1]) / 2];
+      u = h < 0 ? [-n[0], -n[1]] : n;
+    } else if (out.center_at && c.center_at && out.radius && c.radius && dist2(out.center_at, c.center_at) < 1e-4) {
+      if (!near(out.radius - c.radius)) continue;
+      const { a0, sweep } = c.type === 'arc' ? arcSweep(c) : { a0: Math.PI / 2, sweep: 0 };
+      const w: Vec2 = [Math.cos(a0 + sweep / 2), Math.sin(a0 + sweep / 2)];
+      a = add2(c.center_at, w, c.radius);
+      u = out.radius < c.radius ? [-w[0], -w[1]] : w;
+    } else continue;
+    const b = add2(a, u, value);
+    const d = closestOnCurve(out, b)?.d ?? Infinity;
+    if (!best || d < best.d) best = { d, shape: { kind: 'linear', a, b, u, value } };
+  }
+  return best?.shape ?? null;
+}
+
+/** Where a dimension's text is: placed by hand, or where its kind goes by itself. */
+export function dimTextAt(detail: SketchDetail, k: Record<string, unknown>, s: DimShape, px: number): Vec2 {
+  const placed = detail.dimText?.[String(k.id)];
+  if (placed) return placed;
+  if (k.type === 'offset_distance' && s.kind === 'diameter') return [s.c[0], s.c[1] + s.r + 94 * px];
+  if (k.type === 'offset_distance' && s.kind === 'linear') return [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2];
+  if (s.kind === 'linear') {
+    const legs = chamferLegs(detail, k);
+    if (legs) return legText(s.a, s.b, legs, px);
+  }
+  return defaultDimText(detail, s, px);
+}
+
+const isLeg = (detail: SketchDetail, k: Record<string, unknown>) =>
+  k.type === 'distance' && typeof k.p === 'number' && /^corner/.test(String(detail.points?.[k.p]?.id)) && /^chamfer_/.test(String(k.param));
+
+/** For one size of a chamfer, where the other one ends. */
+function chamferLegs(detail: SketchDetail, k: Record<string, unknown>): Vec2 | null {
+  if (!isLeg(detail, k)) return null;
+  const twin = (detail.constraints as Array<Record<string, unknown>>).find((c) => c !== k && c.id !== k.id && c.p === k.p && isLeg(detail, c));
+  return (twin && detail.points?.[twin.q as number]?.at) || null;
+}
+
+/** Slots have one size for both sides; chamfers made together share their sizes, which are shown on the first one only. */
+export function shownDims(detail: SketchDetail) {
+  const seen = new Set<unknown>();
+  return (detail.constraints || []).filter((k) => {
+    if (!/Dimension$/.test(String(k.name))) return false;
+    if (!isLeg(detail, k) && k.type !== 'offset_distance') return true;
+    if (seen.has(k.param)) return false;
+    seen.add(k.param);
+    return true;
+  });
 }
 
 export function pointLine(p: Vec2, line: [Vec2, Vec2], value?: number): DimShape {
@@ -440,6 +551,7 @@ export function defaultDimText(detail: SketchDetail | null, s: DimShape, px: num
     return add2(add2(mid, n, h - dot2(mid, n)), n, side * (Math.abs(s.u[1]) > 0.7 ? 41 : 26) * px);
   }
   if (s.kind === 'angle') return add2(s.at, norm2(add2(s.d0, s.d1)), 60 * px);
+  if (s.kind === 'radius' && s.mid) return add2(s.c, s.mid, 1e-6);
   return [s.c[0] - s.r - 48 * px, s.c[1]];
 }
 
@@ -499,7 +611,7 @@ export function dimGraphics(s: DimShape, text: Vec2, px: number, label?: string)
       if (d - pad > s.r) g.lines.push([rim, add2(s.c, dir, d - pad)]);
       g.arrows.push({ at: rim, dir: [-dir[0], -dir[1]] });
     } else {
-      g.lines.push([add2(s.c, dir, d + pad), rim]);
+      if (d + pad < s.r) g.lines.push([add2(s.c, dir, d + pad), rim]);
       g.arrows.push({ at: rim, dir });
     }
   }

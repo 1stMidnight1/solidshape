@@ -18,7 +18,7 @@ import { Overlay } from './Overlay';
 import { hitFace, pickAt, type PickWorld } from './pick';
 import { VIEWS, toThree, uprightView, type CameraRig, type StandardView } from './rig';
 import { StudioScene, type Mark, type PlaneDraw, type SceneTheme, type SketchDraw } from './scene';
-import type { SketchTools } from './SketchTools';
+import { draws, type SketchTools } from './SketchTools';
 import { Basis, DEFAULT_FRAMES, curvePoints, frameNormal, isImprint, sketchFrame } from './sketchGeom';
 
 export interface GhostDraw {
@@ -362,7 +362,12 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       if (press.mode === 'orbit') rig.orbitAbout(press.pivot, p.x - last.x, p.y - last.y);
       else if (press.mode === 'pan') rig.pan(p.x - last.x, p.y - last.y);
       else if (press.mode === 'draw') {
-        if (first && sketch.tool !== 'dimension') sketch.click(press.x, press.y);
+        if (sketch.tool === 'trim') {
+          if (first) sketch.trimAlong(press.x, press.y);
+          sketch.trimAlong(p.x, p.y);
+          return;
+        }
+        if (first && draws(sketch.tool)) sketch.click(press.x, press.y);
         cursor.current = p;
       } else if (press.mode === 'drag' && press.entity && dragFrom && !dragging) {
         const to = sketch.basis?.hit(rig.ray(p.x, p.y).ray);
@@ -383,6 +388,10 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       const was = press;
       press = null;
       if (!was) return;
+      if (was.mode === 'draw' && was.moved && sketch.tool === 'trim') {
+        sketch.trimEnd();
+        return;
+      }
       if (was.mode === 'draw') {
         sketch.click(p.x, p.y);
         cursor.current = p;
@@ -443,7 +452,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
 
   return (
     <div ref={wrapRef} className="ss-viewport">
-      <canvas ref={canvasRef} className={active && !['select', 'constraint'].includes(sketch.tool) ? 'drawing' : ''} />
+      <canvas ref={canvasRef} className={active && (sketch.tool === 'dimension' || draws(sketch.tool)) ? 'drawing' : ''} />
       <Overlay
         rig={rig}
         sketch={sketch}

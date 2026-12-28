@@ -261,7 +261,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   useEffect(() => {
     const scene = new StudioScene(canvasRef.current!, rig);
     // Lets click tests find a model point on the screen.
-    Object.assign(canvasRef.current!, { studio: scene, locate: (p: Vec3) => rig.project(toThree(p)) });
+    Object.assign(canvasRef.current!, { locate: (p: Vec3) => rig.project(toThree(p)) });
     sceneRef.current = scene;
     const size = () => {
       const r = wrapRef.current!.getBoundingClientRect();

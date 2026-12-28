@@ -494,6 +494,8 @@ export const App: React.FC = () => {
       if (s.body) {
         const b = state.bodies.find((x) => x.name === s.body);
         if (!b) return false;
+        // Its faces and edges are on the way.
+        if (b.rough) return true;
         if (s.kind === 'face') return Boolean(findFace([bodyModel(b)], s));
         if (s.kind === 'edge') return Boolean(findEdge([bodyModel(b)], s));
         return s.kind !== 'vertex' || !s.point || bodyModel(b).verts.some((v) => v.distanceTo(toThree(s.point!)) < 1e-3);
@@ -509,7 +511,7 @@ export const App: React.FC = () => {
     };
     setSelection((list) => (list.every(there) ? list : list.filter(there)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version]);
+  }, [version, state.bodies.some((b) => b.rough)]);
 
   const applyConstraint = useCallback(
     (c: ConstraintTool, picks: SelectionItem[]): boolean => {

@@ -180,6 +180,8 @@ export type ValueBox =
       wrap?: 'half' | 'turn';
       /** Dimension asked for after this one. */
       then?: string;
+      /** An offset to look at once its size is there. */
+      free?: { source: string[]; made: string[] };
     };
 
 /** What the current tool would do, with an arrow to drag its size. */
@@ -2092,35 +2094,38 @@ export class SketchTools {
           : tool === 'sketchFillet'
           ? await this.run('sketch.fillet', { points: corners, radius: len(size) })
           : await this.run('sketch.chamfer.two_distance', { points: corners, distance: size, distance2: size });
-      let made: string[] = result.created?.dimensions || [];
-      const pair = tool === 'offset' && detail ? await this.freeOffset(picks.map((p) => p.curve!), result.created?.curves || []) : null;
-      if (pair) made = (await this.run('sketch.dimension', { entities: pair, value: len(size), text_at: view.dims[0].text })).result.created?.dimensions || [];
+      const made: string[] = result.created?.dimensions || [];
+      const free = tool === 'offset' ? { source: picks.map((p) => p.ref), made: result.created?.curves || [] } : undefined;
+      if (free && this.tool !== tool && made[0]) await this.freeOffset(made[0], free);
       if (!made[0] || !detail || this.tool !== tool) return;
       this.ask(made[0], {
         lit: tool === 'offset' ? [...picks.map((p) => p.ref), ...(result.created?.curves || [])] : undefined,
         then: tool === 'sketchChamfer' ? made[1] : undefined,
+        free,
       });
     });
     this.emit();
   }
 
-  /** An offset of something that can still move must be able to move it. Gives the two lines its size goes between. */
-  private async freeOffset(source: SketchCurve[], made: string[]): Promise<string[] | null> {
-    const ids = new Set(source.map((c) => String(c.id)));
-    const now = (this.detail!.curves || []).filter((c) => ids.has(String(c.id)));
+  /** An offset of something that can still move must be able to move it. */
+  private async freeOffset(id: string, { source, made }: { source: string[]; made: string[] }) {
+    const size = this.detail!.constraints?.find((k) => String(k.id) === id);
+    const now = (this.detail!.curves || []).filter((c) => source.includes(String(c.id)));
     const chain = (this.detail!.curves || []).filter((c) => made.includes(String(c.id)));
     const run = chainOf(now);
-    if (!run || now.every((c) => c.fully_constrained) || chain.length !== now.length) return null;
+    if (!size || !run || now.every((c) => c.fully_constrained) || chain.length !== now.length) return;
     // At a sharp corner every line would need a size of its own.
-    if (run.some((r, i) => i > 0 && !smooth(run[i - 1].c, r.c)) || (run.length > 2 && dist2(run[0].a, run[run.length - 1].b) < 1e-6 && !smooth(run[0].c, run[run.length - 1].c))) return null;
-    if (!chain.some((c) => c.type === 'line') || chain.some((c) => c.type !== 'line' && c.type !== 'arc')) return null;
+    if (run.some((r, i) => i > 0 && !smooth(run[i - 1].c, r.c)) || (run.length > 2 && dist2(run[0].a, run[run.length - 1].b) < 1e-6 && !smooth(run[0].c, run[run.length - 1].c))) return;
+    if (!chain.some((c) => c.type === 'line') || chain.some((c) => c.type !== 'line' && c.type !== 'arc')) return;
+    const shape = dimShape(this.detail!, size);
+    const at = this.detail!.dimText?.[id] ?? (shape ? dimTextAt(this.detail!, size, shape, this.px) : undefined);
     const from = await this.unbind(chain);
     const line = [...from].find(([c, o]) => c.type === 'line' && o);
-    return line ? [String(line[1]!.id), String(line[0].id)] : null;
+    if (line) await this.run('sketch.dimension', { entities: [String(line[1]!.id), String(line[0].id)], value: String(size.expression), text_at: at });
   }
 
   /** Opens the size box on a dimension a tool just made. */
-  private ask(id: string, more: { lit?: string[]; then?: string } = {}) {
+  private ask(id: string, more: { lit?: string[]; then?: string; free?: { source: string[]; made: string[] } } = {}) {
     const k = this.detail?.constraints?.find((c) => String(c.id) === id);
     const shape = k && dimShape(this.detail!, k);
     if (!shape) return;
@@ -2487,6 +2492,7 @@ export class SketchTools {
       } else if (withUnit(value, unit) !== box.value) {
         await this.run('parameters.change', { name: box.param, expression: box.wrap === 'turn' ? rest(withUnit(value, 'deg')) : box.wrap ? halved(withUnit(value)) : withUnit(value, unit) });
       }
+      if (box.mode === 'edit' && box.free) await this.freeOffset(box.id, box.free);
       if (box.mode === 'edit' && box.then) this.ask(box.then);
     });
     this.box = null;
@@ -2499,6 +2505,7 @@ export class SketchTools {
     if (box?.mode === 'edit' && box.fresh && this.tool === 'sketchFillet') {
       void this.enqueue(async () => void (await this.run('sketch.delete', { entities: [box.id] })));
     }
+    if (box?.mode === 'edit' && box.free) void this.enqueue(() => this.freeOffset(box.id, box.free!));
     this.box = null;
     this.picks = [];
     this.emit();

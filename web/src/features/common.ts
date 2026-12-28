@@ -47,6 +47,8 @@ export interface Ctx {
 export interface Step {
   command: string;
   params: Record<string, any>;
+  /** One of several of which some may come to nothing. */
+  may?: boolean;
 }
 
 export interface Build {
@@ -57,6 +59,8 @@ export interface Build {
   before?: Step[];
   /** Tried when the engine refuses `command`. */
   or?: Step;
+  /** Commands that prepare the engine and make no feature. */
+  setup?: Step[];
   /** Drawn into a sketch in space instead of running `command`. */
   steps?: Step[];
   arrow?: PreviewArrow | null;
@@ -282,6 +286,15 @@ export function seeds(v: Values, s: Sels): Record<string, any> | null {
   if (v.type === 'feature') return s.features?.length ? { features: s.features.map((f) => f.id) } : null;
   return s.faces?.length ? { faces: s.faces.map((f) => f.point), body: s.faces[0].body } : null;
 }
+
+/** A point pick as the engine follows it. */
+export function pointRef(s: SelectionItem): Record<string, any> {
+  if (s.kind === 'vertex') return { vertex: s.point, body: s.body };
+  if (s.kind === 'sketchPoint' && !s.space) return { sketch: s.sketch, point: s.ref };
+  return { point: s.point ?? [0, 0, 0] };
+}
+/** An edge or curve pick as construction commands take it. */
+export const lineRef = (s: SelectionItem): Record<string, any> => (s.kind === 'edge' ? { edge: s.point, body: s.body } : s.kind === 'sketchCurve' ? { sketch: s.sketch, curve: s.ref } : { face: s.point, body: s.body });
 
 export const facePoints = (list: SelectionItem[]) => list.map((f) => f.point);
 /** Edges, with a face standing for all the edges around it. */

@@ -31,12 +31,12 @@ const ORIGIN = {
 };
 const place = (f, [x, y]) => f.origin.map((o, i) => o + f.x_dir[i] * x + f.y_dir[i] * y);
 
-/** Curves in space, which the engine only counts the points of: sketch id -> { curve id -> points }. */
+/** Curves in space, which the engine only counts the points of: sketch id -> { curve id -> { pts, construction } }. */
 export function readWires(file) {
   const doc = JSON.parse(readZip(file).get('document.json')().toString('utf8'));
   const out = {};
   for (const f of doc.features || []) {
-    for (const w of f.sketch?.wires || []) (out[f.id] ||= {})[w.id] = w.pts;
+    for (const w of f.sketch?.wires || []) (out[f.id] ||= {})[w.id] = { pts: w.pts, ...(w.construction ? { construction: true } : {}) };
   }
   return out;
 }
@@ -66,7 +66,7 @@ export function readImages(file, dir, sketchOf) {
       const frame = c.plane?.plane || ORIGIN[c.plane?.name];
       if (!frame) return [];
       const [w, h] = [c.width / 2, (c.height ?? (c.width * c.pixels[1]) / c.pixels[0]) / 2];
-      const t = ((c.angle || 0) * Math.PI) / 180;
+      const t = c.angle || 0;
       const flip = c.flip ? -1 : 1;
       const turn = (x, y) => place(frame, [c.center[0] + flip * x * Math.cos(t) - y * Math.sin(t), c.center[1] + flip * x * Math.sin(t) + y * Math.cos(t)]);
       corners = [turn(-w, -h), turn(w, -h), turn(-w, h)];

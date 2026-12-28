@@ -42,6 +42,7 @@ export const api = {
     before?: PreviewRequest['before'];
     or?: PreviewRequest['or'];
     steps?: PreviewRequest['steps'];
+    setup?: PreviewRequest['setup'];
     editing: number | null;
   }) =>
     requestJson<{ result: Record<string, any>; state: AppState }>('/api/feature/commit', {

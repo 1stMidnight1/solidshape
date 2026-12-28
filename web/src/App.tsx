@@ -10,6 +10,7 @@ import { ContextMenu } from './components/ContextMenu';
 import { SearchPalette } from './components/SearchPalette';
 import { UtilityPanel, type Section } from './components/UtilityPanels';
 import { FEATURES, planeFrame, planeRef } from './features/defs';
+import { tracesOfDetail } from './features/trace';
 import { FeatureDialog } from './features/FeatureDialog';
 import { TextDialog } from './features/TextDialog';
 import { SketchDialog } from './features/SketchDialog';
@@ -569,6 +570,13 @@ export const App: React.FC = () => {
 
   /* ------------------------------------------------------------ what is shown */
 
+  const newPicture = (session && feature.preview?.picture) || null;
+  const pictures = useMemo(() => {
+    const rest = (state?.images || []).filter((p) => !session?.editing || p.sketch !== session.editing.id);
+    return newPicture ? [...rest, { ...newPicture, sketch: null }] : rest;
+  }, [state?.images, newPicture, session?.editing]);
+  const inSpace = feature.preview?.drawn;
+  const drawn = useMemo(() => (inSpace ? tracesOfDetail(inSpace).map((t) => t.pts) : null), [inSpace]);
   const shown = useMemo(() => {
     const hidden = new Set(state.bodies.filter((b) => !b.visible).map((b) => b.name));
     const vis = (list: BodySnapshot[]) => list.filter((b) => !hidden.has(b.name));
@@ -793,13 +801,13 @@ export const App: React.FC = () => {
                 sketch={sketch}
                 bodies={shown.bodies}
                 ghosts={shown.ghosts}
-                wires={(session && feature.preview?.wires) || null}
+                wires={drawn}
                 pickBodies={shown.base}
                 timeline={state.timeline}
                 planes={planes}
                 hiddenPlanes={state.hiddenPlanes}
                 sketches={state.sketches}
-                images={state.images}
+                images={pictures}
                 shownSketches={drawnSketches}
                 activeSketch={inSketch && !moving ? state.activeSketchDetail : null}
                 theme={theme}

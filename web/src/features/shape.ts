@@ -96,6 +96,12 @@ function hits(o: Vec3, d: Vec3, t: Tri): number | null {
   const k = dot(e2, q) / det;
   return k > 1e-6 ? k : null;
 }
+/** Where a ray first meets a body. */
+export function rayHit(b: BodySnapshot, o: Vec3, d: Vec3): Vec3 | null {
+  let near = Infinity;
+  for (const t of trisOf(b)) near = Math.min(near, hits(o, d, t) ?? Infinity);
+  return near === Infinity ? null : add(o, d, near);
+}
 const WAYS: Vec3[] = [[1, 0.013, 0.007], [-1, 0.011, -0.009], [0.012, 1, 0.008], [0.009, -1, -0.011], [0.007, 0.012, 1], [-0.01, 0.008, -1]];
 /** The roomiest point that is shut in by surfaces on every side. */
 export function insidePoint(list: BodySnapshot[]): Vec3 | null {
@@ -124,15 +130,23 @@ export function insidePoint(list: BodySnapshot[]): Vec3 | null {
 export function pointBeside(a: BodySnapshot, b: BodySnapshot, front: boolean): Vec3 | null {
   const other = trisOf(b);
   let best: { d: number; p: Vec3 } | null = null;
-  for (const t of trisOf(a)) {
+  // Flat surfaces have few, large triangles: look all over them.
+  const own = trisOf(a);
+  const N = own.length < 50 ? 12 : own.length < 1000 ? 4 : 1;
+  const spots = own.flatMap((t) => {
+    const out: Vec3[] = [];
+    for (let i = 0; i < N; i++) for (let j = 0; j < N - i; j++) out.push(add(add(t.a, sub(t.b, t.a), (i + 1 / 3) / N), sub(t.c, t.a), (j + 1 / 3) / N));
+    return out;
+  });
+  for (const mid of spots) {
     let near: { d: number; side: number } | null = null;
     for (const o of other) {
-      const d = size(sub(t.mid, o.mid));
-      if (!near || d < near.d) near = { d, side: dot(sub(t.mid, o.a), o.n) };
+      const d = size(sub(mid, o.mid));
+      if (!near || d < near.d) near = { d, side: dot(sub(mid, o.a), o.n) };
     }
     if (!near || near.side > 0 !== front || Math.abs(near.side) < 1e-6) continue;
     const d = Math.abs(near.side);
-    if (!best || d > best.d) best = { d, p: t.mid };
+    if (!best || d > best.d) best = { d, p: mid };
   }
   return best?.p ?? null;
 }

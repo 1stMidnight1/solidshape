@@ -176,7 +176,7 @@ export interface SketchDetail {
   constraints?: Array<{ id?: string; name?: string; type?: string; [k: string]: unknown }>;
   failing?: unknown[];
   /** Curves in space. */
-  wires?: Array<{ id: string; start: Vec3; end: Vec3; link?: string | null; points?: number; pts?: Vec3[] }>;
+  wires?: Array<{ id: string; start: Vec3; end: Vec3; link?: string | null; points?: number; pts?: Vec3[]; construction?: boolean }>;
   /** Texts and things brought in from outside. */
   links?: Array<{ id: string; kind: string; source: { text?: string; font?: string; height?: number; style?: { bold?: boolean; italic?: boolean; path?: string } } }>;
   [k: string]: unknown;
@@ -444,7 +444,8 @@ export interface PreviewRequest {
   params: Record<string, unknown>;
   before?: Array<{ command: string; params: Record<string, unknown> }>;
   or?: { command: string; params: Record<string, unknown> };
-  steps?: Array<{ command: string; params: Record<string, unknown> }>;
+  steps?: Array<{ command: string; params: Record<string, unknown>; may?: boolean }>;
+  setup?: Array<{ command: string; params: Record<string, unknown> }>;
   editing?: { id: number; position: number } | null;
   finalPreview?: boolean;
   /** Same shape as its own body: the translucent tool volume of Add, Remove and Intersect. */
@@ -456,8 +457,10 @@ export interface PreviewResponse {
   stale?: boolean;
   bodies?: BodySnapshot[] | null;
   ghostBodies?: BodySnapshot[];
-  /** Curves in space it makes. */
-  wires?: Vec3[][] | null;
+  /** The sketch in space it makes. */
+  drawn?: SketchDetail | null;
+  /** The picture it puts on a face. */
+  picture?: PictureItem | null;
   feature?: number | null;
   created?: string[];
   error?: string | null;

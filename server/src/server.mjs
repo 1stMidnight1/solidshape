@@ -565,6 +565,7 @@ async function collectFullState() {
       detail = await bridge.execute('sketch.inspect', { sketch: sid });
       markHelpers(detail, sid);
       markUsed(detail, sid);
+      if (tm().built[sid]?.steps) markDrawn(detail);
     } catch {
       detail = null;
     }
@@ -646,33 +647,72 @@ async function addWires(br, details, save, file) {
   try {
     await save();
     const wires = readWires(file);
-    for (const d of details) for (const w of d?.wires || []) w.pts = wires[d.id]?.[w.id] || [w.start, w.end];
+    for (const d of details) for (const w of d?.wires || []) Object.assign(w, { pts: [w.start, w.end], ...wires[d.id]?.[w.id] });
   } catch (e) {
     console.warn('[wires]', e.message);
   }
 }
 
 /** Puts in what earlier steps of the same feature made: "$0" is the first curve of the first step. */
-const fillIn = (value, made) =>
+const fillIn = (value, made, places) =>
   Array.isArray(value)
-    ? value.flatMap((v) => (typeof v === 'string' && /^\$\d+\*$/.test(v) ? made[Number(v.slice(1, -1))] || [] : [fillIn(v, made)]))
+    ? value.flatMap((v) => (typeof v === 'string' && /^\$\d+\*$/.test(v) ? made[Number(v.slice(1, -1))] || [] : [fillIn(v, made, places)]))
     : value && typeof value === 'object'
-    ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillIn(v, made)]))
+    ? value.along
+      ? places(made[Number(value.along.slice(1))]?.[0], value.t)
+      : Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillIn(v, made, places)]))
     : typeof value === 'string'
-    ? value.replace(/^\$(\d+)(?=$|\.)/, (_, n) => made[Number(n)]?.[0] ?? '')
+    ? value.replace(/^\$(\d+)!$/, (_, n) => made[Number(n)]?.link ?? '').replace(/^\$(\d+)(?=$|\.)/, (_, n) => made[Number(n)]?.[0] ?? '')
     : value;
 
+/** A point part of the way along a list of points. */
+function alongPoints(pts, t) {
+  const steps = pts.slice(1).map((p, i) => Math.hypot(...p.map((x, k) => x - pts[i][k])));
+  let left = steps.reduce((a, b) => a + b, 0) * t;
+  for (const [i, l] of steps.entries()) {
+    if (left <= l && l > 0) return pts[i].map((x, k) => x + ((pts[i + 1][k] - x) * left) / l);
+    left -= l;
+  }
+  return pts[pts.length - 1];
+}
+
+/** Curves of such a feature that happen to lie in the ground plane come as links in it; they are the feature all the same. */
+function markDrawn(detail) {
+  for (const c of [...(detail?.curves || []), ...(detail?.points || [])]) c.used = true;
+}
 /** Draws the curves of a feature that is a sketch in space. */
 async function drawSteps(br, steps) {
   const made = [];
+  let failed = null;
+  let wires = null;
+  const places = (id, t) => {
+    const pts = wires?.[id]?.pts;
+    if (!pts) throw new Error('The curve it starts from has no points.');
+    return alongPoints(pts, t);
+  };
   for (const s of steps) {
-    const r = await br.execute(s.command, fillIn(s.params, made));
-    made.push(r?.created?.wires || r?.wires || r?.created?.points3d || []);
+    if (!wires && JSON.stringify(s.params).includes('"along"')) {
+      const file = br === bridge ? PREVIEW_SYNC_FILE : PREVIEW_WIRES_FILE;
+      const open = (await br.inspect(false))?.active_sketch;
+      await br.execute('file.save_as', { path: file, overwrite: true });
+      wires = readWires(file)[open];
+    }
+    try {
+      const r = await br.execute(s.command, fillIn(s.params, made, places));
+      made.push(Object.assign([...(r?.created?.wires || r?.wires || []), ...(r?.created?.curves || [])], { link: r?.link ?? r?.links?.[0]?.link }));
+    } catch (e) {
+      // Of a set of pairs, some may not meet.
+      if (!s.may) throw e;
+      failed = e;
+      made.push([]);
+    }
   }
+  if (failed && !made.some((m) => m.length)) throw failed;
 }
 
 /** Runs a feature: one command, a sketch in space, or a few commands of which the last one gives it its name. */
-async function runFeature(br, { command, params = {}, before = [], or, steps }, name) {
+async function runFeature(br, { command, params = {}, before = [], or, steps, setup = [] }, name) {
+  for (const s of setup) await br.execute(s.command, s.params);
   if (steps) {
     const made = await br.execute('sketch.create3d', name ? { name } : {});
     try {
@@ -683,6 +723,17 @@ async function runFeature(br, { command, params = {}, before = [], or, steps }, 
     }
     await br.execute('sketch.finish', {});
     return { feature: made.sketch, created_bodies: [], parts: [] };
+  }
+  if (command === 'canvas.decal') {
+    // The picture itself is no step of the timeline; the sketch that frames it is.
+    const { canvas } = await br.execute(command, params);
+    try {
+      const { sketch } = await br.execute('canvas.frame_sketch', { canvas, ...(name ? { name } : {}) });
+      return { feature: sketch, canvas, created_bodies: [], parts: [] };
+    } catch (e) {
+      await br.execute('canvas.delete', { canvas }).catch(() => {});
+      throw e;
+    }
   }
   const parts = [];
   try {
@@ -721,7 +772,8 @@ async function followCurves(sketch, from, to) {
 }
 
 /** Changes a feature made with `runFeature`, keeping its place and its id. */
-async function changeFeature(id, { command, params = {}, before = [], or, steps }) {
+async function changeFeature(id, { command, params = {}, before = [], or, steps, setup = [] }) {
+  for (const s of setup) await bridge.execute(s.command, s.params);
   const redefine = () => {
     const run = (s) => bridge.execute('timeline.redefine', { feature: id, command: s.command, params: s.params });
     return run({ command, params }).catch((e) => (or ? run(or).catch(() => Promise.reject(e)) : Promise.reject(e)));
@@ -741,6 +793,12 @@ async function changeFeature(id, { command, params = {}, before = [], or, steps 
     const now = await bridge.execute('sketch.inspect', { sketch: id });
     await followCurves(id, (old.wires || []).map((w) => w.id), (now.wires || []).map((w) => w.id));
     return { feature: id };
+  }
+  if (command === 'canvas.decal') {
+    const made = await runFeature(bridge, { command, params });
+    if (tm().built[id]?.canvas != null) await bridge.execute('canvas.delete', { canvas: tm().built[id].canvas }).catch(() => {});
+    await bridge.execute('timeline.delete', { features: [id] });
+    return made;
   }
   const had = tm().parts[id] || [];
   if (had.length !== before.length) {
@@ -786,7 +844,7 @@ async function openPreviewSnapshot(position) {
  * never touched. `ghost` runs the same shape as its own body, for the translucent tool volume that
  * Add, Remove and Intersect show.
  */
-async function computePreview({ command, params = {}, before = [], or, steps, editing = null, finalPreview = false, ghost = null }) {
+async function computePreview({ command, params = {}, before = [], or, steps, setup, editing = null, finalPreview = false, ghost = null }) {
   const mySeq = ++previewSeq;
   await bridge.runSerial(() => syncPreviewFile());
   if (mySeq !== previewSeq) return { stale: true };
@@ -800,14 +858,22 @@ async function computePreview({ command, params = {}, before = [], or, steps, ed
       result = { ...result, feature: editing.id };
     } else {
       await openPreviewSnapshot(editing ? editing.position - 1 : null);
-      result = await runFeature(previewBridge, { command, params, before, or, steps });
+      result = await runFeature(previewBridge, { command, params, before, or, steps, setup });
     }
     const { bodies } = await snapshotBodiesFrom(previewBridge, true);
-    let wires = null;
+    let drawn = null;
+    let picture = null;
+    if (command === 'canvas.decal') {
+      await previewBridge.execute('file.save_as', { path: PREVIEW_WIRES_FILE, overwrite: true });
+      const detail = await previewBridge.execute('sketch.inspect', { sketch: result.feature });
+      fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+      picture = readImages(PREVIEW_WIRES_FILE, UPLOAD_DIR, (id) => (id === result.feature ? detail : null)).find((i) => i.sketch === result.feature) || null;
+    }
     if (steps) {
       const detail = await previewBridge.execute('sketch.inspect', { sketch: result.feature });
       await addWires(previewBridge, [detail], () => previewBridge.execute('file.save_as', { path: PREVIEW_WIRES_FILE, overwrite: true }), PREVIEW_WIRES_FILE);
-      wires = (detail.wires || []).map((w) => w.pts);
+      markDrawn(detail);
+      drawn = detail;
     }
     if (mySeq !== previewSeq) return { stale: true };
 
@@ -825,7 +891,8 @@ async function computePreview({ command, params = {}, before = [], or, steps, ed
     return {
       ok: true,
       bodies,
-      wires,
+      drawn,
+      picture,
       ghostBodies,
       feature: result?.feature ?? null,
       created: result?.created_bodies || [],
@@ -1002,14 +1069,22 @@ const server = http.createServer(async (req, res) => {
         if (body.editing != null) {
           result = await changeFeature(body.editing, body);
           id = body.editing;
+          if (result?.canvas != null) {
+            delete tm().featureUi[id];
+            delete tm().built[id];
+            id = result.feature;
+          }
           if (body.name) await bridge.execute('timeline.rename', { feature: id, name: body.name }).catch(() => {});
         } else {
           result = await runFeature(bridge, body, body.name);
           id = result?.feature;
           if (result.parts?.length) tm().parts[id] = result.parts;
         }
-        if (id != null) tm().built[id] = body.steps ? { steps: body.steps } : { command: body.command, params: body.params || {} };
-        if (body.command === 'canvas.decal') tm().pictures = true;
+        if (id != null) tm().built[id] = body.steps ? { steps: body.steps } : { command: body.command, params: body.params || {}, ...(result?.canvas != null ? { canvas: result.canvas } : {}) };
+        if (body.command === 'canvas.decal') {
+          tm().pictures = true;
+          fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+        }
         if (id != null && body.ui) tm().featureUi[id] = body.ui;
         for (const sid of body.consumes || []) tm().hiddenSketches.add(Number(sid));
         syncedPreviewKey = null;

@@ -89,7 +89,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
 
   // Live preview, rerun whenever what would be sent changes.
   const editing = session?.editing ?? null;
-  const key = build ? JSON.stringify([build.command, build.params, build.before, build.steps, editing, final]) : '';
+  const key = build ? JSON.stringify([build.command, build.params, build.before, build.steps, build.setup, editing, final]) : '';
   useEffect(() => {
     if (!build) {
       stopPreview();
@@ -117,6 +117,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
             before: build.before,
             or: build.or,
             steps: build.steps,
+            setup: build.setup,
             editing: editing && { id: editing.id, position: editing.position },
             finalPreview: final,
             ghost: tool ? { command: build.command, params: { ...rest, operation: 'new_body' } } : null,
@@ -309,6 +310,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         before: build.before,
         or: build.or,
         steps: build.steps,
+        setup: build.setup,
         editing: session.editing?.id ?? null,
       });
       onState(r.state);

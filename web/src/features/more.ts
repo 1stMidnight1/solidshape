@@ -31,6 +31,7 @@ import {
 } from './common';
 import { bodyOf, closes, dot, edgesOf, facesBeside, insidePoint, isSurface, pointBeside, rimOf, roundFace, size, sub } from './shape';
 import { frameNormal, isDrawn } from '../viewer/sketchGeom';
+import { inOrder, tracesOf } from './trace';
 
 /* ---------------------------------------------------------------- pieces */
 
@@ -53,6 +54,13 @@ export function curvesOf(c: Ctx, s: SelectionItem): string[] {
   const d = detailOf(c, s.sketch);
   return [...(d?.curves || []).filter((k) => isDrawn(k) && !k.construction).map((k) => String(k.id)), ...(d?.wires || []).map((w) => w.id)];
 }
+/** Picked curves from one end to the other, as a path takes them. */
+export function pathOf(c: Ctx, list: SelectionItem[]): Record<string, any> {
+  if (list[0].kind === 'edge') return { path_body: list[0].body, path_edges: list.map((e) => e.point) };
+  const refs = inOrder(list.flatMap((s) => tracesOf(c, s).map((t) => ({ ...t, ref: { sketch: s.sketch!, curve: t.ref!.curve } })))).map((t) => t.ref!);
+  const one = refs.every((r) => r.sketch === refs[0].sketch);
+  return { path_sketch: refs[0]?.sketch ?? list[0].sketch, path: one ? refs.map((r) => r.curve) : refs };
+}
 /** One picked edge, sketch curve or whole sketch as the engine takes a chain. */
 export const chainRef = (c: Ctx, s: SelectionItem) => (s.kind === 'edge' ? { body: s.body, edges: [s.point] } : { sketch: s.sketch, curves: curvesOf(c, s) });
 export const sketchesOf = (list: SelectionItem[] = []) => [...new Set(list.filter((s) => s.sketch != null).map((s) => s.sketch!))];
@@ -65,7 +73,7 @@ export function flat(c: Ctx, s: SelectionItem): { origin: Vec3; normal: Vec3 } |
 const planeOrFace = (c: Ctx, s: SelectionItem) => (s.kind === 'face' ? { origin: s.point, normal: s.normal } : planeRef(c, s));
 
 /** A new surface, sewn onto the merge scope when the dialog says Add. */
-function surface(v: Values, s: Sels, c: Ctx, command: string, params: Record<string, any>, more: Partial<Build> = {}): Build {
+export function surface(v: Values, s: Sels, c: Ctx, command: string, params: Record<string, any>, more: Partial<Build> = {}): Build {
   const body_name = nextSurface(c);
   if (v.op !== 'add') return { command, params: { ...params, ...(c.editing ? {} : { body_name }) }, op: 'new', consumes: [], ...more };
   const targets = v.mergeAll ? c.bodies.filter(isSurface).map((b) => b.name) : bodyNames(s.scope);
@@ -154,9 +162,9 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       if (closes(list)) {
         // Copies are sewn, so that the surfaces can stay.
         if (v.keep) before.push({ command: 'solid.move', params: { bodies: names, translate: [0, 0, 0], copy: true } });
-        made = { command: 'surface.stitch', params: { bodies: names, ...(v.op === 'new' && !v.keep ? { body_name: part } : {}) } };
+        made = { command: 'surface.stitch', params: { bodies: v.keep ? names.map((n) => `${n} (2)`) : names, body_name: part } };
         if (v.op === 'new') return { ...made, before, op: 'modify', consumes: [] };
-        return { before: [...before, made], command: 'solid.combine', params: combine(v, s, c, names[0]), op: 'modify', consumes: [] };
+        return { before: [...before, made], command: 'solid.combine', params: combine(v, s, c, part), op: 'modify', consumes: [] };
       }
       const at = insidePoint(list);
       if (!at) return 'These surfaces do not shut in a space.';
@@ -305,8 +313,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       if (!seed || !path.length) return null;
       const { join, ...rest } = seed;
       const params: Record<string, any> = { ...rest, count: count(v.n), orientation: v.orient, flip: v.flip, ...skipped(v) };
-      if (path[0].kind === 'edge') Object.assign(params, { path_body: path[0].body, path_edges: path.map((e) => e.point) });
-      else Object.assign(params, { path_sketch: path[0].sketch, path: path.flatMap((e) => curvesOf(c, e)) });
+      Object.assign(params, pathOf(c, path));
       Object.assign(params, v.spacing === 'equal' ? { even_spacing: true } : { spacing: v.dist });
       const b: Build = { command: 'solid.pattern.path', params, op: v.type === 'part' ? 'new' : 'modify', flip: 'flip', consumes: sketchesOf(path) };
       if (!join) return b;

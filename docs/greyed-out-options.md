@@ -20,7 +20,6 @@ Every option and tool that is greyed out in SolidShape, checked against SolidCra
 | 4 | Sheet metal loft | Turns a finished surface or solid into sheet metal (`sheet.convert`); each bend needs its real radius | Offer "Convert a loft surface" and test how well round-to-square ducts unfold |
 | 5 | Cut list | A bill of materials that counts equal members (`assembly.bom`) | Build a table panel with length, profile and count |
 | 8 | Tag, Query variable | Named selections (`named_selection.*`), which are lists and not live queries | Leave out until you miss them |
-| 10 | Drawings | SolidCraft has its own, with views, dimensions and sheets | Being built |
 
 ### Options in dialogs
 
@@ -86,6 +85,7 @@ These stay checked or unchecked, and the tooltip says why.
 | Derived | Parts of another Part Studio of the document, with other values for its variables if you like. It takes all solid parts of the studio; sketches, surfaces and single parts cannot be chosen. The parts follow the studio they come from when this one is opened |
 | Configurations | A table of configurations with a value for each variable and a check mark for each feature that not all of them have. The one on screen is chosen above the feature list, and a derived part can use any of them. Lists and check boxes as inputs of their own, as in Onshape, are not there |
 | Assemblies | A tab that holds instances of the Part Studios and assemblies of the document, with SolidCraft's joints: rigid, revolute, slider, cylindrical, pin slot, planar and ball. A joint is made from two picked faces, edges or corners, not from mate connectors. Also limits, gear, rack, screw and motion link relations, rigid groups, dragging parts, a bill of materials and interference detection. An inserted assembly moves as one piece |
+| Drawings | A tab with a drawing of a Part Studio or an assembly, laid out by SolidCraft: base, projected, auxiliary, section and detail views; dimensions with tolerances; notes, center marks, center lines and balloons; parts list; several sheets with their title blocks; PDF, DXF, SVG and PNG. It follows the model when it is opened. Not there: taking over dimensions from the model, geometric tolerances, surface finish and weld symbols, broken and stepped section views, hole tables |
 | Composite part | The whole tool, open and closed. It only exists in SolidShape's parts list, so undo does not reach it |
 | Extrude | Direction, also at an angle to the sketch; start and second end on any entity |
 | Sweep | Lock profile faces |

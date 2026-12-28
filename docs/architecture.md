@@ -116,6 +116,15 @@ An assembly is a tab of its own type whose file holds linked components. The sta
 - **Dragging** shows every step in the preview engine; letting go makes it one step in the document.
 - **An inserted assembly** comes in without its structure, as one rigid component.
 
+## Drawings
+
+A drawing is a tab of its own type. Its file holds one linked component, the studio or assembly that is drawn, and one SolidCraft drawing (`server/src/drawing.mjs`). The state gets the slot `drawing`: the sheets, what is on the open one with its place on paper, and the sheet as SVG.
+
+- **The engine draws, the browser shows.** `SheetView` puts the SVG on the page as it is. Nothing is laid out twice, so the screen, the PDF and the DXF agree. An unseen copy with wide lines takes the clicks.
+- **Names.** The engine names things in base 32 letters and writes the same number in digits into the SVG.
+- **A click on a line** is answered by `drawing.scene.line`, which gives the edge of the model behind it. `measure` turns one or two such clicks into a dimension and asks for it with `dry_run`, which is also the preview.
+- **Open and closed.** The model waits while its drawing is open. `showTab` closes the drawing before it brings the linked part up to date and then opens it again. The preview engine rests in the meantime.
+
 ## What is read and sent
 
 After a change only what is new is read from the engine and sent to the browser (`server/src/cache.mjs`):

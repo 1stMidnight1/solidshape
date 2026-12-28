@@ -72,6 +72,21 @@ others) are worked out again when something earlier in the list changes.
 | Bill of materials | `assembly.bom` |
 | Interference detection | `inspect.interference` |
 
+## Drawings
+
+| Tool | SolidCraft command |
+|---|---|
+| Create drawing | `component.insert_design`, `drawing.create` |
+| Insert, Projected, Auxiliary, Section, Detail view | `drawing.view.base`, `.projected`, `.auxiliary`, `.section`, `.detail` |
+| Edit view | `drawing.view.edit` |
+| Dimension | `drawing.scene.line` finds what was clicked, `drawing.dimension.add` measures it |
+| Text, tolerance and type of a dimension | `drawing.dimension.edit` |
+| Note, Center mark, Center line, Balloon | `drawing.note.add`, `drawing.center_mark.add`, `drawing.center_line.between`, `drawing.balloon.add` |
+| Parts list | `drawing.table.add` |
+| Move, Delete | `drawing.object.move`, `selection.delete` |
+| Sheets, title block, projection | `drawing.sheet.add`, `drawing.sheet.set`, `drawing.set` |
+| Export | `drawing.export` |
+
 ## Not possible with SolidCraft 0.75.0
 
 1. Custom features (FeatureScript); SolidCraft has its own scripts and plugins instead
@@ -84,4 +99,4 @@ others) are worked out again when something earlier in the list changes.
 
 ## Not built yet
 
-SolidCraft has these or something close: drawings, Query variable, Tag, Cut list, and in sheet metal Form, Loft, Make joint, Corner and Bend relief.
+SolidCraft has these or something close: Query variable, Tag, Cut list, and in sheet metal Form, Loft, Make joint, Corner and Bend relief.

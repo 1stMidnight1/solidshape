@@ -3,9 +3,9 @@ import { bodyModel } from '../viewer/bodyModel';
 import { throughAll } from '../viewer/pick';
 import { toCad } from '../viewer/rig';
 import { Basis, frameNormal, sketchFrame } from '../viewer/sketchGeom';
-import { type Values, type Option, type Field, type Ctx, type FeatureDef, approx, signed, count, detailOf, planeRef, planeFrame, bodyNames, type Profile, profile, centroidOf, along, operation, adaptOp, GAP, LOFT_MAGNITUDE, LOFT_ENDS, bodyTabs, isoField, isoOf, OP_TABS, PROFILES, PLANAR, AXIS, scope, opOf, axisRef, patternFields, seedBox, seeds, facePoints, edgeRefs, edgeArrow, direction, lineRef, pointRef, type Build, type Sels, type Step } from './common';
+import { type Values, type Option, type Field, type Ctx, type FeatureDef, approx, signed, count, detailOf, planeRef, planeFrame, bodyNames, type Profile, profile, centroidOf, along, operation, adaptOp, GAP, LOFT_MAGNITUDE, LOFT_ENDS, bodyTabs, isoField, isoOf, OP_TABS, PROFILES, PLANAR, AXIS, scope, opOf, axisRef, patternFields, seedBox, seeds, facePoints, edgeRefs, edgeMid, inTurns, edgeArrow, direction, lineRef, pointRef, type Build, type Sels, type Step } from './common';
 import { curvesOf, flat, MORE, nextSurface, pathOf, sketchesOf, skipField, skipped, surface, WAY } from './more';
-import { CURVE_FEATURES, connectorFrame } from './curves';
+import { CURVE_FEATURES, connectorAt, shifted } from './curves';
 import { JOINT } from './joints';
 import { METAL_FEATURES } from './metal';
 import { bodyOf, dot, facesBeside, edgesOf, isSurface, normalAt, rayHit, tangentFaces, size, sub, unit } from './shape';
@@ -27,6 +27,20 @@ function wallCurves(list: SelectionItem[] | undefined, c: Ctx): Profile | string
   const at = tracesOf(c, list[0])[0]?.pts;
   return { params: { sketch: id, curves }, consumes: [id], origin: at?.[at.length >> 1] ?? frame.origin, normal: frameNormal(frame) };
 }
+/** A mate connector, or anything that makes one by itself: a hole's edge, a corner, the middle of a face. */
+const CONNECTOR: Accept = { kinds: ['sketchCurve', 'edge', 'face', 'vertex', 'sketchPoint', 'origin', 'plane'] };
+const NOT_MOVED = (key: string) => ({ [`${key}Move`]: false, [`${key}X`]: '0 mm', [`${key}Y`]: '0 mm', [`${key}Z`]: '0 mm', [`${key}About`]: 'z', [`${key}Angle`]: '0 deg' });
+const moveConnector = (key: 'from' | 'to'): Field => ({
+  t: 'check', key: `${key}Move`, label: key === 'from' ? 'Move from connector' : 'Move to connector',
+  kids: [
+    { t: 'num', key: `${key}X`, label: 'X', unit: 'mm' },
+    { t: 'num', key: `${key}Y`, label: 'Y', unit: 'mm' },
+    { t: 'num', key: `${key}Z`, label: 'Z', unit: 'mm' },
+    { t: 'select', key: `${key}About`, label: 'Rotate about', options: ['x', 'y', 'z'].map((id) => ({ id, label: id.toUpperCase() })) },
+    { t: 'num', key: `${key}Angle`, label: 'Rotation angle', unit: 'deg' },
+  ],
+});
+
 const WALLS: Accept = { kinds: ['sketchCurve', 'region'] };
 const wallBox = (v: Values, verb: string): Field =>
   v.body === 'solid'
@@ -551,7 +565,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       }
       const edges = edgeRefs(s.edges, c);
       if (!edges.length) return null;
-      const params: Record<string, any> = { edges, radius: v.radius, tangent_chain: v.tangent, overflow: v.overflow ? 'keep_edges' : 'rolling_ball', ...(v.smooth ? { corner: 'g2' } : {}) };
+      const params: Record<string, any> = { edges, radius: v.radius, tangent_chain: v.tangent, overflow: v.overflow ? 'keep_edges' : 'roll_past', ...(v.smooth ? { corner: 'g2' } : {}) };
       if ([v.asym, v.variable, v.measure === 'width', v.control === 'curvature'].filter(Boolean).length > 1) return 'SolidCraft takes one of Width, Curvature, Asymmetric and Variable at a time.';
       if (v.measure === 'width') params.type = 'chord';
       if (v.control === 'curvature') params.type = 'curvature';
@@ -567,14 +581,30 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         const mid = String(v.mids || '').split(/[,;]/).map((t) => t.match(/^\s*(0?\.\d+)\s*[:=]\s*(.+?)\s*$/)).filter((m): m is RegExpMatchArray => Boolean(m)).map((m) => [Number(m[1]), /^[\d.]+$/.test(m[2]) ? `${m[2]} mm` : m[2]]);
         Object.assign(params, { type: 'variable', radius2: v.endRadius, smooth: v.transition, ...(from ? { start: from } : {}), ...(mid.length ? { mid } : {}) });
       }
+      // Rounds that run past the end of a short edge only build before the edges beside them are rounded.
+      const ahead = new Set(v.ahead as string[] | undefined);
+      const early = params.type || !ahead.size ? [] : edges.filter((e) => ahead.has(edgeKey(e, c)));
+      const steps: Step[] = early.length
+        ? inTurns([early, edges.filter((e) => !early.includes(e))], c).map(({ edges, body }) => ({ command: 'solid.fillet', params: { ...params, edges, ...(body ? { body } : {}) } }))
+        : [{ command: 'solid.fillet', params }];
       return {
-        command: 'solid.fillet',
-        params,
+        ...steps[steps.length - 1],
+        ...(steps.length > 1 ? { before: steps.slice(0, -1) } : {}),
         op: 'modify',
         arrow: edgeArrow(s.edges[0], c),
         drag: 'radius',
         consumes: [],
       };
+    },
+    mend: (v, s, c, error) => {
+      const at = /leaves the face it rolls on/.test(error) && error.match(/at the edge at \(([-\d.]+), ([-\d.]+), ([-\d.]+)\)/)?.slice(1).map(Number);
+      const ahead = (v.ahead as string[] | undefined) ?? [];
+      if (!at || v.type === 'full' || ahead.length >= 40) return null;
+      const edges = edgeRefs(s.edges, c);
+      const e = edges.find((x) => Math.hypot(...(edgeMid(x, c) ?? [Infinity]).map((n, i) => n - at[i])) < 0.01);
+      // Its like elsewhere, such as the other side of a pocket, would be refused next.
+      const more = e ? edges.filter((x) => alike(x, e, c)).map((x) => edgeKey(x, c)).filter((k) => !ahead.includes(k)) : [];
+      return !more.length || ahead.length + more.length >= edges.length ? null : { ahead: [...ahead, ...more] };
     },
   },
 
@@ -615,11 +645,10 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
           ...(v.type === 'angle' ? { angle: v.angle, flip } : {}),
         },
       });
-      const same = (a: { body?: unknown; index?: unknown }, b: { body?: unknown; index?: unknown }) => a.body === b.body && a.index === b.index;
+      const same = (a: { body: string; index: number }, b: { body: string; index: number }) => a.body === b.body && a.index === b.index;
       const other = v.type === 'equal' ? [] : edgeRefs(s.overrides || [], c);
       const rest = edges.filter((e) => !other.some((o) => same(o, e)));
-      const steps = [...(rest.length ? [cut(rest, v.flip)] : []), // Found by place: the first cut gives the edges new numbers.
-        ...(other.length ? [cut(s.overrides.map((x) => x.point), !v.flip, s.overrides[0].body)] : [])];
+      const steps = inTurns([rest, other], c).map(({ turn, edges, body }) => cut(edges, turn ? !v.flip : v.flip, body));
       return {
         ...steps[steps.length - 1],
         ...(steps.length > 1 ? { before: steps.slice(0, -1) } : {}),
@@ -1002,9 +1031,12 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   transform: {
     title: 'Transform',
     icon: 'transform',
-    defaults: { type: 'line', x: '0 mm', y: '0 mm', z: '0 mm', dist: '25 mm', angle: '30 deg', flip: false, uniform: true, scale: '1', sx: '1', sy: '1', sz: '1', copy: false },
-    fields: (v) => [
-      { t: 'box', key: 'seeds', label: 'Entities to transform', accept: { kinds: ['body'] } },
+    defaults: {
+      type: 'line', x: '0 mm', y: '0 mm', z: '0 mm', dist: '25 mm', angle: '30 deg', flip: false, uniform: true, scale: '1', sx: '1', sy: '1', sz: '1', copy: false,
+      quarter: '0', ...NOT_MOVED('from'), ...NOT_MOVED('to'),
+    },
+    fields: (v, s) => [
+      { t: 'box', key: 'seeds', label: 'Entities to transform or copy', accept: { kinds: ['body'] } },
       {
         t: 'select', key: 'type',
         options: [
@@ -1024,8 +1056,11 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       ...(v.type === 'xyz' ? ([{ t: 'num', key: 'x', label: 'dx', unit: 'mm' }, { t: 'num', key: 'y', label: 'dy', unit: 'mm' }, { t: 'num', key: 'z', label: 'dz', unit: 'mm' }] as Field[]) : []),
       ...(v.type === 'mate'
         ? ([
-            { t: 'box', key: 'from', label: 'From mate connector', accept: { kinds: ['sketchCurve', 'sketchPoint'] }, whole: true, max: 1, flip: 'flip' },
-            { t: 'box', key: 'to', label: 'To mate connector', accept: { kinds: ['sketchCurve', 'sketchPoint'] }, whole: true, max: 1 },
+            { t: 'box', key: 'from', label: 'From mate connector', accept: CONNECTOR, whole: true, max: 1 },
+            ...(s?.from?.length ? [moveConnector('from')] : []),
+            { t: 'box', key: 'to', label: 'To mate connector', accept: CONNECTOR, whole: true, max: 1 },
+            ...(s?.to?.length ? [moveConnector('to')] : []),
+            { t: 'facing', key: 'flip', quarter: 'quarter' },
           ] as Field[])
         : []),
       ...(v.type === 'rotate' ? ([{ t: 'box', key: 'axis', label: 'Axis of rotation', accept: AXIS, max: 1 }, { t: 'num', key: 'angle', label: 'Angle', unit: 'deg', flip: 'flip' }] as Field[]) : []),
@@ -1057,11 +1092,19 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         params.translate = unit(d).map((x) => (Math.abs(x) < 1e-12 ? 0 : `(${v.dist}) * ${Number((x * k).toFixed(12))}`));
       } else if (v.type === 'mate') {
         if (!s.from?.length || !s.to?.length) return null;
-        const [a, b] = [connectorFrame(c, s.from[0]), connectorFrame(c, s.to[0])];
+        const at = (key: 'from' | 'to') => {
+          const f = connectorAt(c, s[key][0]);
+          return f && v[`${key}Move`] ? shifted(c, f, { dx: v[`${key}X`], dy: v[`${key}Y`], dz: v[`${key}Z`], about: v[`${key}About`], angle: v[`${key}Angle`] }) : f;
+        };
+        const [a, b] = [at('from'), at('to')];
         if (!a || !b) return 'Pick two mate connectors.';
-        // Turned half round about its x when flipped.
-        const [y, z] = v.flip ? [a.y.map((x) => -x), a.z.map((x) => -x)] : [a.y, a.z];
-        const r = [0, 1, 2].map((i) => [0, 1, 2].map((j) => b.x[i] * a.x[j] + b.y[i] * y[j] + b.z[i] * z[j]));
+        // Turned half round about its x when flipped, then round its z by quarters.
+        const [y1, z] = v.flip ? [a.y.map((x) => -x), a.z.map((x) => -x)] : [a.y, a.z];
+        const q = Number(v.quarter || 0) / 90;
+        const [co, si] = [[1, 0, -1, 0][q], [0, 1, 0, -1][q]];
+        const x = a.x.map((p, i) => co * p + si * y1[i]);
+        const y = a.x.map((p, i) => co * y1[i] - si * p);
+        const r = [0, 1, 2].map((i) => [0, 1, 2].map((j) => b.x[i] * x[j] + b.y[i] * y[j] + b.z[i] * z[j]));
         params.matrix = r.flatMap((row, i) => [...row, b.origin[i] - dot(row as Vec3, a.origin)]);
       } else if (v.type === 'rotate') {
         const a = s.axis?.[0];
@@ -1401,6 +1444,17 @@ function holeEnd(c: Ctx, sketch: number, ref: string, flip: boolean, scope: stri
   }
   return best?.out ?? null;
 }
+/** Whether two edges run the same way and are as long. */
+const alike = (a: { body: string; index: number }, b: { body: string; index: number }, c: Ctx) => {
+  const way = (e: typeof a) => {
+    const x = c.bodies.find((q) => q.name === e.body)?.edges.find((q) => q.index === e.index);
+    return x?.start && x.end ? x.end.map((n, i) => n - x.start![i]) : null;
+  };
+  const [p, q] = [way(a), way(b)];
+  return (a.body === b.body && a.index === b.index) || Boolean(p && q && (Math.hypot(...p.map((n, i) => n - q[i])) < 0.01 || Math.hypot(...p.map((n, i) => n + q[i])) < 0.01));
+};
+/** An edge by the faces it lies between, which stay the same when sizes change. */
+const edgeKey = (e: { body: string; index: number }, c: Ctx) => `${e.body}/${c.bodies.find((b) => b.name === e.body)?.edges.find((x) => x.index === e.index)?.name}`;
 function holeCallout(v: Values, pts: SelectionItem[], sketch: number, c: Ctx): Callout | null {
   const d = detailOf(c, sketch);
   const frame = sketchFrame(d);

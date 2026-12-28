@@ -1076,13 +1076,13 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
   const alone = names.some((n) => tm().isolated?.includes(n)) ? tm().isolated : null;
   const marks = twin.marks(br, design);
   const { makers, threads } = await makersOf(br, design, marks);
-  // Parts go by the features they come from and their place among those with the same ones, since names change.
-  const keyOf = (made, own, at, marked) => JSON.stringify([metaState.activeTabId, made.map(marked), at, own]);
+  // Parts go by the features they come from. A feature can make several, and only some of them may be changed later or
+  // be gone, so the name says which one it is; after a new name the part is read again.
+  const keyOf = (made, own, name, marked) => JSON.stringify([metaState.activeTabId, made.map(marked), name, own]);
   const taken = br === bridge ? twin.taken : null;
   const found = new Map();
   let open = [];
   const look = () => {
-    const count = new Map();
     open = [];
     for (const name of names) {
       const made = makers.get(name);
@@ -1091,16 +1091,14 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
         open.push({ name, key: null, threads: own, home: home?.get(name) });
         continue;
       }
-      const at = count.get(made.join()) ?? 0;
-      count.set(made.join(), at + 1);
-      const key = keyOf(made, own, at, (id) => marks.get(id));
+      const key = keyOf(made, own, name, (id) => marks.get(id));
       let known = findShape(key);
       // The preview before this change has read it already.
       // Only for as long as the feature is that build: the first look is right after the change.
       const mine = taken && made.includes(taken.first) && (taken.own ??= marks.get(taken.first)) === marks.get(taken.first);
       const both = mine || (br === bridge && twin.ok && twin.opened);
       if (!known && mine) {
-        known = findShape(keyOf(made, own, at, (id) => (id === taken.first ? taken.mark : marks.get(id))));
+        known = findShape(keyOf(made, own, name, (id) => (id === taken.first ? taken.mark : marks.get(id))));
         if (known) keepShape(key, known);
       }
       if (known) found.set(name, known);

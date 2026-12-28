@@ -970,6 +970,7 @@ input[type="text"], input[type="number"] {
 .ss-dlg input[type='checkbox']:disabled { opacity: 0.45; }
 .ss-dlg-side { flex: none; display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; background: none; border: none; color: var(--ss-text-primary); }
 button.ss-dlg-side { cursor: pointer; }
+.ss-dlg-row.facing { justify-content: flex-start; gap: 6px; padding-left: 3px; }
 button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-dlg-side.on svg { transform: rotate(180deg); }
 .ss-dlg-side.off { color: var(--ss-text-disabled); }

@@ -5,7 +5,7 @@ import { toThree } from './rig';
 import type { SketchTools } from './SketchTools';
 import { Icon } from '../icons';
 import { sharpCorners } from './modify';
-import { Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, isDrawn, shownDims, type DimShape } from './sketchGeom';
+import { Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, shownDims, type DimShape } from './sketchGeom';
 import { planeCorners, type PlaneDraw } from './scene';
 
 type P = { x: number; y: number };
@@ -173,7 +173,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   );
 
   // The ends of the axes that hold an ellipse are not shown either.
-  const hidden = new Set((detail.curves || []).filter((c) => c.helper).flatMap((c) => [c.start, c.end, c.center]).filter((id) => id && !real.has(id)));
+  const hidden = hiddenPoints(detail);
 
   const cut = (detail.points || []).flatMap((p) => (p.at && /^corner/.test(String(p.id)) ? [p.at] : []));
   const corners = [...cut, ...sharpCorners(detail).filter((c) => !cut.some((p) => Math.hypot(p[0] - c[0], p[1] - c[1]) < 1e-4))];

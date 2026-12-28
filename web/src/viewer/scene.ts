@@ -6,7 +6,7 @@ import type { Callout, Frame, SelectionItem, SketchCurve, SketchDetail, VisualSt
 import { findEdge, findFace, ownerFeature, type BodyModel } from './bodyModel';
 import { definedCurves } from './defined';
 import { toThree, type CameraRig } from './rig';
-import { Basis, curvePoints, isDrawn, isImprint, ownRegions, regionGeometry, sketchRegions } from './sketchGeom';
+import { Basis, curvePoints, hiddenPoints, isDrawn, isImprint, ownRegions, regionGeometry, sketchRegions } from './sketchGeom';
 
 export interface SceneTheme {
   background: string;
@@ -464,8 +464,9 @@ export class StudioScene {
         fatLines(solid, COLORS.sketchDone, { width: 1.4, order: 5, late: true }),
         fatLines(dashed, COLORS.sketchDone, { width: 1.1, order: 5, dashed: true, late: true })
       );
+      const hidden = hiddenPoints(s.detail);
       const ends = [
-        ...(s.detail.points || []).filter((p) => /^p\d+$/.test(String(p.id)) && !p.link && p.at).map((p) => p.at!),
+        ...(s.detail.points || []).filter((p) => /^p\d+$/.test(String(p.id)) && !hidden.has(String(p.id)) && !p.link && p.at).map((p) => p.at!),
         ...(s.detail.curves || []).filter((c) => isDrawn(c) && !isImprint(c) && c.center_at && (c.type === 'circle' || c.type === 'arc' || c.type === 'ellipse')).map((c) => c.center_at!),
       ];
       if (ends.length) {

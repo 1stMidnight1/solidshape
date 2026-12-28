@@ -66,6 +66,14 @@ export const isImprint = (c: SketchCurve) => Boolean(c.link) && Boolean(c.fixed)
 /** Drawn by hand: neither imprinted nor added by the engine to hold a shape together. */
 export const isDrawn = (c: SketchCurve) => !c.helper && !isImprint(c);
 
+/** Points that only belong to curves nobody sees, like the ends of the axes that hold an ellipse. */
+export function hiddenPoints(detail: SketchDetail): Set<string> {
+  const of = (list: SketchCurve[]) => list.flatMap((c) => [c.start, c.end, c.center].filter(Boolean).map(String));
+  const curves = detail.curves || [];
+  const shown = new Set(of(curves.filter(isDrawn)));
+  return new Set(of(curves.filter((c) => c.helper)).filter((id) => !shown.has(id)));
+}
+
 export function arcSweep(c: SketchCurve): { a0: number; sweep: number } {
   const [cx, cy] = c.center_at!;
   const a0 = Math.atan2(c.start_at![1] - cy, c.start_at![0] - cx);

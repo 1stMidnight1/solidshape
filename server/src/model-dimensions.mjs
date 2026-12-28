@@ -19,8 +19,9 @@ async function tidy(br, box, others, ids) {
     room[k ? 'y' : 'x'] = [Math.min(...near.filter((o) => o.max[k] <= box.min[k]).map((o) => box.min[k] - o.max[k]), 1e3), Math.min(...near.filter((o) => o.min[k] >= box.max[k]).map((o) => o.min[k] - box.max[k]), 1e3)];
   }
   const list = [];
-  for (const id of ids) {
-    const { layout } = await br.call('drawing.dimension.inspect', { dimension: id });
+  const shown = await br.ask(ids.map((id) => ['drawing.dimension.inspect', { dimension: id }]));
+  for (const [i, id] of ids.entries()) {
+    const layout = shown[i]?.layout;
     const [a, b] = (layout?.arrows || []).map((x) => x.tip);
     if (!b || layout.arrows.length !== 2) continue;
     const k = Math.abs(a[1] - b[1]) < 0.01 ? 0 : Math.abs(a[0] - b[0]) < 0.01 ? 1 : null;
@@ -32,6 +33,7 @@ async function tidy(br, box, others, ids) {
     list.push({ id, k, from, to, at: ends.reduce((s, x) => s + x, 0) / ends.length });
   }
   const rows = [];
+  const steps = [];
   for (const d of list.sort((p, q) => p.to - p.from - (q.to - q.from))) {
     const c = 1 - d.k;
     const space = room[c ? 'y' : 'x'];
@@ -50,8 +52,10 @@ async function tidy(br, box, others, ids) {
     rows[`${c}${side}${i}`].push(d);
     const line = side ? box.max[c] + GAP + ROW * i : box.min[c] - GAP - ROW * i;
     const mid = (d.from + d.to) / 2;
-    await br.execute('drawing.dimension.edit', { dimension: d.id, set: { line_through_mm: d.k ? [line, mid] : [mid, line] } }).catch(() => {});
+    steps.push(['drawing.dimension.edit', { dimension: d.id, set: { line_through_mm: d.k ? [line, mid] : [mid, line] } }]);
   }
+  // One that is refused stays where the engine put it.
+  for (let at = 0; at < steps.length; ) at += await br.run(steps.slice(at)).then(() => br.done + (br.done < steps.length - at), () => 1);
 }
 
 /* ------------------------------------------------------------------ the same distance elsewhere on the part */
@@ -157,7 +161,7 @@ async function partsOf(br) {
 /** Tries to show a dimension of the model in one of the views. Gives the new dimension and its view. */
 async function match(br, want, views, parts, shown) {
   const attempt = async (view, kind) => {
-    const r = await br.call('drawing.dimension.add', { view: view.id, kind, dry_run: true }).catch(() => null);
+    const r = await br.glance(['drawing.dimension.add', { view: view.id, kind }]).catch(() => null);
     if (!r || r.status !== 'ok' || r.foreshortened || Math.abs(r.value - want.value) > 1e-3) return null;
     const what = JSON.stringify(r.record.kind);
     if (shown.has(what)) return { view, id: null };
@@ -255,7 +259,7 @@ export async function modelDimensions(br, { sheet, view }) {
   const gone = [];
   if (left.size) {
     const shown = new Set();
-    for (const o of scene.dimensions || []) shown.add(JSON.stringify((await br.call('drawing.dimension.inspect', { dimension: o.dimension })).record.kind));
+    for (const d of await br.ask((scene.dimensions || []).map((o) => ['drawing.dimension.inspect', { dimension: o.dimension }]))) if (d) shown.add(JSON.stringify(d.record.kind));
     const parts = await partsOf(br);
     for (const from of left.values()) {
       let done = null;

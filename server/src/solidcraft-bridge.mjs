@@ -303,6 +303,16 @@ export class SolidCraftBridge {
     }
   }
 
+  /**
+   * What a change to a drawing would answer. It is made, and a question about nothing after it takes it back at once.
+   * The engine's own dry run draws every view anew, which takes seconds for a detailed model.
+   */
+  async glance(step) {
+    const { results, failed } = await this.batch([step, ['drawing.dimension.inspect', { dimension: '8y0ckay9n6228' }]], 120000, { rollback: true });
+    if (!results.length) throw new Error(failed?.error || 'The CAD engine refused this.');
+    return results[0];
+  }
+
   /** Runs steps, gives { results, failed } and puts everything back as it was. Only feature numbers are used up. */
   async rehearse(steps, timeoutMs = 120000) {
     return this.batch(steps, timeoutMs, { dry_run: true });

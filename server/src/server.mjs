@@ -1164,7 +1164,8 @@ const readingTime = (name) => 5 + 3.5 * (faceCount.get(name) ?? 0);
 
 /**
  * Reads parts in steps of some 40 ms, so that nothing else has to wait long. `valid` tells before each whether it is
- * still worth it. The answers stay in the engine's memory, for `readShapes`.
+ * still worth it. The answers stay in the engine's memory, for `readShapes`. The preview engine answers for the main
+ * one while the two are in step, so that the next change does not wait at all.
  */
 async function readInSteps(br, names, valid) {
   const steps = [];
@@ -1177,7 +1178,15 @@ async function readInSteps(br, names, valid) {
       steps.at(-1).push([command, command === 'inspect.measure' ? { bodies: [name] } : { body: name }]);
     }
   }
-  for (const step of steps) if (!(await br.runSerial(async () => valid() && (await br.ask(step), true)))) return false;
+  for (const step of steps) {
+    if (br === bridge && twin.ok && valid()) {
+      const answers = await twin.use(() => previewBridge.ask(step), { reads: true, aside: true }).catch(() => []);
+      if (!valid()) return false;
+      step.forEach((question, i) => answers[i] && br.keep(question, answers[i]));
+    }
+    // Only what is not known yet is asked.
+    if (!(await br.runSerial(async () => valid() && (await br.ask(step), true)))) return false;
+  }
   return true;
 }
 

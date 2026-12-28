@@ -122,7 +122,7 @@ export async function measure(br, { sheet, picks, at, band = 1 }) {
   const dry = async (kind, placed = true) => {
     const params = { view: a.view, kind, ...(at && placed ? { text_to_mm: at } : {}) };
     try {
-      return { params, ...(await br.call('drawing.dimension.add', { ...params, dry_run: true })) };
+      return { params, ...(await br.glance(['drawing.dimension.add', params])) };
     } catch (e) {
       // Some places are refused, for example between the lines that are measured.
       if (at && placed) return dry(kind, false);

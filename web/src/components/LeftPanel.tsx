@@ -1,18 +1,20 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import { FEATURES } from '../features/defs';
-import type { BodySnapshot, MenuEntry, SelectionItem, TimelineItem } from '../types';
+import type { BodySnapshot, FolderItem, SelectionItem, TimelineItem } from '../types';
 import { bodyItem } from '../viewer/bodyModel';
 import { ORIGIN_ITEM, planeItem } from '../viewer/pick';
 
+type Row = Pick<BodySnapshot, 'name' | 'visible' | 'volumeMm3'>;
 interface LeftPanelProps {
   width: number;
   collapsed: boolean;
   onWidthChange: (w: number) => void;
   onToggleCollapse: () => void;
   timeline: TimelineItem[];
-  bodies: Array<Pick<BodySnapshot, 'name' | 'visible' | 'volumeMm3'>>;
-  isolatedBody: string | null;
+  folders: FolderItem[];
+  bodies: Row[];
+  isolated: string[] | null;
   hiddenPlanes: string[];
   selection: SelectionItem[];
   /** The feature whose dialog is open: an existing one, or a new row that is not in the timeline yet. */
@@ -24,24 +26,33 @@ interface LeftPanelProps {
   underdefined: Set<number>;
   /** Later rows show as rolled back while a feature is edited. */
   rollPos: number | null;
+  /** The row whose name is being typed: "f3", "bPart 1" or "g2". */
+  renaming: string | null;
+  /** Nothing can be moved while a dialog or a sketch is open. */
+  busy: boolean;
+  onRenaming: (key: string | null) => void;
   onSelect: (item: SelectionItem) => void;
+  /** All rows between two clicks. */
+  onSelectMany: (items: SelectionItem[]) => void;
   onHover: (item: SelectionItem | null) => void;
   onEdit: (item: TimelineItem) => void;
   onTogglePlane: (name: string) => void;
   onToggleSketch: (id: number) => void;
   onToggleBody: (name: string) => void;
-  onIsolate: (name: string | null) => void;
-  onNewSketch: (plane: SelectionItem) => void;
+  onLeaveIsolate: () => void;
   onRenameFeature: (item: TimelineItem, name: string) => void;
   onRenameBody: (name: string, next: string) => void;
-  onSuppress: (item: TimelineItem) => void;
-  onDeleteFeature: (item: TimelineItem) => void;
-  onDeleteBody: (name: string) => void;
+  onRenameFolder: (id: number, name: string) => void;
   onRollTo: (position: number) => void;
-  onAppearance: (name: string) => void;
-  onExport: () => void;
   onRollToEnd: () => void;
-  onOpenMenu: (x: number, y: number, entries: MenuEntry[]) => void;
+  /** Puts features after another one, null being the top, inside or outside a folder. */
+  onMove: (ids: number[], after: number | null, folder: number | null) => void;
+  onAddFolder: () => void;
+  onTimes: () => void;
+  onFeatureMenu: (t: TimelineItem, x: number, y: number) => void;
+  onPlaneMenu: (item: SelectionItem, x: number, y: number) => void;
+  onBodyMenu: (name: string, x: number, y: number) => void;
+  onFolderMenu: (f: FolderItem, x: number, y: number) => void;
 }
 
 /** Curve features are sketches in space for the engine, but have a dialog of their own. */
@@ -70,27 +81,45 @@ export function rowItem(t: TimelineItem): SelectionItem {
   return { kind: 'feature', id: t.name, label: t.name, feature: t.id };
 }
 
+/** Where dragged rows would land. */
+interface Landing {
+  after: number | null;
+  folder: number | null;
+  y: number;
+}
+
 export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
   const [filter, setFilter] = useState('');
   const [open, setOpen] = useState(true);
   const [shut, setShut] = useState<Set<string>>(new Set());
-  const [renaming, setRenaming] = useState<{ key: string; text: string } | null>(null);
+  const [draft, setDraft] = useState<{ key: string; text: string } | null>(null);
   const [barAt, setBarAt] = useState<number | null>(null);
+  const [landing, setLanding] = useState<Landing | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const resting = useRef<number | null>(null);
+  const lastRow = useRef<string | null>(null);
+  /** The click that ends a drag selects nothing. */
+  const dragged = useRef(false);
+  /** Escape takes the name box away, and the blur that comes with it must keep nothing. */
+  const dropped = useRef(false);
 
-  const rows = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    return p.timeline.filter((t) => !t.auto && (!q || `${t.name} ${t.kind || ''}`.toLowerCase().includes(q)));
-  }, [p.timeline, filter]);
-  const parts = p.bodies.filter((b) => !filter.trim() || b.name.toLowerCase().includes(filter.trim().toLowerCase()));
-
+  const q = filter.trim().toLowerCase();
+  const rows = useMemo(() => p.timeline.filter((t) => !t.auto && (!q || `${t.name} ${t.kind || ''}`.toLowerCase().includes(q))), [p.timeline, q]);
+  const folderOf = useMemo(() => new Map(p.folders.flatMap((f) => f.features.map((id): [number, FolderItem] => [id, f]))), [p.folders]);
+  const parts = p.bodies.filter((b) => !q || b.name.toLowerCase().includes(q));
   const curves = rows.filter((t) => isCurve(t) && !t.rolled_back);
   const surfaces = parts.filter((b) => b.volumeMm3 == null);
   const solids = parts.filter((b) => b.volumeMm3 != null);
   const open3 = p.bodies.filter((b) => b.volumeMm3 == null).length;
-  const lists: Array<[string, LeftPanelProps['bodies'], number]> = [['Parts', solids, p.bodies.length - open3]];
+  const lists: Array<[string, Row[], number]> = [['Parts', solids, p.bodies.length - open3]];
   if (open3) lists.push(['Surfaces', surfaces, open3]);
   if (curves.length) lists.push(['Curves', [], curves.length]);
+
+  // The bar sits after the last row that is part of the model right now.
+  // While something is being edited the bar stays where it was, although the model is rolled back to that feature.
+  const live = rows.filter((t) => !t.rolled_back);
+  const editing = p.active != null && p.active.id != null;
+  if (!editing) resting.current = rows.length ? live[live.length - 1]?.pos ?? 0 : null;
 
   if (p.collapsed) {
     return (
@@ -100,73 +129,168 @@ export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
     );
   }
 
-  const resize = (e: React.PointerEvent) => {
-    const from = { x: e.clientX, w: p.width };
-    const move = (ev: PointerEvent) => p.onWidthChange(Math.max(160, Math.min(420, from.w + ev.clientX - from.x)));
-    const up = () => {
+  const follow = (move: (e: PointerEvent) => void, done?: (e: PointerEvent) => void) => {
+    const up = (e: PointerEvent) => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      done?.(e);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+  const resize = (e: React.PointerEvent) => {
+    const from = { x: e.clientX, w: p.width };
+    follow((ev) => p.onWidthChange(Math.max(160, Math.min(420, from.w + ev.clientX - from.x))));
   };
 
-  // The bar sits after the last row that is part of the model right now.
-  // While something is being edited the bar stays where it was, although the model is rolled back to that feature.
-  const live = rows.filter((t) => !t.rolled_back);
-  const resting = useRef<number | null>(null);
-  const editing = p.active != null && p.active.id != null;
-  if (!editing) resting.current = rows.length ? live[live.length - 1]?.pos ?? 0 : null;
   const last = rows[rows.length - 1]?.pos ?? 0;
   // A feature that is being made for the first time goes above the bar at once.
   const own = editing ? rows.find((t) => t.id === p.active!.id)?.pos ?? 0 : 0;
   const barAfter = barAt ?? Math.min(resting.current == null ? last : Math.max(resting.current, own), last);
-  const dragBar = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const rowsNow = () => [...(listRef.current?.querySelectorAll<HTMLElement>('[data-pos]') || [])];
-    let target = barAfter;
-    const move = (ev: PointerEvent) => {
-      target = 0;
-      for (const el of rowsNow()) {
-        const r = el.getBoundingClientRect();
-        if (ev.clientY > r.top + r.height / 2) target = Number(el.dataset.pos);
-      }
-      setBarAt(target);
-    };
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      setBarAt(null);
-      if (target !== barAfter) {
-        // Dropped after the last row means the end, engine-made helper sketches included.
-        if (target === rows[rows.length - 1]?.pos) p.onRollToEnd();
-        else p.onRollTo(target);
-      }
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+  const roll = (target: number) => {
+    // Dropped after the last row means the end, engine-made helper sketches included.
+    if (target >= last) p.onRollToEnd();
+    else p.onRollTo(target);
   };
-  const bar = <div key="bar" className="ss-rollback" title="Drag to roll the part back" onPointerDown={dragBar} />;
+  const dragBar = (e: React.PointerEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.currentTarget.focus();
+    let target = barAfter;
+    follow(
+      (ev) => {
+        target = 0;
+        for (const el of listRef.current?.querySelectorAll<HTMLElement>('[data-pos]') || []) {
+          const r = el.getBoundingClientRect();
+          if (ev.clientY > r.top + r.height / 2) target = Number(el.dataset.pos);
+        }
+        setBarAt(target);
+      },
+      () => {
+        setBarAt(null);
+        if (target !== barAfter) roll(target);
+      }
+    );
+  };
+  const barKeys = (e: React.KeyboardEvent) => {
+    if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.nativeEvent.stopImmediatePropagation();
+    const stops = [0, ...rows.map((t) => t.pos)];
+    const next = stops[stops.indexOf(barAfter) + (e.key === 'ArrowUp' ? -1 : 1)];
+    if (next != null) roll(next);
+  };
+  const bar = <div key="bar" className="ss-rollback" tabIndex={0} role="separator" aria-label="Rollback bar" title="Drag to roll the part back" onPointerDown={dragBar} onKeyDown={barKeys} />;
+
+  /* ------------------------------------------------------------ moving rows */
+
+  const land = (y: number, moving: number[]): Landing | null => {
+    const list = listRef.current;
+    if (!list) return null;
+    const box = list.getBoundingClientRect();
+    const els = [...list.querySelectorAll<HTMLElement>('[data-drop]')];
+    const el = els.find((x) => y < x.getBoundingClientRect().bottom + 1) ?? els[els.length - 1];
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const part = (y - r.top) / r.height;
+    const place = (after: number | null, folder: number | null, line: number): Landing => {
+      // A row cannot go after itself.
+      let i = after == null ? -1 : rows.findIndex((t) => t.id === after);
+      while (i >= 0 && moving.includes(rows[i].id)) i--;
+      return { after: i < 0 ? null : rows[i].id, folder, y: line - box.top + list.scrollTop };
+    };
+    const before = (id: number) => rows[rows.findIndex((t) => t.id === id) - 1]?.id ?? null;
+    if (el.dataset.folder) {
+      const f = p.folders.find((x) => x.id === Number(el.dataset.folder))!;
+      const inside = rows.filter((t) => folderOf.get(t.id) === f);
+      if (!inside.length) return null;
+      const end = inside[inside.length - 1].id;
+      if (part < 0.3) return place(before(inside[0].id), null, r.top);
+      if (shut.has(`g${f.id}`)) return part < 0.75 ? place(end, f.id, r.top + r.height / 2) : place(end, null, r.bottom);
+      return place(before(inside[0].id), f.id, r.bottom);
+    }
+    const id = Number(el.dataset.drop);
+    // Well below the last row is outside any folder.
+    const folder = part > 1.2 ? null : folderOf.get(id)?.id ?? null;
+    return part < 0.5 ? place(before(id), folder, r.top) : place(id, folder, r.bottom);
+  };
+  const dragRow = (e: React.PointerEvent, ids: number[]) => {
+    if (e.button !== 0 || p.busy || q || (e.target as HTMLElement).closest('button, input')) return;
+    const y0 = e.clientY;
+    let to: Landing | null = null;
+    let on = false;
+    follow(
+      (ev) => {
+        if (!on && Math.abs(ev.clientY - y0) < 6) return;
+        on = true;
+        to = land(ev.clientY, ids);
+        setLanding(to);
+      },
+      () => {
+        setLanding(null);
+        if (!on) return;
+        dragged.current = true;
+        window.setTimeout(() => (dragged.current = false), 0);
+        if (!to) return;
+        // Dropped where it already is.
+        const at = rows.findIndex((t) => t.id === ids[0]);
+        const same = ids.every((id, i) => rows[at + i]?.id === id) && (rows[at - 1]?.id ?? null) === to.after && ids.every((id) => (folderOf.get(id)?.id ?? null) === to!.folder);
+        if (!same) p.onMove(ids, to.after, to.folder);
+      }
+    );
+  };
+  /** The selected rows if this is one of them, else it alone; in the order of the list. */
+  const block = (t: TimelineItem) => {
+    const picked = new Set(p.selection.map((s) => (s.kind === 'plane' ? rows.find((x) => isPlane(x) && x.name === s.id)?.id : s.kind === 'feature' || s.kind === 'sketch' ? s.feature : undefined)));
+    return picked.has(t.id) ? rows.filter((x) => picked.has(x.id)).map((x) => x.id) : [t.id];
+  };
+
+  /* ------------------------------------------------------------ rows */
 
   const chosen = (item: SelectionItem) => p.selection.some((s) => s.kind === item.kind && s.id === item.id) || (item.kind === 'plane' && p.related.planes.has(item.id));
+  const click = (e: React.MouseEvent, item: SelectionItem, among: SelectionItem[]) => {
+    if (dragged.current) return;
+    const key = `${item.kind}:${item.id}`;
+    const from = among.findIndex((s) => `${s.kind}:${s.id}` === lastRow.current);
+    const to = among.findIndex((s) => s.kind === item.kind && s.id === item.id);
+    if (e.shiftKey && from >= 0 && to >= 0) {
+      p.onSelectMany(among.slice(Math.min(from, to), Math.max(from, to) + 1));
+      return;
+    }
+    lastRow.current = key;
+    p.onSelect(item);
+  };
   const nameCell = (key: string, name: string, commit: (n: string) => void) =>
-    renaming?.key === key ? (
+    p.renaming === key ? (
       <input
         autoFocus
         className="ss-rename"
-        value={renaming.text}
-        onFocus={(e) => e.target.select()}
+        value={draft?.key === key ? draft.text : name}
+        onFocus={(e) => {
+          dropped.current = false;
+          e.target.select();
+        }}
         onClick={(e) => e.stopPropagation()}
-        onChange={(e) => setRenaming({ key, text: e.target.value })}
-        onBlur={() => {
-          const t = renaming.text.trim();
-          setRenaming(null);
-          if (t && t !== name) commit(t);
+        onDoubleClick={(e) => e.stopPropagation()}
+        onChange={(e) => setDraft({ key, text: e.target.value })}
+        onBlur={(e) => {
+          const text = e.target.value.trim();
+          const keep = draft?.key === key && !dropped.current;
+          setDraft(null);
+          p.onRenaming(null);
+          if (keep && text && text !== name) commit(text);
         }}
         onKeyDown={(e) => {
           e.stopPropagation();
+          e.nativeEvent.stopImmediatePropagation();
           if (e.key === 'Enter') e.currentTarget.blur();
-          if (e.key === 'Escape') setRenaming(null);
+          if (e.key === 'Escape') {
+            dropped.current = true;
+            setDraft(null);
+            p.onRenaming(null);
+          }
         }}
       />
     ) : (
@@ -185,45 +309,108 @@ export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
       <Icon name={visible ? 'eye' : 'eyeOff'} size={15} />
     </button>
   );
-
-  const featureMenu = (t: TimelineItem, e: React.MouseEvent) => {
+  const flip = (key: string) => setShut((o) => new Set(o.has(key) ? [...o].filter((x) => x !== key) : [...o, key]));
+  const at = (fn: (x: number, y: number) => void) => (e: React.MouseEvent) => {
     e.preventDefault();
-    p.onOpenMenu(e.clientX, e.clientY, [
-      { label: 'Rename', onClick: () => setRenaming({ key: `f${t.id}`, text: t.name }) },
-      { label: 'Edit…', onClick: () => p.onEdit(t) },
-      { separator: true, label: '' },
-      ...(isSketch(t) || isPlane(t) || isCurve(t)
-        ? [{ label: t.hidden ? 'Show' : 'Hide', onClick: () => (isPlane(t) ? p.onTogglePlane(t.name) : p.onToggleSketch(t.id)) }]
-        : []),
-      { label: t.suppressed ? 'Unsuppress' : 'Suppress', onClick: () => p.onSuppress(t) },
-      { label: 'Roll to here', onClick: () => p.onRollTo(t.pos) },
-      { label: 'Roll to end', onClick: p.onRollToEnd },
-      { separator: true, label: '' },
-      { label: 'Delete…', danger: true, onClick: () => p.onDeleteFeature(t) },
-    ]);
+    fn(e.clientX, e.clientY);
   };
 
+  const rowItems = rows.map(rowItem);
+  const showBar = !(p.active && p.active.id == null);
+  const featureRow = (t: TimelineItem, folder: FolderItem | undefined) => {
+    const item = rowItem(t);
+    const active = p.active?.id === t.id;
+    const back = t.rolled_back || (p.rollPos != null && t.pos > p.rollPos);
+    const loose = p.underdefined.has(t.id);
+    const cls = [
+      'row',
+      folder ? 'sub' : '',
+      active ? 'active' : chosen(item) ? 'selected' : p.related.features.has(t.id) ? 'related' : '',
+      t.hidden ? 'hidden' : '',
+      t.suppressed ? 'suppressed' : '',
+      back ? 'back' : '',
+      t.error || t.failed || (active && p.active!.invalid) ? 'error' : '',
+    ].join(' ');
+    const tip = t.error || (loose ? `${t.name} is not fully defined` : `${t.name}${t.kind === 'hole' ? ' [Hole]' : ''}${t.parents?.length ? ` <- ${t.parents.join(', ')}` : ''}`);
+    return (
+      <React.Fragment key={t.id}>
+        <div
+          className={cls}
+          data-pos={t.pos}
+          data-drop={t.id}
+          title={tip}
+          onPointerEnter={() => p.onHover(item)}
+          onPointerDown={(e) => dragRow(e, block(t))}
+          onClick={(e) => click(e, item, rowItems)}
+          onDoubleClick={() => p.onEdit(t)}
+          onContextMenu={at((x, y) => p.onFeatureMenu(t, x, y))}
+        >
+          <span className="icon">
+            <Icon name={iconOf(t)} size={16} />
+            {loose ? <i className="loose" /> : null}
+          </span>
+          {nameCell(`f${t.id}`, active ? p.active!.name : t.name, (n) => p.onRenameFeature(t, n))}
+          {isSketch(t) || isPlane(t) || isCurve(t) ? eye(!t.hidden, t.name, () => (isPlane(t) ? p.onTogglePlane(t.name) : p.onToggleSketch(t.id))) : null}
+        </div>
+        {barAfter === t.pos && showBar ? bar : null}
+      </React.Fragment>
+    );
+  };
+  const list: React.ReactNode[] = [];
+  for (let i = 0; i < rows.length; ) {
+    const folder = q ? undefined : folderOf.get(rows[i].id);
+    if (!folder) {
+      list.push(featureRow(rows[i++], undefined));
+      continue;
+    }
+    const inside: TimelineItem[] = [];
+    while (i < rows.length && folderOf.get(rows[i].id) === folder) inside.push(rows[i++]);
+    const key = `g${folder.id}`;
+    const closed = shut.has(key);
+    const [first, end] = [inside[0].pos, inside[inside.length - 1].pos];
+    list.push(
+      <React.Fragment key={`${key}-${first}`}>
+        <div
+          className={`row folder ${inside.every((t) => t.suppressed) ? 'suppressed' : ''} ${closed && inside.some((t) => t.error || t.failed) ? 'error' : ''} ${inside.every((t) => t.rolled_back) ? 'back' : ''}`}
+          data-pos={closed ? end : undefined}
+          data-drop={key}
+          data-folder={folder.id}
+          onPointerEnter={() => p.onHover(null)}
+          onPointerDown={(e) => dragRow(e, inside.map((t) => t.id))}
+          onClick={() => !dragged.current && flip(key)}
+          onContextMenu={at((x, y) => p.onFolderMenu(folder, x, y))}
+        >
+          <Icon name={closed ? 'chevronRight' : 'chevronDown'} size={13} />
+          <Icon name="folder" size={15} />
+          {nameCell(key, folder.name, (n) => p.onRenameFolder(folder.id, n))}
+        </div>
+        {closed ? (barAfter >= first && barAfter <= end && showBar ? bar : null) : inside.map((t) => featureRow(t, folder))}
+      </React.Fragment>
+    );
+  }
+
   const count = 4 + rows.length + (p.active && p.active.id == null ? 1 : 0);
+  const bodyItems = [...solids, ...surfaces].map((b) => bodyItem(b.name));
 
   return (
     <aside className="ss-tree" style={{ width: p.width }}>
       <div className="filter">
         <Icon name="filter" size={17} />
-        <input placeholder="Filter by name or type" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <input placeholder="Filter by name or type" value={filter} onChange={(e) => setFilter(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setFilter('')} />
       </div>
       <div className="head">
         {p.active?.invalid ? <span className="err" title={`${p.active.name} is not complete`}><Icon name="errorDot" size={14} /></span> : null}
         <span className="count">Features ({count})</span>
         <span className="tools">
-          <span className="off" title="Folders are planned">
+          <button type="button" title="Add selection to folder" onClick={p.onAddFolder}>
             <Icon name="folderAdd" size={17} />
-          </span>
+          </button>
           <button type="button" title="Roll to end" onClick={p.onRollToEnd}>
             <Icon name="pause" size={16} />
           </button>
-          <span className="off" title="Regeneration times are planned">
+          <button type="button" title="Regeneration times" onClick={p.onTimes}>
             <Icon name="timer" size={16} />
-          </span>
+          </button>
         </span>
       </div>
 
@@ -241,14 +428,8 @@ export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
                   key={n}
                   className={`row sub ${visible ? '' : 'hidden'} ${chosen(item) ? 'selected' : ''}`}
                   onPointerEnter={() => p.onHover(item)}
-                  onClick={() => p.onSelect(item)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    p.onOpenMenu(e.clientX, e.clientY, [
-                      ...(n === 'Origin' ? [] : [{ label: 'New sketch…', onClick: () => p.onNewSketch(item) }]),
-                      { label: visible ? 'Hide' : 'Show', onClick: () => p.onTogglePlane(n) },
-                    ]);
-                  }}
+                  onClick={(e) => click(e, item, [])}
+                  onContextMenu={at((x, y) => p.onPlaneMenu(item, x, y))}
                 >
                   <Icon name={n === 'Origin' ? 'origin' : 'planeSolid'} size={15} />
                   <span className="name">{n}</span>
@@ -259,42 +440,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
           : null}
 
         {barAfter === 0 && rows.length ? bar : null}
-        {rows.map((t) => {
-          const item = rowItem(t);
-          const active = p.active?.id === t.id;
-          const back = t.rolled_back || (p.rollPos != null && t.pos > p.rollPos);
-          const loose = p.underdefined.has(t.id);
-          const cls = [
-            'row',
-            active ? 'active' : chosen(item) ? 'selected' : p.related.features.has(t.id) ? 'related' : '',
-            t.hidden ? 'hidden' : '',
-            t.suppressed ? 'suppressed' : '',
-            back ? 'back' : '',
-            t.error || t.failed || (active && p.active!.invalid) ? 'error' : '',
-          ].join(' ');
-          const tip = t.error || (loose ? `${t.name} is not fully defined` : `${t.name}${t.kind === 'hole' ? ' [Hole]' : ''}${t.parents?.length ? ` <- ${t.parents.join(', ')}` : ''}`);
-          return (
-            <React.Fragment key={t.id}>
-              <div
-                className={cls}
-                data-pos={t.pos}
-                title={tip}
-                onPointerEnter={() => p.onHover(item)}
-                onClick={() => p.onSelect(item)}
-                onDoubleClick={() => p.onEdit(t)}
-                onContextMenu={(e) => featureMenu(t, e)}
-              >
-                <span className="icon">
-                  <Icon name={iconOf(t)} size={16} />
-                  {loose ? <i className="loose" /> : null}
-                </span>
-                {nameCell(`f${t.id}`, active ? p.active!.name : t.name, (n) => p.onRenameFeature(t, n))}
-                {isSketch(t) || isPlane(t) || isCurve(t) ? eye(!t.hidden, t.name, () => (isPlane(t) ? p.onTogglePlane(t.name) : p.onToggleSketch(t.id))) : null}
-              </div>
-              {barAfter === t.pos && !(p.active && p.active.id == null) ? bar : null}
-            </React.Fragment>
-          );
-        })}
+        {list}
         {p.active && p.active.id == null ? (
           <>
             <div className={`row active ${p.active.invalid ? 'error' : ''}`}>
@@ -308,62 +454,65 @@ export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
         ) : !rows.length ? (
           bar
         ) : null}
+        {landing ? <div className="land" style={{ top: landing.y - 1, left: landing.folder != null ? 24 : 4 }} /> : null}
       </div>
 
       <div className={`parts ${shut.has('Parts') ? 'shut' : ''}`} onPointerLeave={() => p.onHover(null)}>
-        {lists.map(([title, rowsOf, count], at) => (
-        <React.Fragment key={title}>
-        <div className="row group" onClick={() => setShut((o) => new Set(o.has(title) ? [...o].filter((x) => x !== title) : [...o, title]))}>
-          <Icon name={shut.has(title) ? 'chevronRight' : 'chevronDown'} size={15} />
-          <span className="name">{title} ({count})</span>
-          {!at && p.isolatedBody ? (
-            <button
-              type="button"
-              className="leave"
-              onClick={(e) => {
-                e.stopPropagation();
-                p.onIsolate(null);
-              }}
-            >
-              Exit isolate
-            </button>
-          ) : null}
-        </div>
-        {shut.has(title) ? null : title === 'Curves' ? curves.map((t) => (
-          <div key={t.id} className={`row sub ${chosen(rowItem(t)) ? 'selected' : p.related.features.has(t.id) ? 'related' : ''} ${t.hidden ? 'hidden' : ''}`} onPointerEnter={() => p.onHover(rowItem(t))} onClick={() => p.onSelect(rowItem(t))} onDoubleClick={() => p.onEdit(t)} onContextMenu={(e) => featureMenu(t, e)}>
-            <Icon name={iconOf(t)} size={15} />
-            <span className="name">{t.name}</span>
-            {eye(!t.hidden, t.name, () => p.onToggleSketch(t.id))}
-          </div>
-        )) : rowsOf.map((b) => {
-              const item = bodyItem(b.name);
-              return (
-                <div
-                  key={b.name}
-                  className={`row sub ${chosen(item) ? 'selected' : p.related.bodies.has(b.name) ? 'related' : ''} ${b.visible ? '' : 'hidden'} ${p.coming.has(b.name) ? 'coming' : ''}`}
-                  onPointerEnter={() => p.onHover(item)}
-                  onClick={() => p.onSelect(item)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    p.onOpenMenu(e.clientX, e.clientY, [
-                      { label: 'Rename', onClick: () => setRenaming({ key: `b${b.name}`, text: b.name }) },
-                      { label: 'Edit appearance…', onClick: () => p.onAppearance(b.name) },
-                      { label: 'Export…', onClick: p.onExport },
-                      { separator: true, label: '' },
-                      { label: b.visible ? 'Hide' : 'Show', onClick: () => p.onToggleBody(b.name) },
-                      { label: p.isolatedBody === b.name ? 'Exit isolate' : 'Isolate', onClick: () => p.onIsolate(p.isolatedBody === b.name ? null : b.name) },
-                      { separator: true, label: '' },
-                      { label: 'Delete…', danger: true, onClick: () => p.onDeleteBody(b.name) },
-                    ]);
+        {lists.map(([title, rowsOf, count], i) => (
+          <React.Fragment key={title}>
+            <div className="row group" onClick={() => flip(title)}>
+              <Icon name={shut.has(title) ? 'chevronRight' : 'chevronDown'} size={15} />
+              <span className="name">
+                {title} ({count})
+              </span>
+              {!i && p.isolated ? (
+                <button
+                  type="button"
+                  className="leave"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    p.onLeaveIsolate();
                   }}
                 >
-                  <Icon name={title === 'Surfaces' ? 'fill' : 'part'} size={15} />
-                  {nameCell(`b${b.name}`, b.name, (n) => p.onRenameBody(b.name, n))}
-                  {eye(b.visible, b.name, () => p.onToggleBody(b.name))}
-                </div>
-              );
-            })}
-        </React.Fragment>
+                  Exit isolate
+                </button>
+              ) : null}
+            </div>
+            {shut.has(title)
+              ? null
+              : title === 'Curves'
+              ? curves.map((t) => (
+                  <div
+                    key={t.id}
+                    className={`row sub ${chosen(rowItem(t)) ? 'selected' : p.related.features.has(t.id) ? 'related' : ''} ${t.hidden ? 'hidden' : ''}`}
+                    onPointerEnter={() => p.onHover(rowItem(t))}
+                    onClick={(e) => click(e, rowItem(t), curves.map(rowItem))}
+                    onDoubleClick={() => p.onEdit(t)}
+                    onContextMenu={at((x, y) => p.onFeatureMenu(t, x, y))}
+                  >
+                    <Icon name={iconOf(t)} size={15} />
+                    <span className="name">{t.name}</span>
+                    {eye(!t.hidden, t.name, () => p.onToggleSketch(t.id))}
+                  </div>
+                ))
+              : rowsOf.map((b) => {
+                  const item = bodyItem(b.name);
+                  return (
+                    <div
+                      key={b.name}
+                      className={`row sub ${chosen(item) ? 'selected' : p.related.bodies.has(b.name) ? 'related' : ''} ${b.visible ? '' : 'hidden'} ${p.coming.has(b.name) ? 'coming' : ''}`}
+                      onPointerEnter={() => p.onHover(item)}
+                      onClick={(e) => click(e, item, bodyItems)}
+                      onDoubleClick={() => !p.busy && p.onRenaming(`b${b.name}`)}
+                      onContextMenu={at((x, y) => p.onBodyMenu(b.name, x, y))}
+                    >
+                      <Icon name={title === 'Surfaces' ? 'fill' : 'part'} size={15} />
+                      {nameCell(`b${b.name}`, b.name, (n) => p.onRenameBody(b.name, n))}
+                      {eye(b.visible, b.name, () => p.onToggleBody(b.name))}
+                    </div>
+                  );
+                })}
+          </React.Fragment>
         ))}
       </div>
 

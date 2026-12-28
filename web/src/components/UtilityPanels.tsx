@@ -5,24 +5,15 @@ import { followAll } from '../features/follow';
 import { DialogFrame } from '../features/FeatureDialog';
 import { THEME_PRESETS, type SavedThemeConfig } from '../themes';
 import type { AppState, DialogKind, SelectionItem } from '../types';
-import { fmt } from '../viewer/sketchGeom';
 
 const PART_SWATCHES = ['#8cb8d4', '#7fa898', '#c4a47a', '#b97f7f', '#9a8fc0', '#a8a8a8', '#d4c46a', '#6fb07a', '#5a7fa8', '#e0e0e0'];
 const ACCENT_SWATCHES = ['#68b873', '#92b372', '#3e94ff', '#35a7a0', '#b58be0', '#e08a4a', '#e05a6a'];
-
-export interface Section {
-  on: boolean;
-  axis: 'x' | 'y' | 'z';
-  offset: number;
-}
 
 interface UtilityPanelProps {
   kind: DialogKind;
   state: AppState;
   selection: SelectionItem[];
-  section: Section;
   theme: SavedThemeConfig;
-  onSection: (s: Section) => void;
   onTheme: (cfg: SavedThemeConfig) => void;
   onState: (s: AppState) => void;
   onNotice: (msg: string, error?: boolean) => void;
@@ -38,11 +29,6 @@ export const UtilityPanel: React.FC<UtilityPanelProps> = (props) => {
       return <Settings {...props} />;
     case 'appearances':
       return <Appearances {...props} />;
-    case 'sectionView':
-      return <SectionPanel {...props} />;
-    case 'measure':
-    case 'massProps':
-      return <Measurements {...props} />;
     case 'export':
       return <Export {...props} />;
     case 'openSave':
@@ -179,57 +165,13 @@ const Appearances: React.FC<UtilityPanelProps> = ({ state, selection, onState, o
   );
 };
 
-const SectionPanel: React.FC<UtilityPanelProps> = ({ section, onSection, onClose }) => (
-  <DialogFrame title="Section view" onCancel={onClose}>
-    <label className="ss-panel-row">
-      <input type="checkbox" checked={section.on} onChange={(e) => onSection({ ...section, on: e.target.checked })} />
-      <span className="grow">Cut the model</span>
-    </label>
-    <div className="ss-panel-row">
-      <span className="grow">Plane</span>
-      <select className="ss-input" value={section.axis} onChange={(e) => onSection({ ...section, axis: e.target.value as Section['axis'] })}>
-        <option value="z">Top</option>
-        <option value="y">Front</option>
-        <option value="x">Right</option>
-      </select>
-    </div>
-    <label className="ss-panel-row">
-      <span className="grow">Offset {section.offset} mm</span>
-      <input type="range" min={-150} max={150} step={1} value={section.offset} onChange={(e) => onSection({ ...section, offset: Number(e.target.value) })} />
-    </label>
-  </DialogFrame>
-);
-
-const NAMES: Record<string, string> = { volume: 'Volume', surface_area: 'Surface area', area: 'Area', mass: 'Mass', center_of_mass: 'Center of mass', centroid: 'Center' };
-const Measurements: React.FC<UtilityPanelProps> = ({ kind, state, selection, onClose }) => {
-  const [data, setData] = useState<Record<string, unknown> | null>(null);
+const Export: React.FC<UtilityPanelProps> = ({ state, selection, onNotice, onClose }) => {
+  // Only what is selected, or everything.
   const picked = [...new Set(selection.map((s) => s.body).filter((b): b is string => Boolean(b)))];
-  const key = picked.join('|');
-  useEffect(() => {
-    if (!state.bodies.length) return;
-    api
-      .measure({ bodies: key ? key.split('|') : state.bodies.map((b) => b.name) })
-      .then((r) => setData(r.result as Record<string, unknown>))
-      .catch(() => setData(null));
-  }, [key, state.bodies]);
-  const source = (kind === 'massProps' ? state.massProperties : data) ?? {};
-  const rows = Object.entries(source).filter(([, v]) => typeof v === 'number' || (Array.isArray(v) && v.length <= 3 && v.every((n) => typeof n === 'number')));
-  return (
-    <DialogFrame title={kind === 'measure' ? 'Measure' : 'Mass properties'} wide onCancel={onClose}>
-      {rows.map(([k, v]) => (
-        <div key={k} className="ss-panel-row">
-          <span className="grow">{NAMES[k] ?? k.replace(/_/g, ' ')}</span>
-          <span className="mono">{Array.isArray(v) ? (v as number[]).map((n) => fmt(n)).join(', ') : fmt(v as number)}</span>
-        </div>
-      ))}
-      {rows.length ? null : <p className="ss-panel-note">There is no part to measure yet.</p>}
-    </DialogFrame>
-  );
-};
-
-const Export: React.FC<UtilityPanelProps> = ({ state, onNotice, onClose }) => {
+  const [all, setAll] = useState(!picked.length);
+  const bodies = all ? [] : picked;
   const [format, setFormat] = useState<'step' | 'stl' | '3mf' | 'obj'>('step');
-  const [path, setPath] = useState(`${state.doc.name}.step`);
+  const [path, setPath] = useState(`${picked.length === 1 ? picked[0] : state.doc.name}.step`);
   const [done, setDone] = useState('');
   const { busy, run } = useRun(onNotice);
   return (
@@ -239,13 +181,22 @@ const Export: React.FC<UtilityPanelProps> = ({ state, onNotice, onClose }) => {
       canAccept={!busy}
       onAccept={() =>
         void run(async () => {
-          const r = await api.exportFile(format, path || undefined, 'standard');
+          const r = await api.exportFile(format, path || undefined, 'standard', bodies);
           setDone(r.path);
           onNotice(`Exported to ${r.path}`);
         })
       }
       onCancel={onClose}
     >
+      {picked.length ? (
+        <div className="ss-panel-row">
+          <span className="grow">Parts</span>
+          <select className="ss-input" value={all ? 'all' : 'some'} onChange={(e) => setAll(e.target.value === 'all')}>
+            <option value="some">{picked.join(', ')}</option>
+            <option value="all">All parts</option>
+          </select>
+        </div>
+      ) : null}
       <div className="ss-panel-row">
         <span className="grow">Format</span>
         <select
@@ -299,6 +250,7 @@ const Projects: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onClo
           onClick={() =>
             void run(async () => {
               const r = await api.saveFile(path);
+              if (!r) return;
               onState(r.state);
               onNotice(`Saved ${r.path}`);
               await list(dir);

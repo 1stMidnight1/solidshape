@@ -9,9 +9,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
-  }
+  if (!res.ok) throw Object.assign(new Error(data?.error || `Request failed (${res.status})`), { status: res.status });
   return data as T;
 }
 
@@ -88,6 +86,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ id, name }),
     }),
+  duplicateTab: (id: string) => requestJson<{ state: AppState }>('/api/tabs/duplicate', { method: 'POST', body: JSON.stringify({ id }) }),
+  /** A STEP or mesh file, already sent with `upload`, as a new Part Studio. */
+  importTab: (path: string, name: string) => requestJson<{ state: AppState }>('/api/tabs/import', { method: 'POST', body: JSON.stringify({ path, name }) }),
   closeTab: (id: string) =>
     requestJson<{ state: AppState }>('/api/tabs/close', {
       method: 'POST',
@@ -117,25 +118,34 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ path: filePath }),
     }),
-  saveFile: (filePath?: string) =>
-    requestJson<{ path: string; state: AppState }>('/api/file/save', {
-      method: 'POST',
-      body: JSON.stringify({ path: filePath }),
-    }),
-  exportFile: (format: 'step' | 'stl' | '3mf' | 'obj', filePath?: string, quality?: string) =>
+  /** Asks before it writes over another file; null when the answer was no. */
+  saveFile: async (filePath?: string): Promise<{ path: string; state: AppState } | null> => {
+    const send = (overwrite: boolean) =>
+      requestJson<{ path: string; state: AppState }>('/api/file/save', {
+        method: 'POST',
+        body: JSON.stringify({ path: filePath, overwrite }),
+      });
+    try {
+      return await send(false);
+    } catch (e) {
+      if ((e as { status?: number }).status !== 409) throw e;
+      return window.confirm(`${(e as Error).message} Replace it?`) ? send(true) : null;
+    }
+  },
+  exportFile: (format: 'step' | 'stl' | '3mf' | 'obj', filePath?: string, quality?: string, bodies?: string[]) =>
     requestJson<{ ok: boolean; path: string; format: string }>('/api/file/export', {
       method: 'POST',
-      body: JSON.stringify({ format, path: filePath, quality }),
+      body: JSON.stringify({ format, path: filePath, quality, bodies }),
     }),
   /** Sends a file chosen in the browser to where the model is computed. */
   upload: (file: File) => requestJson<{ path: string }>(`/api/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }).then((r) => r.path),
   /** Font families installed where the model is computed. */
   fonts: () => requestJson<{ fonts: string[] }>('/api/fonts').then((r) => r.fonts),
-  measure: (params: Record<string, unknown> = {}) =>
-    requestJson<{ result: unknown }>('/api/measure', {
-      method: 'POST',
-      body: JSON.stringify(params),
-    }),
+  /** A question about the model that changes nothing. */
+  ask: <T,>(command: string, params: Record<string, unknown> = {}) =>
+    requestJson<{ result: T }>('/api/ask', { method: 'POST', body: JSON.stringify({ command, params }) }).then((r) => r.result),
+  /** Milliseconds each feature takes to build. */
+  times: () => requestJson<{ times: Record<string, number> }>('/api/times', { method: 'POST', body: '{}' }),
   searchCommands: (q: string) =>
     requestJson<{ commands: unknown }>(`/api/commands?q=${encodeURIComponent(q)}`),
 };
@@ -184,4 +194,32 @@ export const shapeOfImage = (file: File) =>
     img.onload = () => resolve(img.naturalHeight / (img.naturalWidth || 1) || 1);
     img.onerror = () => reject(new Error('This file is not a picture.'));
     img.src = url;
+  });
+
+/** Saves text as a file on the computer the browser runs on. */
+export function download(name: string, text: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+/** Lets the user choose a file. */
+export const chooseFiles = (accept: string) =>
+  new Promise<File | null>((resolve) => {
+    document.querySelector('.ss-file')?.remove();
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.className = 'ss-file';
+    input.accept = accept;
+    input.style.display = 'none';
+    const done = (f: File | null) => {
+      input.remove();
+      resolve(f);
+    };
+    input.onchange = () => done(input.files?.[0] ?? null);
+    input.oncancel = () => done(null);
+    document.body.append(input);
+    input.click();
   });

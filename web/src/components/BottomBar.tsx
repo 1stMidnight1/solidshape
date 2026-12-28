@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Icon } from '../icons';
 import type { MenuEntry, TabItem } from '../types';
 
@@ -9,6 +9,8 @@ interface BottomBarProps {
   onAddTab: (type: TabItem['type']) => void;
   onRenameTab: (id: string, name: string) => void;
   onCloseTab: (id: string) => void;
+  onDuplicateTab: (id: string) => void;
+  onImport: () => void;
   onOpenMenu: (x: number, y: number, entries: MenuEntry[]) => void;
 }
 
@@ -19,10 +21,14 @@ export const BottomBar: React.FC<BottomBarProps> = ({
   onAddTab,
   onRenameTab,
   onCloseTab,
+  onDuplicateTab,
+  onImport,
   onOpenMenu,
 }) => {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  /** Escape takes the box away, and the blur that comes with it must keep nothing. */
+  const dropped = useRef(false);
 
   const openPlus = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -38,7 +44,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
       off('Create Drawing…', 'notes', 'Planned: SolidCraft supports drawings'),
       off('Create folder', 'folder', 'Planned'),
       { separator: true, label: '' },
-      off('Import…', 'export', 'Planned: SolidCraft reads STEP files'),
+      { label: 'Import…', icon: 'export', tooltip: 'STEP, STL, 3MF or OBJ, into a new Part Studio', onClick: onImport },
     ]);
   };
 
@@ -59,7 +65,7 @@ export const BottomBar: React.FC<BottomBarProps> = ({
           }}
           onContextMenu={(e) => {
             e.preventDefault();
-            onOpenMenu(e.clientX, e.clientY - 76, [
+            onOpenMenu(e.clientX, e.clientY - 105, [
               {
                 label: 'Rename',
                 onClick: () => {
@@ -67,7 +73,14 @@ export const BottomBar: React.FC<BottomBarProps> = ({
                   setRenamingId(tab.id);
                 },
               },
-              { label: 'Close tab', disabled: tabs.length <= 1, danger: true, onClick: () => onCloseTab(tab.id) },
+              { label: 'Duplicate', onClick: () => onDuplicateTab(tab.id) },
+              {
+                label: 'Delete',
+                disabled: tabs.length <= 1,
+                danger: true,
+                // Undo does not reach across studios.
+                onClick: () => window.confirm(`Delete ${tab.name}? This cannot be undone.`) && onCloseTab(tab.id),
+              },
             ]);
           }}
         >
@@ -80,18 +93,23 @@ export const BottomBar: React.FC<BottomBarProps> = ({
               value={draft}
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => setDraft(e.target.value)}
+              onFocus={(e) => {
+                dropped.current = false;
+                e.target.select();
+              }}
               onBlur={() => {
                 setRenamingId(null);
+                if (dropped.current) return;
                 const next = draft.trim();
                 if (next && next !== tab.name) onRenameTab(tab.id, next);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                e.stopPropagation();
+                if (e.key === 'Enter') e.currentTarget.blur();
+                if (e.key === 'Escape') {
+                  dropped.current = true;
                   setRenamingId(null);
-                  const next = draft.trim();
-                  if (next && next !== tab.name) onRenameTab(tab.id, next);
                 }
-                if (e.key === 'Escape') setRenamingId(null);
               }}
             />
           ) : (

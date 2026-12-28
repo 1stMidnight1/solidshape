@@ -288,7 +288,8 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     [update]
   );
 
-  const accept = useCallback(async () => {
+  /** Gives the model as it is then, or nothing when it did not work. */
+  const accept = useCallback(async (): Promise<AppState | undefined> => {
     if (!session || !build || busy) return;
     setBusy(true);
     try {
@@ -316,7 +317,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       });
       onState(r.state);
       close();
-      if (session.editing) await followAll(r.state, r.state.timeline.find((t) => t.id === (r.result.feature ?? session.editing!.id))?.pos ?? 0, gesture, onState, onError);
+      return session.editing ? await followAll(r.state, r.state.timeline.find((t) => t.id === (r.result.feature ?? session.editing!.id))?.pos ?? 0, gesture, onState, onError) : r.state;
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
       setPreview((p) => ({ ...(p || {}), ok: false, error: m }));

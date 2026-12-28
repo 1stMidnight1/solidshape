@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon } from '../icons';
+import { keyOf } from '../keys';
 import type { DialogKind } from '../types';
 
 const PANELS: Array<{ icon: string; tip: string; kind?: DialogKind }> = [
@@ -8,9 +9,9 @@ const PANELS: Array<{ icon: string; tip: string; kind?: DialogKind }> = [
   { icon: 'variable', tip: 'Variable table', kind: 'variables' },
 ];
 const ANALYSIS: typeof PANELS = [
-  { icon: 'measure', tip: 'Measure', kind: 'measure' },
-  { icon: 'section', tip: 'Section view', kind: 'sectionView' },
-  { icon: 'mass', tip: 'Mass properties', kind: 'massProps' },
+  { icon: 'measure', tip: `Measure (${keyOf('measure')})`, kind: 'measure' },
+  { icon: 'section', tip: `Section view (${keyOf('section')})`, kind: 'sectionView' },
+  { icon: 'mass', tip: 'Mass and section properties', kind: 'massProps' },
 ];
 
 /** Panel buttons that float over the right edge of the view, and the measuring ones at the bottom right. */

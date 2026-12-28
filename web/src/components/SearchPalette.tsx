@@ -13,7 +13,7 @@ interface SearchPaletteProps {
 /** Keys for things that are pointless to look up here. */
 const NOT_HERE = /^(accept|acceptRepeat|cancel|search|toolbar|selectOther|bar(Up|Down)|(turn|coarse|fine|pan)(Left|Right|Up|Down)|clear|tangentArc)$/;
 
-const ICONS: Record<string, string> = { insertView: 'viewInsert', projectedView: 'viewProjected', auxiliaryView: 'viewAuxiliary', sectionView: 'section', detailView: 'viewDetail', drawDimension: 'dimension', note: 'note', centerMark: 'centerMark', centerLine: 'centerLine', balloon: 'balloon', partsList: 'bom', addSheet: 'sheetAdd' };
+const ICONS: Record<string, string> = { insertView: 'viewInsert', projectedView: 'viewProjected', auxiliaryView: 'viewAuxiliary', sectionView: 'section', detailView: 'viewDetail', drawDimension: 'dimension', modelDimensions: 'modelDimension', tolerance: 'tolerance', geometricTolerance: 'gdtFrame', datum: 'datum', surfaceFinish: 'surfaceFinish', note: 'note', centerMark: 'centerMark', centerLine: 'centerLine', balloon: 'balloon', partsList: 'bom', addSheet: 'sheetAdd' };
 const iconOf = (s: Shortcut) => ICONS[s.id] ?? (s.id === 'sketch' ? 'sketch' : FEATURES[s.id as DialogKind]?.icon);
 
 export const SearchPalette: React.FC<SearchPaletteProps> = ({ place, onClose, onAction }) => {

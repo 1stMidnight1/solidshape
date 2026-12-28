@@ -177,6 +177,16 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><circle cx="6" cy="13.500" r="3" /><circle cx="13" cy="7" r="4.500" stroke="var(--ss-accent)" /><path d="M8.200 11.500 9.500 10M11 7.500h4M13 5.500v3.500" /></svg>;
     case 'note':
       return <svg {...s}><path d="M2.500 16.500 7 11h3" stroke="var(--ss-accent)" /><path d="m2.500 16.500.7-2.700M2.500 16.500l2.700-.8" stroke="var(--ss-accent)" /><path d="m10.500 13 3.250-9L17 13M11.700 10h4.200" /></svg>;
+    case 'modelDimension':
+      return <svg {...s}><path d="M4 12.500V17M16 12.500V17M4 15h12" stroke="var(--ss-accent)" /><path d="m6.200 13.400-2.200 1.600 2.200 1.600M13.800 13.400l2.200 1.600-2.200 1.600" stroke="var(--ss-accent)" /><path d="m10 2.500 4.500 2.300v4L10 11 5.500 8.800v-4ZM5.500 4.800 10 7l4.500-2.200M10 7v4" /></svg>;
+    case 'tolerance':
+      return <svg {...s}><path d="M3 5v11M9 5v11M3 13.500h6" /><path d="M12 7h5M14.500 4.500v5M12 13.500h5" stroke="var(--ss-accent)" /></svg>;
+    case 'gdtFrame':
+      return <svg {...s}><path d="M2 6h16v8H2ZM8.500 6v8M14 6v8" /><circle cx="5.250" cy="10" r="1.700" stroke="var(--ss-accent)" /><path d="M5.250 7v6M2.900 10h4.700" stroke="var(--ss-accent)" /></svg>;
+    case 'datum':
+      return <svg {...s}><path d="M6 2.500h8v8H6Z" /><path d="m8 9 2-5 2 5M8.700 7.300h2.600" stroke="var(--ss-accent)" /><path d="M10 10.500v2.500" /><path d="M6.800 17h6.400L10 13Z" fill="currentColor" /></svg>;
+    case 'surfaceFinish':
+      return <svg {...s}><path d="M2.500 10h7L6 16.500 2.500 10M6 16.500 13 4h5" stroke="var(--ss-accent)" /><path d="M2 17.500h9" /></svg>;
     case 'centerMark':
       return <svg {...s}><circle cx="10" cy="10" r="5" strokeOpacity="0.7" /><path d="M10 2v5M10 9v2M10 13v5M2 10h5M9 10h2M13 10h5" stroke="var(--ss-accent)" strokeWidth={1.300} /></svg>;
     case 'centerLine':

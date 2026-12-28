@@ -3,6 +3,7 @@ import { api, save } from '../api';
 import { Modal } from '../components/Modal';
 import { DialogFrame, Dropdown } from '../features/FeatureDialog';
 import type { AppState, DrawingState, SheetInfo, SheetObject } from '../types';
+import type { Holds } from './SheetView';
 
 type P2 = [number, number];
 type Run = (command: string, params: Record<string, unknown>, gesture?: string) => Promise<{ result: Record<string, any> }>;
@@ -71,14 +72,16 @@ interface Choice {
   size: string;
   projection: string;
   views: boolean;
+  dimensions: boolean;
 }
 
-export const CreateDrawing: React.FC<{ state: AppState; from: string | null; onError: (e: unknown) => void; onClose: () => void; onDone: (s: AppState) => void }> = ({ state, from, onError, onClose, onDone }) => {
+export const CreateDrawing: React.FC<{ state: AppState; from: string | null; part?: string; onError: (e: unknown) => void; onClose: () => void; onState: (s: AppState) => void; onDone: (s: AppState) => void }> = ({ state, from, part: first, onError, onClose, onState, onDone }) => {
   const list = state.tabs.filter((t) => t.type === 'part-studio' || t.type === 'assembly');
   const [source, setSource] = useState(() => (list.find((t) => t.key === from) ?? list.find((t) => t.id === state.activeTabId) ?? list[0])?.key ?? '');
   const [config, setConfig] = useState('');
+  const [part, setPart] = useState(first ?? '');
   const [o, setO] = useState<Choice>(() => {
-    const base = { size: 'a3', projection: 'third', views: true };
+    const base = { size: 'a3', projection: 'third', views: true, dimensions: true };
     try {
       return { ...base, ...JSON.parse(localStorage.getItem(LAST) || '{}') };
     } catch {
@@ -87,13 +90,18 @@ export const CreateDrawing: React.FC<{ state: AppState; from: string | null; onE
   });
   const [busy, setBusy] = useState(false);
   const tab = list.find((t) => t.key === source);
+  const parts = tab?.parts;
+  useEffect(() => {
+    if (parts === null) api.tabParts(source).then((r) => onState(r.state), onError);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, parts]);
   const set = (p: Partial<Choice>) => setO((x) => ({ ...x, ...p }));
   const create = () => {
     if (!tab || busy) return;
     setBusy(true);
     localStorage.setItem(LAST, JSON.stringify(o));
     api
-      .createDrawing({ source, ...(config ? { configuration: Number(config) } : {}), template: `iso-${o.size}-${tab.type === 'assembly' ? 'assembly' : 'part'}`, projection: o.projection, views: o.views })
+      .createDrawing({ source, dimensions: o.dimensions && tab.type === 'part-studio', ...(part ? { parts: [part] } : {}), ...(config ? { configuration: Number(config) } : {}), template: `iso-${o.size}-${tab.type === 'assembly' ? 'assembly' : 'part'}`, projection: o.projection, views: o.views })
       .then((r) => onDone(r.state))
       .catch((e) => {
         setBusy(false);
@@ -104,7 +112,7 @@ export const CreateDrawing: React.FC<{ state: AppState; from: string | null; onE
     <Modal title="Create drawing" action={busy ? 'Creating…' : 'Create'} off={busy || !tab} onAction={create} onClose={onClose}>
       <label>
         Drawing of
-        <select className="ss-input" value={source} onChange={(e) => (setSource(e.target.value), setConfig(''))}>
+        <select className="ss-input" value={source} onChange={(e) => (setSource(e.target.value), setConfig(''), setPart(''))}>
           {list.length ? null : <option value="">There is no Part Studio or assembly</option>}
           {list.map((t) => (
             <option key={t.key} value={t.key}>
@@ -113,6 +121,19 @@ export const CreateDrawing: React.FC<{ state: AppState; from: string | null; onE
           ))}
         </select>
       </label>
+      {parts && parts.length > 1 ? (
+        <label>
+          Parts
+          <select className="ss-input" value={part} onChange={(e) => setPart(e.target.value)}>
+            <option value="">All parts</option>
+            {parts.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       {tab?.configs.length ? (
         <label>
           Configuration
@@ -150,6 +171,12 @@ export const CreateDrawing: React.FC<{ state: AppState; from: string | null; onE
         <input type="checkbox" checked={o.views} onChange={(e) => set({ views: e.target.checked })} />
         Start with front, top, right and isometric views
       </label>
+      {tab?.type === 'part-studio' ? (
+        <label className="check">
+          <input type="checkbox" checked={o.views && o.dimensions} disabled={!o.views} onChange={(e) => set({ dimensions: e.target.checked })} />
+          Show the dimensions of the model
+        </label>
+      ) : null}
     </Modal>
   );
 };
@@ -236,7 +263,8 @@ interface DimensionFacts {
   text?: string;
   record: { override_text?: string | null; decimals?: number | null; tolerance?: Record<string, any> | null; role?: string };
 }
-export const DimensionDialog: React.FC<Shared & { id: string }> = ({ id, run, fail, onClose }) => {
+/** With `tolerance` it was opened to give the dimension one. */
+export const DimensionDialog: React.FC<Shared & { id: string; tolerance?: boolean }> = ({ id, tolerance: wanted, run, fail, onClose }) => {
   const [facts, setFacts] = useState<DimensionFacts | null>(null);
   const [v, setV] = useState({ text: '', decimals: '', role: 'normal', tolerance: 'none', plus: '0.1', minus: '0.1', fit: 'H7' });
   const [was, setWas] = useState(v);
@@ -256,7 +284,7 @@ export const DimensionDialog: React.FC<Shared & { id: string }> = ({ id, run, fa
           fit: t?.fit ?? 'H7',
         };
         setFacts(f);
-        setV(now);
+        setV(wanted && !t ? { ...now, role: 'normal', tolerance: 'symmetric' } : now);
         setWas(now);
       },
       (e) => (fail(e), onClose())
@@ -283,7 +311,7 @@ export const DimensionDialog: React.FC<Shared & { id: string }> = ({ id, run, fa
   };
   return (
     <DialogFrame title="Dimension" canAccept={fine} onAccept={accept} onCancel={onClose}>
-      <Text label="Text" focus value={v.text} hint={facts.measured_text} onChange={(text) => set({ text })} onAccept={accept} />
+      <Text label="Text" focus={!wanted} value={v.text} hint={facts.measured_text} onChange={(text) => set({ text })} onAccept={accept} />
       <Select label="Type" value={v.role} options={ROLES} onChange={(role) => set({ role, ...(role === 'normal' ? {} : { tolerance: 'none' }) })} />
       <Select label="Decimals" value={v.decimals} options={[...(was.decimals === '' ? [{ id: '', label: 'Like the drawing' }] : []), ...['0', '1', '2', '3', '4'].map((d) => ({ id: d, label: d === '0' ? '0' : `0.${'0'.repeat(Number(d))}` }))]} onChange={(decimals) => set({ decimals })} />
       {v.role === 'normal' ? <Select label="Tolerance" value={v.tolerance} options={TOLERANCES} onChange={(tolerance) => set({ tolerance })} /> : null}
@@ -291,11 +319,245 @@ export const DimensionDialog: React.FC<Shared & { id: string }> = ({ id, run, fa
         <Text label="Fit" value={v.fit} onChange={(fit) => set({ fit })} onAccept={accept} />
       ) : (
         <>
-          <Text label={v.tolerance === 'limits' ? 'Upper limit' : v.tolerance === 'symmetric' ? 'Plus/minus' : 'Plus'} value={v.plus} onChange={(plus) => set({ plus })} onAccept={accept} />
+          <Text focus={wanted} label={v.tolerance === 'limits' ? 'Upper limit' : v.tolerance === 'symmetric' ? 'Plus/minus' : 'Plus'} value={v.plus} onChange={(plus) => set({ plus })} onAccept={accept} />
           {v.tolerance === 'symmetric' ? null : <Text label={v.tolerance === 'limits' ? 'Lower limit' : 'Minus'} value={v.minus} onChange={(minus) => set({ minus })} onAccept={accept} />}
         </>
       )}
       <p className="ss-panel-note">{'{value}'} in the text stands for the measured size.</p>
+    </DialogFrame>
+  );
+};
+
+/* ------------------------------------------------------------------ geometric tolerances */
+
+const CHARACTERISTICS: Array<{ id: string; label: string; sign: string }> = [
+  { id: 'straightness', label: 'Straightness', sign: '⏤' },
+  { id: 'flatness', label: 'Flatness', sign: '⏥' },
+  { id: 'roundness', label: 'Circularity', sign: '○' },
+  { id: 'cylindricity', label: 'Cylindricity', sign: '⌭' },
+  { id: 'line_profile', label: 'Profile of a line', sign: '⌒' },
+  { id: 'surface_profile', label: 'Profile of a surface', sign: '⌓' },
+  { id: 'parallelism', label: 'Parallelism', sign: '∥' },
+  { id: 'perpendicularity', label: 'Perpendicularity', sign: '⟂' },
+  { id: 'angularity', label: 'Angularity', sign: '∠' },
+  { id: 'position', label: 'Position', sign: '⌖' },
+  { id: 'concentricity', label: 'Concentricity', sign: '◎' },
+  { id: 'symmetry', label: 'Symmetry', sign: '⌯' },
+  { id: 'circular_runout', label: 'Circular runout', sign: '↗' },
+  { id: 'total_runout', label: 'Total runout', sign: '⌰' },
+];
+const CONDITIONS: Options = [
+  { id: 'none', label: 'None' },
+  { id: 'maximum', label: 'Maximum material' },
+  { id: 'least', label: 'Least material' },
+];
+const CIRCLED: Record<string, string> = { maximum: 'Ⓜ', least: 'Ⓛ' };
+/** The engine's reasons, in the words used here. */
+const WHY_NOT: Array<[RegExp, string]> = [
+  [/derived feature of size/, 'Click a round hole or a dimension for this one'],
+  [/controls a surface/, 'Click a line for this one, not a dimension'],
+  [/form tolerances/, 'Click a line for this one, not a dimension'],
+  [/ISO only|ASME/i, 'Not part of ASME Y14.5'],
+];
+interface GdtChoices {
+  characteristics: Array<{ name: string; why_not?: string }>;
+  options: Array<{ name: 'diameter' | 'material' | 'projected' | 'datums'; why_not?: string }>;
+  needs_datum: boolean;
+  letters: string[];
+  next_letter: string;
+  standard: string;
+}
+interface FrameRecord {
+  view: string;
+  controls: Record<string, unknown>;
+  characteristic: string;
+  zone: { value_mm: number; shape: string; material: string | null; projected_height_mm: number | null };
+  datums?: Array<{ identifier: string; material?: string | null }>;
+}
+export type FramePlace = Holds & { at: P2 };
+const LAST_FRAME = 'solidshape.frame';
+export const FrameDialog: React.FC<Shared & { id?: string; place?: FramePlace }> = ({ id, place, run, fail, onClose }) => {
+  /** What the tolerance is on, as the engine's questions put it. */
+  const [on, setOn] = useState<Array<'surface' | 'diameter' | 'size'> | null>(null);
+  const [v, setV] = useState({ characteristic: 'flatness', tolerance: '0.1', diameter: false, material: 'none', projected: '', datums: ['', '', ''] });
+  const [allowed, setAllowed] = useState<GdtChoices | null>(null);
+  const [bad, setBad] = useState<string | null>(null);
+  const set = (p: Partial<typeof v>) => setV((x) => ({ ...x, ...p }));
+  useEffect(() => {
+    void (async () => {
+      let controls = place?.controls;
+      let round = place?.round ?? false;
+      if (id) {
+        const { record: r } = await api.ask<{ record: FrameRecord }>('drawing.gdt.frame.inspect', { frame: id });
+        controls = r.controls;
+        round = 'axis' in r.controls || 'face' in r.controls;
+        set({
+          characteristic: r.characteristic,
+          tolerance: String(r.zone.value_mm),
+          diameter: r.zone.shape === 'diameter',
+          material: r.zone.material ?? 'none',
+          projected: r.zone.projected_height_mm ? String(r.zone.projected_height_mm) : '',
+          datums: [0, 1, 2].map((i) => (r.datums?.[i] ? `${r.datums[i].identifier}:${r.datums[i].material ?? 'none'}` : '')),
+        });
+      } else {
+        try {
+          const last = JSON.parse(localStorage.getItem(LAST_FRAME) || '{}');
+          set({ ...(last.characteristic ? { characteristic: last.characteristic } : {}), ...(last.tolerance ? { tolerance: last.tolerance } : {}) });
+        } catch {}
+      }
+      if (controls && 'dimension' in controls) {
+        const { record } = await api.ask<{ record: { kind: Record<string, any> } }>('drawing.dimension.inspect', { dimension: controls.dimension });
+        const across = 'cylinder' in record.kind || record.kind.radial?.diameter;
+        setOn([across ? 'diameter' : 'size']);
+      } else setOn(round || (controls && 'axis' in controls) ? ['surface', 'diameter'] : ['surface']);
+    })().catch((e) => (fail(e), onClose()));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+  useEffect(() => {
+    if (!on) return;
+    let current = true;
+    void Promise.all(on.map((pick) => api.ask<GdtChoices>('drawing.gdt.choices', { pick, characteristic: v.characteristic }))).then(([surface, axis]) => {
+      if (!current) return;
+      // Through a round edge the axis is meant where the surface has no such tolerance.
+      const byAxis = /^(position|concentricity)$/;
+      const list = surface.characteristics.map((c) => (axis && byAxis.test(c.name) ? axis.characteristics.find((x) => x.name === c.name)! : c));
+      setAllowed({ ...(axis && byAxis.test(v.characteristic) ? axis : surface), characteristics: list });
+    }, fail);
+    return () => void (current = false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on, v.characteristic]);
+  if (!allowed) return null;
+  const why = (name: string) => {
+    const text = allowed.characteristics.find((c) => c.name === name)?.why_not;
+    return text ? WHY_NOT.find(([re]) => re.test(text))?.[1] ?? text : undefined;
+  };
+  const can = (name: GdtChoices['options'][number]['name']) => !allowed.options.find((o) => o.name === name)?.why_not;
+  const amount = Number(v.tolerance);
+  const datums = can('datums') ? v.datums.filter(Boolean) : [];
+  const twice = new Set(datums.map((d) => d.split(':')[0])).size < datums.length;
+  const missing = allowed.needs_datum && !datums.length;
+  const fine = v.tolerance.trim() !== '' && amount > 0 && !why(v.characteristic) && !missing && !twice;
+  const accept = () => {
+    if (!fine) return;
+    const record = {
+      characteristic: v.characteristic,
+      tolerance_mm: amount,
+      diameter: can('diameter') && v.diameter,
+      material: can('material') ? v.material : 'none',
+      ...(can('projected') && Number(v.projected) > 0 ? { projected_height_mm: Number(v.projected) } : id ? { projected_height_mm: 0 } : {}),
+      datums: datums.map((d) => {
+        const [letters, material] = d.split(':');
+        return { letters, ...(can('material') && material !== 'none' ? { material } : {}) };
+      }),
+    };
+    localStorage.setItem(LAST_FRAME, JSON.stringify({ characteristic: v.characteristic, tolerance: v.tolerance }));
+    setBad(null);
+    void run(id ? 'drawing.gdt.frame.edit' : 'drawing.gdt.frame.add', id ? { frame: id, set: record } : { view: place!.view, controls: place!.controls, at: place!.at, ...record }).then(onClose, (e) => (setBad(e instanceof Error ? e.message : String(e)), fail(e)));
+  };
+  const letters = (i: number): Options => [
+    { id: '', label: i ? 'None' : allowed.letters.length ? 'None' : 'There is no datum yet' },
+    ...allowed.letters.flatMap((l) => [{ id: `${l}:none`, label: l }, ...(can('material') ? ['maximum', 'least'].map((m) => ({ id: `${l}:${m}`, label: `${l} ${CIRCLED[m]}` })) : [])]),
+    // Its datum was deleted.
+    ...(v.datums[i] && !allowed.letters.includes(v.datums[i].split(':')[0]) ? [{ id: v.datums[i], label: `${v.datums[i].split(':')[0]} (missing)` }] : []),
+  ];
+  const sign = CHARACTERISTICS.find((c) => c.id === v.characteristic)!.sign;
+  const cells = [sign, `${can('diameter') && v.diameter ? '⌀' : ''}${v.tolerance}${can('material') && v.material !== 'none' ? ` ${CIRCLED[v.material]}` : ''}${can('projected') && Number(v.projected) > 0 ? ` Ⓟ ${v.projected}` : ''}`, ...datums.map((d) => { const [l, m] = d.split(':'); return `${l}${CIRCLED[m] && can('material') ? ` ${CIRCLED[m]}` : ''}`; })];
+  return (
+    <DialogFrame title="Geometric tolerance" invalid={Boolean(bad)} canAccept={fine} onAccept={accept} onCancel={onClose}>
+      <div className="ss-gdt" aria-label="How it reads">
+        {cells.map((c, i) => (
+          <span key={i}>{c}</span>
+        ))}
+      </div>
+      <Select label="Type" value={v.characteristic} options={CHARACTERISTICS.map((c) => ({ id: c.id, label: `${c.sign}  ${c.label}`, off: why(c.id) }))} onChange={(characteristic) => set({ characteristic })} />
+      <Text label="Tolerance (mm)" focus value={v.tolerance} onChange={(tolerance) => set({ tolerance })} onAccept={accept} />
+      {can('diameter') ? <Check label="Diameter zone ⌀" on={v.diameter} onChange={(diameter) => set({ diameter })} /> : null}
+      {can('material') ? <Select label="Condition" value={v.material} options={CONDITIONS} onChange={(material) => set({ material })} /> : null}
+      {can('projected') ? <Text label="Projected height" value={v.projected} hint="None" onChange={(projected) => set({ projected })} onAccept={accept} /> : null}
+      {can('datums')
+        ? ['Primary datum', 'Secondary datum', 'Tertiary datum'].map((label, i) =>
+            i && !v.datums[i - 1] ? null : (
+              <Select
+                key={label}
+                label={label}
+                value={v.datums[i]}
+                options={letters(i)}
+                onChange={(d) => set({ datums: v.datums.map((x, k) => (k === i ? d : k > i && !d ? '' : x)) })}
+              />
+            )
+          )
+        : null}
+      {missing || twice ? <p className="ss-panel-note">{twice ? 'Each datum can be named once.' : allowed.letters.length ? 'This one is measured from a datum. Choose which.' : 'This one is measured from a datum. Place one with the Datum tool first.'}</p> : null}
+    </DialogFrame>
+  );
+};
+
+export const DatumDialog: React.FC<Shared & { id: string }> = ({ id, run, fail, onClose }) => {
+  const [was, setWas] = useState<string | null>(null);
+  const [letters, setLetters] = useState('');
+  useEffect(() => {
+    api.ask<{ record: { letters: string } }>('drawing.gdt.datum.inspect', { datum: id }).then(({ record }) => (setWas(record.letters), setLetters(record.letters)), (e) => (fail(e), onClose()));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+  if (was == null) return null;
+  const fine = /^[A-HJ-NPR-Z]{1,2}$/.test(letters);
+  const accept = () => {
+    if (!fine) return;
+    if (letters === was) return onClose();
+    void (async () => {
+      const gesture = `datum-${Date.now()}`;
+      const { result } = await run('drawing.gdt.datum.edit', { datum: id, set: { letters } }, gesture);
+      // The tolerances that are measured from it go along.
+      for (const frame of (result.needs_attention || []) as string[]) {
+        const { record } = await api.ask<{ record: FrameRecord }>('drawing.gdt.frame.inspect', { frame });
+        await run('drawing.gdt.frame.edit', { frame, set: { datums: record.datums!.map((d) => ({ letters: d.identifier === was ? letters : d.identifier, ...(d.material ? { material: d.material } : {}) })) } }, gesture);
+      }
+    })().then(onClose, fail);
+  };
+  return (
+    <DialogFrame title="Datum" invalid={!fine} canAccept={fine} onAccept={accept} onCancel={onClose}>
+      <Text label="Letter" focus value={letters} onChange={(t) => setLetters(t.toUpperCase().trim())} onAccept={accept} />
+      {fine ? null : <p className="ss-panel-note">One or two letters, but not I, O or Q.</p>}
+    </DialogFrame>
+  );
+};
+
+/* ------------------------------------------------------------------ surface finish */
+
+const line = (a: P2, b: P2) => ({ type: 'line', a, b });
+const HOOK = { stroke: { path: [line([-2.5, 4.33], [0, 0]), line([0, 0], [5, 8.66]), line([5, 8.66], [19, 8.66])], line: 'thin' } };
+/** The symbols of ISO 21920, drawn for the engine, which has none of its own. */
+const FINISHES = [
+  { id: 'Surface finish, machined', label: 'Machined', extra: [{ stroke: { path: [line([-2.5, 4.33], [2.5, 4.33])], line: 'thin' } }] },
+  { id: 'Surface finish, any process', label: 'Any process', extra: [] },
+  { id: 'Surface finish, not machined', label: 'Not machined', extra: [{ stroke: { path: [{ type: 'arc', center: [0, 2.9], radius: 1.44, start: 0, sweep: 2 * Math.PI }], closed: true, line: 'thin' } }] },
+];
+export type FinishPlace = { anchor: Record<string, unknown>; at: P2; angle: number };
+const LAST_FINISH = 'solidshape.finish';
+export const FinishDialog: React.FC<Shared & { id?: string; place?: FinishPlace; drawing: DrawingState }> = ({ id, place, drawing, run, fail, onClose }) => {
+  const [kind, setKind] = useState(FINISHES[0].id);
+  const [value, setValue] = useState<string | null>(id ? null : localStorage.getItem(LAST_FINISH) || 'Ra 3.2');
+  useEffect(() => {
+    if (id) api.ask<{ record: { answers: Record<string, string> } }>('drawing.symbol.placed.inspect', { placement: id }).then(({ record }) => setValue(record.answers.value ?? ''), (e) => (fail(e), onClose()));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+  if (value == null) return null;
+  const accept = () => {
+    void (async () => {
+      const answers = { value: value.trim() };
+      if (id) return void (await run('drawing.symbol.placed.edit', { placement: id, set: { answers } }));
+      localStorage.setItem(LAST_FINISH, value.trim());
+      const gesture = `finish-${Date.now()}`;
+      const made = drawing.symbols.find((s) => s.name === kind)?.id;
+      const pieces = [HOOK, ...FINISHES.find((f) => f.id === kind)!.extra, { text: { at: [5.8, 5], cap_mm: 2.5, align: 'left', content: [{ field: { source: 'prompt', key: 'value' } }] } }];
+      const symbol = made ?? (await run('drawing.symbol.define', { name: kind, pieces }, gesture)).result.symbol;
+      await run('drawing.symbol.place', { symbol, ...place, answers }, gesture);
+    })().then(onClose, fail);
+  };
+  return (
+    <DialogFrame title="Surface finish" onAccept={accept} onCancel={onClose}>
+      <Text label="Roughness" focus value={value} hint="Ra 3.2" onChange={setValue} onAccept={accept} />
+      {id ? null : <Select label="Surface" value={kind} options={FINISHES.map(({ id, label }) => ({ id, label }))} onChange={setKind} />}
     </DialogFrame>
   );
 };
@@ -365,7 +627,7 @@ const paperOf = (size: P2) => {
   return { size: SIZES.find((s) => Math.abs(PAPER[s][0] - long) < 1 && Math.abs(PAPER[s][1] - short) < 1) ?? '', orientation: size[0] >= size[1] ? 'landscape' : 'portrait' };
 };
 export const SheetDialog: React.FC<Shared & { drawing: DrawingState; sheet: SheetInfo }> = ({ drawing, sheet, run, fail, onClose }) => {
-  const start = { name: sheet.name, ...paperOf(sheet.size), scale: sheet.scale ?? '', projection: drawing.projection, tangent: drawing.tangentEdges };
+  const start = { name: sheet.name, ...paperOf(sheet.size), scale: sheet.scale ?? '', projection: drawing.projection, tangent: drawing.tangentEdges, standard: drawing.standard };
   const [v, setV] = useState(start);
   const [cells, setCells] = useState<Record<string, string>>({});
   const set = (p: Partial<typeof v>) => setV((x) => ({ ...x, ...p }));
@@ -382,6 +644,7 @@ export const SheetDialog: React.FC<Shared & { drawing: DrawingState; sheet: Shee
     const gesture = `sheet-${Date.now()}`;
     void (async () => {
       if (Object.keys(whole).length) await run('drawing.set', whole, gesture);
+      if (v.standard !== start.standard) await run('drawing.gdt.standard', { standard: v.standard }, gesture);
       if (Object.keys(change).length) await run('drawing.sheet.set', { sheet: sheet.id, ...change }, gesture);
     })().then(onClose, fail);
   };
@@ -394,6 +657,7 @@ export const SheetDialog: React.FC<Shared & { drawing: DrawingState; sheet: Shee
       <Select label="Scale" value={v.scale} options={[{ id: '', label: 'Each view its own' }, ...scales.map((s) => ({ id: s, label: s }))]} onChange={(scale) => set({ scale })} />
       <Select label="Projection" value={v.projection} options={PROJECTIONS} onChange={(projection) => set({ projection })} />
       <Select label="Tangent edges" value={v.tangent} options={[{ id: 'hide', label: 'Hidden' }, { id: 'show', label: 'Shown' }]} onChange={(tangent) => set({ tangent })} />
+      <Select label="Tolerances" value={v.standard} options={[{ id: 'iso', label: 'ISO 1101' }, { id: 'asme', label: 'ASME Y14.5' }]} onChange={(standard) => set({ standard })} />
       {sheet.cells.some((c) => CELLS[c.name]) ? <div className="ss-dlg-row head">Title block</div> : null}
       {sheet.cells.filter((c) => CELLS[c.name]).map((c) => (
         <Text key={c.name} label={CELLS[c.name]} value={cells[c.name] ?? c.text} onChange={(t) => setCells({ ...cells, [c.name]: t })} onAccept={accept} />
@@ -486,5 +750,8 @@ export const NAMES: Record<string, string> = {
   centre_mark: 'Center mark',
   centre_line: 'Center line',
   title_block: 'Title block',
+  feature_frame: 'Geometric tolerance',
+  datum_feature: 'Datum',
+  placed_symbol: 'Surface finish',
 };
 export const nameOf = (o: SheetObject, sheet: SheetInfo) => sheet.views.find((v) => v.id === o.id)?.label ?? NAMES[o.kind] ?? 'Annotation';

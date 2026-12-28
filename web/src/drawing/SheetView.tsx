@@ -3,7 +3,13 @@ import { api, type DimensionLayout as Layout } from '../api';
 import type { DrawingState, SheetObject } from '../types';
 
 type P2 = [number, number];
-export type SheetTool = 'insertView' | 'projectedView' | 'auxiliaryView' | 'sectionView' | 'detailView' | 'dimension' | 'note' | 'centerMark' | 'centerLine' | 'balloon';
+export type SheetTool = 'insertView' | 'projectedView' | 'auxiliaryView' | 'sectionView' | 'detailView' | 'dimension' | 'note' | 'centerMark' | 'centerLine' | 'balloon' | 'tolerance' | 'frame' | 'datum' | 'finish';
+/** What a tolerance or a datum is on: an edge, a face or a dimension. `round`: a circle, so that its axis can be meant. */
+export interface Holds {
+  view: string;
+  controls: Record<string, unknown>;
+  round: boolean;
+}
 /** A click on a line, or on the corner where two of them meet. */
 export type Pick = { at: P2 } | { corner: [P2, P2] };
 export interface SheetHandle {
@@ -29,6 +35,9 @@ interface SheetViewProps {
   onEdit: (o: SheetObject) => void;
   onMenu: (o: SheetObject | null, x: number, y: number) => void;
   onNote: (where: { anchor: Record<string, unknown>; at: P2 }) => void;
+  onFrame: (where: Holds & { at: P2 }) => void;
+  onFinish: (where: { anchor: Record<string, unknown>; at: P2; angle: number }) => void;
+  onTolerance: (dimension: string) => void;
 }
 
 const VIEWS = new Set(['view']);
@@ -44,8 +53,14 @@ const HINTS: Record<SheetTool, string[]> = {
   centerMark: ['Click a circle'],
   centerLine: ['Click the first of two edges', 'Click the second edge'],
   balloon: ['Click an edge of the part', 'Click where the balloon goes'],
+  tolerance: ['Click a dimension'],
+  frame: ['Click a line or a dimension that the tolerance is for', 'Click where the tolerance goes'],
+  datum: ['Click a line or a dimension that is the datum', 'Click where the datum letter goes'],
+  finish: ['Click the edge of the surface', 'Click the side the symbol stands on'],
 };
-const LINE_TOOLS = new Set<SheetTool>(['dimension', 'auxiliaryView', 'centerMark', 'centerLine', 'balloon', 'note', 'sectionView', 'detailView']);
+/** Tools that work on dimensions. */
+const DIMENSION_TOOLS = new Set<SheetTool>(['tolerance', 'frame', 'datum']);
+const LINE_TOOLS = new Set<SheetTool>(['frame', 'datum', 'finish', 'dimension', 'auxiliaryView', 'centerMark', 'centerLine', 'balloon', 'note', 'sectionView', 'detailView']);
 
 const mid = (a: P2, b: P2): P2 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 const far = (a: P2, b: P2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -96,7 +111,7 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
 
   const [over, setOver] = useState<SheetObject | null>(null);
   /** Clicks of a tool so far, and where the pointer is. */
-  const [clicks, setClicks] = useState<Array<{ p: P2; pick?: Pick; view?: string }>>([]);
+  const [clicks, setClicks] = useState<Array<{ p: P2; pick?: Pick; view?: string; holds?: Holds; along?: P2 }>>([]);
   const [pointer, setPointer] = useState<P2 | null>(null);
   const [snap, setSnap] = useState<{ corner: P2 } | { point: P2 } | null>(null);
   const [ghost, setGhost] = useState<{ layout?: Layout | null; text?: string; box?: { min: P2; max: P2 }; label?: string; place?: Record<string, unknown>; side?: string } | null>(null);
@@ -171,7 +186,7 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
     }
   };
   useLayoutEffect(() => mark('sel', p.selection));
-  useLayoutEffect(() => mark('hot', !tool && over ? [over.id] : []));
+  useLayoutEffect(() => mark('hot', over && (!tool || DIMENSION_TOOLS.has(tool)) ? [over.id] : []));
 
   /* -------------------------------------------------------------- moving about */
 
@@ -270,6 +285,31 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
       if (far(s, q) < dist) [best, dist] = [s, far(s, q)];
     }
     return { line, view, near: best };
+  };
+  /** The dimension under the pointer. */
+  const dimensionAt = (e: { target: EventTarget | null }) => {
+    const g = (e.target as Element).closest?.('.hit g[data-kind=dimension]') as SVGGElement | null;
+    return (g && things.current.get(g.dataset.object!)) || null;
+  };
+  /** Which way a line runs at a point on it. */
+  const alongAt = (line: Line, q: P2): P2 => {
+    const length = line.el.getTotalLength();
+    const at = (s: number): P2 => {
+      const c = line.el.getPointAtLength(Math.max(0, Math.min(length, s)));
+      return [c.x, H - c.y];
+    };
+    let [best, dist] = [0, Infinity];
+    for (let i = 0; i <= 80; i++) if (far(at((length * i) / 80), q) < dist) [best, dist] = [(length * i) / 80, far(at((length * i) / 80), q)];
+    const [a, b] = [at(best - length / 400), at(best + length / 400)];
+    const n = far(a, b) || 1;
+    return [(b[0] - a[0]) / n, (b[1] - a[1]) / n];
+  };
+  /** How a surface symbol stands on a line: on the side of the pointer, but never upside down. */
+  const standing = ({ p: tip, along = [1, 0] }: { p: P2; along?: P2 }, q: P2) => {
+    let n: P2 = [-along[1], along[0]];
+    if ((q[0] - tip[0]) * n[0] + (q[1] - tip[1]) * n[1] < 0) n = [-n[0], -n[1]];
+    if (n[1] < -0.01) n = [-n[0], -n[1]];
+    return Math.round((Math.atan2(-n[0], n[1]) * 180) / Math.PI);
   };
   /** Points of a view that a section line or the center of a detail holds on to. */
   const holdOn = (view: SheetObject | null, q: P2): P2 | null => {
@@ -430,6 +470,42 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
         else await p.run('drawing.balloon.add', { view, edge, at });
         return done();
       }
+      case 'tolerance': {
+        const o = dimensionAt(e);
+        if (o) p.onTolerance(o.id);
+        return;
+      }
+      case 'frame':
+      case 'datum': {
+        if (!n) {
+          const o = dimensionAt(e);
+          const view = o && sheet.views.find((v) => v.holds.includes(o.id));
+          if (view) return setClicks([{ p: q, holds: { view: view.id, controls: { dimension: o.id }, round: false } }]);
+          if (!on) return;
+          const { line } = await api.drawingHold({ sheet: d.sheet, at: on, band: 0.6 });
+          if (!line) throw new Error('Click on a line of a view.');
+          return setClicks([{ p: on, holds: line }]);
+        }
+        const { holds } = clicks[0];
+        const c = center(viewOf(holds!.view)!);
+        // The box is where the pointer is; what is asked for is its foot.
+        const at: P2 = [q[0] - c[0], q[1] - c[1] - 3.5];
+        if (tool === 'frame') p.onFrame({ ...holds!, at });
+        else await p.run('drawing.gdt.datum.add', { view: holds!.view, controls: holds!.controls, at });
+        return done();
+      }
+      case 'finish': {
+        if (!n) {
+          if (!aimed || !('line' in aimed)) return;
+          await lineFor(aimed.near);
+          return setClicks([{ p: aimed.near, along: alongAt(aimed.line, aimed.near) }]);
+        }
+        const { view, edge } = await lineFor(clicks[0].p);
+        if (!edge) throw new Error('Click an edge, not the outline of a round face.');
+        const c = center(viewOf(view)!);
+        p.onFinish({ anchor: { edge: { view, edge } }, at: [clicks[0].p[0] - c[0], clicks[0].p[1] - c[1]], angle: standing(clicks[0], q) });
+        return done();
+      }
       case 'centerMark': {
         if (!on) return;
         const { view, edge } = await lineFor(on);
@@ -509,8 +585,10 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
     }
     setPointer(q);
     for (const el of page.current!.querySelectorAll('.aim')) el.classList.remove('aim');
+    const dim = DIMENSION_TOOLS.has(tool) && !clicks.length ? dimensionAt(e) : null;
+    if ((dim?.id ?? null) !== (over?.id ?? null)) setOver(dim);
     if (LINE_TOOLS.has(tool)) {
-      const a = tool === 'sectionView' || tool === 'detailView' ? null : aim(e, q);
+      const a = dim ? null : tool === 'sectionView' || tool === 'detailView' ? null : aim(e, q);
       if (a && 'line' in a) a.line.el.classList.add('aim');
       const held = tool === 'sectionView' && clicks.length < 2 ? holdOn(clicks.length ? viewOf(clicks[0].view) ?? null : viewAt(q), q) : tool === 'detailView' && !clicks.length ? holdOn(viewAt(q), q) : null;
       setSnap(a && 'corner' in a ? { corner: a.corner } : held ? { point: held } : null);
@@ -582,7 +660,7 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
     >
       <div ref={paper} className="paper" style={{ width: W, height: H }}>
         <div ref={page} className="page" />
-        <div ref={hit} className={`hit ${tool && LINE_TOOLS.has(tool) ? 'lines' : tool ? '' : 'marks'}`} />
+        <div ref={hit} className={`hit ${!tool ? 'marks' : clicks.length && tool !== 'dimension' && tool !== 'centerLine' ? '' : `${LINE_TOOLS.has(tool) ? 'lines' : ''} ${DIMENSION_TOOLS.has(tool) ? 'dims' : ''}`}`} />
         <svg className="over" viewBox={`0 0 ${W} ${H}`}>
           {hovered && !p.selection.includes(hovered.id) ? rect(hovered, 'hover', 'hover') : null}
           {boxed.map((o) => rect(o, 'chosen', o.id, moved?.get(o.id)))}
@@ -627,6 +705,13 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
           {reach ? <circle className="sketch" cx={c0.p[0]} cy={Y(c0.p[1])} r={reach} /> : null}
           {reach && c1 && pointer ? <circle className="ghost" cx={pointer[0]} cy={Y(pointer[1])} r={reach * 2} /> : null}
           {(tool === 'note' || tool === 'balloon') && c0 && pointer ? stroke(c0.p, pointer, 'leader') : null}
+          {(tool === 'frame' || tool === 'datum') && c0 && pointer ? (
+            <g>
+              {stroke(c0.p, pointer, 'leader')}
+              {rect(tool === 'frame' ? { min: [pointer[0], pointer[1] - 3.5], max: [pointer[0] + 34, pointer[1] + 3.5] } : { min: [pointer[0] - 3.5, pointer[1] - 3.5], max: [pointer[0] + 3.5, pointer[1] + 3.5] }, 'ghost', 'box')}
+            </g>
+          ) : null}
+          {tool === 'finish' && c0 && pointer ? <path className="sketch" d="M-2.5 -4.33H2.5M-2.5 -4.33 0 0 5 -8.66H16" transform={`translate(${c0.p[0]} ${Y(c0.p[1])}) rotate(${-standing(c0, pointer)})`} /> : null}
           {tool === 'balloon' && c0 && pointer ? <circle className="ghost" cx={pointer[0]} cy={Y(pointer[1])} r={5} /> : null}
           {clicks.map((c, i) => (c.view && tool === 'projectedView' ? rect(viewOf(c.view)!, 'chosen', `c${i}`) : <circle key={`c${i}`} className="spot" cx={c.p[0]} cy={Y(c.p[1])} />))}
           {snap ? <circle className="spot open" cx={('corner' in snap ? snap.corner : snap.point)[0]} cy={Y(('corner' in snap ? snap.corner : snap.point)[1])} /> : null}

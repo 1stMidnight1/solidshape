@@ -16,14 +16,14 @@ interface Shared {
 }
 
 /** Each click puts in one more. */
-export const InsertParts: React.FC<Shared & { onInsert: (studio: string, configuration?: number) => Promise<unknown> }> = ({ state, onInsert, onError, onClose }) => {
+export const InsertParts: React.FC<Shared & { onInsert: (studio: string, configuration?: number, parts?: string[]) => Promise<unknown> }> = ({ state, onInsert, onError, onClose }) => {
   const [busy, setBusy] = useState(false);
   const [config, setConfig] = useState<Record<string, string>>({});
   const from = sources(state);
-  const put = (key: string) => {
+  const put = (key: string, part?: string) => {
     if (busy) return;
     setBusy(true);
-    onInsert(key, config[key] ? Number(config[key]) : undefined)
+    onInsert(key, config[key] ? Number(config[key]) : undefined, part ? [part] : undefined)
       .catch(onError)
       .finally(() => setBusy(false));
   };
@@ -38,6 +38,15 @@ export const InsertParts: React.FC<Shared & { onInsert: (studio: string, configu
                 <span>{t.name}</span>
                 <Icon name="plus" size={13} />
               </button>
+              {t.parts && t.parts.length > 1
+                ? t.parts.map((n) => (
+                    <button key={n} type="button" className="part" title={`Insert ${n} of ${t.name}`} disabled={busy} onClick={() => put(t.key, n)}>
+                      <Icon name="part" size={15} />
+                      <span>{n}</span>
+                      <Icon name="plus" size={13} />
+                    </button>
+                  ))
+                : null}
               {t.configs.length ? (
                 <div className="ss-dlg-row select">
                   <span className="lbl">Configuration</span>

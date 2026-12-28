@@ -85,7 +85,8 @@ Desktop Compute Host (This Windows PC)
 - **The document's own file** is brought up to date six seconds after the last change (Settings → Save files automatically). If another program changed or moved the file, it is left alone and a message says so.
 - **Looking back.** Opening an older state loads it as the document; until "Return to Main" or "Restore to Main…" the server refuses every change to it. Restoring adds a line to the history and takes nothing away.
 - **Unsaved work.** New and Open no longer ask. A document with work that is in no file is listed under Open and save → Not saved, for 30 days if it never had a file.
-- **Engine crash.** The engine is started again with the last noted state. Undo starts anew then.
+- **Engine crash.** The engine is started again with the last noted state.
+- **Undo goes on through it.** The engine forgets its steps when another tab, or the document, is opened. Then undo loads the state before from the history (`travel`), about a quarter of a second for a small part, and redo the one after. Each line tells in `undo` how many steps the engine had and which line an undo went back to, so `trail` can leave out what was undone. Only the open tab goes back; what it takes from others is as it is there now. Changes within the same second are one step then, and what was thinned out is gone.
 
 ## Features made of several steps
 
@@ -104,6 +105,10 @@ state it is in (`rev`) and the states of the tabs it takes from (`from`). When a
 moved on, the linked parts and inserted variables are brought up to date first, going back through every studio in
 between. That is part of opening the tab, so it is no step that undo would take back.
 
+Whoever wants only some parts of a studio, or one of its configurations, gets a file of just that, a pick
+(`<key>-<pick>.sc`). The preview engine makes it by taking the other parts out of a copy. The tab that wants it keeps
+in `picks` what it is, so it can be made again, and a part that is renamed is renamed there too.
+
 Derived uses `component.insert_design`, and changing it `component.relink`, which keeps the faces that later features use.
 
 ## Assemblies
@@ -118,11 +123,12 @@ An assembly is a tab of its own type whose file holds linked components. The sta
 
 ## Drawings
 
-A drawing is a tab of its own type. Its file holds one linked component, the studio or assembly that is drawn, and one SolidCraft drawing (`server/src/drawing.mjs`). The state gets the slot `drawing`: the sheets, what is on the open one with its place on paper, and the sheet as SVG.
+A drawing is a tab of its own type with one SolidCraft drawing in its file (`server/src/drawing.mjs`). That of a Part Studio is in a copy of the studio, since the engine takes dimensions only from the design a drawing belongs to; when the studio changes, the drawing is put into a new copy (`writeWithDrawings`, `meta.drawn`). That of an assembly holds it as a linked component. The state gets the slot `drawing`: the sheets, what is on the open one with its place on paper, and the sheet as SVG.
 
 - **The engine draws, the browser shows.** `SheetView` puts the SVG on the page as it is. Nothing is laid out twice, so the screen, the PDF and the DXF agree. An unseen copy with wide lines takes the clicks.
 - **Names.** The engine names things in base 32 letters and writes the same number in digits into the SVG.
 - **A click on a line** is answered by `drawing.scene.line`, which gives the edge of the model behind it. `measure` turns one or two such clicks into a dimension and asks for it with `dry_run`, which is also the preview.
+- **Model dimensions** (`server/src/model-dimensions.mjs`) come from the engine. For those it cannot place, say because a fillet took the corner, the same distance is looked for between other faces, edges and centers. Then they are laid out in rows beside the views.
 - **Open and closed.** The model waits while its drawing is open. `showTab` closes the drawing before it brings the linked part up to date and then opens it again. The preview engine rests in the meantime.
 
 ## What is read and sent

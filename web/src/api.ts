@@ -174,17 +174,23 @@ export const api = {
       body: JSON.stringify({ id }),
     }),
   /** Puts a tab of the document, or another instance like `occurrence`, into the open assembly. */
-  insertInstance: (what: { studio: string; configuration?: number } | { occurrence: number }) =>
+  insertInstance: (what: { studio: string; parts?: string[]; configuration?: number } | { occurrence: number }) =>
     requestJson<{ result: Record<string, any>; state: AppState }>('/api/assembly/insert', { method: 'POST', body: JSON.stringify(what) }),
   /** A new tab with a drawing of another one. */
-  createDrawing: (what: { source: string; configuration?: number; template: string; projection: string; views: boolean }) => requestJson<{ state: AppState }>('/api/drawing/create', { method: 'POST', body: JSON.stringify(what) }),
+  createDrawing: (what: { source: string; parts?: string[]; configuration?: number; template: string; projection: string; views: boolean; dimensions: boolean }) => requestJson<{ state: AppState }>('/api/drawing/create', { method: 'POST', body: JSON.stringify(what) }),
   /** Turns to a sheet. */
+  /** Shows the dimensions of the model in all views of a sheet, or in one. */
+  drawingModel: (what: { sheet: string; view?: string }) => requestJson<{ result: { added: string[]; left: Array<{ feature: string; what: string }> }; state: AppState }>('/api/drawing/model', { method: 'POST', body: JSON.stringify(what) }),
+  /** Finds out which parts a studio has that was not open yet. */
+  tabParts: (key: string) => requestJson<{ state: AppState }>('/api/tabs/parts', { method: 'POST', body: JSON.stringify({ key }) }),
   drawingSheet: (sheet: string) => requestJson<{ state: AppState }>('/api/drawing/sheet', { method: 'POST', body: JSON.stringify({ sheet }) }),
   /** The dimension that clicks on lines and corners mean, and what it looks like with its text at `at`. */
   drawingMeasure: (what: { sheet: string; picks: unknown[]; at: Vec2 | null; band: number }) =>
     requestJson<{ params: Record<string, unknown>; text: string; layout: DimensionLayout | null }>('/api/drawing/measure', { method: 'POST', body: JSON.stringify(what) }),
   /** The edge or outline that is drawn at a point. */
   drawingLine: (what: { sheet: string; at: Vec2; band: number }) => requestJson<{ line: { view: string; edge?: Record<string, unknown>; face?: Record<string, unknown> } | null }>('/api/drawing/line', { method: 'POST', body: JSON.stringify(what) }),
+  /** The same for a tolerance or a datum. */
+  drawingHold: (what: { sheet: string; at: Vec2; band: number }) => requestJson<{ line: { view: string; controls: Record<string, unknown>; round: boolean } | null }>('/api/drawing/line', { method: 'POST', body: JSON.stringify({ ...what, hold: true }) }),
   exportDrawing: (what: { name: string; format: string; sheet?: string; dpi: number }) => requestJson<{ path: string; name: string }>('/api/drawing/export', { method: 'POST', body: JSON.stringify(what) }),
   updateMeta: (payload: Record<string, unknown>) =>
     requestJson<{ state: AppState }>('/api/meta', {

@@ -4,7 +4,7 @@ import { Icon } from '../icons';
 import { Name } from '../components/AssemblyPanel';
 import { DrawingToolbar, type Shared as ToolbarProps } from '../components/Toolbar';
 import type { AppState, DrawingState, MenuEntry, SheetInfo, SheetObject } from '../types';
-import { DimensionDialog, InsertView, NoteDialog, SheetDialog, ViewDialog, nameOf, type NewView, type NotePlace } from './dialogs';
+import { DatumDialog, DimensionDialog, FinishDialog, FrameDialog, type FinishPlace, type FramePlace, InsertView, NoteDialog, SheetDialog, ViewDialog, nameOf, type NewView, type NotePlace } from './dialogs';
 import { SheetView, type SheetHandle, type SheetTool } from './SheetView';
 
 const TOOLS: Record<string, SheetTool> = {
@@ -14,6 +14,9 @@ const TOOLS: Record<string, SheetTool> = {
   sectionView: 'sectionView',
   detailView: 'detailView',
   drawDimension: 'dimension',
+  geometricTolerance: 'frame',
+  datum: 'datum',
+  surfaceFinish: 'finish',
   note: 'note',
   centerMark: 'centerMark',
   centerLine: 'centerLine',
@@ -21,7 +24,9 @@ const TOOLS: Record<string, SheetTool> = {
 };
 const VIEW_ICONS: Record<string, string> = { projected: 'viewProjected', section: 'section', detail: 'viewDetail', auxiliary: 'viewAuxiliary', pictorial: 'cube' };
 
-type Dialog = { kind: 'view' | 'dimension' | 'note'; id: string } | { kind: 'newNote'; place: NotePlace } | { kind: 'sheet'; id: string } | null;
+/** Things with a dialog of their own. */
+const EDITS: Record<string, 'view' | 'dimension' | 'note' | 'frame' | 'datum' | 'finish'> = { view: 'view', dimension: 'dimension', note: 'note', feature_frame: 'frame', datum_feature: 'datum', placed_symbol: 'finish' };
+type Dialog = { kind: 'view' | 'dimension' | 'tolerance' | 'note' | 'frame' | 'datum' | 'finish'; id: string } | { kind: 'newNote'; place: NotePlace } | { kind: 'newFrame'; place: FramePlace } | { kind: 'newFinish'; place: FinishPlace } | { kind: 'sheet'; id: string } | null;
 
 interface DrawingSpaceProps {
   drawing: DrawingState;
@@ -35,6 +40,7 @@ interface DrawingSpaceProps {
   perform: React.MutableRefObject<((id: string) => boolean) | null>;
   onState: (s: AppState) => void;
   onError: (e: unknown) => void;
+  onInfo: (text: string) => void;
   /** Other panels beside the sheet list, and what lies over the sheet. */
   before?: React.ReactNode;
   children?: React.ReactNode;
@@ -98,10 +104,32 @@ export const DrawingSpace: React.FC<DrawingSpaceProps> = (p) => {
   const edit = (o: SheetObject) => {
     if (p.readOnly) return;
     setTool(null);
-    if (o.kind === 'view' || o.kind === 'dimension' || o.kind === 'note') {
+    if (EDITS[o.kind]) {
       setSelection([o.id]);
-      setDialog({ kind: o.kind, id: o.id });
+      setDialog({ kind: EDITS[o.kind], id: o.id });
     } else if (o.kind === 'title_block') setDialog({ kind: 'sheet', id: d.sheet });
+  };
+  /** Gives a dimension a tolerance: the one that is selected, or the one that is clicked next. */
+  const tolerance = (id = selection.length === 1 ? d.objects.find((o) => o.id === selection[0] && o.kind === 'dimension')?.id : undefined) => {
+    if (!id) return choose(tool === 'tolerance' ? null : 'tolerance');
+    setTool(null);
+    setSelection([id]);
+    setDialog({ kind: 'tolerance', id });
+  };
+  /** Shows the model's dimensions: in the view that is selected, or in all. */
+  const modelDimensions = (view = selection.length === 1 ? sheet.views.find((v) => v.id === selection[0])?.id : undefined) => {
+    if (!d.model) return p.onInfo('Model dimensions are for drawings of a Part Studio.');
+    if (!sheet.views.length) return p.onInfo('Insert a view first.');
+    choose(null);
+    api
+      .drawingModel({ sheet: d.sheet, view })
+      .then(({ result: { added, left }, state }) => {
+        p.onState(state);
+        const names = [...new Set(left.map((x) => (x.what === 'Dimension' ? `one of ${x.feature}` : `${x.what} of ${x.feature}`)))];
+        const rest = left.length ? ` No line on the sheet shows ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}.` : '';
+        p.onInfo(`${added.length ? `${added.length} dimension${added.length > 1 ? 's' : ''} of the model added.` : 'All dimensions of the model that can be shown are there already.'}${rest}`);
+      })
+      .catch(fail);
   };
   const partsList = () => {
     void run('drawing.table.add', { sheet: d.sheet, kind: 'parts_list' }).catch(fail);
@@ -118,9 +146,11 @@ export const DrawingSpace: React.FC<DrawingSpaceProps> = (p) => {
       ]);
     const ids = selection.includes(o.id) ? selection : [o.id];
     setSelection(ids);
-    const can = o.kind === 'view' || o.kind === 'dimension' || o.kind === 'note';
+    const can = o.kind in EDITS;
     p.toolbar.onOpenMenu(x, y, [
       ...(can && ids.length === 1 ? [{ label: 'Edit…', onClick: () => edit(o) }] : []),
+      ...(o.kind === 'dimension' && ids.length === 1 ? [{ label: 'Tolerance…', onClick: () => tolerance(o.id) }] : []),
+      ...(o.kind === 'view' && d.model && ids.length === 1 ? [{ label: 'Model dimensions', onClick: () => modelDimensions(o.id) }] : []),
       ...(o.kind === 'view' ? viewTools() : []),
       { label: 'Delete', danger: true, onClick: () => remove(ids) },
     ]);
@@ -139,6 +169,10 @@ export const DrawingSpace: React.FC<DrawingSpaceProps> = (p) => {
     ]);
 
   p.perform.current = (id) => {
+    if (d.model && (id === 'balloon' || id === 'partsList')) {
+      p.onInfo('Balloons and parts lists are for drawings of an assembly.');
+      return true;
+    }
     if (TOOLS[id]) {
       choose(tool === TOOLS[id] ? null : TOOLS[id]);
       return true;
@@ -171,6 +205,12 @@ export const DrawingSpace: React.FC<DrawingSpaceProps> = (p) => {
       case 'zoomOut':
         view.current?.zoom(id === 'zoomIn' ? 1.4 : 1 / 1.4);
         return true;
+      case 'modelDimensions':
+        if (!p.readOnly) modelDimensions();
+        return true;
+      case 'tolerance':
+        if (!p.readOnly) tolerance();
+        return true;
       case 'partsList':
         if (!p.readOnly) partsList();
         return true;
@@ -201,7 +241,7 @@ export const DrawingSpace: React.FC<DrawingSpaceProps> = (p) => {
   const turn = (id: string) => setClosed((o) => new Set(o.has(id) ? [...o].filter((x) => x !== id) : [...o, id]));
   return (
     <>
-      <DrawingToolbar {...p.toolbar} canUndo={p.toolbar.canUndo && !p.readOnly} canRedo={p.toolbar.canRedo && !p.readOnly} off={p.readOnly} tool={tool} onTool={(id) => void p.perform.current?.(id)} />
+      <DrawingToolbar {...p.toolbar} canUndo={p.toolbar.canUndo && !p.readOnly} canRedo={p.toolbar.canRedo && !p.readOnly} off={p.readOnly} model={d.model} tool={tool} onTool={(id) => void p.perform.current?.(id)} />
       <div className="ss-stage">
         {p.before}
         {p.collapsed ? (
@@ -309,11 +349,26 @@ export const DrawingSpace: React.FC<DrawingSpaceProps> = (p) => {
               setTool(null);
               setDialog({ kind: 'newNote', place });
             }}
+            onFrame={(place) => {
+              setTool(null);
+              setDialog({ kind: 'newFrame', place });
+            }}
+            onFinish={(place) => {
+              setTool(null);
+              setDialog({ kind: 'newFinish', place });
+            }}
+            onTolerance={tolerance}
           />
           {selection.length > 1 || wrong ? <div className="ss-readout">{wrong ? `${nameOf(wrong, sheet)}: ${wrong.why}` : `${selection.length} selected`}</div> : null}
           {tool === 'insertView' ? <InsertView value={fresh} onChange={setFresh} onClose={() => setTool(null)} /> : null}
           {dialog?.kind === 'view' ? <ViewDialog key={dialog.id} id={dialog.id} label={nameOf({ id: dialog.id, kind: 'view' } as SheetObject, sheet)} {...shared} /> : null}
           {dialog?.kind === 'dimension' ? <DimensionDialog key={dialog.id} id={dialog.id} {...shared} /> : null}
+          {dialog?.kind === 'tolerance' ? <DimensionDialog key={`t${dialog.id}`} id={dialog.id} tolerance {...shared} /> : null}
+          {dialog?.kind === 'frame' ? <FrameDialog key={dialog.id} id={dialog.id} {...shared} /> : null}
+          {dialog?.kind === 'newFrame' ? <FrameDialog key="frame" place={dialog.place} {...shared} /> : null}
+          {dialog?.kind === 'datum' ? <DatumDialog key={dialog.id} id={dialog.id} {...shared} /> : null}
+          {dialog?.kind === 'finish' ? <FinishDialog key={dialog.id} id={dialog.id} drawing={d} {...shared} /> : null}
+          {dialog?.kind === 'newFinish' ? <FinishDialog key="finish" place={dialog.place} drawing={d} {...shared} /> : null}
           {dialog?.kind === 'note' ? <NoteDialog key={dialog.id} id={dialog.id} {...shared} /> : null}
           {dialog?.kind === 'newNote' ? <NoteDialog key="new" place={dialog.place} {...shared} /> : null}
           {dialog?.kind === 'sheet' && dialog.id === d.sheet ? <SheetDialog key={dialog.id} drawing={d} sheet={sheet} {...shared} /> : null}

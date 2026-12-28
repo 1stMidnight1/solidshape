@@ -114,6 +114,11 @@ export const SHORTCUTS: Shortcut[] = [
   ]),
   ...S('Drawing', 'Annotations', [
     ['drawDimension', 'Dimension', 'd'],
+    ['modelDimensions', 'Model dimensions'],
+    ['tolerance', 'Dimension tolerance', 't'],
+    ['geometricTolerance', 'Geometric tolerance', 'g'],
+    ['datum', 'Datum', 'a'],
+    ['surfaceFinish', 'Surface finish'],
     ['note', 'Note', 'n'],
     ['centerMark', 'Center mark', 'm'],
     ['centerLine', 'Center line', 'c'],

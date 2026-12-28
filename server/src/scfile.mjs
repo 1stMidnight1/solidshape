@@ -60,6 +60,15 @@ export async function writeWithOwn(from, to, data) {
   await writeWhole(to, pack(directory(await fs.promises.readFile(from)).filter((e) => e.name !== OWN), data));
 }
 
+const DRAWINGS = 'drawings/';
+/** Copies a design to `to` with the drawings another file holds in place of its own. */
+export async function writeWithDrawings(design, drawings, to, data) {
+  const [a, b] = await Promise.all([design, drawings].map((f) => f && fs.promises.readFile(f)));
+  const entries = directory(a).filter((e) => e.name !== OWN && !e.name.startsWith(DRAWINGS));
+  if (b) entries.push(...directory(b).filter((e) => e.name.startsWith(DRAWINGS)));
+  await writeWhole(to, pack(entries, data));
+}
+
 /**
  * The least that brings a design back: without the solved shapes and the picture, which the engine makes
  * again. The mark is the same for the same content, whenever it was written.
@@ -71,6 +80,21 @@ export async function compact(file, data) {
   for (const e of entries) mark.update(`${e.name}:${e.head.readUInt32LE(16)}:${e.head.readUInt32LE(24)};`);
   if (data) mark.update(JSON.stringify(data));
   return { mark: mark.digest('hex').slice(0, 20), data: pack(entries, data) };
+}
+
+/** Tells designs apart by what is in them, not by the name they were saved under or the studio's own data. */
+export async function gist(file) {
+  const mark = crypto.createHash('sha1');
+  for (const e of directory(await fs.promises.readFile(file)).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    if (e.name.startsWith('cache/') || e.name === OWN) continue;
+    let sum = e.head.readUInt32LE(16);
+    if (e.name === 'document.json') {
+      const { name, ...rest } = JSON.parse(unpack(e).toString('utf8'));
+      sum = zlib.crc32(JSON.stringify(rest));
+    }
+    mark.update(`${e.name}:${sum};`);
+  }
+  return mark.digest('hex');
 }
 
 /** The old file stays whole until the new one is complete. */

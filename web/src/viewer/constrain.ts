@@ -93,9 +93,11 @@ export function planConstraint(command: string, held: Held[]): Step[] | null | {
       return points.length === 3 ? [{ do: 'middle', a: points[0], b: points[1], point: points[2] }] : points.length > 3 ? bad : null;
     }
     case 'pierce': {
-      const outside = curves.filter((i) => !held[i].own && held[i].item.kind !== 'plane');
-      if (curves.length !== outside.length || curves.length > 1 || points.length > 1) return bad;
-      return points.length && outside.length ? [{ do: 'pierce', point: points[0], curve: outside[0] }] : null;
+      // An edge square to the sketch looks like a point in it, but it is what runs through the plane.
+      const outside = held.flatMap((h, i) => (!h.own && (h.item.kind === 'edge' || h.item.kind === 'sketchCurve') ? [i] : []));
+      const ends = points.filter((i) => !outside.includes(i));
+      if (outside.length > 1 || ends.length > 1 || outside.length + ends.length < held.length) return bad;
+      return ends.length && outside.length ? [{ do: 'pierce', point: ends[0], curve: outside[0] }] : null;
     }
     case 'symmetric':
     case 'symmetry': {

@@ -4,7 +4,8 @@ import { api } from '../api';
 import { followAll } from '../features/follow';
 import { DialogFrame } from '../features/FeatureDialog';
 import { THEME_PRESETS, type SavedThemeConfig } from '../themes';
-import type { AppState, DialogKind, SelectionItem } from '../types';
+import type { AppState, DialogKind, HistoryList, SelectionItem } from '../types';
+import { when } from './HistoryPanel';
 
 const PART_SWATCHES = ['#8cb8d4', '#7fa898', '#c4a47a', '#b97f7f', '#9a8fc0', '#a8a8a8', '#d4c46a', '#6fb07a', '#5a7fa8', '#e0e0e0'];
 const ACCENT_SWATCHES = ['#68b873', '#92b372', '#3e94ff', '#35a7a0', '#b58be0', '#e08a4a', '#e05a6a'];
@@ -104,8 +105,26 @@ const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onCl
   );
 };
 
-const Settings: React.FC<UtilityPanelProps> = ({ theme, onTheme, onClose }) => (
+/** Saving by itself is a setting of the server: it holds for every window. */
+const AutoSave: React.FC<Pick<UtilityPanelProps, 'onNotice'>> = ({ onNotice }) => {
+  const [on, setOn] = useState<boolean | null>(null);
+  const { run } = useRun(onNotice);
+  useEffect(() => {
+    void run(async () => setOn((await api.history()).autoSave));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <label className="ss-panel-row" title="Changes are always kept in the history. This also brings the document's own file up to date.">
+      <span className="grow">Save files automatically</span>
+      <input type="checkbox" checked={on ?? false} disabled={on == null} onChange={(e) => void run(async () => setOn((await api.setPrefs({ autoSave: e.target.checked })).autoSave))} />
+    </label>
+  );
+};
+
+const Settings: React.FC<UtilityPanelProps> = ({ theme, onTheme, onNotice, onClose }) => (
   <DialogFrame title="Settings" wide onCancel={onClose}>
+    <div className="ss-panel-head">Files</div>
+    <AutoSave onNotice={onNotice} />
     <div className="ss-panel-head">Color theme</div>
     {THEME_PRESETS.map((p) => (
       <button key={p.id} type="button" className={`ss-theme-card ${theme.presetId === p.id ? 'active' : ''}`} onClick={() => onTheme({ presetId: p.id })}>
@@ -231,6 +250,10 @@ const Projects: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onClo
   const [path, setPath] = useState(state.doc.path || `${state.doc.name}.sc`);
   const [files, setFiles] = useState<Array<{ name: string; path: string; size: number }>>([]);
   const { run } = useRun(onNotice);
+  const [loose, setLoose] = useState<HistoryList['loose']>([]);
+  const kept = () => {
+    if (state.doc.dirty) onNotice(`“${state.doc.name}” is kept under Open and save.`);
+  };
   const list = async (d: string) => {
     const r = await api.listProjects(d || undefined);
     setDir(r.dir);
@@ -238,6 +261,7 @@ const Projects: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onClo
   };
   useEffect(() => {
     void run(() => list(''));
+    void run(async () => setLoose((await api.history()).loose));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return (
@@ -266,6 +290,43 @@ const Projects: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onClo
           Browse
         </button>
       </div>
+      {loose.length ? (
+        <>
+          <div className="ss-panel-head">Not saved</div>
+          <div className="ss-file-list">
+            {loose.map((d) => (
+              <div key={d.doc}>
+              <button
+                type="button"
+                title={d.path ?? 'Never saved to a file'}
+                onClick={() =>
+                  void run(async () => {
+                    onState((await api.recover(d.doc)).state);
+                    onClose();
+                    kept();
+                  })
+                }
+              >
+                <Icon name="history" size={14} />
+                <span>{d.name}</span>
+                <small>{when(d.t)}</small>
+              </button>
+              <button
+                type="button"
+                className="drop"
+                title="Delete for good"
+                onClick={() => {
+                  if (window.confirm(`Delete the unsaved work in “${d.name}” from ${when(d.t)}? This cannot be undone.`)) void run(async () => setLoose((await api.forget(d.doc)).loose));
+                }}
+              >
+                <Icon name="x" size={12} />
+              </button>
+              </div>
+            ))}
+          </div>
+          <div className="ss-panel-head">Files</div>
+        </>
+      ) : null}
       <div className="ss-file-list">
         {files.map((f) => (
           <button
@@ -273,9 +334,9 @@ const Projects: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onClo
             type="button"
             onClick={() =>
               void run(async () => {
-                if (!api.mayDiscard(state.doc.dirty)) return;
                 onState((await api.openFile(f.path)).state);
                 onClose();
+                kept();
               })
             }
           >

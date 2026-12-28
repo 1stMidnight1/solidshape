@@ -69,3 +69,20 @@ Desktop Compute Host (This Windows PC)
    - Settings UI with custom theme / color picker + light theme preset.
    - Case-by-case decisions on unsupported Onshape features from the audit gap list.
    - Optional Tauri desktop wrapper & WASM sketch solver acceleration.
+
+## Autosave and version history
+
+`server/src/history.mjs` keeps what a document was like after every change, in `projects/.history/<document>/` (or `SOLIDSHAPE_HISTORY_DIR`):
+
+| File | What it is |
+| --- | --- |
+| `now.json` | The last state. It is loaded after a restart of the server or a crash of the CAD engine. |
+| `log.jsonl` | One line for each change ("Part Studio 1 :: Insert feature : Extrude 1"), only added to. |
+| `<mark>.sc` | The Part Studios themselves without the engine's cache, 1–3 KB each. A studio that did not change is not written again. |
+
+- **What it costs.** A state is noted one second after things go quiet, ten seconds at the latest. The engine writes one working copy (about 35 ms for a plate with 240 holes), which the next feature preview needs anyway. Everything after that happens outside of the engine's queue.
+- **How much stays.** Every change of the last day, one per 10 minutes for a week, one per hour for 60 days, then one per day. Named versions always stay.
+- **The document's own file** is brought up to date six seconds after the last change (Settings → Save files automatically). If another program changed or moved the file, it is left alone and a message says so.
+- **Looking back.** Opening an older state loads it as the document; until "Return to Main" or "Restore to Main…" the server refuses every change to it. Restoring adds a line to the history and takes nothing away.
+- **Unsaved work.** New and Open no longer ask. A document with work that is in no file is listed under Open and save → Not saved, for 30 days if it never had a file.
+- **Engine crash.** The engine is started again with the last noted state. Undo starts anew then.

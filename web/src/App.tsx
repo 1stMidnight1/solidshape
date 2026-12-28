@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { api, chooseFiles, connectWebSocket, download, shapeOfImage } from './api';
+import { api, chooseFiles, connectWebSocket, download, onServer, shapeOfImage } from './api';
 import { TopBar } from './components/TopBar';
 import { LeftRail } from './components/LeftRail';
+import { HistoryPanel, VersionDialog, when, type VersionForm } from './components/HistoryPanel';
 import { RightRail } from './components/RightRail';
 import { CONSTRAINTS, FeatureToolbar, SketchToolbar, type ConstraintTool } from './components/Toolbar';
 import { LeftPanel, isCurve, isPlane, isSketch, rowItem } from './components/LeftPanel';
@@ -78,6 +79,8 @@ const readable = (e: unknown) => {
 const versionOf = (s: AppState) => `${s.activeTabId}:${s.doc.revision}`;
 
 /** Every reply carries the whole model. Keep what did not change, so nothing is rebuilt or redrawn for it. */
+const READ_ONLY = 'This is an older state of the document. Restore it to change it.';
+
 function mergeState(prev: AppState, next: AppState): AppState {
   const keep = <T,>(a: T | undefined, b: T): T => (a !== undefined && JSON.stringify(a) === JSON.stringify(b) ? a : b);
   const bodies = next.bodies.map((b) => keep(prev.bodies.find((x) => x.name === b.name && x.triangles.length === b.triangles.length), b));
@@ -116,6 +119,10 @@ export const App: React.FC = () => {
   /** What it was before its panel opened. */
   const sectionWas = useRef<Section>(NO_SECTION);
   const [renaming, setRenaming] = useState<string | null>(null);
+  /** The history is open, and the form that names a version. */
+  const [past, setPast] = useState(false);
+  const [versionForm, setVersionForm] = useState<VersionForm | null>(null);
+  const viewing = state.doc.viewing;
   const [popup, setPopup] = useState<{ kind: 'tools' | 'help' | 'tabs'; x: number; y: number } | null>(null);
   const [others, setOthers] = useState<SelectionItem[] | null>(null);
   /** What the material or dependencies panel is about. */
@@ -279,8 +286,13 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     api.getState().then(setState).catch(fail);
-    return connectWebSocket(setState, setOnline);
-  }, [setState, fail]);
+    const off = onServer((m) => {
+      if (m.type === 'saved') setRawState((s) => ({ ...s, doc: { ...s.doc, dirty: false } }));
+      if (m.type === 'notice' && m.text) notify(m.text, true);
+    });
+    const close = connectWebSocket(setState, setOnline);
+    return () => (off(), close());
+  }, [setState, fail, notify]);
 
   const theme = useMemo<SceneTheme>(() => {
     const { vars } = applyThemeConfig(themeConfig);
@@ -377,6 +389,7 @@ export const App: React.FC = () => {
         setUtility((u) => (u === kind ? null : kind));
         return;
       }
+      if (latest.current.doc.viewing) return notify(READ_ONLY, true);
       const selection = chosen ?? selected.current;
       setUtility(null);
       try {
@@ -415,6 +428,7 @@ export const App: React.FC = () => {
 
   const edit = useCallback(
     async (t: TimelineItem) => {
+      if (latest.current.doc.viewing) return notify(READ_ONLY, true);
       try {
         if (session) feature.close();
         setWaiting(null);
@@ -1122,9 +1136,9 @@ export const App: React.FC = () => {
         onRename={(name) => void meta({ displayName: name })}
         onOpenMenu={openMenu}
         onNew={() => {
-          if (!api.mayDiscard(state.doc.dirty)) return;
           resetDialogs();
           api.newFile('Untitled document', state.doc.units).then((r) => setState(r.state)).catch(fail);
+          if (state.doc.dirty) notify(`“${state.doc.name}” is kept under Open and save.`);
         }}
         onOpenSave={() => void open('openSave')}
         onSaveQuick={() => void save()}
@@ -1136,9 +1150,9 @@ export const App: React.FC = () => {
       />
 
       <div className="ss-body">
-        <LeftRail onOpenFiles={() => void open('openSave')} onDocDetails={() => void open('docDetails')} onTimes={() => void open('times')} onTabs={() => setPopup({ kind: 'tabs', x: 0, y: 0 })} />
+        <LeftRail historyOpen={past} viewing={Boolean(viewing)} onHistory={() => setPast((v) => !v)} onVersion={() => setVersionForm({})} onOpenFiles={() => void open('openSave')} onDocDetails={() => void open('docDetails')} onTimes={() => void open('times')} onTabs={() => setPopup({ kind: 'tabs', x: 0, y: 0 })} />
 
-        <div className="ss-main-col">
+        <div className={`ss-main-col ${viewing ? 'viewing' : ''}`}>
           {inSketch || waiting ? (
             <SketchToolbar
               {...history}
@@ -1160,6 +1174,7 @@ export const App: React.FC = () => {
           )}
 
           <div className="ss-stage">
+            {past ? <HistoryPanel viewing={viewing} onVersion={setVersionForm} onMenu={openMenu} onState={setState} onNotice={notify} onError={fail} onClose={() => setPast(false)} /> : null}
             <LeftPanel
               width={leftWidth}
               collapsed={leftClosed}
@@ -1208,6 +1223,16 @@ export const App: React.FC = () => {
             />
 
             <div className="ss-canvas">
+              {viewing ? (
+                <div className="ss-viewing" role="status">
+                  <span>
+                    You are looking at <b>{viewing.name}</b> from {when(viewing.t)}. It cannot be changed.
+                  </span>
+                  <button type="button" className="ss-secondary-btn" onClick={() => void api.showHistory(null).then((r) => setState(r.state)).catch(fail)}>
+                    Return to Main
+                  </button>
+                </div>
+              ) : null}
               <Viewport
                 handle={view}
                 rig={rig}
@@ -1487,6 +1512,17 @@ export const App: React.FC = () => {
       </div>
 
       {menu ? <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} /> : null}
+      {versionForm ? (
+        <VersionDialog
+          {...versionForm}
+          onError={fail}
+          onClose={() => setVersionForm(null)}
+          onDone={(name, made) => {
+            setVersionForm(null);
+            if (made) notify(`Created version “${name}”.`);
+          }}
+        />
+      ) : null}
       {searching ? (
         <SearchPalette
           onClose={() => setSearching(false)}

@@ -10,6 +10,7 @@ import { SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
 import { readOwn, writeWithOwn } from './scfile.mjs';
 import { classifyBodyGeometry } from './geometry.mjs';
+import { History } from './history.mjs';
 
 const PORT = Number(process.env.PORT || 4040);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -21,8 +22,6 @@ const TAB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-tabs-'))
 const UPLOAD_DIR = path.join(TAB_CACHE_DIR, 'uploads');
 const PREVIEW_SYNC_FILE = path.join(TAB_CACHE_DIR, '_preview_sync.sc');
 const PREVIEW_WIRES_FILE = path.join(TAB_CACHE_DIR, '_preview_wires.sc');
-/** Where the engine writes a design before the studio's own data goes into it. */
-const SAVE_FILE = path.join(TAB_CACHE_DIR, '_save.sc');
 
 fs.mkdirSync(DEFAULT_PROJECTS_DIR, { recursive: true });
 
@@ -103,7 +102,20 @@ const metaState = {
   activeTabId: 'ps-1',
   currentFilePath: null,
   defaultProjectsDir: DEFAULT_PROJECTS_DIR,
+  /** Names the document in the history, whatever it or its file is called. */
+  docId: crypto.randomUUID(),
+  /** When this program last wrote or read the document's file. */
+  fileTime: null,
+  /** The old state on screen, { id, name }; nothing can be changed then. */
+  viewing: null,
 };
+
+const history = new History(process.env.SOLIDSHAPE_HISTORY_DIR || path.join(DEFAULT_PROJECTS_DIR, '.history'));
+const PREFS_FILE = path.join(history.dir, 'settings.json');
+const prefs = { autoSave: true };
+try {
+  Object.assign(prefs, JSON.parse(fs.readFileSync(PREFS_FILE, 'utf8')));
+} catch {}
 
 function activeTab() {
   return metaState.tabs.find((t) => t.id === metaState.activeTabId) || metaState.tabs[0];
@@ -149,6 +161,7 @@ function unpackTabMeta(saved) {
 const wsClients = new Set();
 
 function broadcast(payload) {
+  if (payload.type === 'state') touch();
   const data = JSON.stringify(payload);
   for (const ws of wsClients) {
     if (ws.readyState === 1) ws.send(data);
@@ -165,12 +178,13 @@ async function saveActiveTabSnapshot() {
   tab.unsaved ||= isChanged(tab, await bridge.inspect(false));
   await writeStudio(snap, { ui: packTabMeta(tab.meta) });
   tab.filePath = snap;
+  tab.mark = null;
 }
 
 /** Writes the open studio with the data that belongs to it. */
 async function writeStudio(target, own) {
-  await bridge.execute('file.save_as', { path: SAVE_FILE, overwrite: true });
-  await writeWithOwn(SAVE_FILE, target, own);
+  await syncPreviewFile();
+  await writeWithOwn(PREVIEW_SYNC_FILE, target, own);
 }
 
 /** What is hidden, coloured and named is in the saved file too, so changing it leaves the file behind. */
@@ -190,7 +204,9 @@ async function loadTab(tab) {
     await bridge.execute('file.new', {});
     await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
   }
-  tab.savedRevision = (await bridge.inspect(false))?.revision ?? null;
+  const design = await bridge.inspect(false);
+  tab.savedRevision = design?.revision ?? null;
+  tab.known = known(design);
   syncedPreviewKey = null;
 }
 
@@ -222,7 +238,8 @@ async function saveDocument(target) {
     else s.file = '';
     delete s.from;
   }
-  await writeStudio(target, { ui: packTabMeta(tm()), studios });
+  await writeStudio(target, { id: metaState.docId, ui: packTabMeta(tm()), studios });
+  metaState.fileTime = fs.statSync(target).mtimeMs;
   for (const t of metaState.tabs) t.unsaved = false;
   activeTab().savedRevision = (await bridge.inspect(false))?.revision ?? null;
 }
@@ -265,6 +282,7 @@ async function openDocument(filePath) {
   if (!Array.isArray(studios) || studios.filter((s) => s?.file === null).length !== 1) {
     studios = [{ name: 'Part Studio 1', file: null }];
   }
+  await turnTo(saved.id ?? `f-${crypto.createHash('sha1').update(filePath.toLowerCase()).digest('hex').slice(0, 20)}`, filePath);
   dropSnapshots();
   const stamp = Date.now();
   const tabs = [];
@@ -283,15 +301,249 @@ async function openDocument(filePath) {
     }
   }
   metaState.tabs = tabs;
-  activeTab().savedRevision = (await bridge.inspect(false))?.revision ?? null;
+  metaState.currentFilePath = filePath;
+  metaState.displayName = path.basename(filePath, path.extname(filePath));
+  metaState.fileTime = fs.statSync(filePath).mtimeMs;
+  const design = await bridge.inspect(false);
+  if (design?.units) metaState.units = design.units;
+  activeTab().savedRevision = design?.revision ?? null;
+  activeTab().known = known(design);
+  told.add('Open file');
   syncedPreviewKey = null;
   return res;
 }
+
+/* ---------------------------------------------------------------- autosave and history */
+
+/** What cannot be done to an older state. */
+const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|parameters|tabs\/(create|import|duplicate|rename|close)|file\/save)$/;
+
+/** What was done since the last line of the history, as far as the features themselves do not tell. */
+const told = new Set();
+const edited = (id) => (activeTab().edited ??= new Set()).add(Number(id));
+function tellOf(command, params) {
+  if (/^edit\.(undo|redo)$/.test(command)) told.add(command === 'edit.undo' ? 'Undo' : 'Redo');
+  else if (command === 'body.rename') told.add(`Rename : ${params.body} to ${params.name}`);
+  else if (command === 'material.assign') told.add('Assign material');
+  else if (command === 'document.units') told.add('Edit : Units');
+  else if (command === 'timeline.group') told.add('Insert folder');
+  else if (command === 'timeline.move_many') told.add('Move features');
+  else if (/^timeline\.(ungroup|rename_group)$/.test(command)) told.add('Edit : Folder');
+  else if (/^sketch\./.test(command) && !/^sketch\.(create|finish|edit|open|cancel|export)/.test(command) && openSketch != null) edited(openSketch);
+}
+
+/** The features of a design by id, to see later what became of them. */
+const known = (design) => new Map((design?.timeline || []).map((t) => [t.id, { name: t.name, off: Boolean(t.suppressed) }]));
+/** What changed since the last line, in Onshape's words. Empty when nothing worth a line did. */
+function describe(design) {
+  const tab = activeTab();
+  const was = tab.known ?? new Map();
+  const now = known(design);
+  const steps = new Set([...helpersOf.values()].flat());
+  tab.helpers = new Set([...(tab.helpers || []), ...steps]);
+  const lines = [];
+  if (!told.has('Undo') && !told.has('Redo')) {
+    for (const [id, f] of now) {
+      const old = was.get(id);
+      if (steps.has(id)) continue;
+      if (!old) lines.push(`Insert feature : ${f.name}`);
+      else if (old.name !== f.name) lines.push(`Rename : ${old.name} to ${f.name}`);
+      else if (old.off !== f.off) lines.push(`${f.off ? 'Suppress' : 'Unsuppress'} : ${f.name}`);
+      else if (tab.edited?.has(id)) lines.push(`Edit : ${f.name}`);
+    }
+    for (const [id, f] of was) if (!now.has(id) && !tab.helpers.has(id)) lines.push(`Delete : ${f.name}`);
+  }
+  const tabs = [...told].filter((t) => /tab|file|^(Import|Copy|Restore)/.test(t));
+  lines.push(...[...told].filter((t) => !tabs.includes(t)));
+  told.clear();
+  tab.known = now;
+  tab.edited = null;
+  const few = lines.length > 3 ? [...lines.slice(0, 2), `${lines.length - 2} more`] : lines;
+  return [...tabs, ...(few.length ? [`${tab.name} :: ${few.join(', ')}`] : [])].join(', ');
+}
+
+/**
+ * Notes the state of the document; run between two engine jobs. The engine's part is the file that the next
+ * preview needs anyway. What comes back does the writing, which nobody has to wait for.
+ */
+async function noteState() {
+  clearTimeout(keepTimer);
+  keepTimer = keepSince = null;
+  if (metaState.viewing) return null;
+  const design = await bridge.inspect(false);
+  if (!history.now && metaState.tabs.length === 1 && !design?.timeline?.length) return null;
+  await syncPreviewFile();
+  const tab = activeTab();
+  const what = design?.active_sketch == null ? describe(design) : '';
+  const copy = path.join(TAB_CACHE_DIR, `_keep-${++keepSeq}.sc`);
+  await fs.promises.copyFile(PREVIEW_SYNC_FILE, copy);
+  const own = { ui: JSON.parse(JSON.stringify(packTabMeta(tab.meta))) };
+  const tabs = metaState.tabs.map((t) => ({ t, name: t.name, type: t.type, mark: t.mark, file: t === tab ? copy : t.filePath }));
+  const now = {
+    t: Date.now(),
+    name: metaState.displayName,
+    path: metaState.currentFilePath,
+    fileTime: metaState.fileTime,
+    units: metaState.units,
+    dirty: !metaState.currentFilePath || isChanged(tab, await bridge.inspect(false)) || metaState.tabs.some((t) => t.unsaved),
+    active: metaState.tabs.indexOf(tab),
+  };
+  return async () => {
+    now.studios = [];
+    for (const s of tabs) {
+      let mark = s.t === tab ? null : s.mark;
+      if (!mark && s.file && fs.existsSync(s.file)) mark = await history.keep(s.file, s.t === tab ? own : null);
+      if (s.t !== tab && s.t.filePath === s.file) s.t.mark = mark;
+      now.studios.push({ name: s.name, type: s.type, mark: mark ?? null });
+    }
+    await fs.promises.rm(copy, { force: true });
+    await history.write(now, what);
+    if (what) broadcast({ type: 'history' });
+    revived = 0;
+  };
+}
+let keepTimer = null;
+let keepSince = null;
+let keepSeq = 0;
+/** Something may have changed: note it once things have been quiet for a moment, at the latest after ten seconds. */
+function touch() {
+  if (metaState.viewing) return;
+  clearTimeout(keepTimer);
+  keepSince ??= Date.now();
+  keepTimer = setTimeout(() => void keepNow().catch((e) => console.warn('[History]', e.message)), Math.max(0, Math.min(1000, keepSince + 10000 - Date.now())));
+  clearTimeout(fileTimer);
+  if (prefs.autoSave && metaState.currentFilePath) fileTimer = setTimeout(() => void saveFileNow().catch((e) => console.warn('[Autosave]', e.message)), 6000);
+}
+async function keepNow() {
+  const write = await bridge.runSerial(noteState);
+  if (write) await history.then(write);
+  else await history.queue;
+}
+/** The same from inside an engine job, before the document gives way to another one. */
+async function settle() {
+  clearTimeout(fileTimer);
+  await autoSave().catch((e) => console.warn('[Autosave]', e.message));
+  const write = await noteState();
+  if (write) await history.then(write);
+  else await history.queue;
+}
+
+let fileTimer = null;
+/** Brings the document's own file up to date, inside an engine job. */
+async function autoSave() {
+  const file = metaState.currentFilePath;
+  if (!prefs.autoSave || !file || metaState.viewing || openSketch != null) return false;
+  if (!isChanged(activeTab(), await bridge.inspect(false)) && !metaState.tabs.some((t) => t.unsaved)) return false;
+  // A file that someone else changed or moved is not touched without being asked.
+  const time = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+  if (time == null || Math.abs(time - metaState.fileTime) > 1) {
+    if (metaState.warned !== time) broadcast({ type: 'notice', text: `${path.basename(file)} was ${time == null ? 'moved' : 'changed'} outside of SolidShape, so it is no longer saved automatically. Save it yourself to replace it.` });
+    metaState.warned = time;
+    return false;
+  }
+  await saveDocument(file);
+  return true;
+}
+async function saveFileNow() {
+  if (!(await bridge.runSerial(autoSave))) return;
+  broadcast({ type: 'saved' });
+  await keepNow();
+}
+
+/** Goes over to the history of another document. What was open must have been settled before. */
+async function turnTo(doc, file = null) {
+  told.clear();
+  metaState.viewing = null;
+  history.use(doc);
+  // A copy of a file carries the original's mark, but has a history of its own.
+  const other = history.now?.path;
+  if (file && other && other.toLowerCase() !== file.toLowerCase() && fs.existsSync(other)) {
+    doc = `f-${crypto.createHash('sha1').update(file.toLowerCase()).digest('hex').slice(0, 20)}`;
+    history.use(doc);
+  }
+  metaState.docId = doc;
+  await history.opened();
+}
+
+/** Puts the studios of a noted state on screen. */
+async function loadStudios(entry) {
+  const was = { ...metaState };
+  const stamp = Date.now();
+  const tabs = entry.studios.map((s, i) => {
+    const tab = { id: `ps-${stamp}-${i}`, name: s.name, type: s.type || 'part-studio', filePath: null, meta: freshTabMeta(), mark: s.mark };
+    if (s.mark && fs.existsSync(history.file(s.mark))) {
+      tab.filePath = tabSnapshotPath(tab.id);
+      fs.copyFileSync(history.file(s.mark), tab.filePath);
+      tab.metaPending = true;
+    }
+    return tab;
+  });
+  metaState.tabs = tabs;
+  metaState.activeTabId = (tabs[entry.active] ?? tabs[0]).id;
+  metaState.units = entry.units || metaState.units;
+  try {
+    await loadTab(activeTab());
+    await readPendingMeta(activeTab());
+  } catch (e) {
+    Object.assign(metaState, was);
+    await loadTab(activeTab());
+    throw e;
+  }
+  dropSnapshots(was.tabs);
+}
+
+/** Goes on where the document in `history` was left. */
+async function carryOn() {
+  const now = history.now;
+  if (!now) return;
+  if (now.path && !now.dirty && fs.existsSync(now.path)) return openDocument(now.path);
+  await loadStudios(now);
+  metaState.displayName = now.name;
+  metaState.currentFilePath = now.path;
+  metaState.fileTime = now.fileTime ?? null;
+  for (const t of metaState.tabs) t.unsaved = now.dirty;
+}
+/** At the start: the last document comes back, unless it already failed to twice. */
+async function resume() {
+  const flag = path.join(history.dir, 'starting');
+  const tries = fs.existsSync(flag) ? Number(fs.readFileSync(flag, 'utf8')) || 0 : 0;
+  const doc = tries < 2 ? history.last() : null;
+  if (!doc) {
+    fs.rmSync(flag, { force: true });
+    return turnTo(metaState.docId);
+  }
+  fs.writeFileSync(flag, String(tries + 1));
+  await turnTo(doc);
+  await carryOn();
+  fs.rmSync(flag, { force: true });
+}
+
+let revived = 0;
+/** The engine went down with the document in it. Its last noted state is loaded again, or an earlier one if that keeps failing. */
+bridge.onLost = async () => {
+  await bridge.start();
+  await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
+  openSketch = null;
+  syncedPreviewKey = null;
+  const back = revived++;
+  const entry = back === 0 ? history.now : history.entries.at(-1 - back);
+  if (entry) {
+    const unsaved = metaState.tabs.some((t) => t.unsaved) || !metaState.currentFilePath || history.now.dirty;
+    await loadStudios(entry);
+    for (const t of metaState.tabs) t.unsaved = unsaved;
+  }
+  broadcast({ type: 'state', state: await collectFullState() });
+  broadcast({ type: 'notice', text: 'The CAD engine stopped and was started again. Your document is back; only the very last change may be missing.' });
+};
+previewBridge.onLost = async () => {
+  syncedPreviewKey = null;
+};
 
 /** Files that hold shapes without how they were made. */
 const SHAPES = /\.(step|stp|stl|3mf|obj)$/i;
 
 async function freshDocument(name, units = metaState.units) {
+  await turnTo(crypto.randomUUID());
   metaState.tabs = [{ id: `ps-${Date.now()}`, name: 'Part Studio 1', type: 'part-studio', filePath: null, meta: freshTabMeta() }];
   metaState.activeTabId = metaState.tabs[0].id;
   metaState.displayName = name;
@@ -315,12 +567,15 @@ async function insertShape(file, called = path.basename(file)) {
 
 /** Runs what replaces the whole document. If that fails, the old document comes back. */
 async function replaceDocument(work) {
+  await settle();
   await saveActiveTabSnapshot();
   const was = { ...metaState };
   try {
     await work();
   } catch (e) {
     Object.assign(metaState, was);
+    history.use(was.docId);
+    await history.opened();
     await loadTab(activeTab());
     throw e;
   }
@@ -708,6 +963,7 @@ async function collectFullState() {
       redo: design?.redo ?? 0,
       marker: design?.marker ?? 0,
       defaultProjectsDir: metaState.defaultProjectsDir,
+      viewing: metaState.viewing,
     },
     tabs: metaState.tabs.map((t) => ({ id: t.id, name: t.name, type: t.type })),
     activeTabId: metaState.activeTabId,
@@ -978,8 +1234,9 @@ async function syncPreviewFile() {
     const changed = isChanged(tab, d);
     await bridge.execute('file.save_as', { path: PREVIEW_SYNC_FILE, overwrite: true });
     // The first save under another name counts as a revision of its own.
-    if (!changed) tab.savedRevision = (await bridge.inspect(false))?.revision ?? null;
-    syncedPreviewKey = revKey;
+    const revision = (await bridge.inspect(false))?.revision ?? null;
+    if (!changed) tab.savedRevision = revision;
+    syncedPreviewKey = `${metaState.activeTabId}:${revision ?? 0}:${d?.active_sketch ?? 'none'}`;
   }
   return d;
 }
@@ -1171,6 +1428,8 @@ const server = http.createServer(async (req, res) => {
   const pathname = url.pathname;
 
   try {
+    if (metaState.viewing && req.method === 'POST' && CHANGING.test(pathname)) return sendJson(res, 423, { error: 'This is an older state of the document. Restore it to change it.' });
+
     if (pathname === '/api/health' && req.method === 'GET') {
       return sendJson(res, 200, {
         ok: true,
@@ -1229,6 +1488,7 @@ const server = http.createServer(async (req, res) => {
         if (d?.active_sketch != null) await bridge.execute('sketch.finish', {});
         let result;
         let id;
+        if (body.editing != null) edited(body.editing);
         const before = await bridge.inspect(false);
         const depth = before?.undo ?? 0;
         if (body.editing != null) {
@@ -1293,6 +1553,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/parameters' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const outcome = await bridge.runSerial(async () => {
+        told.add(`Edit : Variable #${body.new_name || body.name}`);
         let result;
         if (body.action === 'add') {
           result = await bridge.execute('parameters.add', {
@@ -1358,6 +1619,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: 'Missing command id' });
       }
       const outcome = await bridge.runSerial(async () => {
+        tellOf(command, params);
         const depth = tm().undoDepth;
         const adopted = command === 'edit.undo' && tm().adopted.at(-1)?.[0] === depth ? tm().adopted.pop() : null;
         if (adopted) {
@@ -1471,6 +1733,8 @@ const server = http.createServer(async (req, res) => {
         // Onshape puts the new tab right after the one you were on.
         metaState.tabs.splice(metaState.tabs.findIndex((t) => t.id === metaState.activeTabId) + 1, 0, newTab);
         metaState.activeTabId = newTab.id;
+        told.add(`Insert new tab : ${newTab.name}`);
+        newTab.known = new Map();
         touchDocument();
         await bridge.execute('file.new', {});
         await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
@@ -1498,6 +1762,8 @@ const server = http.createServer(async (req, res) => {
           await loadTab(activeTab());
           throw e;
         }
+        tab.known = known(await bridge.inspect(false));
+        told.add(`Import : ${body.file || tab.name}`);
         touchDocument();
         return { state: await collectFullState() };
       });
@@ -1515,6 +1781,7 @@ const server = http.createServer(async (req, res) => {
         let name = `Copy of ${from.name}`;
         for (let i = 2; names.has(name); i++) name = `Copy of ${from.name} (${i})`;
         const tab = { id: `ps-${Date.now()}`, name, type: from.type, filePath: null, meta: freshTabMeta() };
+        told.add(`Insert new tab : ${name}`);
         if (from.filePath && fs.existsSync(from.filePath)) {
           tab.filePath = tabSnapshotPath(tab.id);
           fs.copyFileSync(from.filePath, tab.filePath);
@@ -1552,7 +1819,9 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const tab = metaState.tabs.find((t) => t.id === body.id);
       if (tab && body.name?.trim()) {
-        tab.name = body.name.trim().slice(0, 60);
+        const next = body.name.trim().slice(0, 60);
+        told.add(`Rename tab : ${tab.name} to ${next}`);
+        tab.name = next;
         touchDocument();
       }
       const state = await bridge.runSerial(() => collectFullState());
@@ -1567,6 +1836,7 @@ const server = http.createServer(async (req, res) => {
         const idx = metaState.tabs.findIndex((t) => t.id === body.id);
         if (idx === -1) throw new Error('Tab not found');
         const [removed] = metaState.tabs.splice(idx, 1);
+        told.add(`Delete tab : ${removed.name}`);
         if (removed.filePath && fs.existsSync(removed.filePath)) {
           try { fs.unlinkSync(removed.filePath); } catch {}
         }
@@ -1586,6 +1856,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/meta' && req.method === 'POST') {
       const body = await readJsonBody(req);
+      if (body.displayName && metaState.viewing) return sendJson(res, 423, { error: 'Go back to the current state to rename the document.' });
       if (body.displayName) renameDocument(String(body.displayName).trim().slice(0, 120));
       if (body.toggleHideBody) {
         const name = String(body.toggleHideBody);
@@ -1646,6 +1917,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const units = body.units || 'mm';
       const outcome = await bridge.runSerial(async () => {
+        await settle();
         const old = metaState.tabs;
         await freshDocument(body.name || 'Untitled document', units);
         dropSnapshots(old);
@@ -1667,9 +1939,8 @@ const server = http.createServer(async (req, res) => {
             await insertShape(filePath);
           });
         } else {
+          await settle();
           await openDocument(filePath);
-          metaState.currentFilePath = filePath;
-          metaState.displayName = name;
         }
         return { state: await collectFullState() };
       });
@@ -1685,6 +1956,13 @@ const server = http.createServer(async (req, res) => {
       }
       fs.mkdirSync(path.dirname(target), { recursive: true });
       const outcome = await bridge.runSerial(async () => {
+        const from = metaState.currentFilePath;
+        if (from && from.toLowerCase() !== target.toLowerCase()) {
+          // The copy goes its own way from here.
+          await settle();
+          await turnTo(crypto.randomUUID());
+          told.add(`Copy of ${path.basename(from)}`);
+        }
         await saveDocument(target);
         metaState.currentFilePath = target;
         metaState.displayName = path.basename(target, path.extname(target));
@@ -1729,6 +2007,82 @@ const server = http.createServer(async (req, res) => {
         'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(resolved))}`,
       });
       return fs.createReadStream(resolved).pipe(res);
+    }
+
+    if (pathname === '/api/history' && req.method === 'GET') {
+      return sendJson(res, 200, {
+        entries: history.entries.map(({ id, t, what, version }) => ({ id, t, what, version })),
+        loose: history.loose(),
+        autoSave: prefs.autoSave,
+      });
+    }
+
+    // Gives a state of the document a name: the one now, or an older one.
+    if (pathname === '/api/history/version' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      await keepNow();
+      const entry = await history.then(async () => {
+        if (body.id == null && !history.now) throw new Error('There is nothing in this document yet.');
+        // A state has one name; the same state again gets a line of its own.
+        let id = body.id ?? history.entries.at(-1)?.id;
+        const last = history.entries.at(-1);
+        if (body.id == null && (!last || last.version || JSON.stringify(last.studios) !== JSON.stringify(history.now.studios))) id = (await history.add('')).id;
+        return history.name(id, body.name == null ? null : { name: String(body.name).trim().slice(0, 120) || 'Version', description: String(body.description || '').slice(0, 10000) });
+      });
+      broadcast({ type: 'history' });
+      return sendJson(res, 200, { id: entry.id });
+    }
+
+    // Shows an older state, or with id null the current one again. Restoring makes the older one the current one.
+    if (/^\/api\/history\/(show|restore)$/.test(pathname) && req.method === 'POST') {
+      const { id } = await readJsonBody(req);
+      const restore = pathname.endsWith('restore');
+      const outcome = await bridge.runSerial(async () => {
+        await settle();
+        const entry = id == null ? history.now : history.entries.find((e) => e.id === id);
+        if (!entry) throw new Error('This change is no longer in the history.');
+        const label = entry.version?.name ?? entry.what;
+        await loadStudios(entry);
+        metaState.viewing = id == null || restore ? null : { id, name: label, t: entry.t };
+        if (restore) {
+          told.clear();
+          told.add(`Restore : ${label}`);
+        }
+        const dirty = restore || (id == null && history.now.dirty);
+        for (const t of metaState.tabs) t.unsaved = dirty;
+        return { state: await collectFullState() };
+      });
+      broadcast({ type: 'state', state: outcome.state });
+      return sendJson(res, 200, outcome);
+    }
+
+    if (pathname === '/api/history/forget' && req.method === 'POST') {
+      const { doc } = await readJsonBody(req);
+      if (history.loose().some((d) => d.doc === doc)) fs.rmSync(history.folder(doc), { recursive: true, force: true });
+      return sendJson(res, 200, { loose: history.loose() });
+    }
+
+    // Brings back a document that was closed with unsaved work.
+    if (pathname === '/api/history/recover' && req.method === 'POST') {
+      const { doc } = await readJsonBody(req);
+      if (!history.loose().some((d) => d.doc === doc)) return sendJson(res, 404, { error: 'This document is no longer there.' });
+      const outcome = await bridge.runSerial(async () => {
+        await settle();
+        await turnTo(doc);
+        await carryOn();
+        return { state: await collectFullState() };
+      });
+      broadcast({ type: 'state', state: outcome.state });
+      return sendJson(res, 200, outcome);
+    }
+
+    if (pathname === '/api/prefs' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      if (typeof body.autoSave === 'boolean') prefs.autoSave = body.autoSave;
+      fs.mkdirSync(history.dir, { recursive: true });
+      fs.writeFileSync(PREFS_FILE, JSON.stringify(prefs));
+      touch();
+      return sendJson(res, 200, prefs);
     }
 
     // Questions about the model. They change nothing, so nobody needs the model again.
@@ -1788,6 +2142,7 @@ async function main() {
   }
   await Promise.all([bridge.start(), previewBridge.start()]);
   await bridge.runSerial(() => seedSampleIfEnabled());
+  await bridge.runSerial(resume).catch((e) => console.warn('[History] could not carry on:', e.message));
   // The engine's first save loads its writer and takes about a second; do it before anyone waits on a preview.
   await bridge.runSerial(() => syncPreviewFile()).catch(() => {});
   server.listen(PORT, HOST, () => {
@@ -1797,6 +2152,7 @@ async function main() {
 }
 
 async function shutdown() {
+  await Promise.race([keepNow(), new Promise((r) => setTimeout(r, 3000))]).catch(() => {});
   await Promise.all([bridge.close(), previewBridge.close()]);
   try { fs.rmSync(TAB_CACHE_DIR, { recursive: true, force: true }); } catch {}
   process.exit(0);

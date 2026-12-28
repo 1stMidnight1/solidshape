@@ -3,6 +3,8 @@ import { steady } from '../steady';
 import { Icon } from '../icons';
 import type { MenuEntry, TabItem } from '../types';
 
+export const TAB_ICONS: Record<TabItem['type'], string> = { 'part-studio': 'part', assembly: 'assembly', 'variable-studio': 'variable', drawing: 'drawing' };
+
 interface BottomBarProps {
   tabs: TabItem[];
   activeTabId: string;
@@ -47,7 +49,7 @@ const BottomBarView: React.FC<BottomBarProps> = ({
       off('Create Assembly', 'boolean', 'Planned: SolidCraft supports assemblies and joints'),
       off('Create Variable Studio', 'variable', 'Use the variable table in the right rail'),
       off('Create Drawing…', 'notes', 'Planned: SolidCraft supports drawings'),
-      off('Create folder', 'folder', 'Planned'),
+      off('Create folder', 'folder', 'Not available'),
       { separator: true, label: '' },
       { label: 'Import…', icon: 'export', tooltip: 'STEP, STL, 3MF or OBJ, into a new Part Studio', onClick: onImport },
     ]);
@@ -91,7 +93,7 @@ const BottomBarView: React.FC<BottomBarProps> = ({
             ]);
           }}
         >
-          <Icon name={tab.type === 'assembly' ? 'cube' : 'part'} size={14} />
+          <Icon name={TAB_ICONS[tab.type]} size={14} />
           {renamingId === tab.id ? (
             <input
               type="text"

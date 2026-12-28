@@ -55,7 +55,7 @@ const EMPTY: AppState = {
   seq: 0,
   engine: { connected: false, version: '', backend: 'solidcraft-cli' },
   doc: { name: 'Untitled document', path: null, dirty: false, revision: 0, units: 'mm', undo: 0, redo: 0, marker: 0, defaultProjectsDir: '' },
-  tabs: [{ id: 'ps-1', name: 'Part Studio 1', type: 'part-studio' }],
+  tabs: [{ id: 'ps-1', key: '', name: 'Part Studio 1', type: 'part-studio' }],
   activeTabId: 'ps-1',
   activeSketch: null,
   activeSketchDetail: null,

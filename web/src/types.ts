@@ -208,9 +208,11 @@ export interface ParameterItem {
 }
 
 export interface TabItem {
+  /** New every time the document is opened; `key` stays. */
   id: string;
+  key: string;
   name: string;
-  type: 'part-studio' | 'assembly' | 'variable-studio';
+  type: 'part-studio' | 'assembly' | 'variable-studio' | 'drawing';
 }
 
 /** A picture on a plane or a face. */

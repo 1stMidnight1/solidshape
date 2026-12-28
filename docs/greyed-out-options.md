@@ -4,6 +4,7 @@ Every option and tool that is greyed out in SolidShape, checked against SolidCra
 
 - [Questions](#questions): SolidCraft can do it, or something close, but not the way Onshape does. Each needs a decision.
 - [Automatic](#automatic): SolidCraft always does it, so there is nothing to switch.
+- [Not planned](#not-planned): left out on purpose.
 - [Not possible](#not-possible): nothing in SolidCraft comes close.
 - [Now working](#now-working): what used to be grey.
 
@@ -23,7 +24,6 @@ Every option and tool that is greyed out in SolidShape, checked against SolidCra
 | 9 | Configurations | Tables of parameter values and suppressed features (`config.*`) | Build it after the assemblies question is settled |
 | 10 | Assemblies, drawings | Both exist and are large | Decide as separate projects |
 | 11 | Material library, Variable Studio | Own materials (`material.create`); variables live in each design | Own materials: small addition. Shared variables: SolidShape would copy them between studios |
-| 12 | Comments, tab folders, view-only mode | Nothing, but SolidShape could store them itself | Tab folders and view-only are small; comments only matter with several people |
 
 ### Options in dialogs
 
@@ -66,6 +66,10 @@ These stay checked or unchecked, and the tooltip says why.
 | Curves | Approximate |
 | Mate connector | Owner entity |
 | Sheet metal | Finish sheet metal model: the flat pattern is always up to date |
+
+## Not planned
+
+- Comments, tab folders and view only mode. SolidCraft has nothing like them, and they are not needed.
 
 ## Not possible
 

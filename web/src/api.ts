@@ -1,4 +1,4 @@
-import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse } from './types';
+import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, TabItem } from './types';
 
 /** Names this window to the server, which then sends only what the window does not have yet. */
 const BROWSER = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -148,7 +148,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  createTab: (type: 'part-studio' | 'assembly' | 'variable-studio' = 'part-studio', name?: string) =>
+  createTab: (type: TabItem['type'] = 'part-studio', name?: string) =>
     requestJson<{ state: AppState }>('/api/tabs/create', {
       method: 'POST',
       body: JSON.stringify({ type, name }),

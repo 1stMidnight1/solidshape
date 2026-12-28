@@ -107,10 +107,16 @@ function freshTabMeta() {
   };
 }
 
+const TAB_NAMES = { 'part-studio': 'Part Studio', assembly: 'Assembly', drawing: 'Drawing', 'variable-studio': 'Variable Studio' };
+/** A tab. The `id` is new every time a document is opened; the `key` stays, for whatever points at the tab. */
+function makeTab({ id = `ps-${Date.now()}`, name = 'Part Studio 1', type, key, ...rest } = {}) {
+  return { id, key: key || crypto.randomUUID().slice(0, 8), name, type: type || 'part-studio', filePath: null, meta: freshTabMeta(), ...rest };
+}
+
 const metaState = {
   displayName: 'Untitled document',
   units: 'mm',
-  tabs: [{ id: 'ps-1', name: 'Part Studio 1', type: 'part-studio', filePath: null, meta: freshTabMeta() }],
+  tabs: [makeTab({ id: 'ps-1' })],
   activeTabId: 'ps-1',
   currentFilePath: null,
   defaultProjectsDir: DEFAULT_PROJECTS_DIR,
@@ -249,12 +255,13 @@ async function saveDocument(target) {
   const folder = studiosFolder(target);
   const taken = new Set();
   const studios = metaState.tabs.map((t) => {
-    if (t.id === metaState.activeTabId) return { name: t.name, file: null };
+    const is = { name: t.name, type: t.type, key: t.key };
+    if (t.id === metaState.activeTabId) return { ...is, file: null };
     const base = t.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'Part Studio';
     let file = `${base}.sc`;
     for (let i = 2; taken.has(file.toLowerCase()); i++) file = `${base} (${i}).sc`;
     taken.add(file.toLowerCase());
-    return { name: t.name, file, from: t.filePath };
+    return { ...is, file, from: t.filePath };
   });
   if (taken.size) fs.mkdirSync(folder, { recursive: true });
   for (const s of studios) {
@@ -313,7 +320,7 @@ async function openDocument(filePath) {
   const stamp = Date.now();
   const tabs = [];
   for (const [i, s] of studios.entries()) {
-    const tab = { id: `ps-${stamp}-${i}`, name: String(s.name || `Part Studio ${i + 1}`), type: 'part-studio', filePath: null, meta: freshTabMeta() };
+    const tab = makeTab({ id: `ps-${stamp}-${i}`, name: String(s.name || `Part Studio ${i + 1}`), type: s.type, key: s.key });
     tabs.push(tab);
     if (s.file === null) {
       tab.meta = unpackTabMeta(saved.ui);
@@ -404,7 +411,7 @@ async function noteState() {
   const { done } = await twin.start(() => previewBridge.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
   const written = done.catch(() => bridge.runSerial(() => bridge.execute('file.save_as', { path: copy, overwrite: true })));
   const own = { ui: JSON.parse(JSON.stringify(packTabMeta(tab.meta))) };
-  const tabs = metaState.tabs.map((t) => ({ t, name: t.name, type: t.type, mark: t.mark, file: t === tab ? copy : t.filePath }));
+  const tabs = metaState.tabs.map((t) => ({ t, name: t.name, type: t.type, key: t.key, mark: t.mark, file: t === tab ? copy : t.filePath }));
   const now = {
     t: Date.now(),
     name: metaState.displayName,
@@ -421,7 +428,7 @@ async function noteState() {
       let mark = s.t === tab ? null : s.mark;
       if (!mark && s.file && fs.existsSync(s.file)) mark = await history.keep(s.file, s.t === tab ? own : null);
       if (s.t !== tab && s.t.filePath === s.file) s.t.mark = mark;
-      now.studios.push({ name: s.name, type: s.type, mark: mark ?? null });
+      now.studios.push({ name: s.name, type: s.type, key: s.key, mark: mark ?? null });
     }
     await fs.promises.rm(copy, { force: true });
     await history.write(now, what);
@@ -497,7 +504,7 @@ async function loadStudios(entry) {
   const was = { ...metaState };
   const stamp = Date.now();
   const tabs = entry.studios.map((s, i) => {
-    const tab = { id: `ps-${stamp}-${i}`, name: s.name, type: s.type || 'part-studio', filePath: null, meta: freshTabMeta(), mark: s.mark };
+    const tab = makeTab({ id: `ps-${stamp}-${i}`, name: s.name, type: s.type, key: s.key, mark: s.mark });
     if (s.mark && fs.existsSync(history.file(s.mark))) {
       tab.filePath = tabSnapshotPath(tab.id);
       fs.copyFileSync(history.file(s.mark), tab.filePath);
@@ -569,7 +576,7 @@ const SHAPES = /\.(step|stp|stl|3mf|obj)$/i;
 
 async function freshDocument(name, units = metaState.units) {
   await turnTo(crypto.randomUUID());
-  metaState.tabs = [{ id: `ps-${Date.now()}`, name: 'Part Studio 1', type: 'part-studio', filePath: null, meta: freshTabMeta() }];
+  metaState.tabs = [makeTab()];
   metaState.activeTabId = metaState.tabs[0].id;
   metaState.displayName = name;
   metaState.currentFilePath = null;
@@ -1200,7 +1207,7 @@ async function collectFullState(exact = false) {
       defaultProjectsDir: metaState.defaultProjectsDir,
       viewing: metaState.viewing,
     },
-    tabs: metaState.tabs.map((t) => ({ id: t.id, name: t.name, type: t.type })),
+    tabs: metaState.tabs.map((t) => ({ id: t.id, key: t.key, name: t.name, type: t.type })),
     activeTabId: metaState.activeTabId,
     activeSketch: design?.active_sketch ?? null,
     activeSketchDetail,
@@ -2137,14 +2144,10 @@ const server = http.createServer(async (req, res) => {
       const type = body.type || 'part-studio';
       const outcome = await bridge.runSerial(async () => {
         await saveActiveTabSnapshot();
-        const count = metaState.tabs.filter((t) => t.type === type).length + 1;
-        const newTab = {
-          id: `ps-${Date.now()}`,
-          name: body.name || `Part Studio ${count}`,
-          type,
-          filePath: null,
-          meta: freshTabMeta(),
-        };
+        const taken = new Set(metaState.tabs.map((t) => t.name));
+        let count = metaState.tabs.filter((t) => t.type === type).length + 1;
+        while (taken.has(`${TAB_NAMES[type]} ${count}`)) count++;
+        const newTab = makeTab({ name: body.name || `${TAB_NAMES[type]} ${count}`, type });
         // Onshape puts the new tab right after the one you were on.
         metaState.tabs.splice(metaState.tabs.findIndex((t) => t.id === metaState.activeTabId) + 1, 0, newTab);
         metaState.activeTabId = newTab.id;
@@ -2164,7 +2167,7 @@ const server = http.createServer(async (req, res) => {
       const outcome = await bridge.runSerial(async () => {
         const back = metaState.activeTabId;
         await saveActiveTabSnapshot();
-        const tab = { id: `ps-${Date.now()}`, name: String(body.name || 'Import').slice(0, 60), type: 'part-studio', filePath: null, meta: freshTabMeta() };
+        const tab = makeTab({ name: String(body.name || 'Import').slice(0, 60) });
         metaState.tabs.splice(metaState.tabs.indexOf(activeTab()) + 1, 0, tab);
         metaState.activeTabId = tab.id;
         await loadTab(tab);
@@ -2194,7 +2197,7 @@ const server = http.createServer(async (req, res) => {
         const names = new Set(metaState.tabs.map((t) => t.name));
         let name = `Copy of ${from.name}`;
         for (let i = 2; names.has(name); i++) name = `Copy of ${from.name} (${i})`;
-        const tab = { id: `ps-${Date.now()}`, name, type: from.type, filePath: null, meta: freshTabMeta() };
+        const tab = makeTab({ name, type: from.type });
         told.add(`Insert new tab : ${name}`);
         if (from.filePath && fs.existsSync(from.filePath)) {
           tab.filePath = tabSnapshotPath(tab.id);

@@ -131,6 +131,10 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M3 14a7 7 0 0 1 14 0" /><path d="m10 14 4-6" stroke="var(--ss-accent)" /><circle cx="10" cy="14" r="1.2" fill="currentColor" /></svg>;
     case 'mass':
       return <svg {...s}><path d="M10 3v14M4 7h12M6 17h8" /><path d="M4 7 2.5 12h3L4 7ZM16 7l-1.5 5h3L16 7Z" /></svg>;
+    case 'assembly':
+      return <svg {...s}><path d="M10 2.5 13.5 4.5v4L10 10.5 6.5 8.5v-4ZM6.5 4.5 10 6.5l3.5-2M10 6.5v4" /><path d="M3 12.5h5V17H3ZM12 12.5h5V17h-5Z" /></svg>;
+    case 'drawing':
+      return <svg {...s}><path d="M3 3.5h14v13H3Z" /><path d="M5.5 6h5v4h-5ZM13 6h1.5M13 8h1.5M10.5 13.5H17M10.5 13.5v3" /></svg>;
     case 'cube':
       return <svg {...s}><path d="M10 3 17 7v6l-7 4-7-4V7l7-4Z" /><path d="M3 7l7 4 7-4M10 11v6" /></svg>;
     case 'appearance':

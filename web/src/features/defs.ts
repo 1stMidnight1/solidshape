@@ -27,6 +27,21 @@ function wallCurves(list: SelectionItem[] | undefined, c: Ctx): Profile | string
   const at = tracesOf(c, list[0])[0]?.pts;
   return { params: { sketch: id, curves }, consumes: [id], origin: at?.[at.length >> 1] ?? frame.origin, normal: frameNormal(frame) };
 }
+/** Faces sorted into patches that hang together. */
+function patchesOf(faces: SelectionItem[], c: Ctx): SelectionItem[][] {
+  const left = [...faces];
+  const out: SelectionItem[][] = [];
+  while (left.length) {
+    const patch = [left.shift()!];
+    const b = bodyOf(c, patch[0].body);
+    for (const f of patch) {
+      const near = new Set(b ? edgesOf(b, f.ref).flatMap((e) => facesBeside(b, e).map((x) => x.name)) : []);
+      for (let i = left.length - 1; i >= 0; i--) if (left[i].body === f.body && near.has(left[i].ref!)) patch.push(...left.splice(i, 1));
+    }
+    out.push(patch);
+  }
+  return out;
+}
 /** A mate connector, or anything that makes one by itself: a hole's edge, a corner, the middle of a face. */
 const CONNECTOR: Accept = { kinds: ['sketchCurve', 'edge', 'face', 'vertex', 'sketchPoint', 'origin', 'plane'] };
 const NOT_MOVED = (key: string) => ({ [`${key}Move`]: false, [`${key}X`]: '0 mm', [`${key}Y`]: '0 mm', [`${key}Z`]: '0 mm', [`${key}About`]: 'z', [`${key}Angle`]: '0 deg' });
@@ -504,24 +519,61 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   thicken: {
     title: 'Thicken',
     icon: 'thicken',
-    defaults: { op: 'new', thick: '5 mm', flip: false, both: false, mergeAll: false },
+    defaults: { op: 'new', thick: '5 mm', thick2: '0 mm', flip: false, both: false, keep: false, mergeAll: false },
+    // Growing out of a part adds to it, growing into it takes away.
+    adapt: (v, s, c, touched) => {
+      if (approx(v.thick2, c) > 0 || !s.seeds?.some((x) => x.kind === 'face' && !isSurface(bodyOf(c, x.body)))) return {};
+      if (!touched.has('op')) return { op: v.flip ? 'remove' : 'add' };
+      return touched.has('flip') ? {} : { flip: v.op === 'remove' };
+    },
     fields: (v) => [
       OP_TABS,
-      { t: 'box', key: 'seeds', label: 'Surfaces to thicken', accept: { kinds: ['body'] } },
-      { t: 'check', key: 'both', label: 'Symmetric' },
-      { t: 'num', key: 'thick', label: 'Thickness', unit: 'mm', flip: 'flip' },
+      { t: 'box', key: 'seeds', label: 'Faces and surfaces to thicken', accept: { kinds: ['face', 'body'] } },
+      { t: 'check', key: 'both', label: 'Mid plane' },
+      { t: 'num', key: 'thick', label: v.both ? 'Thickness' : 'Thickness 1', unit: 'mm', flip: v.both ? undefined : 'flip' },
+      ...(v.both ? [] : [{ t: 'num', key: 'thick2', label: 'Thickness 2', unit: 'mm' } as Field]),
+      { t: 'check', key: 'keep', label: 'Keep tools' },
       ...scope(v),
     ],
-    build: (v, s, c) =>
-      s.seeds?.length
-        ? {
-            command: 'surface.thicken',
-            params: { bodies: bodyNames(s.seeds), thickness: signed(v.thick, v.flip), symmetric: v.both || undefined, ...operation(v, s, c) },
-            op: opOf(v),
-            flip: 'flip',
-            consumes: [],
-          }
-        : null,
+    build: (v, s, c) => {
+      if (!s.seeds?.length) return null;
+      const whole = bodyNames(s.seeds.filter((x) => x.kind === 'body'));
+      if (whole.some((n) => !isSurface(bodyOf(c, n)))) return 'Pick surfaces, or faces of parts.';
+      // Faces are thickened through copies, one for each connected patch.
+      const patches = patchesOf(s.seeds.filter((x) => x.kind === 'face'), c);
+      const copies = patches.map((_, i) => nextSurface(c, i));
+      const copy = patches.map((p, i) => ({ command: 'surface.offset', params: { faces: facePoints(p), body: p[0].body, distance: 0, body_name: copies[i] } }));
+      const from = [...copies, ...whole];
+      const gone = v.keep ? copies : from;
+      const drop = gone.length ? [{ command: 'solid.remove', params: { bodies: gone } }] : [];
+      const f = s.seeds.find((x) => x.kind === 'face');
+      const rest = {
+        op: drop.length ? ('modify' as const) : opOf(v),
+        arrow: f?.normal && f.point && !v.both ? { origin: f.point, dir: v.flip ? (f.normal.map((n) => -n) as Vec3) : f.normal } : null,
+        drag: 'thick',
+        flip: 'flip',
+        consumes: [],
+      };
+      const [t1, t2] = [approx(v.thick, c), v.both ? 0 : approx(v.thick2, c)];
+      const out = signed(v.thick, !v.both && v.flip);
+      const back = signed(v.thick2, !v.flip);
+      const side = (bodies: string[], thickness: string, op: Record<string, any>) => ({ command: 'surface.thicken', params: { bodies, thickness, symmetric: v.both || undefined, ...op } });
+      let steps: Step[];
+      if (t2 <= 0 || t1 <= 0) steps = [side(from, t2 <= 0 ? out : back, operation(v, s, c))];
+      else if (v.op === 'intersect') return 'SolidCraft cannot intersect with walls of two thicknesses. Set Thickness 2 to 0.';
+      else if (v.op !== 'new') steps = [side(from, out, operation(v, s, c)), side(from, back, operation(v, s, c))];
+      else
+        steps = from.flatMap((b, i) => {
+          const [one, two] = [`Thin side ${2 * i + 1}`, `Thin side ${2 * i + 2}`];
+          return [
+            side([b], out, { operation: 'new_body', body_name: one }),
+            side([b], back, { operation: 'new_body', body_name: two }),
+            { command: 'solid.combine', params: { target: one, tools: [two], operation: 'join' } },
+          ];
+        });
+      const all = [...copy, ...steps, ...drop];
+      return { before: all.slice(0, -1), ...all[all.length - 1], ...rest };
+    },
   },
 
   fillet: {

@@ -197,7 +197,7 @@ const FeatureToolbarView: React.FC<Shared & { active: DialogKind | null; onOpen:
           gap('Derived', LATER),
           go('Variable', 'variables'),
           gap('Query variable', LATER),
-          gap('Composite part', LATER),
+          go('Composite part', 'compositePart'),
           gap('Tag', LATER),
         ]),
         '|',

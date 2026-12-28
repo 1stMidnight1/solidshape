@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { steady } from '../steady';
 import { Icon } from '../icons';
 import { FEATURES } from '../features/defs';
-import type { BodySnapshot, FolderItem, SelectionItem, TimelineItem } from '../types';
+import type { BodySnapshot, CompositePart, FolderItem, SelectionItem, TimelineItem } from '../types';
 import { bodyItem } from '../viewer/bodyModel';
 import { ORIGIN_ITEM, planeItem } from '../viewer/pick';
 
@@ -15,6 +15,7 @@ interface LeftPanelProps {
   timeline: TimelineItem[];
   folders: FolderItem[];
   bodies: Row[];
+  composites: CompositePart[];
   isolated: string[] | null;
   hiddenPlanes: string[];
   selection: SelectionItem[];
@@ -35,11 +36,18 @@ interface LeftPanelProps {
   onSelect: (item: SelectionItem) => void;
   /** All rows between two clicks. */
   onSelectMany: (items: SelectionItem[]) => void;
+  /** All parts of a composite part, as one click. */
+  onSelectAll: (items: SelectionItem[]) => void;
   onHover: (item: SelectionItem | null) => void;
   onEdit: (item: TimelineItem) => void;
   onTogglePlane: (name: string) => void;
   onToggleSketch: (id: number) => void;
   onToggleBody: (name: string) => void;
+  /** Hides or shows all parts of a composite part. */
+  onShowBodies: (names: string[], visible: boolean) => void;
+  onRenameComposite: (id: number, name: string) => Promise<unknown>;
+  onEditComposite: (c: CompositePart) => void;
+  onCompositeMenu: (c: CompositePart, names: string[], x: number, y: number) => void;
   onLeaveIsolate: () => void;
   onRenameFeature: (item: TimelineItem, name: string) => Promise<unknown>;
   onRenameBody: (name: string, next: string) => Promise<unknown>;
@@ -89,6 +97,9 @@ interface Landing {
   y: number;
 }
 
+const CLOSED = 'Closed composite parts';
+const OPEN = 'Open composite parts';
+
 const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
   const [filter, setFilter] = useState('');
   const [open, setOpen] = useState(true);
@@ -111,10 +122,17 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
   const folderOf = useMemo(() => new Map(p.folders.flatMap((f) => f.features.map((id): [number, FolderItem] => [id, f]))), [p.folders]);
   const parts = p.bodies.filter((b) => !q || b.name.toLowerCase().includes(q));
   const curves = rows.filter((t) => isCurve(t) && !t.rolled_back);
-  const surfaces = parts.filter((b) => b.volumeMm3 == null);
-  const solids = parts.filter((b) => b.volumeMm3 != null);
-  const open3 = p.bodies.filter((b) => b.volumeMm3 == null).length;
-  const lists: Array<[string, Row[], number]> = [['Parts', solids, p.bodies.length - open3]];
+  /** Composite parts with those of their parts that exist right now. */
+  const groups = p.composites.map((c) => ({ c, inside: p.bodies.filter((b) => c.bodies.includes(b.name)) })).filter((g) => g.inside.length && (!q || g.c.name.toLowerCase().includes(q)));
+  const taken = new Set(q ? [] : groups.flatMap((g) => (g.c.closed ? g.inside.map((b) => b.name) : [])));
+  const surfaces = parts.filter((b) => b.volumeMm3 == null && !taken.has(b.name));
+  const solids = parts.filter((b) => b.volumeMm3 != null && !taken.has(b.name));
+  const open3 = p.bodies.filter((b) => b.volumeMm3 == null && !taken.has(b.name)).length;
+  const lists: Array<[string, Row[], number]> = [['Parts', solids, p.bodies.length - taken.size - open3]];
+  for (const closed of [true, false]) {
+    const n = groups.filter((g) => g.c.closed === closed).length;
+    if (n) lists.push([closed ? CLOSED : OPEN, [], n]);
+  }
   if (open3) lists.push(['Surfaces', surfaces, open3]);
   if (curves.length) lists.push(['Curves', [], curves.length]);
 
@@ -396,6 +414,59 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
 
   const count = 4 + rows.length + (p.active && p.active.id == null ? 1 : 0);
   const bodyItems = [...solids, ...surfaces].map((b) => bodyItem(b.name));
+  const bodyRow = (b: Row, cls = '') => {
+    const item = bodyItem(b.name);
+    return (
+      <div
+        key={b.name}
+        className={`row sub ${cls} ${chosen(item) ? 'selected' : p.related.bodies.has(b.name) ? 'related' : ''} ${b.visible ? '' : 'hidden'} ${p.coming.has(b.name) ? 'coming' : ''}`}
+        onPointerEnter={() => p.onHover(item)}
+        onClick={(e) => click(e, item, bodyItems)}
+        onDoubleClick={() => !p.busy && p.onRenaming(`b${b.name}`)}
+        onContextMenu={at((x, y) => p.onBodyMenu(b.name, x, y))}
+      >
+        <Icon name={b.volumeMm3 == null ? 'fill' : 'part'} size={15} />
+        {nameCell(`b${b.name}`, b.name, (n) => p.onRenameBody(b.name, n))}
+        {eye(b.visible, b.name, () => p.onToggleBody(b.name))}
+      </div>
+    );
+  };
+  const compositeRow = ({ c, inside }: (typeof groups)[number]) => {
+    const names = inside.map((b) => b.name);
+    const items = names.map(bodyItem);
+    const visible = inside.some((b) => b.visible);
+    const key = `c${c.id}`;
+    // Its parts are out of the way until somebody asks for them.
+    const wide = shut.has(key);
+    return (
+      <React.Fragment key={key}>
+        <div
+          className={`row sub composite ${items.every(chosen) ? 'selected' : names.some((n) => p.related.bodies.has(n)) ? 'related' : ''} ${visible ? '' : 'hidden'}`}
+          title={names.join(', ')}
+          onPointerEnter={() => p.onHover(null)}
+          onClick={() => p.onSelectAll(items)}
+          onDoubleClick={() => !p.busy && p.onEditComposite(c)}
+          onContextMenu={at((x, y) => p.onCompositeMenu(c, names, x, y))}
+        >
+          <button
+            type="button"
+            className="twist"
+            title={wide ? 'Hide its parts' : 'Show its parts'}
+            onClick={(e) => {
+              e.stopPropagation();
+              flip(key);
+            }}
+          >
+            <Icon name={wide ? 'chevronDown' : 'chevronRight'} size={13} />
+          </button>
+          <Icon name="compositePart" size={15} />
+          {nameCell(key, c.name, (n) => p.onRenameComposite(c.id, n))}
+          {eye(visible, c.name, () => p.onShowBodies(names, !visible))}
+        </div>
+        {wide ? inside.map((b) => bodyRow(b, 'deep')) : null}
+      </React.Fragment>
+    );
+  };
 
   return (
     <aside className="ss-tree" style={{ width: p.width }}>
@@ -500,23 +571,9 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
                     {eye(!t.hidden, t.name, () => p.onToggleSketch(t.id))}
                   </div>
                 ))
-              : rowsOf.map((b) => {
-                  const item = bodyItem(b.name);
-                  return (
-                    <div
-                      key={b.name}
-                      className={`row sub ${chosen(item) ? 'selected' : p.related.bodies.has(b.name) ? 'related' : ''} ${b.visible ? '' : 'hidden'} ${p.coming.has(b.name) ? 'coming' : ''}`}
-                      onPointerEnter={() => p.onHover(item)}
-                      onClick={(e) => click(e, item, bodyItems)}
-                      onDoubleClick={() => !p.busy && p.onRenaming(`b${b.name}`)}
-                      onContextMenu={at((x, y) => p.onBodyMenu(b.name, x, y))}
-                    >
-                      <Icon name={title === 'Surfaces' ? 'fill' : 'part'} size={15} />
-                      {nameCell(`b${b.name}`, b.name, (n) => p.onRenameBody(b.name, n))}
-                      {eye(b.visible, b.name, () => p.onToggleBody(b.name))}
-                    </div>
-                  );
-                })}
+              : title === CLOSED || title === OPEN
+              ? groups.filter((g) => g.c.closed === (title === CLOSED)).map(compositeRow)
+              : rowsOf.map((b) => bodyRow(b))}
           </React.Fragment>
         ))}
       </div>

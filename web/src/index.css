@@ -551,6 +551,9 @@ input[type="text"], input[type="number"] {
   border-top: 1px solid var(--ss-border-strong);
 }
 .ss-tree .parts .coming .name { font-weight: 700; }
+.ss-tree .row.composite { padding-left: 7px; }
+.ss-tree .row.composite .twist { display: flex; padding: 3px 2px; background: none; border: none; color: inherit; cursor: pointer; }
+.ss-tree .row.sub.deep { padding-left: 42px; }
 .ss-tree .parts.shut { flex-basis: 34px; }
 .ss-tree .leave { padding: 1px 6px; background: var(--ss-bg-control); border: none; border-radius: 2px; font-size: 11px; cursor: pointer; }
 .ss-tree .grip { position: absolute; top: 0; right: -4px; bottom: 0; width: 7px; cursor: ew-resize; z-index: 12; }

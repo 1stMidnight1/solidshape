@@ -105,6 +105,8 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><rect x="3" y="5" width="14" height="10" rx="1" /><path d="M10 2.5v15" stroke="var(--ss-accent)" strokeWidth={1.7} /></svg>;
     case 'transform':
       return <svg {...s}><path d="M10 3v14M3 10h14M10 3l-2 2m2-2 2 2M10 17l-2-2m2 2 2-2M3 10l2-2m-2 2 2 2M17 10l-2-2m2 2-2 2" /></svg>;
+    case 'compositePart':
+      return <svg {...s}><path d="M5 2.8H2.8v14.4H5M15 2.8h2.2v14.4H15" /><path d="M10 4.5 13.4 6.3v3.6L10 11.7 6.6 9.9V6.3ZM6.6 6.3 10 8.1l3.4-1.8M10 8.1v3.6" /><path d="M7 15h6" /></svg>;
     case 'deletePart':
       return <svg {...s}><path d="M4 6h12M7 6V4h6v2M6 6l1 11h6l1-11" /></svg>;
     case 'modifyFillet':

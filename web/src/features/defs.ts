@@ -1081,6 +1081,23 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     build: (_v, s) => (s.seeds?.length ? { command: 'solid.remove', params: { bodies: bodyNames(s.seeds) }, op: 'modify', consumes: [] } : null),
   },
 
+  compositePart: {
+    title: 'Composite part',
+    icon: 'compositePart',
+    defaults: { closed: true, id: null },
+    fields: () => [
+      { t: 'box', key: 'parts', label: 'Entities', accept: { kinds: ['body'] } },
+      { t: 'check', key: 'closed', label: 'Closed' },
+    ],
+    build: (v, s, c) => {
+      const bodies = bodyNames(s.parts);
+      if (!bodies.length) return null;
+      const taken = v.closed && c.state.composites.find((x) => x.closed && x.id !== v.id && x.bodies.some((n) => bodies.includes(n)));
+      if (taken) return `${taken.bodies.find((n: string) => bodies.includes(n))} is already in ${taken.name}, which is closed.`;
+      return { command: '', params: {}, op: 'modify', consumes: [], keep: { id: v.id ?? undefined, closed: v.closed, bodies } };
+    },
+  },
+
   moveFace: {
     title: 'Move face',
     icon: 'modifyFillet',

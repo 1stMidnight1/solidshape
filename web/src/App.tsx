@@ -19,7 +19,7 @@ import { Dependencies, MassPanel, MaterialPanel, MeasurePanel, NO_SECTION, Secti
 import { ShortcutHelp } from './components/ShortcutHelp';
 import { SelectOther, ShortcutBar, TabList } from './components/Popups';
 import { actionsOf, comboOf, keyOf, setOwnKeys, tipOf, toolId, useKeys } from './keys';
-import { allPlanes, allSketches, bodyMenu, canvasMenu, featureMenu, folderMenu, planeMenu, type Actions } from './menus';
+import { allPlanes, allSketches, bodyMenu, compositeMenu, canvasMenu, featureMenu, folderMenu, planeMenu, type Actions } from './menus';
 import { FEATURES, planeFrame, planeRef } from './features/defs';
 import { tracesOfDetail } from './features/trace';
 import { FeatureDialog } from './features/FeatureDialog';
@@ -68,6 +68,7 @@ const EMPTY: AppState = {
   folders: [],
   params: [],
   props: {},
+  composites: [],
 };
 
 const UTILITY: DialogKind[] = ['measure', 'massProps', 'openSave', 'docDetails', 'appearances', 'variables', 'sectionView', 'times'];
@@ -117,6 +118,7 @@ function mergeState(prev: AppState, next: AppState): AppState {
     sketches: keepList(prev.sketches, sketches, (s) => s.id),
     images: keep(prev.images, next.images),
     props: keep(prev.props, next.props),
+    composites: keep(prev.composites, next.composites),
     tabs: keep(prev.tabs, next.tabs),
     activeSketchDetail,
     timeline: keep(prev.timeline, next.timeline),
@@ -968,6 +970,14 @@ export const App: React.FC = () => {
       setSelection([]);
       void run('solid.remove', { bodies, name: nextName(state.timeline, 'Delete part') }).catch(fail);
     },
+    editComposite: (c) => {
+      if (state.doc.viewing) return notify(READ_ONLY, true);
+      if (session) feature.close();
+      setUtility(null);
+      setSelection([]);
+      feature.editComposite(c);
+    },
+    dissolve: (c) => void meta({ composite: { id: c.id, bodies: [] } }),
     removeCurves: (items) => {
       const refs = items.filter((s) => s.ref && s.kind !== 'origin' && s.sketch === state.activeSketch).map((s) => s.ref!);
       setSelection([]);
@@ -1370,6 +1380,18 @@ export const App: React.FC = () => {
               onLeaveIsolate={() => act.isolate(null)}
               onRenameFeature={(t, name) => run('timeline.rename', { feature: t.id, name }).catch(fail)}
               onRenameBody={(name, next) => run('body.rename', { body: name, name: next }).catch(fail)}
+              composites={state.composites}
+              onSelectAll={(items) => {
+                if (inSketch || waiting) return;
+                const have = session ? session.sels[session.focus ?? ''] ?? [] : selection;
+                const missing = items.filter((s) => !have.some((x) => same(x, s)));
+                if (session) (missing.length ? missing : items).forEach(feature.pick);
+                else setSelection(missing.length ? [...selection, ...missing] : selection.filter((s) => !items.some((x) => same(x, s))));
+              }}
+              onShowBodies={(names, visible) => act.show({ bodies: names }, visible)}
+              onEditComposite={act.editComposite}
+              onRenameComposite={(id, name) => meta({ composite: { id, name } })}
+              onCompositeMenu={(c, names, x, y) => openMenu(x, y, compositeMenu(c, names, state, act))}
               onRenameFolder={(group, name) => run('timeline.rename_group', { group, name }).catch(fail)}
               onRollTo={act.rollTo}
               onRollToEnd={() => act.rollTo('end')}

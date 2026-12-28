@@ -75,6 +75,8 @@ function freshTabMeta() {
     /** featureId -> which commands those are, and the sets of them that edits have replaced: undo brings one back. */
     partKinds: {},
     partsWas: {},
+    /** Composite parts, { id, name, closed, bodies }: parts listed as one. The model knows nothing of them. */
+    composites: [],
     /** Part name -> what its Properties dialog holds. */
     props: {},
     /** featureId -> what it was made with, to rebuild it when the curves it uses are drawn anew. */
@@ -1212,6 +1214,7 @@ async function collectFullState(exact = false) {
     folders: slots.get('folders', (design?.timeline_folders || []).map((f) => ({ id: f.id, name: f.name, features: f.features || [] }))),
     params: slots.get('params', params),
     props: slots.get('props', tm().props),
+    composites: slots.get('composites', tm().composites),
   };
 }
 
@@ -1389,6 +1392,7 @@ function forgetLook(name) {
   delete tm().bodyColors[name];
   delete tm().bodyOpacity[name];
   delete tm().props[name];
+  for (const c of tm().composites) c.bodies = c.bodies.filter((n) => n !== name);
 }
 
 /** Dialog values and looks go by name, so they follow a part or feature to its new one. */
@@ -1415,6 +1419,7 @@ function carryName({ kind, id, from, to }, back) {
     }
     if (meta.hiddenBodies.delete(from)) meta.hiddenBodies.add(to);
     if (meta.isolated) meta.isolated = meta.isolated.map((n) => (n === from ? to : n));
+    for (const c of meta.composites) c.bodies = c.bodies.map((n) => (n === from ? to : n));
   } else if (meta.hiddenPlanes.delete(from)) meta.hiddenPlanes.add(to);
 }
 
@@ -2266,6 +2271,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/meta' && req.method === 'POST') {
       const body = await readJsonBody(req);
       if (body.displayName && metaState.viewing) return sendJson(res, 423, { error: 'Go back to the current state to rename the document.' });
+      if (body.composite && metaState.viewing) return sendJson(res, 423, { error: 'Go back to the current state to change composite parts.' });
       if (body.displayName) renameDocument(String(body.displayName).trim().slice(0, 120));
       if (body.toggleHideBody) {
         const name = String(body.toggleHideBody);
@@ -2308,6 +2314,22 @@ const server = http.createServer(async (req, res) => {
       if (body.setProps?.props) {
         tm().props[String(body.setProps.name ?? '')] = body.setProps.props;
         told.add(`Edit properties : ${body.setProps.name || activeTab().name}`);
+      }
+      // { id, name, closed, bodies }: without an id a new one, without parts it is dissolved.
+      if (body.composite) {
+        const { id, ...now } = body.composite;
+        const list = tm().composites;
+        const old = list.find((c) => c.id === id);
+        if (!old) {
+          list.push({ id: list.reduce((n, c) => Math.max(n, c.id), 0) + 1, closed: true, ...now });
+          told.add(`Insert : ${now.name}`);
+        } else if (now.bodies && !now.bodies.length) {
+          tm().composites = list.filter((c) => c !== old);
+          told.add(`Dissolve : ${old.name}`);
+        } else {
+          told.add(now.name && now.name !== old.name ? `Rename : ${old.name} to ${now.name}` : `Edit : ${old.name}`);
+          Object.assign(old, now);
+        }
       }
       if (Object.keys(body).some((k) => k !== 'displayName')) touchDocument();
       const state = await bridge.runSerial(() => collectFullState());

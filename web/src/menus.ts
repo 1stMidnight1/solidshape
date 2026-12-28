@@ -1,4 +1,4 @@
-import type { AppState, DialogKind, FolderItem, MenuEntry, SelectionItem, TimelineItem } from './types';
+import type { AppState, CompositePart, DialogKind, FolderItem, MenuEntry, SelectionItem, TimelineItem } from './types';
 import { isCurve, isPlane, isSketch, rowItem } from './components/LeftPanel';
 import { bodyItem } from './viewer/bodyModel';
 import { planeItem } from './viewer/pick';
@@ -13,6 +13,8 @@ export interface Actions {
   suppress(ids: number[], on: boolean): void;
   remove(ids: number[]): void;
   removeBodies(names: string[]): void;
+  editComposite(c: CompositePart): void;
+  dissolve(c: CompositePart): void;
   removeCurves(items: SelectionItem[]): void;
   toFolder(ids: number[]): void;
   unpack(folder: number): void;
@@ -127,6 +129,7 @@ export function bodyMenu(names: string[], state: AppState, a: Actions): MenuEntr
     one && item('Properties…', () => a.properties(names[0])),
     item('Assign material…', () => a.material(names), { shortcut: keyOf('material') }),
     one && item('Edit appearance…', () => a.appearance(names[0]), { shortcut: keyOf('appearances') }),
+    names.length > 1 && item('Composite part…', () => a.open('compositePart', names.map(bodyItem))),
     item('Export…', () => a.exportBodies(names), { shortcut: keyOf('export') }),
     one && sheetMetal(state) && item('Export flat pattern as DXF…', () => a.exportFlat(names[0])),
     SEP,
@@ -135,6 +138,22 @@ export function bodyMenu(names: string[], state: AppState, a: Actions): MenuEntr
     item('Zoom to selection', () => a.zoomTo(names.map(bodyItem)), { shortcut: keyOf('zoomTo') }),
     SEP,
     item('Delete…', () => a.removeBodies(names), { danger: true }),
+  ]);
+}
+
+/** `names` are those of its parts that exist. */
+export function compositeMenu(c: CompositePart, names: string[], state: AppState, a: Actions): MenuEntry[] {
+  return tidy([
+    item('Rename', () => a.rename(`c${c.id}`)),
+    item('Edit…', () => a.editComposite(c)),
+    item('Assign material…', () => a.material(names)),
+    item('Export…', () => a.exportBodies(names)),
+    SEP,
+    ...looks(names, state, a, ''),
+    SEP,
+    item('Zoom to selection', () => a.zoomTo(names.map(bodyItem))),
+    SEP,
+    item('Dissolve composite part', () => a.dissolve(c), { danger: true }),
   ]);
 }
 

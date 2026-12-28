@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
-import type { AppState, BodySnapshot, DialogKind, PreviewResponse, SelectionItem, TimelineItem } from '../types';
+import type { AppState, BodySnapshot, CompositePart, DialogKind, PreviewResponse, SelectionItem, TimelineItem } from '../types';
 import { bodyModel, ownerFeature } from '../viewer/bodyModel';
 import { asNow, followAll, signature } from './follow';
 import { FEATURES, allFields, holeSize, hostBody, requiredBoxes, type Build, type Ctx, type Field, type Sels, type Values } from './defs';
@@ -37,7 +37,7 @@ const lastSizes: Partial<Record<DialogKind, Values>> = (() => {
 const carried = (kind: DialogKind, unit: string): Values =>
   Object.fromEntries(Object.entries(lastSizes[kind] ?? {}).filter(([, v]) => !/^[-\d.]+ (mm|in)$/.test(String(v)) || String(v).endsWith(unit)));
 
-export function nextName(timeline: TimelineItem[], title: string): string {
+export function nextName(timeline: Array<{ name: string }>, title: string): string {
   let n = 0;
   for (const t of timeline) {
     const m = t.name.match(/^(.*) (\d+)$/);
@@ -108,7 +108,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const naming = session?.name;
   const key = build ? JSON.stringify([build.command, build.params, build.before, build.steps, build.setup, build.iso, editing, final]) : '';
   useEffect(() => {
-    if (!build) {
+    if (!build || build.keep) {
       stopPreview();
       return;
     }
@@ -218,12 +218,22 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       setFinal(false);
       setSession(
         settle(
-          { kind, name: nextName(from.timeline, d.title), renamed: false, values, sels, focus: started ? (boxes[0]?.key ?? focus) : focus, touched: new Set(), started, editing: null, base: null },
+          { kind, name: nextName([...from.timeline, ...from.composites], d.title), renamed: false, values, sels, focus: started ? (boxes[0]?.key ?? focus) : focus, touched: new Set(), started, editing: null, base: null },
           c
         )
       );
     },
     [state, settle]
+  );
+
+  const editComposite = useCallback(
+    (c: CompositePart) => {
+      setPreview(null);
+      setFinal(false);
+      const parts = c.bodies.filter((n) => state.bodies.some((b) => b.name === n)).map(bodyItem);
+      setSession({ kind: 'compositePart', name: c.name, renamed: true, values: { id: c.id, closed: c.closed }, sels: { parts }, focus: 'parts', touched: new Set(), started: true, editing: null, base: null });
+    },
+    [state]
   );
 
   const edit = useCallback(
@@ -328,6 +338,12 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     waiting.current = null;
     window.clearTimeout(quiet.current);
     try {
+      if (build.keep) {
+        const r = await api.updateMeta({ composite: { ...build.keep, name: session.name } });
+        onState(r.state);
+        close();
+        return r.state;
+      }
       const f = allFields(fields, session.values);
       lastSizes[session.kind] = {
         ...lastSizes[session.kind],
@@ -374,7 +390,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     /** What a bare number stands for. */
     unit: state.doc.units,
     session, hasLater, def, fields, missing, build, preview, error, invalid, busy, opacity, final,
-    setOpacity, setFinal, open, edit, close, accept, setValue, pick, removePick, update,
+    setOpacity, setFinal, open, edit, editComposite, close, accept, setValue, pick, removePick, update,
   };
 }
 export type FeatureApi = ReturnType<typeof useFeature>;

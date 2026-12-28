@@ -282,8 +282,17 @@ export interface AppState {
   isolated: string[] | null;
   folders: FolderItem[];
   params: ParameterItem[];
+  composites: CompositePart[];
   /** What the Properties dialog holds, by part; '' is the Part Studio. */
   props: Record<string, PropertyValues>;
+}
+/** Parts that are listed and exported as one. */
+export interface CompositePart {
+  id: number;
+  name: string;
+  /** Its parts are not listed by themselves. */
+  closed: boolean;
+  bodies: string[];
 }
 export type PropertyValues = Record<string, string | boolean | number | undefined> & { /** Kilograms, instead of what the material gives. */ mass?: number };
 
@@ -406,6 +415,7 @@ export type DialogKind =
   | 'bend'
   | 'jog'
   | 'cornerBreak'
+  | 'compositePart'
   | 'measure'
   | 'massProps'
   | 'times'

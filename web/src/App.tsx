@@ -15,6 +15,7 @@ import { tracesOfDetail } from './features/trace';
 import { FeatureDialog } from './features/FeatureDialog';
 import { TextDialog } from './features/TextDialog';
 import { SketchDialog } from './features/SketchDialog';
+import { ConstraintManager, looseEnds, ProfileInspector } from './features/SketchInspect';
 import { accepts, nextName, useFeature } from './features/useFeature';
 import { applyThemeConfig, loadThemeConfig, saveThemeConfig, type SavedThemeConfig } from './themes';
 import type {
@@ -107,6 +108,9 @@ export const App: React.FC = () => {
   const [showConstraints, setShowConstraints] = useState(false);
   const [showExpressions, setShowExpressions] = useState(false);
   const [final, setFinal] = useState(false);
+  const [inspector, setInspector] = useState<'profile' | 'constraints' | null>(null);
+  const [endAt, setEndAt] = useState(-1);
+  const [listedSigns, setListedSigns] = useState<string[]>([]);
   const [finished, setFinished] = useState<BodySnapshot[] | null>(null);
 
   const latest = useRef(state);
@@ -585,8 +589,11 @@ export const App: React.FC = () => {
   const inSpace = feature.preview?.drawn;
   const drawn = useMemo(() => (inSpace ? tracesOfDetail(inSpace).map((t) => t.pts) : null), [inSpace]);
   useEffect(() => {
-    if (!inSketch) setFinal(false);
+    if (inSketch) return;
+    setFinal(false);
+    setInspector(null);
   }, [inSketch]);
+  const ends = useMemo(() => (inspector === 'profile' ? looseEnds(state?.activeSketchDetail ?? null) : null), [inspector, state?.activeSketchDetail]);
   // While an earlier sketch is open, the finished part keeps up with it.
   useEffect(() => {
     if (!inSketch || !final) return setFinished(null);
@@ -712,6 +719,11 @@ export const App: React.FC = () => {
     });
   };
 
+  const showEnd = (i: number) => {
+    const end = ends?.[i];
+    setEndAt(i);
+    if (end && sketch.basis) rig.animateTo({ target: sketch.basis.to3(end.at) });
+  };
   const openMenu = (x: number, y: number, entries: MenuEntry[]) => setMenu({ x, y, entries });
   const history = {
     canUndo: state.doc.undo > 0,
@@ -840,6 +852,8 @@ export const App: React.FC = () => {
                 callout={feature.build?.callout ?? null}
                 showConstraints={showConstraints}
                 showExpressions={showExpressions}
+                listedSigns={listedSigns}
+                loose={ends ? { ends, at: endAt } : null}
                 onPick={onPick}
                 onEmpty={() => {
                   if (!session && !waiting && !moving) setSelection([]);
@@ -926,6 +940,12 @@ export const App: React.FC = () => {
                       .catch(fail);
                   }}
                   editing={!waiting && state.timeline.some((t) => t.rolled_back)}
+                  onInspect={(x, y) =>
+                    openMenu(x, y, [
+                      { label: 'Profile inspector…', onClick: () => { setEndAt(-1); setInspector('profile'); } },
+                      { label: 'Constraint manager…', onClick: () => { setShowConstraints(true); setInspector('constraints'); } },
+                    ])
+                  }
                   onClearPlane={() => {
                     setTool('select');
                     setMoving(true);
@@ -934,6 +954,19 @@ export const App: React.FC = () => {
                     if (sketchItem) run('timeline.rename', { feature: sketchItem.id, name }).catch(fail);
                     else setWaiting(name);
                   }}
+                />
+              ) : null}
+              {inSketch && ends ? <ProfileInspector ends={ends} at={endAt} onAt={showEnd} onClose={() => setInspector(null)} /> : null}
+              {inSketch && inspector === 'constraints' && state.activeSketchDetail ? (
+                <ConstraintManager
+                  detail={state.activeSketchDetail}
+                  selection={selection}
+                  onListed={setListedSigns}
+                  onDelete={(ids) => {
+                    setSelection(selection.filter((s) => !ids.includes(String(s.ref))));
+                    run('sketch.delete', { entities: ids }).catch(fail);
+                  }}
+                  onClose={() => setInspector(null)}
                 />
               ) : null}
               {utility ? (

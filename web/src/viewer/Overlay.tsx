@@ -25,6 +25,10 @@ interface OverlayProps {
   arrow: PreviewArrow | null;
   showConstraints: boolean;
   showExpressions: boolean;
+  /** Constraints listed in the constraint manager. */
+  listedSigns?: string[];
+  /** Ends the profile inspector found, and the one it stands on. */
+  loose?: { ends: Array<{ at: Vec2; curve: string }>; at: number } | null;
   onFlip: () => void;
   onArrowDrag: (deltaMm: number, done: boolean) => void;
   onSelectDimension: (id: string) => void;
@@ -152,7 +156,7 @@ const KINDS: Record<string, string> = {
 };
 const glyphPath = (name: string) => GLYPHS[Object.keys(GLYPHS).find((k) => name.toLowerCase().startsWith(k.slice(0, 6))) ?? 'coincident'];
 
-interface Sign {
+export interface Sign {
   id: string;
   name: string;
   at: Vec2;
@@ -165,7 +169,7 @@ interface Sign {
 }
 
 /** The constraints with a box in the view, what each one ties together and where its box goes. */
-function signsOf(detail: SketchDetail, p2: (p: Vec2) => P): Sign[] {
+export function signsOf(detail: SketchDetail, p2: (p: Vec2) => P): Sign[] {
   const slots = new Map<string, number>();
   return (detail.constraints || []).flatMap((k): Sign[] => {
     if (/Dimension$/.test(String(k.name))) return [];
@@ -204,6 +208,13 @@ function signsOf(detail: SketchDetail, p2: (p: Vec2) => P): Sign[] {
   });
 }
 
+/** The same mark, for lists. */
+export const SignIcon: React.FC<{ name: string }> = ({ name }) => (
+  <svg className="ss-sign" width={16} height={16} viewBox="-6 -6 12 12">
+    <path d={glyphPath(name)} />
+  </svg>
+);
+
 const Glyph: React.FC<{ name: string; x: number; y: number; cls?: string }> = ({ name, x, y, cls = '' }) => (
   <g className={`ss-ov-glyph ${cls}`} transform={`translate(${x} ${y})`}>
     <title>{name}</title>
@@ -220,6 +231,8 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   hover,
   showConstraints,
   showExpressions,
+  listedSigns,
+  loose,
   onSelectDimension,
   onDimensionText,
 }) => {
@@ -447,7 +460,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         // Side by side along the thing they belong to.
         const run: Vec2 = Math.abs(g.off[0]) > 0.9 ? [0, 1] : [1, 0];
         const [x, y] = showConstraints ? [s.x + g.off[0] * 23 + run[0] * g.slot * 21, s.y + g.off[1] * 23 + run[1] * g.slot * 21] : [near!.x - 39 - i * 21, near!.y - 14];
-        const cls = `${picked.has(g.id) ? 'sel' : pointed === g.id ? 'hot' : ''} ${g.outer ? 'outer' : ''} ${showConstraints ? '' : 'brief'}`;
+        const cls = `${picked.has(g.id) || listedSigns?.includes(g.id) ? 'sel' : pointed === g.id ? 'hot' : ''} ${g.outer ? 'outer' : ''} ${showConstraints ? '' : 'brief'}`;
         return (
           <g
             key={g.id}
@@ -462,6 +475,17 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
           >
             {showConstraints ? <line className="ss-ov-stalk" x1={s.x} y1={s.y} x2={x} y2={y} /> : null}
             <Glyph name={g.name} x={x} y={y} cls={cls} />
+          </g>
+        );
+      })}
+
+      {loose?.ends.map(({ at, curve }, i) => {
+        const c = sketch.curve(curve);
+        const s = p2(at);
+        return (
+          <g key={`loose${i}`} className={`ss-ov-loose ${i === loose.at ? 'on' : ''}`}>
+            {c ? <path d={pathOf(curvePoints(c).map(p2))} /> : null}
+            <circle cx={s.x} cy={s.y} r={i === loose.at ? 8 : 5} />
           </g>
         );
       })}

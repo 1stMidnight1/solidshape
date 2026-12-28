@@ -1199,3 +1199,47 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-file-pick { display: flex; align-items: center; gap: 6px; width: 100%; height: 26px; padding: 0 8px; border: 1px solid var(--ss-border); border-radius: 3px; cursor: pointer; overflow: hidden; white-space: nowrap; }
 .ss-file-pick:hover { border-color: var(--ss-accent); }
 .ss-file-pick input { display: none; }
+
+/* ==================== Sketch inspectors ==================== */
+.ss-dlg footer .final.diag { width: 24px; display: flex; align-items: center; justify-content: center; }
+.ss-dlg footer .final.diag:disabled { opacity: 0.45; cursor: default; }
+.ss-dlg.probe { z-index: 11; }
+.ss-dlg.probe.ends { left: 119px; top: 216px; max-height: calc(100% - 228px); }
+.ss-dlg.probe.signs { left: calc(var(--ss-dialog-w) + 2px); }
+.ss-dlg.probe .ss-dlg-row.box { min-height: 0; margin-bottom: 6px; }
+.ss-probe-row { display: flex; align-items: center; gap: 6px; width: 100%; height: 24px; padding: 0 6px; background: none; border: none; color: var(--ss-text-primary); font: inherit; text-align: left; }
+button.ss-probe-row { cursor: pointer; }
+button.ss-probe-row:hover { background: var(--ss-bg-control); }
+button.ss-probe-row.on { background: var(--ss-accent-select); }
+.ss-probe-row.in { padding-left: 20px; }
+.ss-probe-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-probe-row .ss-icon-btn.small { width: 17px; height: 20px; }
+.ss-probe-list { max-height: 260px; overflow-y: auto; }
+.ss-probe-list section + section { border-top: 1px solid var(--ss-text-muted); }
+.ss-probe-buttons { display: flex; justify-content: flex-end; gap: 5px; padding: 2px 5px 5px; }
+.ss-probe-buttons.mid { justify-content: center; }
+.ss-probe-buttons button { height: 26px; padding: 0 8px; border-radius: 3px; }
+.ss-probe-buttons button:disabled { opacity: 0.45; cursor: default; }
+.ss-danger-btn { border: none; background: #c92f3c; color: #fff; font-size: 13px; cursor: pointer; }
+.ss-danger-btn:hover:not(:disabled) { background: #dd3f4c; }
+.ss-probe-head { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 32px; padding: 0 6px; background: none; border: none; border-bottom: 1px solid var(--ss-text-secondary); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.ss-probe-head i { border: 4px solid transparent; border-top-color: currentColor; margin-top: 4px; }
+.ss-probe-head i.open { rotate: 180deg; margin-top: -4px; }
+.ss-probe-filters { padding: 7px 6px 4px; border-bottom: 1px solid var(--ss-text-secondary); }
+.ss-probe-filters b { display: block; margin: 7px 0 3px; font-size: 12px; font-weight: 600; }
+.ss-probe-filters .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; }
+.ss-probe-filters .grid button { display: flex; align-items: center; justify-content: center; height: 28px; background: none; border: 1px solid transparent; border-radius: 3px; cursor: pointer; }
+.ss-probe-filters .grid button:hover { background: var(--ss-bg-control); }
+.ss-probe-filters .grid button.on { background: var(--ss-accent-select); border-color: var(--ss-accent); }
+.ss-probe-switch { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.ss-probe-switch input { position: absolute; opacity: 0; }
+.ss-probe-switch i { flex: none; position: relative; width: 36px; height: 19px; border-radius: 10px; background: var(--ss-text-muted); transition: background 0.12s; }
+.ss-probe-switch i::after { content: ''; position: absolute; left: 1px; top: 1px; width: 17px; height: 17px; border-radius: 50%; background: #d4d4d4; transition: left 0.12s; }
+.ss-probe-switch input:checked + i { background: var(--ss-accent); }
+.ss-probe-switch input:checked + i::after { left: 18px; }
+.ss-sign { flex: none; }
+.ss-sign path { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.ss-ov-loose { pointer-events: none; }
+.ss-ov-loose path { fill: none; stroke: #f5c48a; stroke-width: 3.4; }
+.ss-ov-loose circle { fill: #e5484d; stroke: none; }
+.ss-ov-loose.on circle { fill-opacity: 0.6; stroke: #fff; stroke-width: 1.5; }

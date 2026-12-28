@@ -10,6 +10,7 @@ interface FrameProps {
   invalid?: boolean;
   canAccept?: boolean;
   wide?: boolean;
+  cls?: string;
   onAccept?: () => void;
   onCancel: () => void;
   onRename?: (name: string) => void;
@@ -18,7 +19,7 @@ interface FrameProps {
 }
 
 /** The dialog shell: title, accept, cancel. Drags by its header, sits at the left edge of the canvas. */
-export const DialogFrame: React.FC<FrameProps> = ({ title, invalid, canAccept = true, wide, onAccept, onCancel, onRename, footer, children }) => {
+export const DialogFrame: React.FC<FrameProps> = ({ title, invalid, canAccept = true, wide, cls = '', onAccept, onCancel, onRename, footer, children }) => {
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [draft, setDraft] = useState<string | null>(null);
   const startDrag = (e: React.PointerEvent) => {
@@ -37,7 +38,7 @@ export const DialogFrame: React.FC<FrameProps> = ({ title, invalid, canAccept = 
     setDraft(null);
   };
   return (
-    <div className={`ss-dlg ${wide ? 'wide' : ''}`} style={{ transform: `translate(${offset.x}px, ${offset.y}px)` }}>
+    <div className={`ss-dlg ${wide ? 'wide' : ''} ${cls}`} style={{ transform: `translate(${offset.x}px, ${offset.y}px)` }}>
       <header className={invalid ? 'invalid' : ''} onPointerDown={startDrag}>
         {draft == null ? (
           <span className="title" title={title} onDoubleClick={() => onRename && setDraft(title)}>

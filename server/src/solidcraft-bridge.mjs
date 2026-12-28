@@ -2,7 +2,16 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { loaded } from './cache.mjs';
+import { loaded, noteWrite } from './cache.mjs';
+
+/** Only these are known now; everything before is out of date. */
+function setAnswers(bridge, questions, answers) {
+  bridge.memo.clear();
+  answers.forEach((a, i) => bridge.keep(questions[i], a));
+}
+
+/** The question about the whole design. */
+export const WHOLE = ['document.inspect', { measure: false }];
 
 const DEFAULT_CLI_CANDIDATES = [
   process.env.SOLIDCRAFT_CLI,
@@ -10,6 +19,11 @@ const DEFAULT_CLI_CANDIDATES = [
   path.resolve(import.meta.dirname, '../../bin/solidcraft-cli.exe'),
   path.resolve(import.meta.dirname, '../../bin/solidcraft-cli'),
 ].filter(Boolean);
+
+/** Commands that change nothing. Their answers hold until the next one that does. */
+const READ = /^(document\.(inspect|revision)|parameters\.list|timeline\.(inspect|dependents)|model\.(mesh|edges|faces|threads|body_features)|sketch\.inspect|material\.list|assembly\.mass_properties|inspect\.(measure|isocurve)|engine\.\w+|(sketch|sheet)\.export_dxf|file\.(export|export_face_dxf|save_mesh|save_as)|canvas\.list)$/;
+/** Of those, the ones that are not worth remembering or write a file. */
+const ONCE = /^(file|sketch\.export|sheet)|isocurve/;
 
 export function findSolidCraftCli() {
   for (const candidate of DEFAULT_CLI_CANDIDATES) {
@@ -32,6 +46,11 @@ export class SolidCraftBridge {
     this.ready = false;
     this.lastError = null;
     this.queue = Promise.resolve();
+    /** Goes up with every change to the design. Saving is none. */
+    this.revision = 0;
+    /** Answers to questions about the design as it is now. */
+    this.memo = new Map();
+    this.writing = 0;
     /** Which design is in the engine, see `marksOf`. */
     this.loaded = null;
     /** The engine went away by itself; `onLost` brings its document back before anything else runs. */
@@ -45,7 +64,7 @@ export class SolidCraftBridge {
       throw new Error(`solidcraft-cli not found at ${this.cliPath}`);
     }
 
-    const args = ['mcp', '--headless', '--structured'];
+    const args = ['mcp', '--headless', '--compact'];
     for (const dir of this.allowPaths) {
       args.push('--allow-path', dir);
     }
@@ -178,14 +197,127 @@ export class SolidCraftBridge {
     }
   }
 
-  async execute(commandId, params = {}, timeoutMs = 120000) {
-    const result = await this.callTool('call_command', { id: commandId, params }, timeoutMs);
-    if (commandId === 'doc.open' || commandId === 'file.new') this.loaded = loaded(params.path);
-    return result;
+  /**
+   * Sends several commands in one message; each message costs the engine about 1.5 ms however little it asks.
+   * Stops at the first that fails and gives { results, failed }. What ran stays.
+   */
+  async batch(steps, timeoutMs = 120000, how = { rollback: false }) {
+    await this.ensureReady();
+    const res = await this._rpc('tools/call', { name: 'batch', arguments: { commands: steps.map(([command, params = {}]) => ({ command, params })), ...how } }, timeoutMs);
+    // When a later feature fails because of the change, a sentence about that comes before the answer.
+    for (const { text } of res?.content || []) {
+      if (text?.[0] !== '{') continue;
+      const r = JSON.parse(text);
+      if (Array.isArray(r.results)) return r;
+    }
+    throw new Error(res?.content?.[0]?.text || 'The CAD engine gave no answer.');
   }
 
-  async inspect(measure = true) {
-    return this.callTool('inspect_design', { measure });
+  /** Answers to several questions, from memory where they were asked before. A question that fails gives null. */
+  async ask(steps) {
+    const keys = steps.map(([c, p = {}]) => c + JSON.stringify(p));
+    const open = steps.filter((_, i) => !this.memo.has(keys[i]));
+    if (open.length) {
+      const { revision, writing } = this;
+      for (let rest = open; rest.length; ) {
+        const { results } = await this.batch(rest);
+        if (!writing && !this.writing && revision === this.revision) results.forEach((r, i) => this.keep(rest[i], r));
+        else return Promise.all(steps.map(([c, p]) => this.call(c, p).catch(() => null)));
+        if (results.length < rest.length) this.keep(rest[results.length], null);
+        rest = rest.slice(results.length + 1);
+      }
+    }
+    return keys.map((k) => this.memo.get(k) ?? null);
+  }
+  keep([command, params = {}], answer) {
+    this.memo.set(command + JSON.stringify(params), answer);
+  }
+
+  /** One command by itself. */
+  call(id, params = {}, timeoutMs) {
+    return this.callTool('call_command', { id, params }, timeoutMs);
+  }
+
+  /** Runs a command. `also` are questions about the design after it that are asked in the same message. */
+  async execute(id, params = {}, { timeout = 120000, also = [] } = {}) {
+    if (READ.test(id)) {
+      if (ONCE.test(id)) return this.call(id, params, timeout);
+      const key = id + JSON.stringify(params);
+      if (this.memo.has(key) && this.memo.get(key) !== null) return this.memo.get(key);
+      const { revision, writing } = this;
+      const answer = await this.call(id, params, timeout);
+      if (!writing && !this.writing && revision === this.revision) this.memo.set(key, answer);
+      return answer;
+    }
+    return this.run([[id, params]], { timeout, also });
+  }
+
+  /**
+   * Runs changes that belong together and gives the answer to the last. The first must work; one after it that
+   * does not ends the row, and with `all` counts as an error. `also` are questions about the design after them, asked in the same message.
+   */
+  async run(steps, { timeout = 120000, also = [], all = false } = {}) {
+    if (!steps.length) return null;
+    this.writing++;
+    const twin = this.mirror?.(steps);
+    let told = false;
+    try {
+      await twin?.before?.();
+      let done = 1;
+      let failed = null;
+      let result;
+      if (steps.length + also.length > 1) {
+        const r = await this.batch([...steps, ...also], timeout);
+        if (!r.results.length) throw new Error(r.failed?.error || 'The CAD engine refused this.');
+        done = Math.min(steps.length, r.results.length);
+        result = r.results[done - 1];
+        if (done < steps.length) failed = r.failed;
+        if (this.writing === 1) setAnswers(this, also, r.results.slice(steps.length));
+        else this.memo.clear();
+      } else {
+        result = await this.call(...steps[0], timeout);
+        this.memo.clear();
+      }
+      this.revision++;
+      for (const [id, params] of steps.slice(0, done)) {
+        if (/^(doc\.open|file\.new)$/.test(id)) this.loaded = loaded(params?.path);
+        else noteWrite(this, id, params);
+      }
+      this.done = done;
+      told = true;
+      twin?.after(done);
+      if (failed && all) throw new Error(failed.error);
+      return result;
+    } catch (e) {
+      // What did not work may still have finished an open sketch.
+      this.memo.clear();
+      if (!told) twin?.after(0);
+      throw e;
+    } finally {
+      this.writing--;
+    }
+  }
+
+  /** Runs steps, gives { results, failed } and puts everything back as it was. Only feature numbers are used up. */
+  async rehearse(steps, timeoutMs = 120000) {
+    return this.batch(steps, timeoutMs, { dry_run: true });
+  }
+  /** Makes the next feature get the number after this one. A number that was passed already changes nothing. */
+  async renumber(id) {
+    const plane = { base: { name: 'XY', type: 'origin' }, distance: '1', type: 'offset' };
+    const r = await this.rehearse([['timeline.add', { feature: { type: 'construction_plane', id, name: '_number', plane } }]]);
+    if (r.failed && !/already used/.test(r.failed.error)) throw new Error(r.failed.error);
+  }
+
+  /** The design without the contents of its sketches and the sizes of its parts. */
+  async inspect() {
+    return { ...(await this.execute(...WHOLE)), revision: this.revision };
+  }
+  /** Name -> size, area and so on of these parts. */
+  async measure(names) {
+    if (!names.length) return new Map();
+    const r = await this.execute('inspect.measure', { bodies: names });
+    return new Map((r?.bodies || []).map((b) => [b.name, b]));
   }
 
   async describeCommand(commandId) {
@@ -193,20 +325,18 @@ export class SolidCraftBridge {
   }
 
   async listCommands(query = '') {
-    return this.callTool('find_commands', { query, limit: 200 });
+    return this.callTool('find_commands', { query, limit: 25 });
   }
 
-  /** `large` gives the mesh of a part the engine finds too big to hand over directly. */
-  async getBodySnapshot(bodyName, large = null) {
-    const [mesh, faces, edges] = await Promise.all([
-      this.execute('model.mesh', { body: bodyName }).catch((e) => {
-        if (large && /budget|exceeds/i.test(e.message)) return large(this, bodyName);
-        throw e;
-      }),
-      this.execute('model.faces', { body: bodyName }),
-      this.execute('model.edges', { body: bodyName }),
-    ]);
-    return { body: bodyName, mesh, faces: faces?.faces || [], edges: edges?.edges || [] };
+  /** Mesh, faces, edges and sizes of parts, in one message. `large` gives the mesh of one the engine finds too big to hand over directly. */
+  async readBodies(names, large) {
+    const all = await this.ask(names.flatMap((body) => [['inspect.measure', { bodies: [body] }], ['model.mesh', { body }], ['model.faces', { body }], ['model.edges', { body }]]));
+    return Promise.all(
+      names.map(async (name, i) => {
+        const [size, mesh, faces, edges] = all.slice(4 * i);
+        return { name, size: size?.bodies?.[0] ?? {}, mesh: mesh ?? (await large(this, name)), faces: faces?.faces || [], edges: edges?.edges || [] };
+      })
+    );
   }
 
   async close() {

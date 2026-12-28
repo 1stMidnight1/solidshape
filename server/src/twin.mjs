@@ -1,0 +1,249 @@
+/**
+ * The second engine as a living copy of the first.
+ *
+ * Every change to the document is made in both engines at the same time, so the copy is up to date the
+ * moment a preview is wanted. A preview is run on the copy and taken back with undo before the next one.
+ * Files are written from the copy too, so nobody waits for that.
+ *
+ * The two are compared before the copy is used. If they ever differ, the copy loads the document afresh.
+ */
+import { marksOf } from './cache.mjs';
+import { WHOLE } from './solidcraft-bridge.mjs';
+
+/** Thrown when the copy was no longer the same design. Asking again loads it afresh. */
+export const OUT_OF_STEP = new Error('The preview engine has to load the document again. Try once more.');
+
+const UNDO = ['edit.undo', {}];
+export const LOOK = [WHOLE, ['model.body_features', {}], ['model.threads', {}]];
+/** Changes that make no new feature. */
+const NO_NEW = /^(edit|body|parameters|document|material)\.|^timeline\.(rename|delete|suppress|edit|redefine|group|ungroup|rename_group|move_many|reorder|roll_to)$/;
+const signature = (d) =>
+  JSON.stringify([
+    d.timeline.map((t) => [t.id, t.name, t.suppressed, t.rolled_back, Boolean(t.error)]),
+    d.params?.map((p) => [p.name, p.expression]),
+    d.bodies?.map((b) => b.name),
+    d.sketches?.map((s) => [s.id, s.name, s.curves, s.dof]),
+    d.active_sketch,
+    d.marker,
+    d.units,
+  ]);
+
+export class Twin {
+  /** `save` writes the document from the main engine into `file` for the copy to load. */
+  constructor(main, copy, file, save) {
+    Object.assign(this, { main, copy, file, save });
+    this.forget();
+    main.mirror = (steps) => this.follow(steps);
+  }
+  /** The copy has to load the document before it is used again. */
+  forget() {
+    this.ok = false;
+    /** Undo steps between the copy and the document: { position, steps } of a dialog that rolled it back, and of the preview after that. */
+    this.rolled = null;
+    this.left = 0;
+    /** What a preview left in the copy: { steps, revision }. */
+    this.standing = null;
+    /** Previews used up feature numbers, so the two engines would number the next feature differently. */
+    this.ahead = false;
+    this.alias = new Map();
+    /** The revision of the document the copy was compared with. */
+    this.at = null;
+  }
+
+  /** Jobs under way in the copy that change it. */
+  busy = 0;
+  count(job) {
+    this.busy++;
+    const end = () => void this.busy--;
+    job.then(end, end);
+    return job;
+  }
+
+  /** The last preview that became part of the document: { first, mark }, its feature and that one's mark here. */
+  taken = null;
+
+  /** The highest feature number either engine is known to have given. */
+  top = 0;
+  seen(design) {
+    for (const t of design.timeline || []) this.top = Math.max(this.top, t.id);
+  }
+
+  /** Called when the main engine starts on some changes. Gives what to call when it is done with them. */
+  follow(steps) {
+    const { main, copy } = this;
+    const opens = /^(doc\.open|file\.new)$/.test(steps[0][0]);
+    if (opens) {
+      this.forget();
+      this.ok = true;
+      this.top = 0;
+    }
+    if (!this.ok) return null;
+    const drawing = main.loaded?.open != null && /^(sketch|edit)\./.test(steps[0][0]);
+    // The preview that is standing is the very change being made.
+    const taken = this.standing && !this.busy && steps.length === 1 && this.rolled == null && this.standing.revision === main.revision && this.standing.steps === JSON.stringify(steps[0]) ? this.standing : null;
+    let number = null;
+    if (taken) {
+      number = taken.first - 1;
+      this.taken = taken;
+    } else if (this.ahead && !drawing && !NO_NEW.test(steps[0][0])) number = this.top = this.top + 50;
+    // A preview of a changed feature had no number of its own, but others before it may have.
+    if (number != null) this.ahead = steps[0][0] === 'timeline.redefine';
+    this.standing = null;
+    // What takes no time is done after the answer is out, so that the two do not get in each other's way.
+    let go;
+    const answered = drawing || /^(edit|body|timeline\.rename)/.test(steps[0][0]) ? new Promise((r) => (go = r)) : null;
+    const job = this.count(copy.runSerial(async () => {
+      await answered;
+      if (!this.ok) return -1;
+      if (taken) {
+        this.left = 0;
+        return 1;
+      }
+      if (!opens) await this.back();
+      if (number != null) await copy.renumber(number);
+      return copy.run(steps, { also: drawing ? [] : LOOK }).then(
+        () => copy.done,
+        () => 0
+      );
+    }));
+    return {
+      before: number != null ? () => main.renumber(number) : null,
+      after: (done) => {
+        if (go) setTimeout(go, 3);
+        job.then(
+          (n) => n !== done && this.drop('it did something else'),
+          () => this.drop('it stopped')
+        );
+      },
+    };
+  }
+  /** Does something and tells how many undo steps that was. The engine keeps 100 or so and then counts no further. */
+  async counted(work) {
+    const was = await this.copy.inspect();
+    const result = await work();
+    const now = await this.copy.inspect();
+    const steps = now.undo > was.undo ? now.undo - was.undo : signature(was) === signature(now) ? 0 : null;
+    return { result, steps };
+  }
+  /** A preview of several steps. */
+  async build(work) {
+    this.ahead = true;
+    const { result, steps } = await this.counted(work);
+    if (steps == null) this.drop('it is not known how much to take back');
+    this.left = steps ?? 0;
+    return result;
+  }
+  drop(why) {
+    if (this.ok && process.env.SOLIDSHAPE_DEBUG) console.warn('[Twin]', why);
+    this.ok = false;
+  }
+
+  /** Takes back what previews left. With `rolled` only as far as the dialog's place in the feature list. */
+  async back(toRolled = false) {
+    const steps = this.left + (toRolled ? 0 : this.rolled?.steps ?? 0);
+    if (steps) await this.copy.run(Array(steps).fill(UNDO), { also: LOOK });
+    this.left = 0;
+    this.standing = null;
+    if (!toRolled) this.rolled = null;
+  }
+
+  /**
+   * Runs something on the copy as the document is now. Call it from a job of the main engine, which need not wait
+   * for it: gives { done }, a promise. With `keep` what a preview left stays, for the
+   * next preview to deal with; `reads` says that nothing is changed.
+   */
+  async start(fn, { keep = false, reads = false } = {}) {
+    const design = await this.main.inspect();
+    this.seen(design);
+    const load = !this.ok;
+    if (load) {
+      await this.save();
+      this.forget();
+      this.ok = true;
+    }
+    const done = this.copy.runSerial(async () => {
+      if (load) {
+        await this.copy.execute('doc.open', { path: this.file });
+        this.ahead = true;
+      }
+      if (!keep || load || this.at !== design.revision) {
+        if (!load) await this.back();
+        const own = await this.copy.inspect();
+        if (!this.ok || signature(own) !== signature(design)) {
+          this.top += 1000;
+          this.drop('it differs');
+          if (process.env.SOLIDSHAPE_DEBUG) {
+            const [a, b] = [signature(own), signature(design)];
+            const i = [...a].findIndex((c, k) => c !== b[k]);
+            console.warn(a.slice(Math.max(0, i - 60), i + 80), '\n', b.slice(Math.max(0, i - 60), i + 80));
+          }
+          throw OUT_OF_STEP;
+        }
+        this.at = design.revision;
+        const mine = marksOf(this.copy, own);
+        for (const [id, mark] of marksOf(this.main, design)) this.alias.set(mine.get(id), mark);
+      }
+      return fn(design);
+    });
+    if (!reads) this.count(done);
+    done.catch(() => {});
+    return { done };
+  }
+
+  /** The same from inside a job of the main engine, which waits for it. */
+  async wait(fn) {
+    for (let again = 0; ; again++) {
+      try {
+        return await (await this.start(fn)).done;
+      } catch (e) {
+        if (e !== OUT_OF_STEP || again > 1) throw e;
+      }
+    }
+  }
+  /** The same from anywhere else. The main engine goes on with its work meanwhile. */
+  async use(fn, options) {
+    for (let again = 0; ; again++) {
+      try {
+        const { done } = await this.main.runSerial(() => this.start(fn, options));
+        return await done;
+      } catch (e) {
+        if (e !== OUT_OF_STEP || again > 1) throw e;
+      }
+    }
+  }
+
+  /** Stands before the feature at `position`, as its dialog sees the model; null for the end. */
+  async stand(position) {
+    if (position == null ? !this.rolled : this.rolled?.position === position) return this.back(true);
+    await this.back();
+    if (position == null) return;
+    const { steps } = await this.counted(() => this.copy.run([['timeline.roll_to', { position }]], { also: LOOK }));
+    this.rolled = { position, steps: steps ?? 1 };
+  }
+
+  /** Runs one command as a preview, in one message with what stands in its way. */
+  async show(step, position, also) {
+    const { copy } = this;
+    if (position == null ? this.rolled : this.rolled?.position !== position) await this.stand(position);
+    const undo = Array(this.left).fill(UNDO);
+    this.standing = null;
+    this.ahead = true;
+    // Should it fail, only the undoing was done.
+    this.left = 0;
+    const result = await copy.run([...undo, step], { also: [...LOOK, ...also], all: true });
+    this.left = 1;
+    const design = await copy.inspect();
+    this.seen(design);
+    this.standing = { steps: JSON.stringify(step), revision: this.at, first: result?.feature ?? null };
+    if (this.standing.first == null) this.standing = null;
+    else this.standing.mark = this.marks(copy, design).get(result.feature);
+    return result;
+  }
+
+  /** A name for a build of a feature that means the same in both engines. */
+  marks(br, design) {
+    const own = marksOf(br, design);
+    if (br !== this.copy) return own;
+    return new Map([...own].map(([id, mark]) => [id, this.alias.get(mark) ?? `T:${mark}`]));
+  }
+}

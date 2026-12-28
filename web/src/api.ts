@@ -11,6 +11,9 @@ let tick = 0;
 /** What stands in an answer in place of a part's shape. */
 type Packed = { shape?: number; detail?: unknown };
 
+/** Fields of a state that the server sends only when they change. */
+const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images'];
+
 /** Puts the large things back into an answer of the server. */
 async function unpack(msg: any): Promise<any> {
   if (!msg?.shapes) return msg;
@@ -18,9 +21,9 @@ async function unpack(msg: any): Promise<any> {
   for (const [id, data] of Object.entries(msg.shapes)) shapes.set(Number(id), { data, tick });
   delete msg.shapes;
   // A state comes by itself or along with an answer.
-  const state = msg.state ?? (msg.timeline ? msg : null);
+  const state = msg.state ?? (msg.timeline && msg.doc ? msg : null);
   const lists = [msg.bodies, msg.ghostBodies, msg.baseBodies, msg.state?.bodies].filter(Array.isArray) as Packed[][];
-  const ids = [...lists.flat().map((b) => b.shape), ...(state?.sketches || []).map((s: Packed) => s.detail)].filter((x): x is number => typeof x === 'number');
+  const ids = [...lists.flat().map((b) => b.shape), ...(state?.sketches || []).map((s: Packed) => s.detail), ...(state ? PARTS.map((k) => state[k]) : [])].filter((x): x is number => typeof x === 'number');
   const missing = ids.filter((id) => !shapes.has(id));
   if (missing.length) {
     const more = await fetch('/api/shapes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: missing }) }).then((r) => r.json());
@@ -32,6 +35,7 @@ async function unpack(msg: any): Promise<any> {
     s.tick = tick;
     return s.data;
   };
+  if (state) for (const k of PARTS) if (typeof state[k] === 'number') state[k] = take(state[k]);
   for (const list of lists) for (const [i, { shape, ...rest }] of list.entries()) if (typeof shape === 'number') list[i] = { ...rest, ...take(shape) };
   for (const s of state?.sketches || []) s.detail = s.detail === 'open' ? state.activeSketchDetail : typeof s.detail === 'number' ? take(s.detail) : s.detail;
   for (const [id, s] of shapes) if (s.tick < tick - KEEP) shapes.delete(id);
@@ -127,6 +131,8 @@ export const api = {
       body: JSON.stringify(payload),
       signal,
     }),
+  /** The parts of the last preview with their exact faces and edges. Accepting it is quick after this. */
+  finePreview: () => requestJson<{ bodies?: BodySnapshot[]; stale?: boolean }>('/api/preview/fine', { method: 'POST', body: '{}' }),
   /** The part with the sketch that is open finished and every later feature applied. */
   finalBodies: () => requestJson<{ bodies: BodySnapshot[] }>('/api/final', { method: 'POST', body: '{}' }),
   manageParameter: (payload: {

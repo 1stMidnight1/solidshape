@@ -26,7 +26,7 @@ export const plainName = (name) => String(name || '').replace(/[<>:"/\\|?*\x00-\
 export async function exportModel(br, dir, job) {
   const kind = FORMATS[job.format];
   if (!kind) throw new Error(`Unsupported export format: ${job.format}`);
-  const all = ((await br.inspect(true))?.bodies || []).map((b) => b.name);
+  const all = ((await br.inspect())?.bodies || []).map((b) => b.name);
   const bodies = job.bodies?.length ? all.filter((n) => job.bodies.includes(n)) : all;
   if (!bodies.length) throw new Error('There is nothing to export yet.');
   for (const name of bodies) {

@@ -45,22 +45,62 @@ export function recallFile(path) {
 
 let loads = 0;
 /** For a design that was just put into an engine. */
-export const loaded = (path = null) => ({ n: ++loads, marks: path && recallFile(path) });
+export const loaded = (path = null) => ({ n: ++loads, marks: path && recallFile(path), seen: new Set(), last: new Map(), vague: new Map(), touched: new Set(), fresh: false, undone: false, open: null, at: null });
+
+/**
+ * Two builds of a small feature can take the same time to the digit. A time that comes up again without undo
+ * tells nothing, and neither does one that stays while its own feature is changed.
+ */
+export function noteWrite(bridge, command, params) {
+  const l = bridge.loaded;
+  if (!l) return;
+  if (/^edit\.(undo|redo)$/.test(command)) l.undone = true;
+  else {
+    l.fresh = true;
+    for (const id of [params?.feature, params?.sketch, l.open]) if (typeof id === 'number') l.touched.add(id);
+  }
+}
+function watch(l, design) {
+  if (l.fresh) {
+    for (const t of design.timeline) {
+      if (!t.ms) continue;
+      const mark = `${t.id}:${t.ms}`;
+      const same = l.last.get(t.id) === mark;
+      if (same ? l.touched.has(t.id) : l.seen.has(mark) && !l.undone) l.vague.set(mark, nextId());
+    }
+  } else if (l.undone) {
+    // It cannot be told which of the two came back.
+    for (const mark of l.vague.keys()) if (![...l.last.values()].includes(mark)) l.vague.set(mark, nextId());
+  }
+  for (const t of design.timeline) {
+    if (!t.ms) continue;
+    const mark = `${t.id}:${t.ms}`;
+    l.last.set(t.id, mark);
+    l.seen.add(mark);
+  }
+  l.open = design.active_sketch;
+  l.fresh = l.undone = false;
+  l.touched.clear();
+}
 
 /** Feature -> what tells this build of it from any other. Features that are not built have none. */
 export function marksOf(bridge, design) {
   const from = bridge.loaded;
   const marks = new Map();
-  for (const t of design?.timeline || []) {
+  if (!design?.timeline || !from) return marks;
+  if (from.at !== design.revision) watch(from, design);
+  from.at = design.revision;
+  for (const t of design.timeline) {
     if (t.rolled_back || t.suppressed) continue;
-    marks.set(t.id, t.ms ? `${t.id}:${t.ms}` : from?.marks?.get(t.id) ?? `${t.id}:L${from?.n ?? 0}`);
+    const mark = `${t.id}:${t.ms}`;
+    marks.set(t.id, t.ms ? (from.vague.has(mark) ? `${mark}:${from.vague.get(mark)}` : mark) : from.marks?.get(t.id) ?? `${t.id}:L${from.n}`);
   }
   return marks;
 }
 
 /* ------------------------------------------------------------------ shapes of parts */
 
-/** Key -> { shape, weight }, the one used longest ago first. */
+/** Key -> something with a shape in `shape`, the one used longest ago first. */
 const shapes = new Map();
 let weight = 0;
 /** Characters of JSON to keep. */
@@ -74,17 +114,17 @@ export function findShape(key) {
   return hit;
 }
 
-export function keepShape(key, shape) {
-  shapes.set(key, shape);
-  weight += shape.json.length;
+export function keepShape(key, item) {
+  shapes.set(key, item);
+  weight += item.shape.json.length;
   for (const [k, s] of shapes) {
-    if (weight <= ROOM || s === shape) break;
+    if (weight <= ROOM || s === item) break;
     shapes.delete(k);
-    weight -= s.json.length;
+    weight -= s.shape.json.length;
   }
 }
 
-export const allShapes = () => shapes.values();
+export const allShapes = () => [...shapes.values()].map((s) => s.shape);
 
 /** A shape for `data` that stays the same one for as long as the content does. */
 export class Slots {
@@ -97,11 +137,6 @@ export class Slots {
     this.slots.set(slot, shape);
     return shape;
   }
-  /** Drops the slots that are no longer in use. */
-  only(list) {
-    const used = new Set(list);
-    for (const k of this.slots.keys()) if (!used.has(k)) this.slots.delete(k);
-  }
 }
 
 /* ------------------------------------------------------------------ what each browser has */
@@ -112,13 +147,18 @@ const KEEP = 12;
 
 export const forgetBrowser = (id) => browsers.delete(id);
 
+/** Fields of a state that are sent only when they change. */
+export const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images'];
+
 /** The shapes in an answer or a message. */
 function shapesIn(data) {
   const out = new Map();
   const add = (s) => s instanceof Shape && out.set(s.id, s);
   // A state comes by itself or along with an answer.
+  const state = data.state ?? data;
+  for (const k of PARTS) add(state[k]);
   for (const list of [data.bodies, data.ghostBodies, data.baseBodies, data.state?.bodies]) for (const b of list || []) add(b.shape);
-  for (const s of (data.state ?? data).sketches || []) add(s.detail);
+  for (const s of state.sketches || []) add(s.detail);
   return out;
 }
 

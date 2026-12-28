@@ -7,7 +7,7 @@ Greyed-out entries stay visible in the menus and say why in their tooltip; [grey
 
 | Onshape tool | SolidCraft command | Notes |
 |---|---|---|
-| Undo / Redo | `edit.undo`, `edit.redo` | Steps that belong together are undone together |
+| Undo / Redo | `edit.undo`, `edit.redo` | Steps that belong together are undone together. Where the engine knows no more steps, the version history has them |
 | Sketch | `sketch.create`, `sketch.edit`, `sketch.finish`, `sketch.cancel` | On a plane or a flat face |
 | Extrude, Revolve, Sweep, Loft | `solid.*` and `surface.*` | Solid, surface and thin; new, add, remove, intersect |
 | Thicken | `surface.thicken` | |
@@ -33,7 +33,7 @@ Greyed-out entries stay visible in the menus and say why in their tooltip; [grey
 | Frame, Frame trim, Gusset, End cap | `frame.*` | |
 | Sheet metal model, Flange, Hem, Tab, Bend, Jog | `sheet.*` | |
 | Corner break | `solid.fillet`, `solid.chamfer` on the corners of the sheet | The part still unfolds |
-| Derived | `component.insert_design`, `component.relink` | Whole Part Studios |
+| Derived | `component.insert_design`, `component.relink` | Whole Part Studios, or chosen parts: a copy without the others (`solid.remove`) |
 | Configurations | `config.*` | |
 | Assign material | `material.*` | Also your own materials |
 | Composite part, Variable Studio | worked out by SolidShape | |
@@ -76,7 +76,10 @@ others) are worked out again when something earlier in the list changes.
 
 | Tool | SolidCraft command |
 |---|---|
-| Create drawing | `component.insert_design`, `drawing.create` |
+| Create drawing | `drawing.create` in a copy of the Part Studio; for an assembly after `component.insert_design` |
+| Model dimensions | `drawing.dimension.from_model`, and `drawing.dimension.add` for those it cannot place |
+| Geometric tolerance, Datum | `drawing.gdt.*`, `drawing.gdt.datum.*` |
+| Surface finish | `drawing.symbol.define`, `drawing.symbol.place` |
 | Insert, Projected, Auxiliary, Section, Detail view | `drawing.view.base`, `.projected`, `.auxiliary`, `.section`, `.detail` |
 | Edit view | `drawing.view.edit` |
 | Dimension | `drawing.scene.line` finds what was clicked, `drawing.dimension.add` measures it |

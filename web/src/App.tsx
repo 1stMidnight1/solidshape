@@ -1213,6 +1213,10 @@ export const App: React.FC = () => {
     },
     editJoint,
     moveJoint: (j) => {
+      const by = state?.assembly?.links.find((l) => l.b === j.id);
+      const driver = by && state!.assembly!.joints.find((x) => x.id === by.a);
+      if (driver) notify(`${j.name} follows ${driver.name}, so that is the one to move.`);
+      j = driver ?? j;
       setSelection([jointItem(j)]);
       setUtility('jointValues');
     },

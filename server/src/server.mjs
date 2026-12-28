@@ -381,17 +381,23 @@ async function bringMaterial(name) {
 /** What was done since the last line of the history, as far as the features themselves do not tell. */
 const told = new Set();
 const edited = (id) => (activeTab().edited ??= new Set()).add(Number(id));
+/** What the open assembly calls its instances, joints and relations. */
+let calls = { instances: new Map(), joints: new Map(), links: [] };
 function tellOf(command, params) {
+  const [part, joint] = [calls.instances.get(params?.occurrence) ?? 'instance', calls.joints.get(params?.joint) ?? 'joint'];
   if (/^edit\.(undo|redo)$/.test(command)) told.add(command === 'edit.undo' ? 'Undo' : 'Redo');
   else if (command === 'body.rename') told.add(`Rename : ${params.body} to ${params.name}`);
   else if (command === 'material.assign') told.add('Assign material');
   else if (command === 'document.units') told.add('Edit : Units');
-  else if (command === 'occurrence.drag' || command === 'occurrence.move' || command === 'joint.reach') told.add('Move instance');
-  else if (command === 'joint.drive') told.add(`Set value : ${params.joint}`);
-  else if (command === 'occurrence.ground') told.add(params.grounded ? 'Ground instance' : 'Unground instance');
-  else if (command === 'joint.edit') told.add('Edit joint');
+  else if (command === 'occurrence.drag' || command === 'occurrence.move' || command === 'joint.reach') told.add(`Move : ${part}`);
+  else if (command === 'joint.drive') told.add(`Move : ${joint}`);
+  else if (command === 'occurrence.ground') told.add(`${params.grounded ? 'Ground' : 'Unground'} : ${part}`);
+  else if (command === 'joint.edit') told.add(params.suppressed == null ? `Edit : ${joint}` : `${params.suppressed ? 'Suppress' : 'Unsuppress'} : ${joint}`);
+  else if (/^joint\.(gear|rack_pinion|screw|motion_link)$/.test(command)) told.add(`Insert relation : ${[params.joint, params.a, params.b].map((id) => calls.joints.get(id)).filter(Boolean).join(', ')}`);
   else if (command === 'joint.rigid_group') told.add('Insert rigid group');
-  else if (command === 'joint.delete' || command === 'selection.delete') told.add('Delete');
+  else if (command === 'joint.delete') told.add(`Delete relation : ${calls.links[params.link] ?? ''}`);
+  else if (command === 'selection.delete')
+    for (const name of [...(params.occurrences || []).map((id) => calls.instances.get(id)), ...(params.joints || []).map((id) => calls.joints.get(id))]) told.add(`Delete : ${name}`);
   else if (command === 'component.rename') told.add(`Rename : ${params.name}`);
   else if (command === 'config.activate') told.add(`Show configuration : ${params.row}`);
   else if (command.startsWith('config.')) told.add('Edit : Configurations');
@@ -415,7 +421,7 @@ function describe(design) {
     for (const [id, f] of now) {
       const old = was.get(id);
       if (steps.has(id)) continue;
-      if (!old) lines.push(`Insert feature : ${f.name}`);
+      if (!old) !told.has(`Insert : ${f.name}`) && lines.push(`Insert feature : ${f.name}`);
       else if (old.name !== f.name) lines.push(`Rename : ${old.name} to ${f.name}`);
       else if (old.off !== f.off) lines.push(`${f.off ? 'Suppress' : 'Unsuppress'} : ${f.name}`);
       else if (tab.edited?.has(id)) lines.push(`Edit : ${f.name}`);
@@ -1477,6 +1483,8 @@ async function assemblyOf(br) {
     };
   });
   twin.saw(Math.max(0, ...instances.map((o) => o.id), ...joints.map((j) => j.id)));
+  const named = new Map(joints.map((j) => [j.id, j.name]));
+  calls = { instances: new Map(instances.map((o) => [o.id, o.name])), joints: named, links: (found?.links || []).map((l) => `${named.get(l.a)}, ${named.get(l.b)}`) };
   return {
     instances: instances.map((o) => ({ ...o, source: tm().sources[o.component] ?? null, free: free.get(o.id) ?? 6, bodies: list.filter((p) => p.instance === o.id).map((p) => p.name) })),
     joints,

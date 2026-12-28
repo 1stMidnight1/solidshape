@@ -1,0 +1,275 @@
+import type { SketchCurve, SketchDetail, Vec2 } from '../types';
+import { add2, arcSweep, curvePoints, dist2, dot2, insideRegion, isImprint, norm2, sketchRegions, sub2 } from './sketchGeom';
+
+/** Geometry behind the tools that change existing curves: corners, offsets, extensions. */
+
+const NEAR = 1e-5;
+export const editable = (c: SketchCurve) => !c.helper && !isImprint(c);
+
+/** Unit direction leaving `end` into the curve. */
+function inward(c: SketchCurve, atStart: boolean): Vec2 {
+  const p = curvePoints(c);
+  return atStart ? norm2(sub2(p[1], p[0])) : norm2(sub2(p[p.length - 2], p[p.length - 1]));
+}
+
+/* ---------------------------------------------------------------- corners */
+
+export interface Corner {
+  at: Vec2;
+  /** What the engine gets. */
+  target: string | { a: string; b: string };
+  /** The two curves, the more level one first, and unit directions along them away from the corner. */
+  pair: { a: string; b: string };
+  dirs: [Vec2, Vec2];
+  /** Both are straight. */
+  lines: boolean;
+}
+
+/** The corner at a point, when exactly two curves end there at an angle. */
+export function cornerAt(detail: SketchDetail, at: Vec2): Corner | null {
+  const ends: Array<{ c: SketchCurve; id: unknown; dir: Vec2 }> = [];
+  for (const c of detail.curves || []) {
+    if (!editable(c) || !c.start_at || !c.end_at) continue;
+    if (dist2(c.start_at, at) < NEAR) ends.push({ c, id: c.start, dir: inward(c, true) });
+    if (dist2(c.end_at, at) < NEAR) ends.push({ c, id: c.end, dir: inward(c, false) });
+  }
+  if (ends.length !== 2 || ends[0].c === ends[1].c) return null;
+  const [a, b] = ends.sort((p, q) => Math.abs(p.dir[1]) - Math.abs(q.dir[1]));
+  if (Math.abs(a.dir[0] * b.dir[1] - a.dir[1] * b.dir[0]) < 1e-3) return null;
+  const shared = a.id != null && a.id === b.id;
+  const pair = { a: String(a.c.id), b: String(b.c.id) };
+  return { at, target: shared ? String(a.id) : pair, pair, dirs: [a.dir, b.dir], lines: a.c.type === 'line' && b.c.type === 'line' };
+}
+
+/** Where the lines beside a rounded corner would have met. */
+export function sharpCorners(detail: SketchDetail): Vec2[] {
+  const lines = (detail.curves || []).filter((c) => c.type === 'line' && editable(c) && c.start_at && c.end_at);
+  return (detail.curves || []).flatMap((arc) => {
+    if (arc.type !== 'arc' || arc.offset || !editable(arc) || !arc.start_at || !arc.end_at) return [];
+    const beside = (at: Vec2) =>
+      lines.find((l) => {
+        if (dist2(l.start_at!, at) > NEAR && dist2(l.end_at!, at) > NEAR) return false;
+        const u = norm2(sub2(l.end_at!, l.start_at!));
+        return Math.abs(dot2(u, norm2(sub2(at, arc.center_at!)))) < 1e-4;
+      });
+    const [p, q] = [beside(arc.start_at), beside(arc.end_at)];
+    const at = p && q && p !== q && arcSweep(arc).sweep < Math.PI - 1e-3 ? meet(p, q, arc.start_at) : null;
+    return at ? [at] : [];
+  });
+}
+
+export interface CornerCut {
+  curve: SketchCurve;
+  /** Into the corner, and where the cut meets that direction. */
+  dir: Vec2;
+  mid: Vec2;
+  /** How far `mid` moves per millimetre of size. */
+  rate: number;
+  /** Where the size is written, and which way its arrow points. */
+  tip: Vec2;
+  up: Vec2;
+}
+
+/** Middle of a chamfer's size text: well outside, across from the other leg. */
+export function legText(at: Vec2, leg: Vec2, other: Vec2, px: number): Vec2 {
+  const u = norm2(sub2(leg, at));
+  const w = sub2(other, at);
+  const n = norm2(add2(w, u, -dot2(w, u)));
+  return add2([(at[0] + leg[0]) / 2, (at[1] + leg[1]) / 2], n, -61 * px);
+}
+
+/** What a fillet of this size will look like. */
+export function cornerCut(k: Corner, size: number): CornerCut {
+  const dir = norm2(add2(k.dirs[0], k.dirs[1]));
+  const cos = Math.max(-1, Math.min(1, dot2(k.dirs[0], k.dirs[1])));
+  const half = Math.acos(cos) / 2;
+  const rate = 1 / Math.sin(half) - 1;
+  const center = add2(k.at, dir, size / Math.sin(half));
+  const [p, q] = k.dirs.map((d) => add2(k.at, d, size / Math.tan(half)));
+  const curve: SketchCurve = { type: 'arc', center_at: center, radius: size, start_at: p, end_at: q };
+  if (arcSweep(curve).sweep > Math.PI) [curve.start_at, curve.end_at] = [q, p];
+  const tip = p[1] > q[1] ? p : q;
+  return { curve, dir, mid: add2(k.at, dir, size * rate), rate, tip, up: norm2(sub2(tip, center)) };
+}
+
+/* ---------------------------------------------------------------- offset */
+
+interface Run {
+  c: SketchCurve;
+  a: Vec2;
+  b: Vec2;
+  /** An arc walked against its own direction. */
+  back: boolean;
+}
+
+/** The curves one after another, or null when they are not one chain. */
+export function chainOf(curves: SketchCurve[]): Run[] | null {
+  if (!curves.length) return null;
+  if (curves.some((c) => !c.start_at || !c.end_at)) {
+    return curves.length === 1 ? [{ c: curves[0], a: [0, 0], b: [0, 0], back: false }] : null;
+  }
+  const run = (c: SketchCurve, back: boolean): Run => ({ c, back, a: back ? c.end_at! : c.start_at!, b: back ? c.start_at! : c.end_at! });
+  const out = [run(curves[0], false)];
+  const rest = curves.slice(1);
+  for (let grown = true; grown && rest.length; ) {
+    grown = false;
+    for (let i = 0; i < rest.length; i++) {
+      const c = rest[i];
+      const tail = out[out.length - 1].b;
+      const head = out[0].a;
+      if (dist2(c.start_at!, tail) < NEAR) out.push(run(c, false));
+      else if (dist2(c.end_at!, tail) < NEAR) out.push(run(c, true));
+      else if (dist2(c.end_at!, head) < NEAR) out.unshift(run(c, false));
+      else if (dist2(c.start_at!, head) < NEAR) out.unshift(run(c, true));
+      else continue;
+      rest.splice(i, 1);
+      grown = true;
+      break;
+    }
+  }
+  return rest.length ? null : out;
+}
+
+/** Middle of a curve and the unit normal on the left of its own direction. */
+export function middleOf(c: SketchCurve): { at: Vec2; left: Vec2 } {
+  if (c.type === 'circle') return { at: add2(c.center_at!, [0, 1], c.radius!), left: [0, -1] };
+  if (c.type === 'arc') {
+    const { a0, sweep } = arcSweep(c);
+    const u: Vec2 = [Math.cos(a0 + sweep / 2), Math.sin(a0 + sweep / 2)];
+    return { at: add2(c.center_at!, u, c.radius!), left: [-u[0], -u[1]] };
+  }
+  const u = norm2(sub2(c.end_at!, c.start_at!));
+  return { at: [(c.start_at![0] + c.end_at![0]) / 2, (c.start_at![1] + c.end_at![1]) / 2], left: [-u[1], u[0]] };
+}
+
+/** Offsets start on the outside of a closed shape, otherwise on the cursor's side. +1 is left of the curve. */
+export function outerSide(detail: SketchDetail, c: SketchCurve, cursor: Vec2 | null): 1 | -1 {
+  const { at, left } = middleOf(c);
+  const regions = sketchRegions(detail);
+  const inside = (k: number) => regions.some((r) => insideRegion(add2(at, left, k), r));
+  const [l, r] = [inside(0.01), inside(-0.01)];
+  if (l !== r) return l ? -1 : 1;
+  return cursor && dot2(sub2(cursor, at), left) < 0 ? -1 : 1;
+}
+
+/** Crossing of two carriers (endless lines, full circles) nearest to `near`. */
+function meet(p: SketchCurve, q: SketchCurve, near: Vec2): Vec2 | null {
+  const found: Vec2[] = [];
+  const lineCircle = (l: SketchCurve, o: SketchCurve) => {
+    const u = norm2(sub2(l.end_at!, l.start_at!));
+    const w = sub2(o.center_at!, l.start_at!);
+    const t = dot2(w, u);
+    const foot = add2(l.start_at!, u, t);
+    const h = o.radius! ** 2 - dist2(foot, o.center_at!) ** 2;
+    if (h >= 0) found.push(add2(foot, u, Math.sqrt(h)), add2(foot, u, -Math.sqrt(h)));
+  };
+  if (p.center_at && q.center_at) {
+    const d = dist2(p.center_at, q.center_at);
+    if (d < 1e-9) return null;
+    const x = (d * d + p.radius! ** 2 - q.radius! ** 2) / (2 * d);
+    const h = p.radius! ** 2 - x * x;
+    if (h < 0) return null;
+    const u = norm2(sub2(q.center_at, p.center_at));
+    const m = add2(p.center_at, u, x);
+    found.push(add2(m, [-u[1], u[0]], Math.sqrt(h)), add2(m, [-u[1], u[0]], -Math.sqrt(h)));
+  } else if (p.center_at) lineCircle(q, p);
+  else if (q.center_at) lineCircle(p, q);
+  else {
+    const d = sub2(p.end_at!, p.start_at!);
+    const e = sub2(q.end_at!, q.start_at!);
+    const det = d[0] * e[1] - d[1] * e[0];
+    if (Math.abs(det) < 1e-9) return null;
+    const w = sub2(q.start_at!, p.start_at!);
+    found.push(add2(p.start_at!, d, (w[0] * e[1] - w[1] * e[0]) / det));
+  }
+  return found.sort((a, b) => dist2(a, near) - dist2(b, near))[0] ?? null;
+}
+
+/** The chain moved sideways; `side` is measured on `lead`, +1 being left of its own direction. */
+export function offsetPreview(chain: Run[], lead: SketchCurve, side: 1 | -1, size: number): SketchCurve[] {
+  const flip = chain.find((r) => r.c === lead)?.back ? -1 : 1;
+  const moved = chain.flatMap((r) => {
+    const left = side * flip * (r.back ? -1 : 1) * size;
+    const { c } = r;
+    if (c.center_at && c.radius) {
+      const radius = c.radius - left;
+      if (radius <= 1e-6) return [];
+      const at = (p?: Vec2) => p && add2(c.center_at!, norm2(sub2(p, c.center_at!)), radius);
+      return [{ r, k: { type: c.type, center_at: c.center_at, radius, start_at: at(c.start_at), end_at: at(c.end_at) } as SketchCurve }];
+    }
+    if (c.type !== 'line') return [];
+    const n = middleOf(c).left;
+    return [{ r, k: { type: 'line', start_at: add2(c.start_at!, n, left), end_at: add2(c.end_at!, n, left) } as SketchCurve }];
+  });
+  const join = (p: (typeof moved)[0], q: (typeof moved)[0]) => {
+    if (dist2(p.r.b, q.r.a) > NEAR) return;
+    const x = meet(p.k, q.k, p.r.b);
+    if (!x) return;
+    p.k[p.r.back ? 'start_at' : 'end_at'] = x;
+    q.k[q.r.back ? 'end_at' : 'start_at'] = x;
+  };
+  const before = moved.map((m) => ({ s: m.k.start_at, e: m.k.end_at }));
+  for (let i = 0; i + 1 < moved.length; i++) {
+    const p = before[i][moved[i].r.back ? 's' : 'e'];
+    const q = before[i + 1][moved[i + 1].r.back ? 'e' : 's'];
+    // Tangent neighbours still meet.
+    if (!p || !q || dist2(p, q) > NEAR) join(moved[i], moved[i + 1]);
+  }
+  if (moved.length > 2) join(moved[moved.length - 1], moved[0]);
+  return moved.map((m) => m.k);
+}
+
+/* ---------------------------------------------------------------- extend */
+
+export interface FreeEnd {
+  curve: SketchCurve;
+  end: 'start' | 'end';
+  ref: string;
+  at: Vec2;
+}
+
+/** The end of a curve nearest to `near` that no other curve shares. */
+export function freeEnd(detail: SketchDetail, c: SketchCurve, near: Vec2): FreeEnd | null {
+  if (!c.start_at || !c.end_at || !['line', 'arc'].includes(String(c.type))) return null;
+  const others = (detail.curves || []).filter((o) => o !== c && !o.helper);
+  const free = (p: Vec2) => !others.some((o) => [o.start_at, o.end_at].some((q) => q && dist2(p, q) < NEAR));
+  return (
+    (['start', 'end'] as const)
+      .map((end): FreeEnd => ({ curve: c, end, ref: String(c[end] ?? `${c.id}.${end}`), at: c[`${end}_at`] as Vec2 }))
+      .filter((e) => free(e.at))
+      .sort((a, b) => dist2(a.at, near) - dist2(b.at, near))[0] ?? null
+  );
+}
+
+/** The piece added when an end is carried on to the cursor, or to where it meets `target`. */
+export function extension(e: FreeEnd, cursor: Vec2, target: SketchCurve | null): { to: Vec2; piece: SketchCurve; met: boolean } | null {
+  const { curve: c } = e;
+  let to: Vec2 | null = null;
+  if (target) to = meet(c, target, cursor);
+  // The crossing has to lie on the target itself, not on its extension.
+  if (to && target && !onCurve(target, to)) to = null;
+  const met = Boolean(to);
+  if (c.type === 'line') {
+    const other = e.end === 'end' ? c.start_at! : c.end_at!;
+    const u = norm2(sub2(e.at, other));
+    to ??= add2(e.at, u, dot2(sub2(cursor, e.at), u));
+    if (dot2(sub2(to, e.at), u) <= NEAR) return null;
+    return { to, met, piece: { type: 'line', start_at: e.at, end_at: to } };
+  }
+  to ??= add2(c.center_at!, norm2(sub2(cursor, c.center_at!)), c.radius!);
+  if (dist2(to, e.at) < NEAR) return null;
+  const piece: SketchCurve = { type: 'arc', center_at: c.center_at, radius: c.radius, start_at: e.end === 'end' ? e.at : to, end_at: e.end === 'end' ? to : e.at };
+  return arcSweep(piece).sweep + arcSweep(c).sweep < Math.PI * 2 ? { to, piece, met } : null;
+}
+
+function onCurve(c: SketchCurve, p: Vec2): boolean {
+  if (c.type === 'circle') return true;
+  if (c.type === 'arc') {
+    const { a0, sweep } = arcSweep(c);
+    const a = (Math.atan2(p[1] - c.center_at![1], p[0] - c.center_at![0]) - a0 + Math.PI * 4) % (Math.PI * 2);
+    return a <= sweep + 1e-6 || a > Math.PI * 2 - 1e-6;
+  }
+  const d = sub2(c.end_at!, c.start_at!);
+  const t = dot2(sub2(p, c.start_at!), d) / (dot2(d, d) || 1);
+  return t > -1e-6 && t < 1 + 1e-6;
+}

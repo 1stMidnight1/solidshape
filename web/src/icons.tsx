@@ -159,6 +159,12 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M3 10h14" strokeDasharray="2.5 2.5" /></svg>;
     case 'trim':
       return <svg {...s}><path d="M4 16 14 4M4 10h12" /><path d="m11 7 4 4" stroke="var(--ss-accent)" /></svg>;
+    case 'extend':
+      return <svg {...s}><path d="M3 10h6M16.5 3.5v13" /><path d="M9 10h7m-3-2.6 3 2.6-3 2.6" stroke="var(--ss-accent)" /></svg>;
+    case 'sketchSplit':
+      return <svg {...s}><path d="M3 13.5 8.6 11M11.4 9.5 17 7" /><path d="M8 5.5 12 15" stroke="var(--ss-accent)" /></svg>;
+    case 'sketchChamfer':
+      return <svg {...s}><path d="M4 16v-6l6-6h6" stroke="var(--ss-accent)" /><path d="M4 10V4h6" strokeDasharray="2 2" strokeOpacity="0.7" /></svg>;
     case 'offset':
       return <svg {...s}><path d="M4 14h12M4 9h12" /><path d="M10 14V9m0 0-2 2m2-2 2 2" stroke="var(--ss-accent)" /></svg>;
     case 'dimension':

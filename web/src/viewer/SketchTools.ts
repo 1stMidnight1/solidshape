@@ -5,6 +5,8 @@ import {
   add2,
   arcSweep,
   closestOnCurve,
+  dimShape,
+  dimTextAt,
   dist2,
   dot2,
   fmt,
@@ -16,6 +18,14 @@ import {
   sub2,
   type DimShape,
 } from './sketchGeom';
+import { chainOf, cornerAt, cornerCut, editable, extension, freeEnd, legText, middleOf, offsetPreview, outerSide, type Corner, type FreeEnd } from './modify';
+
+/** Tools that change what is already drawn, instead of drawing. */
+const MODIFY: SketchTool[] = ['trim', 'extend', 'split', 'sketchFillet', 'sketchChamfer', 'offset'];
+export const modifies = (t: SketchTool) => MODIFY.includes(t);
+/** Tools that place points. */
+export const draws = (t: SketchTool) => !['select', 'constraint', 'dimension'].includes(t) && !modifies(t);
+const START_SIZE = 5;
 
 export interface SketchHost {
   run(command: string, params: Record<string, unknown>): Promise<{ result: Record<string, any>; detail: SketchDetail | null }>;
@@ -68,7 +78,27 @@ export interface DimPlan {
 export type ValueBox =
   | { mode: 'pending' }
   | { mode: 'new'; plan: DimPlan; at: Vec2; value: string }
-  | { mode: 'edit'; param: string; at: Vec2; value: string; id: string };
+  | {
+      mode: 'edit';
+      param: string;
+      at: Vec2;
+      value: string;
+      id: string;
+      /** Opened by the tool that just made this dimension: leaving the box drops the dimension. */
+      fresh?: boolean;
+      lit?: string[];
+      /** Dimension asked for after this one. */
+      then?: string;
+    };
+
+/** What the current tool would do, with an arrow to drag its size. */
+export interface SizePreview {
+  curves: SketchCurve[];
+  arrow: { at: Vec2; dir: Vec2 };
+  dims: Array<{ shape: DimShape; text: Vec2 }>;
+  /** Radii are only a label with an arrowhead. */
+  label: { text: string; at: Vec2; tip: Vec2; dir: Vec2 } | null;
+}
 
 const POINT_PX = 9;
 const CURVE_PX = 7;
@@ -95,6 +125,17 @@ export class SketchTools {
   hoverRef: string | null = null;
   box: ValueBox | null = null;
   textDrag: { id: string; at: Vec2 } | null = null;
+  /** Point marked along with `hoverRef`: a corner, the end to extend, the place to split. */
+  hoverAt: Vec2 | null = null;
+  /** Curves or points selected before the tool was chosen. */
+  preset: string[] = [];
+  /** Fillet radius, chamfer distance or offset before it is made. */
+  size = START_SIZE;
+  side: 1 | -1 = 1;
+  private grabbed: { size: number; side: 1 | -1 } | null = null;
+  extending: FreeEnd | null = null;
+  /** Dragged across curves with the trim tool. */
+  trail: Vec2[] = [];
   private woken: string[] = [];
   private queue: Promise<void> = Promise.resolve();
   /** Commands on their way to the server. */
@@ -131,6 +172,18 @@ export class SketchTools {
     if (tool === this.tool) return;
     this.tool = tool;
     this.reset();
+    if (tool === 'offset') {
+      for (const ref of this.preset) {
+        const c = this.curve(ref);
+        if (c && editable(c)) this.pickOffset(c);
+      }
+    } else if (tool === 'sketchFillet' || tool === 'sketchChamfer') {
+      for (const ref of this.preset) {
+        const at = this.pointAt(ref);
+        if (at && this.corner(at)) this.picks = [...this.picks, { ref, at }];
+      }
+    }
+    this.preset = [];
     this.emit();
   }
 
@@ -142,6 +195,11 @@ export class SketchTools {
     this.picks = [];
     this.box = null;
     this.hoverRef = null;
+    this.hoverAt = null;
+    this.extending = null;
+    this.trail = [];
+    this.size = START_SIZE;
+    this.grabbed = null;
     this.woken = [];
   }
 
@@ -152,6 +210,7 @@ export class SketchTools {
       .catch((e) => {
         this.points = [];
         this.pending = [];
+        this.extending = null;
         this.host.error(e instanceof Error ? e.message : String(e));
         this.emit();
       })
@@ -269,6 +328,7 @@ export class SketchTools {
     if (this.rested && Math.hypot(x - this.rested.x, y - this.rested.y) < 3) return;
     this.rested = null;
     if (this.tool === 'dimension') this.hoverRef = this.entityAt(x, y)?.ref ?? null;
+    else if (modifies(this.tool)) this.hoverModify(x, y);
     else if (this.tool !== 'select' && this.tool !== 'constraint') this.snap = this.findSnap(x, y);
     this.emit();
   }
@@ -277,6 +337,7 @@ export class SketchTools {
     this.snap = null;
     this.cursor = null;
     this.hoverRef = null;
+    this.hoverAt = null;
     this.emit();
   }
 
@@ -285,8 +346,14 @@ export class SketchTools {
   click(x: number, y: number) {
     if (!this.basis || !this.detail) return;
     if (this.box) {
-      this.box = null;
-      this.picks = [];
+      this.closeBox();
+      return;
+    }
+    if (modifies(this.tool)) {
+      this.clickModify(x, y);
+      // A pick shows as picked, not as hovered, until the cursor moves on.
+      if (this.tool !== 'extend' || !this.extending) this.hoverAt = this.hoverRef = null;
+      this.rested = { x, y };
       this.emit();
       return;
     }
@@ -432,6 +499,10 @@ export class SketchTools {
 
   /** The curve being drawn right now, as curves the overlay can trace. */
   draft(): SketchCurve[] {
+    if (this.extending) {
+      const p = this.stretch();
+      return p ? [p.piece] : [];
+    }
     const p = this.points;
     const cur = this.snap?.at;
     if (!p.length || !cur) return [];
@@ -499,6 +570,234 @@ export class SketchTools {
       const far = sizeOf(c.type === 'circle' && size > 0 ? { ...c, radius: size / 2 } : c, this.px, true, cur.drawn, cur.rim);
       await this.host.run('sketch.dimension', { entities: [cur.curve], value: withUnit(value), text_at: far?.text });
     });
+  }
+
+  /* -------------------------------------------------------------- changing curves */
+
+  private curveAt(x: number, y: number, but?: SketchCurve): { c: SketchCurve; at: Vec2 } | null {
+    const hit = this.basis!.hit(this.rig.ray(x, y).ray);
+    if (!hit) return null;
+    let best: { c: SketchCurve; at: Vec2; d: number } | null = null;
+    for (const c of this.detail!.curves || []) {
+      const q = c.id !== but?.id && editable(c) && closestOnCurve(c, hit);
+      if (!q) continue;
+      const s = this.screen(q.at);
+      const d = Math.hypot(s.x - x, s.y - y);
+      if (d < CURVE_PX && (!best || d < best.d)) best = { c, at: q.at, d };
+    }
+    return best;
+  }
+
+  private cornerUnder(x: number, y: number): { ref: string; at: Vec2 } | null {
+    let best: { ref: string; at: Vec2; d: number } | null = null;
+    for (const p of this.detail!.points || []) {
+      if (!p.at) continue;
+      const s = this.screen(p.at);
+      const d = Math.hypot(s.x - x, s.y - y);
+      if (d < POINT_PX && (!best || d < best.d) && this.corner(p.at)) best = { ref: String(p.id), at: p.at, d };
+    }
+    return best;
+  }
+
+  private hoverModify(x: number, y: number) {
+    this.hoverRef = null;
+    this.hoverAt = null;
+    this.snap = null;
+    if (!this.detail || this.tool === 'trim') return;
+    if (this.tool === 'sketchFillet' || this.tool === 'sketchChamfer') {
+      this.hoverAt = this.cornerUnder(x, y)?.at ?? null;
+      return;
+    }
+    const hit = this.curveAt(x, y, this.extending?.curve);
+    if (this.extending) {
+      this.hoverRef = hit ? String(hit.c.id) : null;
+      const p = this.stretch();
+      if (hit && p?.met) this.snap = { at: p.to, ref: String(hit.c.id), kind: 'curve', guides: [] };
+      return;
+    }
+    if (!hit) return;
+    if (this.tool === 'extend') {
+      const end = freeEnd(this.detail, hit.c, hit.at);
+      if (!end) return;
+      this.hoverAt = end.at;
+    } else if (this.tool === 'split') this.hoverAt = hit.at;
+    this.hoverRef = String(hit.c.id);
+  }
+
+  /** The extension under way, up to the cursor or the curve it is over. */
+  private stretch() {
+    if (!this.extending || !this.cursor) return null;
+    return extension(this.extending, this.cursor, this.hoverRef ? this.curve(this.hoverRef) : null);
+  }
+
+  private clickModify(x: number, y: number) {
+    this.cursor = this.basis!.hit(this.rig.ray(x, y).ray);
+    this.hoverModify(x, y);
+    if (this.tool === 'sketchFillet' || this.tool === 'sketchChamfer') {
+      const k = this.cornerUnder(x, y);
+      if (!k) this.picks = [];
+      else if (this.picks.some((p) => p.ref === k.ref)) this.picks = this.picks.filter((p) => p.ref !== k.ref);
+      else this.picks = [...this.picks, k];
+      return;
+    }
+    if (this.extending) {
+      const end = this.extending;
+      const p = this.stretch();
+      const target = p?.met ? this.hoverRef : null;
+      this.extending = null;
+      this.snap = null;
+      this.hoverRef = null;
+      if (!p) return;
+      void this.enqueue(async () => {
+        await this.host.run('sketch.drag', { entity: end.ref, from: end.at, to: p.to });
+        if (target) await this.host.run('sketch.constraint.coincident', { a: end.ref, b: target });
+      });
+      return;
+    }
+    const hit = this.curveAt(x, y);
+    if (this.tool === 'offset') {
+      if (!hit) this.picks = [];
+      else this.pickOffset(hit.c);
+      return;
+    }
+    if (!hit) return;
+    this.hoverRef = null;
+    this.hoverAt = null;
+    if (this.tool === 'extend') this.extending = freeEnd(this.detail!, hit.c, hit.at);
+    else if (this.tool === 'trim') void this.enqueue(async () => void (await this.host.run('sketch.trim', { curve: hit.c.id, at: hit.at })));
+    else void this.enqueue(async () => void (await this.host.run('sketch.break', { curve: hit.c.id, points: [hit.at] })));
+  }
+
+  private pickOffset(c: SketchCurve) {
+    const ref = String(c.id);
+    const picks = this.picks.some((p) => p.ref === ref) ? this.picks.filter((p) => p.ref !== ref) : [...this.picks, { ref, curve: c }];
+    if (picks.length > 1 && !chainOf(picks.map((p) => p.curve!))) {
+      this.host.error('Can only offset a single chain at once.');
+      return;
+    }
+    if (!this.picks.length) this.side = outerSide(this.detail!, c, this.cursor);
+    this.picks = picks;
+  }
+
+  /** A corner the current tool can cut: a chamfer needs two straight lines. */
+  private corner(at: Vec2): Corner | null {
+    const k = this.detail && cornerAt(this.detail, at);
+    return k && (k.lines || this.tool !== 'sketchChamfer') ? k : null;
+  }
+  private corners(): Corner[] {
+    return this.picks.map((p) => p.at && this.corner(p.at)).filter((k): k is Corner => Boolean(k));
+  }
+
+  preview(): SizePreview | null {
+    if (!this.detail || this.box || !this.picks.length) return null;
+    if (this.tool === 'sketchChamfer') {
+      const all = this.corners().map((k) => ({ k, p: add2(k.at, k.dirs[0], this.size), q: add2(k.at, k.dirs[1], this.size) }));
+      if (!all.length) return null;
+      const { k, p, q } = all[0];
+      const leg = (a: Vec2, b: Vec2, u: Vec2) => ({ shape: { kind: 'linear' as const, a: k.at, b: a, u, value: this.size }, text: legText(k.at, a, b, this.px) });
+      return {
+        curves: all.map((c) => ({ type: 'line', start_at: c.p, end_at: c.q })),
+        arrow: { at: p, dir: k.dirs[0] },
+        dims: [leg(p, q, k.dirs[0]), leg(q, p, k.dirs[1])],
+        label: null,
+      };
+    }
+    if (this.tool === 'sketchFillet') {
+      const cuts = this.corners().map((k) => cornerCut(k, this.size));
+      if (!cuts.length) return null;
+      const { mid, dir, tip, up } = cuts[0];
+      return {
+        curves: cuts.map((c) => c.curve),
+        arrow: { at: mid, dir },
+        dims: [],
+        label: { text: `R${fmt(this.size)}`, at: add2(tip, up, 11 * this.px), tip, dir: up },
+      };
+    }
+    if (this.tool !== 'offset') return null;
+    const curves = this.picks.map((p) => this.curve(p.ref)).filter((c): c is SketchCurve => Boolean(c));
+    const chain = chainOf(curves);
+    if (!chain) return null;
+    const { at, left } = middleOf(curves[0]);
+    const dir: Vec2 = [left[0] * this.side, left[1] * this.side];
+    const to = add2(at, dir, this.size);
+    return {
+      curves: offsetPreview(chain, curves[0], this.side, this.size),
+      arrow: { at: to, dir },
+      dims: [{ shape: { kind: 'linear', a: at, b: to, u: dir, value: this.size }, text: add2(at, dir, this.size / 2) }],
+      label: null,
+    };
+  }
+
+  /** The preview's arrow was dragged this far from where it was grabbed. */
+  dragSize(delta: number, done: boolean) {
+    this.grabbed ??= { size: this.size, side: this.side };
+    const k = this.tool === 'offset' ? null : this.corners()[0];
+    const rate = k && this.tool === 'sketchFillet' ? cornerCut(k, 1).rate : 1;
+    const step = this.px > 0.5 ? 1 : this.px > 0.05 ? 0.1 : 0.01;
+    const v = Math.round((this.grabbed.size + delta / rate) / step) * step;
+    this.size = Math.max(step, k ? v : Math.abs(v));
+    if (!k) this.side = (v < 0 ? -this.grabbed.side : this.grabbed.side) as 1 | -1;
+    if (done) this.grabbed = null;
+    this.emit();
+  }
+  flip() {
+    if (this.tool === 'offset') this.side = -this.side as 1 | -1;
+    this.emit();
+  }
+
+  /** Enter: make the fillets, chamfers or offset, then ask for the size. */
+  private make() {
+    const { tool, size, picks } = this;
+    const view = this.preview();
+    if (!view) return;
+    const corners = this.corners().map((k) => (tool === 'sketchFillet' ? k.target : k.pair));
+    this.picks = [];
+    this.hoverAt = null;
+    this.hoverRef = null;
+    this.size = START_SIZE;
+    void this.enqueue(async () => {
+      const { result, detail } =
+        tool === 'offset'
+          ? await this.host.run('sketch.offset', {
+              curves: picks.map((p) => p.ref),
+              distance: `${fmt(size)} mm`,
+              chain: false,
+              side: view.dims[0].text,
+              construction: this.construction || undefined,
+            })
+          : tool === 'sketchFillet'
+          ? await this.host.run('sketch.fillet', { points: corners, radius: `${fmt(size)} mm` })
+          : await this.host.run('sketch.chamfer.two_distance', { points: corners, distance: size, distance2: size });
+      const made: string[] = result.created?.dimensions || [];
+      if (!made[0] || !detail || this.tool !== tool) return;
+      this.ask(made[0], {
+        lit: tool === 'offset' ? [...picks.map((p) => p.ref), ...(result.created?.curves || [])] : undefined,
+        then: tool === 'sketchChamfer' ? made[1] : undefined,
+      });
+    });
+    this.emit();
+  }
+
+  /** Opens the size box on a dimension a tool just made. */
+  private ask(id: string, more: { lit?: string[]; then?: string } = {}) {
+    const k = this.detail?.constraints?.find((c) => String(c.id) === id);
+    const shape = k && dimShape(this.detail!, k);
+    if (!shape) return;
+    this.box = { mode: 'edit', id, param: String(k.param), at: dimTextAt(this.detail!, k, shape, this.px), value: String(k.expression ?? `${fmt(shape.value)} mm`), fresh: true, ...more };
+    this.emit();
+  }
+
+  /** Dragging with the trim tool removes everything the trail crosses. */
+  trimAlong(x: number, y: number) {
+    const p = this.basis?.hit(this.rig.ray(x, y).ray);
+    if (p) this.trail = [...this.trail, p];
+    this.emit();
+  }
+  trimEnd() {
+    const points = this.trail;
+    this.trail = [];
+    this.emit();
+    if (points.length > 1) void this.enqueue(async () => void (await this.host.run('sketch.trim.path', { points })));
   }
 
   /* -------------------------------------------------------------- dimension tool */
@@ -608,15 +907,21 @@ export class SketchTools {
           orientation: box.plan.orientation,
           text_at: box.at,
         });
-      } else {
+      } else if (withUnit(value) !== box.value) {
         await this.host.run('parameters.change', { name: box.param, expression: withUnit(value) });
       }
+      if (box.mode === 'edit' && box.then) this.ask(box.then);
     });
     this.box = null;
     this.picks = [];
+    if (this.tool === 'offset') this.host.setTool('select');
     this.emit();
   }
   closeBox() {
+    const { box } = this;
+    if (box?.mode === 'edit' && box.fresh && this.tool === 'sketchFillet') {
+      void this.enqueue(async () => void (await this.host.run('sketch.delete', { entities: [box.id] })));
+    }
     this.box = null;
     this.picks = [];
     this.emit();
@@ -628,8 +933,9 @@ export class SketchTools {
   key(e: KeyboardEvent): boolean {
     if (!this.detail || e.ctrlKey || e.metaKey || e.altKey) return false;
     if (e.key === 'Escape') {
-      if (this.box || this.pending.length || this.points.length || this.picks.length) {
-        this.box = null;
+      if (this.box || this.pending.length || this.points.length || this.picks.length || this.extending) {
+        this.closeBox();
+        this.extending = null;
         this.pending = [];
         this.typed = null;
         this.points = [];
@@ -642,6 +948,10 @@ export class SketchTools {
         return true;
       }
       return false;
+    }
+    if (e.key === 'Enter' && modifies(this.tool) && this.picks.length) {
+      this.make();
+      return true;
     }
     if (this.pending.length) {
       // The box takes over once it has the focus; until then its text arrives here.

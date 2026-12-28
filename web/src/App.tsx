@@ -178,6 +178,12 @@ export const App: React.FC = () => {
   }
   const sketch = sketchRef.current;
   useEffect(() => sketch.setTool(tool), [sketch, tool]);
+  /** What is selected goes to the tool: Offset and Sketch fillet start with it. */
+  const chooseTool = (t: SketchTool) => {
+    sketch.preset = selection.flatMap((s) => (s.ref && (s.kind === 'sketchCurve' || s.kind === 'sketchPoint') ? [s.ref] : []));
+    setSelection([]);
+    setTool(t);
+  };
   useEffect(() => {
     sketch.construction = construction;
   }, [sketch, construction]);
@@ -459,15 +465,16 @@ export const App: React.FC = () => {
       else if (k === 's') void open('sketch');
       else if (k === 'e') void open('extrude');
       else if (k === 'w') void open('revolve');
+      else if (k === 'f' && inSketch) chooseTool('sketchFillet');
       else if (k === 'f') void open('fillet');
       return;
     }
     if (k === 'f') view.current?.fit();
     else if (k === 'n') view.current?.normalTo();
     else if (inSketch) {
-      const t = ({ l: 'line', g: 'rectCorner', r: 'rectCenter', c: 'circle', a: 'arc3pt', d: 'dimension' } as Record<string, SketchTool>)[k];
+      const t = ({ l: 'line', g: 'rectCorner', r: 'rectCenter', c: 'circle', a: 'arc3pt', d: 'dimension', m: 'trim', x: 'extend', o: 'offset' } as Record<string, SketchTool>)[k];
       const c = CONSTRAINTS.find((x) => x.key === k);
-      if (t) setTool(t);
+      if (t) chooseTool(t);
       else if (k === 'q') setConstruction((v) => !v);
       else if (c) void chooseConstraint(c);
     } else if (k === 'p') void meta({ showAllPlanes: state.hiddenPlanes.length > 0 });
@@ -659,8 +666,7 @@ export const App: React.FC = () => {
               construction={construction}
               constraint={constraint}
               onTool={(t) => {
-                setSelection([]);
-                setTool(t);
+                chooseTool(t);
               }}
               onConstruction={() => {
                 const curves = selection.filter((s) => s.kind === 'sketchCurve' && s.ref).map((s) => s.ref);

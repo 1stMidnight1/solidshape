@@ -573,9 +573,11 @@ input[type="text"], input[type="number"] {
 
 .ss-ov-node { fill: #4a90e2; stroke: #1c1c1c; stroke-width: 0.7; }
 .ss-ov-node.done { fill: #f2f2f2; }
+.ss-ov-corner { fill: none; stroke: #4a90e2; stroke-width: 1.4; }
 .ss-ov-node.sel { fill: #f0a41e; }
 .ss-ov-lit { fill: none; stroke: #f5c48a; stroke-width: 2.4; }
 .ss-ov-lit.sel { stroke: #f0a41e; }
+.ss-ov-lit.thick { stroke-width: 4.6; }
 .ss-ov-lit.owner { stroke: #f2ee77; stroke-width: 4.5; }
 .ss-ov-draft { fill: none; stroke: #4a9fc4; stroke-width: 1.8; }
 .ss-ov-draft-end { fill: #4a9fc4; }

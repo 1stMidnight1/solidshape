@@ -374,6 +374,37 @@ async function annotateTimeline(timeline) {
   });
 }
 
+/**
+ * The engine calls an offset curve settled as soon as its distance is, even while the curve it
+ * follows can still move. Offset curves take that from their source instead.
+ */
+function markOffsets(detail) {
+  const curves = detail?.curves || [];
+  const constraints = detail?.constraints || [];
+  const ends = (c) => [c.start, c.end].filter(Boolean);
+  for (const k of constraints) {
+    if (k.type !== 'offset_distance') continue;
+    const first = curves.find((c) => c.id === k.output);
+    if (!first) continue;
+    const chain = new Set([first]);
+    const points = new Set(ends(first));
+    for (let size = 0; size !== chain.size; ) {
+      size = chain.size;
+      for (const c of curves) {
+        if (chain.has(c) || !ends(c).some((p) => points.has(p))) continue;
+        chain.add(c);
+        for (const p of ends(c)) points.add(p);
+      }
+    }
+    const loose = constraints.some((p) => p.type === 'parallel' && chain.has(curves[p.b]) && !chain.has(curves[p.a]) && curves[p.a] && !curves[p.a].fully_constrained);
+    for (const c of chain) {
+      c.offset = true;
+      if (loose) c.fully_constrained = false;
+    }
+    if (loose) for (const p of detail.points || []) if (points.has(p.id)) p.fully_constrained = false;
+  }
+}
+
 function markHelpers(detail, sketchId) {
   const ids = tm().helpers[sketchId];
   if (ids) for (const c of detail.curves || []) if (ids.includes(c.id)) c.helper = true;
@@ -403,6 +434,7 @@ async function collectFullState() {
       activeSketchDetail.glyphs = glyphs?.glyphs || [];
       activeSketchDetail.dimText = tm().dimText[design.active_sketch] || {};
       markHelpers(activeSketchDetail, design.active_sketch);
+      markOffsets(activeSketchDetail);
     } catch {
       activeSketchDetail = null;
     }

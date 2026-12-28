@@ -234,6 +234,11 @@ export const SketchToolbar: React.FC<
   const pick = (t: SketchTool) => () => p.onTool(p.tool === t ? 'select' : t);
   const tool = (t: SketchTool, icon: string, tip: string, menu?: MenuEntry[]): Tool => ({ icon, tip, menu, active: p.tool === t, off: !p.ready, run: pick(t) });
   const entry = (label: string, t: SketchTool, shortcut?: string): MenuEntry => ({ label, shortcut, checked: p.tool === t, onClick: () => p.onTool(t) });
+  const [last, setLast] = React.useState<Record<'corner' | 'cut', SketchTool>>({ corner: 'sketchFillet', cut: 'trim' });
+  React.useEffect(() => {
+    if (p.tool === 'sketchFillet' || p.tool === 'sketchChamfer') setLast((l) => ({ ...l, corner: p.tool }));
+    if (p.tool === 'trim' || p.tool === 'extend' || p.tool === 'split') setLast((l) => ({ ...l, cut: p.tool }));
+  }, [p.tool]);
   const setRectTool = (t: SketchTool) => () => {
     setRect(t);
     p.onTool(t);
@@ -267,9 +272,16 @@ export const SketchToolbar: React.FC<
         { icon: 'project', tip: 'Use (planned)', off: true, menu: [planned('Use'), planned('Intersection')] },
         { icon: 'construction', tip: 'Construction (q)', active: p.construction, off: !p.ready, run: p.onConstruction },
         '|',
-        { icon: 'sketchFillet', tip: 'Sketch fillet (planned)', off: true, menu: [planned('Sketch fillet'), planned('Sketch chamfer')] },
-        { icon: 'trim', tip: 'Trim (planned)', off: true, menu: [planned('Trim'), planned('Extend'), planned('Split')] },
-        { icon: 'offset', tip: 'Offset (planned)', off: true, menu: [planned('Offset'), planned('Slot')] },
+        tool(last.corner, last.corner, last.corner === 'sketchFillet' ? 'Sketch fillet (shift+f)' : 'Chamfer', [
+          entry('Fillet', 'sketchFillet', 'shift+f'),
+          entry('Chamfer', 'sketchChamfer'),
+        ]),
+        tool(last.cut, last.cut === 'split' ? 'sketchSplit' : last.cut, last.cut === 'trim' ? 'Trim (m)' : last.cut === 'extend' ? 'Extend (x)' : 'Split', [
+          entry('Trim', 'trim', 'm'),
+          entry('Extend', 'extend', 'x'),
+          entry('Split', 'split'),
+        ]),
+        tool('offset', 'offset', 'Offset (o)', [entry('Offset', 'offset', 'o'), planned('Slot')]),
         { icon: 'mirror', tip: 'Mirror (planned)', off: true },
         { icon: 'patternLinear', tip: 'Linear pattern (planned)', off: true, menu: [planned('Linear pattern'), planned('Circular pattern'), planned('Transform')] },
         { icon: 'dxf', tip: 'Insert DXF or DWG (planned)', off: true, menu: [planned('Insert DXF or DWG'), planned('Insert image')] },

@@ -4,7 +4,8 @@ import type { CameraRig } from './rig';
 import { toThree } from './rig';
 import type { SketchTools } from './SketchTools';
 import { Icon } from '../icons';
-import { Basis, curvePoints, defaultDimText, dimGraphics, dimShape, fmt, isDrawn, type DimShape } from './sketchGeom';
+import { sharpCorners } from './modify';
+import { Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, isDrawn, shownDims, type DimShape } from './sketchGeom';
 import { planeCorners, type PlaneDraw } from './scene';
 
 type P = { x: number; y: number };
@@ -164,19 +165,22 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   const picked = new Set(selection.filter((s) => s.sketch === detail.id || s.sketch === detail.sketch).map((s) => s.ref));
   const dimRefs = new Set(sketch.picks.map((p) => p.ref));
 
-  const dims = (detail.constraints || []).filter((k) => /Dimension$/.test(String(k.name)));
+  const dims = shownDims(detail);
   const defined = new Map<string, boolean>();
   for (const c of detail.curves || []) for (const e of ['start', 'end', 'center']) if (c[e]) defined.set(String(c[e]), Boolean(c.fully_constrained));
   const real = new Set(
     (detail.curves || []).filter(isDrawn).flatMap((c) => [c.start, c.end, c.center, `${c.id}.start`, `${c.id}.end`, `${c.id}.center`])
   );
 
+  const cut = (detail.points || []).flatMap((p) => (p.at && /^corner/.test(String(p.id)) ? [p.at] : []));
+  const corners = [...cut, ...sharpCorners(detail).filter((c) => !cut.some((p) => Math.hypot(p[0] - c[0], p[1] - c[1]) < 1e-4))];
   const snap = sketch.snap;
   const drafts = sketch.draft();
-  const target = sketch.tool === 'dimension' ? sketch.hoverRef : null;
-  const lit = [...dimRefs, target].filter((r): r is string => Boolean(r));
+  const target = sketch.tool === 'select' ? null : sketch.hoverRef;
+  const preview = sketch.preview();
   const plan = sketch.tool === 'dimension' && !sketch.box && !sketch.rested ? sketch.plan(sketch.picks, sketch.cursor) : null;
   const box = sketch.box;
+  const lit = [...dimRefs, sketch.extending?.ref, target, ...((box?.mode === 'edit' && box.lit) || [])].filter((r): r is string => Boolean(r));
   // With the size box open the picked geometry shows what the size belongs to.
   const measured = box?.mode === 'new' ? sketch.picks.map((p) => p.ref) : [];
   // A label only takes the pointer when nothing else could be meant.
@@ -189,29 +193,37 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         const s = p2(p.at);
         if (Math.hypot(...p.at) < 1e-9 && !picked.has(String(p.id))) return null;
         const own = !real.has(String(p.id));
+        if (/^corner/.test(String(p.id))) return null;
         const cls = picked.has(String(p.id)) ? 'sel' : (p.fully_constrained ?? defined.get(String(p.id))) ? 'done' : '';
         return <circle key={String(p.id)} className={`ss-ov-node ${cls}`} cx={s.x} cy={s.y} r={own ? 3.6 : 3.3} />;
       })}
+
+      {/* Where a corner was before it was cut. */}
+      {corners.map((at, i) => (
+        <circle key={i} className="ss-ov-corner" cx={p2(at).x} cy={p2(at).y} r="3.4" />
+      ))}
 
       {measured.map((ref) => {
         const c = ref.endsWith('.center') ? sketch.curve(ref.slice(0, -7)) : undefined;
         return c ? <path key={ref} className="ss-ov-lit owner" d={pathOf(curvePoints(c).map(p2))} /> : null;
       })}
       {lit.map((ref) => {
-        const cls = dimRefs.has(ref) && !measured.includes(ref) ? 'sel' : 'hot';
+        const cls = (dimRefs.has(ref) && !measured.includes(ref)) || ref === sketch.extending?.ref ? 'sel' : 'hot';
         const c = sketch.curve(ref);
-        if (c) return <path key={ref + cls} className={`ss-ov-lit ${cls}`} d={pathOf(curvePoints(c).map(p2))} />;
+        if (c) return <path key={ref + cls} className={`ss-ov-lit ${cls} ${sketch.tool === 'offset' && cls === 'sel' ? 'thick' : ''}`} d={pathOf(curvePoints(c).map(p2))} />;
         const at = sketch.pointAt(ref);
         if (!at) return null;
         const s = p2(at);
         return <circle key={ref + cls} className={`ss-ov-point pick ${cls}`} cx={s.x} cy={s.y} r="6" />;
       })}
 
+      {sketch.hoverAt ? <circle className="ss-ov-point pick hot" cx={p2(sketch.hoverAt).x} cy={p2(sketch.hoverAt).y} r="6" /> : null}
+
       {dims.map((k) => {
         const id = String(k.id);
         const shape = dimShape(detail, k);
         if (!shape || (box?.mode === 'edit' && box.id === id)) return null;
-        const text = sketch.textDrag?.id === id ? sketch.textDrag.at : detail.dimText?.[id] ?? defaultDimText(detail, shape, px);
+        const text = sketch.textDrag?.id === id ? sketch.textDrag.at : dimTextAt(detail, k, shape, px);
         return (
           <Dimension
             key={id}
@@ -265,6 +277,27 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         return <Glyph key={g.id} name={g.name} x={s.x + 13 + g.slot * 17} y={s.y + 13} cls={picked.has(g.id) ? 'sel' : ''} />;
       }) : null}
 
+      {preview?.curves.map((c, i) => {
+        const pts = curvePoints(c).map(p2);
+        return (
+          <g key={i}>
+            <path className="ss-ov-draft" d={pathOf(pts)} />
+            {sketch.tool === 'offset' && c.type !== 'circle' ? [pts[0], pts[pts.length - 1]].map((p, k) => <circle key={k} className="ss-ov-draft-end" cx={p.x} cy={p.y} r="2.8" />) : null}
+          </g>
+        );
+      })}
+      {preview?.dims.map((d, i) => <Dimension key={i} shape={d.shape} text={d.text} px={px} basis={basis} rig={rig} cls="live" />)}
+      {preview?.label ? <CornerLabel {...preview.label} px={px} p2={p2} /> : null}
+      {preview ? (
+        <DragArrow
+          rig={rig}
+          arrow={{ origin: fromThree(basis.to3(preview.arrow.at)), dir: fromThree(basis.to3(preview.arrow.dir).sub(basis.to3([0, 0]))) }}
+          onFlip={() => sketch.flip()}
+          onDrag={(d, done) => sketch.dragSize(d, done)}
+        />
+      ) : null}
+      {sketch.trail.length > 1 ? <path className="ss-ov-draft" d={pathOf(sketch.trail.map(p2))} /> : null}
+
       {drafts.map((c, i) => {
         const pts = curvePoints(c).map(p2);
         return (
@@ -281,6 +314,23 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
       {box?.mode === 'new' ? <Dimension shape={box.plan.shape} text={box.at} px={px} basis={basis} rig={rig} cls="live" bare /> : null}
 
       {snap ? <SnapMark snap={snap} p2={p2} line={sketch.tool === 'line'} /> : null}
+    </g>
+  );
+};
+
+const fromThree = (v: { x: number; y: number; z: number }): [number, number, number] => [v.x, -v.z, v.y];
+
+/** The size of a corner that is about to be cut. */
+const CornerLabel: React.FC<{ text: string; at: Vec2; tip: Vec2; dir: Vec2; px: number; p2: (p: Vec2) => P }> = ({ text, at, tip, dir, px, p2 }) => {
+  const s = p2(at);
+  const back: Vec2 = [tip[0] - dir[0] * 15 * px, tip[1] - dir[1] * 15 * px];
+  const n: Vec2 = [-dir[1] * 3.8 * px, dir[0] * 3.8 * px];
+  return (
+    <g className="ss-ov-dim live">
+      <path className="head" d={`${pathOf([tip, [back[0] + n[0], back[1] + n[1]], [back[0] - n[0], back[1] - n[1]]].map((p) => p2(p as Vec2)))}Z`} />
+      <text x={s.x} y={s.y} textAnchor="middle" dominantBaseline="central">
+        {text}
+      </text>
     </g>
   );
 };

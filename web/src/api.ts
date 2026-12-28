@@ -116,6 +116,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ format, path: filePath, quality }),
     }),
+  /** Sends a file chosen in the browser to where the model is computed. */
+  upload: (file: File) => requestJson<{ path: string }>(`/api/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }).then((r) => r.path),
   /** Font families installed where the model is computed. */
   fonts: () => requestJson<{ fonts: string[] }>('/api/fonts').then((r) => r.fonts),
   measure: (params: Record<string, unknown> = {}) =>

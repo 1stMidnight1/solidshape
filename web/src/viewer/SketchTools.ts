@@ -212,6 +212,8 @@ export class SketchTools {
   /** The pattern handle being dragged. */
   held: string | null = null;
   lettering: Lettering | null = null;
+  /** The file the image tool puts down; height over width. */
+  picture: { path: string; ratio: number } | null = null;
   /** Font and weight stay as last used. */
   private style = { font: 'Arial', bold: true, italic: false };
   /** The Transform tool: what was picked first anchors its handles. */
@@ -684,6 +686,16 @@ export class SketchTools {
           });
         }
         break;
+      case 'image':
+        if (pts.length === 2 && this.picture) {
+          const { path, ratio } = this.picture;
+          const box = pictureBox(this.where(pts[0]), s.at, ratio);
+          this.picture = null;
+          this.done();
+          this.host.setTool('select');
+          void this.enqueue(() => this.addPicture(path, box, pts[0]));
+        }
+        break;
       case 'text':
         if (pts.length === 2) this.lettering = { ...this.style, text: 'Default text' };
         break;
@@ -945,6 +957,10 @@ export class SketchTools {
     switch (this.tool) {
       case 'line':
         return [line(a, cur)];
+      case 'image': {
+        const [s, e] = pictureBox(a, cur, this.picture?.ratio ?? 1);
+        return [line(s, [e[0], s[1]]), line([e[0], s[1]], e), line(e, [s[0], e[1]]), line([s[0], e[1]], s)];
+      }
       case 'text': {
         const [s, e] = [this.where(p[0]), p.length > 1 ? this.where(p[1]) : cur];
         return ([[s, [e[0], s[1]]], [[e[0], s[1]], e], [e, [s[0], e[1]]], [[s[0], e[1]], s]] as Array<[Vec2, Vec2]>).map(([a, b]) => ({ ...line(a, b), construction: true }));
@@ -1359,6 +1375,31 @@ export class SketchTools {
         throw e;
       }
       await this.attach(corners[0], c[`${p[1] > q[1] ? 'top' : 'bottom'}_${p[0] > q[0] ? 'right' : 'left'}`]);
+    });
+  }
+  private async addPicture(path: string, [a, b]: [Vec2, Vec2], first: Snap) {
+    const [x0, x1, y0, y1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+    const { result, detail } = await this.run('canvas.insert', { path, plane: this.detail!.plane, center: [(x0 + x1) / 2, (y0 + y1) / 2], width: x1 - x0, opacity: 1, frame: true });
+    const f = result.frame;
+    const base = detail?.curves?.find((c) => c.start === f.bottom_left && c.end === f.bottom_right);
+    const corner = detail?.curves?.find((c) => c.start === f.bottom_right)?.end;
+    if (!base || !corner) return;
+    // It stays level and keeps its proportions.
+    await this.run('sketch.constraint.horizontal', { line: base.id }).catch(() => {});
+    const diagonal = (await this.run('sketch.line', { points: [f.bottom_left, corner], construction: true, $held: true })).result.created.curves[0];
+    await this.run('sketch.dimension', { entities: [base.id, diagonal], value: slope(y1 - y0, x1 - x0), text_at: [(x0 + x1) / 2, y0 + (y1 - y0) / 4], $held: true });
+    const near = [f.bottom_left, f.bottom_right, corner, f.top_left].map(String).find((id) => dist2(this.pointAt(id)!, first.at) < 1e-6);
+    await this.attach(first, near);
+  }
+  /** Curves of a file, ready to be moved, turned and scaled. */
+  insertDrawing(path: string) {
+    return this.enqueue(async () => {
+      const before = new Set((this.detail?.curves || []).map((c) => c.id));
+      await this.run(/\.svg$/i.test(path) ? 'sketch.insert_svg' : 'sketch.insert_dxf', { path });
+      const made = (this.detail?.curves || []).filter((c) => !before.has(c.id) && editable(c)).map((c) => String(c.id));
+      if (!made.length) throw new Error('The file has nothing a sketch can hold.');
+      this.preset = made;
+      this.host.setTool('transform');
     });
   }
   /** Letters are deleted with their whole text. */
@@ -2351,6 +2392,11 @@ function modelRef(s: SelectionItem): Record<string, unknown> | string | null {
 
 /** What a command takes for a clicked point. */
 const ref = (s: Snap) => (s.kind === 'free' || s.point === 'origin' ? s.at : s.ref);
+/** A rectangle from one corner towards the cursor with the proportions of a picture. */
+function pictureBox(a: Vec2, to: Vec2, ratio: number): [Vec2, Vec2] {
+  const w = Math.max(Math.abs(to[0] - a[0]), Math.abs(to[1] - a[1]) / ratio);
+  return [a, [a[0] + (Math.sign(to[0] - a[0]) || 1) * w, a[1] + (Math.sign(to[1] - a[1]) || 1) * w * ratio]];
+}
 const slope = (height: number, width: number) => `${((Math.atan2(height, width) * 180) / Math.PI).toFixed(9)} deg`;
 const halved = (size: string) => `(${size})/2`;
 const rest = (angle: string) => `360 deg - (${angle})`;

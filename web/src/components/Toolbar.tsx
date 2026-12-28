@@ -287,6 +287,7 @@ export const SketchToolbar: React.FC<
     onExtrude: () => void;
     onRevolve: () => void;
     onConstraint: (c: ConstraintTool) => void;
+    onInsert: (kind: 'drawing' | 'image') => void;
   }
 > = (p) => {
   const pick = (t: SketchTool) => () => p.onTool(p.tool === t ? 'select' : t);
@@ -332,7 +333,17 @@ export const SketchToolbar: React.FC<
         group('offset'),
         tool('mirror', 'mirror', 'Mirror'),
         group('patternLinear'),
-        { icon: 'dxf', tip: 'Insert DXF or DWG (planned)', off: true, menu: [planned('Insert DXF or DWG'), planned('Insert image')] },
+        {
+          icon: 'dxf',
+          tip: 'Insert DXF or SVG',
+          off: !p.ready,
+          active: p.tool === 'image',
+          run: () => p.onInsert('drawing'),
+          menu: [
+            { label: 'Insert DXF or SVG', icon: 'dxf', tooltip: 'SolidCraft does not read DWG', onClick: () => p.onInsert('drawing') },
+            { label: 'Insert image', icon: 'image', onClick: () => p.onInsert('image') },
+          ],
+        },
         '|',
         tool('dimension', 'dimension', 'Dimension (d)'),
         '|',

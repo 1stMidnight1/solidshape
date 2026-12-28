@@ -179,6 +179,8 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M3 16C6 6 13 6 17 16" /><path d="M3 16 10 3.5 17 16" stroke="var(--ss-accent)" strokeWidth="1" strokeDasharray="2 1.6" /><circle cx="10" cy="3.5" r="1.3" fill="var(--ss-accent)" stroke="none" /></svg>;
     case 'splinePoint':
       return <svg {...s}><path d="M3 14c3-9 11 1 14-8" /><path d="M10 13.500v5M7.500 16h5" stroke="var(--ss-accent)" /><circle cx="10" cy="9.700" r="1.700" fill="var(--ss-accent)" stroke="none" /></svg>;
+    case 'image':
+      return <svg {...s}><rect x="2.5" y="4" width="15" height="12" rx="1" /><circle cx="7" cy="8" r="1.4" fill="var(--ss-accent)" stroke="none" /><path d="m3 15 4.500-4 3 2.500L14 9.500l3.500 4" /></svg>;
     case 'polygonOuter':
       return <svg {...s}><path d="M10 3.5 15.6 6.8v6.4L10 16.5l-5.6-3.3V6.8Z" /><circle cx="10" cy="10" r="7.6" stroke="var(--ss-accent)" strokeDasharray="3 2" /></svg>;
     case 'slot':

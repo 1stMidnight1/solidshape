@@ -4,6 +4,7 @@ import type {
   Accept,
   BodySnapshot,
   Callout,
+  PictureItem,
   PlaneItem,
   PreviewArrow,
   SelectionItem,
@@ -48,6 +49,7 @@ interface ViewportProps {
   timeline: TimelineItem[];
   planes: PlaneItem[];
   hiddenPlanes: string[];
+  images?: PictureItem[];
   sketches: SketchSummary[];
   /** Ids of the finished sketches to draw; the rest only light up when hovered in the list. */
   shownSketches: Set<number>;
@@ -233,6 +235,9 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   }, [props.bodies, visualStyle, theme, clip, ready]);
   useEffect(() => sceneRef.current?.setPlanes(planes, theme.planeBorder), [planes, theme, ready]);
   useEffect(() => sceneRef.current?.setSketches(sketches), [sketches, ready]);
+  // A picture in a sketch is seen as long as the sketch is.
+  const images = JSON.stringify((props.images || []).filter((p) => p.sketch == null || p.sketch === active?.id || props.shownSketches.has(p.sketch)));
+  useEffect(() => sceneRef.current?.setImages(JSON.parse(images)), [images, ready]);
   const note = JSON.stringify(props.callout);
   useEffect(() => sceneRef.current?.setCallout(JSON.parse(note)), [note, ready]);
   useEffect(() => {

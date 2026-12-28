@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
-import type { Callout, Frame, SelectionItem, SketchCurve, SketchDetail, VisualStyle } from '../types';
+import type { Callout, Frame, PictureItem, SelectionItem, SketchCurve, SketchDetail, VisualStyle } from '../types';
 import { findEdge, findFace, ownerFeature, type BodyModel } from './bodyModel';
 import { definedCurves } from './defined';
 import { toThree, type CameraRig } from './rig';
@@ -294,7 +294,7 @@ export class StudioScene {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
     this.renderer.localClippingEnabled = true;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
-    for (const name of ['bodies', 'ghosts', 'silhouette', 'planes', 'sketches', 'active', 'marks', 'hover', 'marksTurn', 'hoverTurn', 'callout']) {
+    for (const name of ['bodies', 'images', 'ghosts', 'silhouette', 'planes', 'sketches', 'active', 'marks', 'hover', 'marksTurn', 'hoverTurn', 'callout']) {
       this.layers[name] = new THREE.Group();
       this.scene.add(this.layers[name]);
     }
@@ -445,6 +445,24 @@ export class StudioScene {
     this.add('callout', mesh);
     this.labels.push({ mesh, anchor: basis.to3([note.at[0], note.at[1] + note.r]), x: basis.x, y: basis.y, w, h, dx: w / 2 - 23, dy: h / 2 - 3 });
     this.seen = -1;
+  }
+
+  setImages(list: PictureItem[]) {
+    this.clear('images');
+    for (const p of list) {
+      const [a, b, d] = p.corners.map((c) => toThree(c));
+      const c = b.clone().add(d).sub(a);
+      const g = new THREE.BufferGeometry().setFromPoints([a, b, c, d]);
+      g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+      g.setIndex([0, 1, 2, 0, 2, 3]);
+      const map = new THREE.TextureLoader().load(p.url, () => (this.dirty = true));
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = 8;
+      // Just in front of the face it lies on.
+      const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map, transparent: true, opacity: p.opacity, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      mesh.renderOrder = 2;
+      this.add('images', mesh);
+    }
   }
 
   setSketches(list: SketchDraw[]) {

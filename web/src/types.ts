@@ -207,6 +207,20 @@ export interface TabItem {
   type: 'part-studio' | 'assembly' | 'variable-studio';
 }
 
+/** A picture on a plane or a face. */
+export interface PictureItem {
+  id: number;
+  name: string;
+  url: string;
+  opacity: number;
+  /** The sketch whose rectangle holds it. */
+  sketch: number | null;
+  /** Points of that rectangle. */
+  frame: string[];
+  /** Bottom left, bottom right, top left. */
+  corners: [Vec3, Vec3, Vec3];
+}
+
 export interface AppState {
   engine: {
     connected: boolean;
@@ -232,6 +246,7 @@ export interface AppState {
   sketches: SketchSummary[];
   bodies: BodySnapshot[];
   planes: PlaneItem[];
+  images?: PictureItem[];
   hiddenPlanes: string[];
   isolatedBody: string | null;
   massProperties: Record<string, unknown> | null;
@@ -359,7 +374,8 @@ export type SketchTool =
   | 'conic'
   | 'splinePoint'
   | 'transform'
-  | 'text';
+  | 'text'
+  | 'image';
 
 export type VisualStyle = 'shadedEdges' | 'shaded' | 'wireframe';
 

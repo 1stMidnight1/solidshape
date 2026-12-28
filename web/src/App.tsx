@@ -213,6 +213,35 @@ export const App: React.FC = () => {
     sketch.construction = construction;
   }, [sketch, construction]);
 
+  /** A drawing goes in at once; a picture is put where its rectangle is drawn. */
+  const chooseFile = (kind: 'drawing' | 'image') => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.className = 'ss-file';
+    input.accept = kind === 'drawing' ? '.dxf,.svg' : '.png,.jpg,.jpeg,.svg';
+    input.style.display = 'none';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      input.remove();
+      if (!file) return;
+      try {
+        const [path, ratio] = await Promise.all([api.upload(file), kind === 'image' ? shapeOfImage(file) : 1]);
+        if (kind === 'drawing') await sketch.insertDrawing(path);
+        else {
+          setSelection([]);
+          setTool('image');
+          sketch.picture = { path, ratio };
+        }
+      } catch (e) {
+        fail(e);
+      }
+    };
+    input.oncancel = () => input.remove();
+    document.querySelector('.ss-file')?.remove();
+    document.body.append(input);
+    input.click();
+  };
+
   const feature = useFeature(state, setState, fail);
   const { session } = feature;
 
@@ -473,7 +502,13 @@ export const App: React.FC = () => {
       if (inSketch) {
         const refs = selection.filter((s) => s.ref && s.kind !== 'origin' && s.sketch === state.activeSketch).map((s) => s.ref!);
         setSelection([]);
-        if (refs.length) run('sketch.delete', { entities: sketch.whole(refs) }).catch(fail);
+        const ends = refs.flatMap((r) => [sketch.curve(r)?.start, sketch.curve(r)?.end]).filter(Boolean);
+        // A picture goes with its rectangle.
+        const pictures = (state.images || []).filter((p) => p.sketch === state.activeSketch && p.frame.some((f) => ends.includes(f)));
+        void (async () => {
+          for (const p of pictures) await run('canvas.delete', { canvas: p.id });
+          if (refs.length) await run('sketch.delete', { entities: sketch.whole(refs) });
+        })().catch(fail);
       } else {
         const ids = selection.filter((s) => s.kind === 'feature' || s.kind === 'sketch').map((s) => s.feature);
         setSelection([]);
@@ -705,6 +740,7 @@ export const App: React.FC = () => {
               }}
               onExtrude={() => void open('extrude')}
               onRevolve={() => void open('revolve')}
+              onInsert={(kind) => chooseFile(kind)}
               onConstraint={(c) => chooseConstraint(c)}
             />
           ) : (
@@ -762,6 +798,7 @@ export const App: React.FC = () => {
                 planes={planes}
                 hiddenPlanes={state.hiddenPlanes}
                 sketches={state.sketches}
+                images={state.images}
                 shownSketches={drawnSketches}
                 activeSketch={inSketch && !moving ? state.activeSketchDetail : null}
                 theme={theme}
@@ -947,6 +984,16 @@ export const App: React.FC = () => {
     </div>
   );
 };
+
+/** Height of a picture over its width. */
+const shapeOfImage = (file: File) =>
+  new Promise<number>((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => resolve(img.naturalHeight / (img.naturalWidth || 1) || 1);
+    img.onerror = () => reject(new Error('This file is not a picture.'));
+    img.src = url;
+  });
 
 function frameAt(arrow: { origin: [number, number, number]; dir: [number, number, number] }, base: SelectionItem | undefined, state: AppState): Frame {
   const own = base && planeFrame({ state, bodies: state.bodies, editing: false }, base);

@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
+import { readImages } from './images.mjs';
 import { classifyBodyGeometry } from './geometry.mjs';
 
 const PORT = Number(process.env.PORT || 4040);
@@ -14,6 +16,8 @@ const ROOT_DIR = path.resolve(import.meta.dirname, '../..');
 const WEB_DIST = path.join(ROOT_DIR, 'web', 'dist');
 const DEFAULT_PROJECTS_DIR = process.env.SOLIDSHAPE_PROJECTS_DIR || path.join(ROOT_DIR, 'projects');
 const TAB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-tabs-'));
+/** Files chosen in the browser, and pictures read back from designs. */
+const UPLOAD_DIR = path.join(TAB_CACHE_DIR, 'uploads');
 const PREVIEW_SYNC_FILE = path.join(TAB_CACHE_DIR, '_preview_sync.sc');
 
 fs.mkdirSync(DEFAULT_PROJECTS_DIR, { recursive: true });
@@ -70,6 +74,8 @@ function freshTabMeta() {
     /** Runs of engine steps that one click or drag made, as [undo depth before, after]: undone as one. */
     gestures: [],
     undoDepth: 0,
+    /** Whether a picture was ever put into this design; only then is it worth looking for them. */
+    pictures: false,
   };
 }
 
@@ -564,6 +570,17 @@ async function collectFullState() {
     });
   }
 
+  let images = [];
+  if (tm().pictures) {
+    try {
+      await syncPreviewFile();
+      const byId = new Map([...sketchDetails.map((s) => [s.id, s.detail]), [design?.active_sketch, activeSketchDetail]]);
+      images = readImages(PREVIEW_SYNC_FILE, UPLOAD_DIR, (id) => byId.get(id));
+    } catch (e) {
+      console.warn('[images]', e.message);
+    }
+  }
+
   let paramsList = [];
   try {
     const pr = await bridge.execute('parameters.list', {});
@@ -607,6 +624,7 @@ async function collectFullState() {
     planes,
     hiddenPlanes: [...tm().hiddenPlanes],
     sketches: sketchDetails,
+    images,
     bodies: bodySnapshots,
     isolatedBody: tm().isolatedBody,
     massProperties,
@@ -692,6 +710,8 @@ async function bodiesBefore(position) {
     return (await snapshotBodiesFrom(previewBridge, true)).bodies;
   });
 }
+
+const PICTURES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
 /** Font families installed on this computer, asked for once. */
 let fontList = null;
@@ -915,6 +935,30 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, outcome);
     }
 
+    if (pathname.startsWith('/api/image/') && req.method === 'GET') {
+      const file = path.join(UPLOAD_DIR, path.basename(decodeURIComponent(pathname)));
+      if (!fs.existsSync(file)) return sendJson(res, 404, { error: 'No such picture' });
+      res.writeHead(200, { 'Content-Type': PICTURES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'max-age=31536000, immutable' });
+      return fs.createReadStream(file).pipe(res);
+    }
+
+    if (pathname === '/api/upload' && req.method === 'POST') {
+      const ext = path.extname(url.searchParams.get('name') || '').toLowerCase();
+      if (!PICTURES[ext] && ext !== '.dxf') return sendJson(res, 400, { error: `Files of the kind "${ext || 'unknown'}" cannot be inserted.` });
+      const chunks = [];
+      let size = 0;
+      for await (const c of req) {
+        size += c.length;
+        if (size > 64 << 20) return sendJson(res, 413, { error: 'The file is larger than 64 MB.' });
+        chunks.push(c);
+      }
+      const data = Buffer.concat(chunks);
+      const file = path.join(UPLOAD_DIR, crypto.createHash('sha256').update(data).digest('hex') + ext);
+      fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+      fs.writeFileSync(file, data);
+      return sendJson(res, 200, { path: file });
+    }
+
     if (pathname === '/api/fonts' && req.method === 'GET') {
       fontList ??= listFonts();
       return sendJson(res, 200, { fonts: await fontList });
@@ -949,6 +993,10 @@ const server = http.createServer(async (req, res) => {
           if (typeof id === 'number') tm().featureUi[id] = body.ui;
         }
         syncedPreviewKey = null;
+        if (/^canvas\.(insert|decal)$/.test(command)) {
+          tm().pictures = true;
+          fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+        }
         const open = openSketch;
         if (open != null) {
           notePattern(command, params, result, open);

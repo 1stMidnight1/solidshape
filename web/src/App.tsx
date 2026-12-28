@@ -178,6 +178,9 @@ export const App: React.FC = () => {
         setNotice(m ? { text: m, error: false } : null);
       },
       setTool: (t) => setTool(t),
+      place: async (sketchId, texts) => {
+        for (const [id, at] of Object.entries(texts)) setState((await api.updateMeta({ dimText: { sketch: sketchId, id, at } })).state);
+      },
     });
   }
   const sketch = sketchRef.current;

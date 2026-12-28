@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { legText } from './modify';
+import { middleOfAll, sourceOf } from './pattern';
 import { splinePoints } from './spline';
 import type { Frame, SketchCurve, SketchDetail, Vec2, Vec3 } from '../types';
 import { toThree } from './rig';
@@ -422,6 +423,14 @@ export function dimShape(detail: SketchDetail, k: Record<string, unknown>): DimS
       const mid: Vec2 | undefined = sweep ? [Math.cos(a0 + sweep / 2), Math.sin(a0 + sweep / 2)] : undefined;
       return { kind: k.type as 'diameter' | 'radius', c: c.center_at, r: c.radius, value, mid };
     }
+    case 'pattern_spacing': {
+      const p = detail.patterns?.find((x) => x.id === k.pattern);
+      const a = p && middleOfAll(sourceOf(detail, p));
+      if (!a) return null;
+      const way = k.second ? 1 : 0;
+      const u: Vec2 = way ? [0, 1] : [1, 0];
+      return { kind: 'linear', a, b: add2(a, u, p.steps[way]), u, value: Math.abs(value) };
+    }
     case 'offset_distance': {
       const out = (detail.curves || []).find((c) => String(c.id) === String(k.output));
       const cap = slotCap(detail, k);
@@ -494,12 +503,17 @@ export function dimTextAt(detail: SketchDetail, k: Record<string, unknown>, s: D
   if (placed) return placed;
   if (k.type === 'offset_distance' && s.kind === 'diameter') return [s.c[0], s.c[1] + s.r + 94 * px];
   if (k.type === 'offset_distance' && s.kind === 'linear') return [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2];
+  if (k.type === 'pattern_spacing' && s.kind === 'linear') return spacingText(s.a, s.b, Boolean(k.second), px);
   if (s.kind === 'linear') {
     const legs = chamferLegs(detail, k);
     if (legs) return legText(s.a, s.b, legs, px);
   }
   return defaultDimText(detail, s, px);
 }
+
+/** The spacing of a pattern is written well clear of it: below, or to the left. */
+export const spacingText = (a: Vec2, b: Vec2, upright: boolean, px: number): Vec2 =>
+  upright ? [a[0] - 100 * px, (a[1] + b[1]) / 2] : [(a[0] + b[0]) / 2, a[1] - 100 * px];
 
 const isLeg = (detail: SketchDetail, k: Record<string, unknown>) =>
   k.type === 'distance' && typeof k.p === 'number' && /^corner/.test(String(detail.points?.[k.p]?.id)) && /^chamfer_/.test(String(k.param));

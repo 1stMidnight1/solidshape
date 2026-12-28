@@ -258,6 +258,10 @@ const GROUPS: Array<Array<{ tool: SketchTool; label: string; icon: string; key?:
     { tool: 'offset', label: 'Offset', icon: 'offset', key: 'o' },
     { tool: 'slot', label: 'Slot', icon: 'slot' },
   ],
+  [
+    { tool: 'patternLinear', label: 'Linear pattern', icon: 'patternLinear' },
+    { tool: 'patternCircular', label: 'Circular pattern', icon: 'patternCircular' },
+  ],
 ];
 
 export const SketchToolbar: React.FC<
@@ -316,7 +320,7 @@ export const SketchToolbar: React.FC<
         group('trim'),
         group('offset'),
         tool('mirror', 'mirror', 'Mirror'),
-        { icon: 'patternLinear', tip: 'Linear pattern (planned)', off: true, menu: [planned('Linear pattern'), planned('Circular pattern'), planned('Transform')] },
+        group('patternLinear', [planned('Transform')]),
         { icon: 'dxf', tip: 'Insert DXF or DWG (planned)', off: true, menu: [planned('Insert DXF or DWG'), planned('Insert image')] },
         '|',
         tool('dimension', 'dimension', 'Dimension (d)'),

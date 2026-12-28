@@ -134,7 +134,18 @@ export interface SketchPoint {
   [k: string]: unknown;
 }
 
+export interface SketchPattern {
+  id: string;
+  kind: 'linear' | 'circular';
+  /** The curves it copies. */
+  source: string[];
+  counts: [number, number];
+  steps: [number, number];
+  center: Vec2 | null;
+}
+
 export interface SketchDetail {
+  patterns?: SketchPattern[];
   id?: number;
   sketch?: number;
   name?: string;
@@ -321,7 +332,9 @@ export type SketchTool =
   | 'arcCenter'
   | 'polygonOuter'
   | 'spline'
-  | 'bezier';
+  | 'bezier'
+  | 'patternLinear'
+  | 'patternCircular';
 
 export type VisualStyle = 'shadedEdges' | 'shaded' | 'wireframe';
 

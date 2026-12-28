@@ -243,7 +243,6 @@ export interface HistoryList {
   entries: HistoryEntry[];
   /** Other documents with work that is in no file. */
   loose: Array<{ doc: string; name: string; path: string | null; t: number }>;
-  autoSave: boolean;
 }
 
 export interface AppState {

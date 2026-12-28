@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from '../icons';
-import { SHORTCUTS, type Shortcut } from '../keys';
 import type { SelectionItem, TabItem } from '../types';
 
 /** Closes a popup on a click anywhere else. */
@@ -58,63 +57,6 @@ export const SelectOther: React.FC<{ items: SelectionItem[]; onHover: (s: Select
     {items.length ? null : <p className="ss-panel-note">There is nothing under the cursor.</p>}
   </div>
 );
-
-const KEY_NAMES: Record<string, string> = { left: '←', right: '→', up: '↑', down: '↓', esc: 'escape' };
-export const Keys: React.FC<{ combo: string }> = ({ combo }) => (
-  <span className="ss-keys">
-    {combo.split('+').map((k) => (
-      <kbd key={k}>{KEY_NAMES[k] ?? k}</kbd>
-    ))}
-  </span>
-);
-
-const SECTIONS = [...new Set(SHORTCUTS.map((s) => s.section))];
-export const ShortcutHelp: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const [section, setSection] = useState<Shortcut['section']>('General');
-  const rows = SHORTCUTS.filter((s) => s.section === section);
-  const groups = [...new Set(rows.map((s) => s.group))];
-  return (
-    <div className="ss-modal-backdrop" onMouseDown={onClose}>
-      <div className="ss-help" role="dialog" aria-label="Keyboard shortcuts" onMouseDown={(e) => e.stopPropagation()}>
-        <header>
-          <b>Keyboard shortcuts</b>
-          <button type="button" className="ss-icon-btn" title="Close" onClick={onClose}>
-            <Icon name="x" size={18} />
-          </button>
-        </header>
-        <div className="ss-dlg-tabs" role="tablist">
-          {SECTIONS.map((s) => (
-            <button key={s} type="button" role="tab" className={s === section ? 'on' : ''} onClick={() => setSection(s)}>
-              {s}
-            </button>
-          ))}
-        </div>
-        <div className="list">
-          {groups.map((g) => (
-            <section key={g}>
-              <h4>{g}</h4>
-              {rows
-                .filter((s) => s.group === g)
-                .map((s) => (
-                  <div key={s.id} className="line">
-                    <span>{s.label}</span>
-                    <span className="all">
-                      {s.keys.map((k, i) => (
-                        <React.Fragment key={k}>
-                          {i ? ' / ' : ''}
-                          <Keys combo={k} />
-                        </React.Fragment>
-                      ))}
-                    </span>
-                  </div>
-                ))}
-            </section>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-};
 
 /** Part Studios of the document, to find and open one. */
 export const TabList: React.FC<{ tabs: TabItem[]; activeId: string; onOpen: (id: string) => void; onClose: () => void }> = ({ tabs, activeId, onOpen, onClose }) => {

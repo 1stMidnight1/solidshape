@@ -47,6 +47,10 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5Z" /><circle cx="10" cy="10" r="2.2" /></svg>;
     case 'eyeOff':
       return <svg {...s}><path d="M3 3l14 14M6.5 6.5C4.2 7.8 2 10 2 10s3 5 8 5c1.5 0 2.8-.4 3.9-1M9.2 5.1c.3 0 .5-.1.8-.1 5 0 8 5 8 5s-1 1.7-2.8 3.2" /></svg>;
+    case 'pencil':
+      return <svg {...s}><path d="m3.5 16.5.9-3.7L13.6 3.6l2.8 2.8-9.2 9.2-3.7.9ZM11.8 5.4l2.8 2.8" /></svg>;
+    case 'lock':
+      return <svg {...s}><rect x="4.5" y="9" width="11" height="7.5" rx="1" /><path d="M7 9V6.8a3 3 0 0 1 6 0V9" /></svg>;
     case 'folder':
       return <svg {...s}><path d="M2.5 5.5h5l1.5 2h8.5v8h-15v-10Z" /></svg>;
     case 'origin':

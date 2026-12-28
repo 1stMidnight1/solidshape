@@ -1,14 +1,27 @@
-/** Every shortcut in one place, with Onshape's defaults. The handler, the menus and the shortcut list all read it. */
+import { useSyncExternalStore } from 'react';
+import { FEATURES } from './features/defs';
+import type { DialogKind } from './types';
+
+/**
+ * Everything that can have a key, with Onshape's defaults. The key handler, the menus, the tooltips, the search and
+ * the shortcut list all read it. What somebody set themselves is kept apart, in `own`.
+ */
 export interface Shortcut {
   id: string;
   label: string;
   section: 'General' | 'Part Studio' | '3D view' | 'Sketch';
   group: string;
+  /** Onshape's own keys. */
   keys: string[];
+  /** Cannot be changed. */
+  fixed?: boolean;
 }
 
 const S = (section: Shortcut['section'], group: string, rows: Array<[id: string, label: string, ...keys: string[]]>): Shortcut[] =>
-  rows.map(([id, label, ...keys]) => ({ id, label, section, group, keys }));
+  rows.map(([id, label, ...keys]) => ({ id, label, section, group, keys, fixed: ['accept', 'acceptRepeat', 'cancel', 'barUp', 'barDown'].includes(id) || undefined }));
+/** Features are named after their dialogs. */
+const F = (group: string, kinds: DialogKind[], keys: Partial<Record<DialogKind, string>> = {}): Shortcut[] =>
+  S('Part Studio', group, kinds.map((k) => [k, FEATURES[k]?.title ?? 'Sketch', ...(keys[k] ? [keys[k]!] : [])]));
 
 export const SHORTCUTS: Shortcut[] = [
   ...S('General', 'Commands', [
@@ -26,22 +39,56 @@ export const SHORTCUTS: Shortcut[] = [
     ['delete', 'Delete selection', 'delete', 'backspace'],
     ['rename', 'Rename selection', 'shift+n'],
     ['selectOther', 'Select other', '`'],
+  ]),
+  ...S('General', 'Panels', [
     ['measure', 'Measure', '['],
+    ['massProps', 'Mass and section properties'],
+    ['variables', 'Variable table'],
+    ['appearances', 'Appearances'],
+    ['material', 'Assign material'],
   ]),
   ...S('General', 'Document', [
     ['save', 'Save', 'ctrl+s'],
     ['openFile', 'Open or save as', 'ctrl+o'],
+    ['newDoc', 'New document'],
+    ['history', 'Versions and history'],
+    ['version', 'Create version'],
+    ['export', 'Export'],
+    ['docDetails', 'Document details'],
+    ['units', 'Switch between mm and inch'],
+    ['settings', 'Settings'],
+  ]),
+  ...S('General', 'Tabs', [
     ['tabs', 'Tab manager', 'alt+t'],
     ['quickTabs', 'Quick tab switching', 'ctrl+space'],
+    ['nextTab', 'Next tab'],
+    ['prevTab', 'Previous tab'],
+    ['newTab', 'Create Part Studio'],
+    ['importTab', 'Import into a new tab'],
   ]),
-  ...S('Part Studio', 'Features', [
-    ['sketch', 'Sketch', 'shift+s'],
-    ['extrude', 'Extrude', 'shift+e'],
-    ['revolve', 'Revolve', 'shift+w'],
-    ['fillet', 'Fillet', 'shift+f'],
-  ]),
+  ...F('Features', ['sketch', 'extrude', 'revolve', 'sweep', 'loft', 'thicken', 'enclose', 'fillet', 'faceBlend', 'chamfer', 'draft', 'bodyDraft', 'rib', 'shell', 'hole', 'thread'], {
+    sketch: 'shift+s',
+    extrude: 'shift+e',
+    revolve: 'shift+w',
+    fillet: 'shift+f',
+  }),
+  ...F('Patterns', ['linearPattern', 'circularPattern', 'curvePattern', 'mirror']),
+  ...F('Change parts', ['boolean', 'split', 'transform', 'wrap', 'decal', 'deletePart']),
+  ...F('Change faces', ['moveFace', 'modifyFillet', 'deleteFace', 'replaceFace']),
+  ...F('Surfaces', ['offsetSurface', 'boundarySurface', 'fill', 'extendSurface', 'ruledSurface', 'mutualTrim']),
+  ...F('Planes and curves', ['plane', 'mateConnector', 'helix', 'fitSpline', 'projectedCurve', 'bridgingCurve', 'compositeCurve', 'intersectionCurve', 'trimCurve', 'isocline', 'offsetCurve', 'isoparametricCurve', 'routingCurve']),
+  ...F('Frames', ['frame', 'frameTrim', 'gusset', 'endCap']),
+  ...F('Sheet metal', ['sheetMetal', 'flange', 'hem', 'tab', 'bend', 'jog']),
   ...S('Part Studio', 'Feature list', [
     ['toggleSketches', 'Hide/show sketches', 'shift+h'],
+    ['edit', 'Edit selection'],
+    ['suppress', 'Suppress/unsuppress selection'],
+    ['toFolder', 'Add selection to folder'],
+    ['rollHere', 'Roll to selection'],
+    ['rollEnd', 'Roll to end'],
+    ['dependencies', 'Show dependencies'],
+    ['times', 'Regeneration times'],
+    ['list', 'Hide/show feature list'],
     ['barUp', 'Move rollback bar up (bar selected)', 'up'],
     ['barDown', 'Move rollback bar down (bar selected)', 'down'],
   ]),
@@ -53,13 +100,22 @@ export const SHORTCUTS: Shortcut[] = [
     ['top', 'Top view', 'shift+5'],
     ['bottom', 'Bottom view', 'shift+6'],
     ['iso', 'Isometric view', 'shift+7'],
+    ['dimetric', 'Dimetric view'],
+    ['trimetric', 'Trimetric view'],
     ['normal', 'View normal to', 'n'],
+  ]),
+  ...S('3D view', 'Look', [
+    ['shadedEdges', 'Shaded with edges'],
+    ['shaded', 'Shaded without edges'],
+    ['wireframe', 'Wireframe'],
+    ['perspective', 'Perspective view'],
   ]),
   ...S('3D view', 'Zoom', [
     ['fit', 'Zoom to fit', 'f'],
     ['zoomWindow', 'Zoom to window', 'w'],
     ['zoomIn', 'Zoom in', 'shift+z'],
     ['zoomOut', 'Zoom out', 'z'],
+    ['zoomTo', 'Zoom to selection'],
   ]),
   ...S('3D view', 'Rotate and pan', [
     ['turnLeft', 'Rotate left', 'left'],
@@ -88,23 +144,57 @@ export const SHORTCUTS: Shortcut[] = [
     ['transparent', 'Make transparent', 'shift+t'],
     ['section', 'Section view', 'shift+x'],
   ]),
-  ...S('Sketch', 'Draw', [
+  ...S('Sketch', 'Lines and shapes', [
     ['line', 'Line', 'l'],
+    ['lineMid', 'Midpoint line'],
     ['tangentArc', 'Line/tangent arc switch', 'shift+a'],
     ['rectCorner', 'Corner rectangle', 'g'],
     ['rectCenter', 'Center point rectangle', 'r'],
-    ['circle', 'Center point circle', 'c'],
-    ['arc3pt', '3 point arc', 'a'],
+    ['rectAligned', 'Aligned rectangle'],
+    ['polygon', 'Inscribed polygon'],
+    ['polygonOuter', 'Circumscribed polygon'],
+    ['slot', 'Slot'],
     ['point', 'Point', 'shift+s'],
-    ['construction', 'Toggle construction', 'q'],
-    ['use', 'Use', 'u'],
+    ['text', 'Text'],
+  ]),
+  ...S('Sketch', 'Circles, arcs and splines', [
+    ['circle', 'Center point circle', 'c'],
+    ['circle3', '3 point circle'],
+    ['ellipse', 'Ellipse'],
+    ['arc3pt', '3 point arc', 'a'],
+    ['arcTangent', 'Tangent arc'],
+    ['arcCenter', 'Center point arc'],
+    ['arcElliptical', 'Elliptical arc'],
+    ['conic', 'Conic'],
+    ['spline', 'Spline'],
+    ['bezier', 'Bezier'],
+    ['splinePoint', 'Spline control point'],
   ]),
   ...S('Sketch', 'Change', [
     ['dimension', 'Dimension', 'd'],
+    ['construction', 'Toggle construction', 'q'],
     ['trim', 'Trim', 'm'],
     ['extend', 'Extend', 'x'],
+    ['t.split', 'Split'],
     ['offset', 'Offset', 'o'],
     ['sketchFillet', 'Sketch fillet', 'shift+f'],
+    ['sketchChamfer', 'Sketch chamfer'],
+    ['t.mirror', 'Mirror sketch'],
+    ['patternLinear', 'Linear pattern'],
+    ['patternCircular', 'Circular pattern'],
+    ['t.transform', 'Transform'],
+  ]),
+  ...S('Sketch', 'Insert', [
+    ['use', 'Use', 'u'],
+    ['intersect', 'Intersection'],
+    ['insertDrawing', 'Insert DXF or SVG'],
+    ['insertImage', 'Insert image'],
+  ]),
+  ...S('Sketch', 'Show', [
+    ['showConstraints', 'Hide/show constraints'],
+    ['showExpressions', 'Hide/show expressions'],
+    ['profileInspector', 'Profile inspector'],
+    ['constraintManager', 'Constraint manager'],
   ]),
   ...S('Sketch', 'Constraints', [
     ['c.coincident', 'Coincident', 'i'],
@@ -129,20 +219,74 @@ const NAMED: Record<string, string> = { ' ': 'space', escape: 'esc', arrowleft: 
 export function comboOf(e: KeyboardEvent): string {
   let k = e.key.toLowerCase();
   // With Shift a digit or sign key types something else, which differs between keyboards.
-  const code = e.code.match(/^(?:Digit|Numpad)(\d)$/)?.[1] ?? ({ Slash: '/', BracketLeft: '[', BracketRight: ']', Backquote: '`' } as Record<string, string>)[e.code];
+  const code = e.code.match(/^(?:Digit|Numpad)(\d)$/)?.[1] ?? ({ Slash: '/', BracketLeft: '[', BracketRight: ']', Backquote: '`', Equal: '=', Minus: '-', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Backslash: '\\' } as Record<string, string>)[e.code];
   if (code && (e.shiftKey || e.altKey || k === 'dead')) k = code;
   k = NAMED[k] ?? k;
   return `${e.ctrlKey || e.metaKey ? 'ctrl+' : ''}${e.altKey ? 'alt+' : ''}${e.shiftKey ? 'shift+' : ''}${k}`;
 }
 
+/* What somebody changed, by id; an empty list switches a key off. It lives on the server, so that every computer has
+   the same keys, and in the browser, so that they are there from the first moment. */
+export type OwnKeys = Record<string, string[]>;
+const STORE = 'solidshape.keys';
+let own: OwnKeys = {};
+try {
+  own = JSON.parse(localStorage.getItem(STORE) || '{}');
+} catch {
+  // Kept as Onshape has them.
+}
+const watchers = new Set<() => void>();
+export const ownKeys = (): OwnKeys => own;
+export function setOwnKeys(next: OwnKeys) {
+  if (JSON.stringify(next) === JSON.stringify(own)) return;
+  own = next;
+  try {
+    localStorage.setItem(STORE, JSON.stringify(own));
+  } catch {
+    // Private windows keep nothing.
+  }
+  for (const w of watchers) w();
+}
+/** Draws a component again when keys change. */
+export const useKeys = (): OwnKeys =>
+  useSyncExternalStore((w) => {
+    watchers.add(w);
+    return () => watchers.delete(w);
+  }, ownKeys);
+
+const byId = new Map(SHORTCUTS.map((s) => [s.id, s]));
+const now = (s: Shortcut): string[] => own[s.id] ?? s.keys;
 /** The keys of a shortcut as they are now. */
-export const keysOf = (id: string): string[] => SHORTCUTS.find((s) => s.id === id)?.keys ?? [];
+export const keysOf = (id: string): string[] => {
+  const s = byId.get(id);
+  return s ? now(s) : [];
+};
 /** Its first key, for menus. */
 export const keyOf = (id: string): string | undefined => keysOf(id)[0];
+/** "Extrude (shift+e)", or only the name if it has no key. */
+export const tipOf = (label: string, id: string): string => (keyOf(id) ? `${label} (${keyOf(id)})` : label);
 
 /** What a key press does, given which sections apply; an earlier section wins. */
 export function actionsOf(combo: string, sections: Array<Shortcut['section']>): string[] {
-  return SHORTCUTS.filter((s) => sections.includes(s.section) && s.keys.includes(combo))
+  return SHORTCUTS.filter((s) => sections.includes(s.section) && now(s).includes(combo))
     .sort((a, b) => sections.indexOf(a.section) - sections.indexOf(b.section))
     .map((s) => s.id);
 }
+
+/** Other actions that answer to the same key at the same time. A sketch has its own keys, which go before the others. */
+export function clashes(s: Shortcut, combo: string): Shortcut[] {
+  if (s.fixed) return [];
+  return SHORTCUTS.filter((o) => o !== s && (!o.fixed || o.section === 'General') && (o.section === 'Sketch') === (s.section === 'Sketch') && now(o).includes(combo));
+}
+
+/** Why a key cannot be used, if so. */
+export function refused(combo: string): string | null {
+  if (['enter', 'esc', 'shift+enter', 'tab', 'shift+tab'].includes(combo)) return 'This key is needed for dialogs.';
+  if (/^ctrl\+(shift\+)?[ntw]$/.test(combo) || combo === 'ctrl+tab' || combo === 'alt+f4') return 'The browser keeps this one for itself.';
+  if (/^(ctrl\+)?[0-9.]$|^-$/.test(combo) && !combo.startsWith('ctrl')) return 'Numbers go into the size boxes of a sketch.';
+  if (/^ctrl\+[acvx]$/.test(combo)) return 'This one copies and pastes text.';
+  return null;
+}
+
+/** The shortcut of a sketch tool. A few share their name with a feature. */
+export const toolId = (tool: string): string => (byId.has(`t.${tool}`) ? `t.${tool}` : tool);

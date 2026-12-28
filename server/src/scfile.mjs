@@ -82,6 +82,21 @@ export async function compact(file, data) {
   return { mark: mark.digest('hex').slice(0, 20), data: pack(entries, data) };
 }
 
+/** Tells designs apart by what is in them, not by the name they were saved under or the studio's own data. */
+export async function gist(file) {
+  const mark = crypto.createHash('sha1');
+  for (const e of directory(await fs.promises.readFile(file)).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    if (e.name.startsWith('cache/') || e.name === OWN) continue;
+    let sum = e.head.readUInt32LE(16);
+    if (e.name === 'document.json') {
+      const { name, ...rest } = JSON.parse(unpack(e).toString('utf8'));
+      sum = zlib.crc32(JSON.stringify(rest));
+    }
+    mark.update(`${e.name}:${sum};`);
+  }
+  return mark.digest('hex');
+}
+
 /** The old file stays whole until the new one is complete. */
 export async function writeWhole(to, data) {
   const part = `${to}.part`;

@@ -275,6 +275,9 @@ export interface AppState {
     units: string;
     undo: number;
     redo: number;
+    /** Whether there is something to undo or redo, in the engine or in the history. */
+    canUndo: boolean;
+    canRedo: boolean;
     marker: number;
     defaultProjectsDir: string;
     /** The older state on screen, if it is not the current one. */

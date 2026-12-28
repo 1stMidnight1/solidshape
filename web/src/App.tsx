@@ -62,7 +62,7 @@ import { NO_CUT, type Cut, type SceneTheme } from './viewer/scene';
 const EMPTY: AppState = {
   seq: 0,
   engine: { connected: false, version: '', backend: 'solidcraft-cli' },
-  doc: { name: 'Untitled document', path: null, dirty: false, revision: 0, units: 'mm', undo: 0, redo: 0, marker: 0, defaultProjectsDir: '' },
+  doc: { name: 'Untitled document', path: null, dirty: false, revision: 0, units: 'mm', undo: 0, redo: 0, canUndo: false, canRedo: false, marker: 0, defaultProjectsDir: '' },
   tabs: [{ id: 'ps-1', key: '', name: 'Part Studio 1', type: 'part-studio', vars: [], from: [], configs: [], parts: [] }],
   activeTabId: 'ps-1',
   activeSketch: null,
@@ -1466,8 +1466,8 @@ export const App: React.FC = () => {
   };
   const openMenu = (x: number, y: number, entries: MenuEntry[]) => setMenu({ x, y, entries });
   const history = {
-    canUndo: state.doc.undo > 0,
-    canRedo: state.doc.redo > 0,
+    canUndo: state.doc.canUndo,
+    canRedo: state.doc.canRedo,
     onUndo: () => void run('edit.undo').catch(fail),
     onRedo: () => void run('edit.redo').catch(fail),
     onOpenMenu: openMenu,

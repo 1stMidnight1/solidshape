@@ -103,8 +103,8 @@ export class History {
     if (what) await this.add(what);
   }
   async add(what) {
-    const { studios, active, units } = this.now;
-    const entry = { id: (this.entries.at(-1)?.id ?? 0) + 1, t: Date.now(), what, studios, active, units };
+    const { studios, active, units, undo } = this.now;
+    const entry = { id: (this.entries.at(-1)?.id ?? 0) + 1, t: Date.now(), what, studios, active, units, undo };
     this.entries.push(entry);
     await this.append(entry);
     if (entry.id % 100 === 0) await this.thin();
@@ -117,6 +117,46 @@ export class History {
   async opened() {
     await fs.promises.mkdir(this.dir, { recursive: true });
     await writeWhole(path.join(this.dir, 'open.json'), JSON.stringify({ doc: this.doc }));
+  }
+
+  /**
+   * The states of a studio that undo goes back through, the present one last.
+   *
+   * The engine forgets its undo steps when another studio is opened; the history has them all, but also what was
+   * undone since. So each line says in `undo` how many steps the engine had then and since which `load` of the studio,
+   * and when undo itself went back by means of the history, `to` which line.
+   */
+  trail(key) {
+    const last = this.entries.at(-1)?.id;
+    if (this.trails?.last !== last || this.trails.doc !== this.doc) this.trails = { last, doc: this.doc, of: new Map() };
+    let stack = this.trails.of.get(key);
+    if (stack) return stack;
+    stack = [];
+    const loads = new Set();
+    for (const e of this.entries) {
+      const s = e.studios.find((x) => x.key === key);
+      if (!s || (stack.length && e.studios[e.active] !== s)) continue;
+      const { load = null, depth = 0, to = null } = e.undo ?? {};
+      const there = to == null ? null : this.entries.find((x) => x.id === to);
+      if (there) {
+        const at = stack.indexOf(there);
+        if (at < 0) stack.push(there);
+        else stack.length = at + 1;
+      } else if (load && loads.has(load)) {
+        // The engine counts no further than about a hundred steps.
+        while (stack.at(-1)?.undo?.load === load && (stack.at(-1).undo.depth > depth || (stack.at(-1).undo.depth === depth && depth < 100))) stack.pop();
+        if (depth || !stack.length) stack.push(e);
+      } else {
+        // Lines from before there was `undo` are told apart by what they hold.
+        const mark = (x) => x.studios.find((y) => y.key === key).mark;
+        const at = load ? -1 : stack.findIndex((x) => mark(x) === s.mark);
+        if (at < 0) stack.push(e);
+        else stack.length = at + 1;
+      }
+      if (load) loads.add(load);
+    }
+    this.trails.of.set(key, stack);
+    return stack;
   }
 
   /** Names a state, or takes its name away with null. */

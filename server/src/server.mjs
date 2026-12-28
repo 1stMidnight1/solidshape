@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { PARAMETERS, WHOLE, SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
-import { readOwn, writeWithDrawings, writeWithOwn } from './scfile.mjs';
+import { gist, readOwn, writeWithDrawings, writeWithOwn } from './scfile.mjs';
 import { Shape, Slots, allShapes, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile } from './cache.mjs';
 import { classifyBodyGeometry, guessGeometry, readStl, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
@@ -121,7 +121,7 @@ function freshTabMeta() {
 const TAB_NAMES = { 'part-studio': 'Part Studio', assembly: 'Assembly', drawing: 'Drawing', 'variable-studio': 'Variable Studio' };
 /** A tab. The `id` is new every time a document is opened; the `key` stays, for whatever points at the tab. */
 function makeTab({ id = `ps-${Date.now()}`, name = 'Part Studio 1', type, key, ...rest } = {}) {
-  return { id, key: key || crypto.randomUUID().slice(0, 8), name, type: type || 'part-studio', filePath: null, meta: freshTabMeta(), ...rest };
+  return { id, key: key || crypto.randomUUID().slice(0, 8), name, type: type || 'part-studio', filePath: null, meta: freshTabMeta(), load: crypto.randomUUID().slice(0, 8), ...rest };
 }
 
 const metaState = {
@@ -262,6 +262,8 @@ async function loadTab(tab) {
     await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
   }
   const design = await bridge.inspect();
+  tab.load = crypto.randomUUID().slice(0, 8);
+  tab.to = null;
   tab.savedRevision = tab.revAt = design?.revision ?? null;
   tab.loaded = { file: tab.filePath, revision: design?.revision };
   tab.known = known(design);
@@ -502,6 +504,7 @@ async function noteState() {
     units: metaState.units,
     dirty: !metaState.currentFilePath || isChanged(tab, await bridge.inspect()) || metaState.tabs.some((t) => t.unsaved),
     active: metaState.tabs.indexOf(tab),
+    undo: { load: tab.load, depth: design?.undo ?? 0, ...(tab.to != null && !design?.undo ? { to: tab.to } : {}) },
   };
   return async () => {
     await written;
@@ -606,6 +609,58 @@ async function loadStudios(entry) {
     throw e;
   }
   dropSnapshots(was.tabs);
+}
+
+/** Whether undo or redo can go on through the history where the engine knows no further. */
+const canTravel = (way, design) => !metaState.viewing && openSketch == null && !(way < 0 ? design?.undo : design?.undo || design?.redo) && (way < 0 ? history.trail(activeTab().key).length > 1 : Boolean(activeTab().ahead?.length));
+/** What of the studio's own data belongs to the model rather than to how it is looked at. */
+const looksOf = ({ props, composites, bodyColors, bodyOpacity }) => JSON.stringify([props, composites, bodyColors, bodyOpacity]);
+/** Undo and redo by means of the history: the open studio goes to the state before or after, with the others as they are. */
+async function travel(way) {
+  const tab = activeTab();
+  await settle();
+  const trail = history.trail(tab.key);
+  const ahead = tab.ahead || [];
+  // The present state is the last of the trail.
+  const list = way < 0 ? trail.slice(0, -1).reverse() : ahead.map((id) => history.entries.find((e) => e.id === id)).filter(Boolean);
+  await saveActiveTabSnapshot();
+  const was = { file: tab.filePath, meta: tab.meta, facts: factsOf(tab) };
+  const before = [await gist(tab.filePath), looksOf(tab.meta)].join();
+  const back = `${tab.filePath}.was`;
+  fs.copyFileSync(tab.filePath, back);
+  try {
+    for (const [i, entry] of list.entries()) {
+      const s = entry.studios.find((x) => x.key === tab.key);
+      const file = s.mark && history.file(s.mark);
+      if (!file || !fs.existsSync(file)) continue;
+      const { name, type, key, ...facts } = { ...factsOf(s) };
+      fs.copyFileSync(file, tabSnapshotPath(tab.id));
+      Object.assign(tab, facts, { filePath: tabSnapshotPath(tab.id), metaPending: true, mark: s.mark });
+      // The others may have been told of a new name for a part that now has its old one.
+      for (const t of metaState.tabs)
+        for (const [id, p] of Object.entries(t.picks || {})) {
+          const then = p.key === tab.key && entry.studios.find((x) => x.key === t.key)?.picks?.[id];
+          if (then) p.parts = then.parts;
+        }
+      await showTab(tab);
+      const now = [await gist(tab.filePath), looksOf(tab.meta)].join();
+      // Only what it takes from other studios was different, or how it was looked at.
+      if (now === before && i < list.length - 1) continue;
+      if (now === before) break;
+      tab.to = entry.id;
+      tab.ahead = way < 0 ? [...trail.slice(trail.indexOf(entry) + 1).map((e) => e.id), ...ahead] : ahead.slice(ahead.indexOf(entry.id) + 1);
+      tab.unsaved = true;
+      return true;
+    }
+    // There was no other state to go to.
+    fs.copyFileSync(back, was.file);
+    Object.assign(tab, was.facts, { filePath: was.file, meta: was.meta, metaPending: false, mark: null });
+    await loadTab(tab);
+    if (way > 0) tab.ahead = null;
+    return false;
+  } finally {
+    fs.rmSync(back, { force: true });
+  }
 }
 
 /** Goes on where the document in `history` was left. */
@@ -1438,6 +1493,8 @@ async function collectFullState(exact = false) {
   if (design?.units) metaState.units = design.units;
   const meta = tm();
   meta.undoDepth = design?.undo ?? 0;
+  // A change of its own takes the place of what was undone.
+  if (meta.undoDepth) activeTab().ahead = null;
   // What was undone and has been replaced by a new step can't be redone.
   if (!design?.redo) meta.gestures = meta.gestures.filter(([, to]) => to <= meta.undoDepth);
   // Asked first: reading the planes below syncs the preview file, which moves the revision on.
@@ -1550,6 +1607,8 @@ async function collectFullState(exact = false) {
       units: design?.units || metaState.units,
       undo: design?.undo ?? 0,
       redo: design?.redo ?? 0,
+      canUndo: Boolean(design?.undo) || canTravel(-1, design),
+      canRedo: Boolean(design?.redo) || canTravel(1, design),
       marker: design?.marker ?? 0,
       defaultProjectsDir: metaState.defaultProjectsDir,
       viewing: metaState.viewing,
@@ -2535,6 +2594,16 @@ const server = http.createServer(async (req, res) => {
           const [, sid, ids] = adopted;
           tm().used[sid] = (tm().used[sid] || []).filter((id) => !ids.includes(id));
           return { result: {}, state: await collectFullState() };
+        }
+        if (/^edit\.(undo|redo)$/.test(command)) {
+          const design = await bridge.inspect();
+          const way = command === 'edit.undo' ? -1 : 1;
+          if (!design?.[way < 0 ? 'undo' : 'redo'] && canTravel(way, design)) {
+            const went = await travel(way);
+            if (went) tellOf(command, params);
+            else told.delete(way < 0 ? 'Undo' : 'Redo');
+            return { result: {}, state: await collectFullState() };
+          }
         }
         // Parts of a feature come and go with it.
         if (/^timeline\.(delete|suppress|group|move_many)$/.test(command)) {

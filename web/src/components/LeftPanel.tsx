@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { steady } from '../steady';
 import { Icon } from '../icons';
 import { FEATURES } from '../features/defs';
 import type { BodySnapshot, FolderItem, SelectionItem, TimelineItem } from '../types';
@@ -88,7 +89,7 @@ interface Landing {
   y: number;
 }
 
-export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
+const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
   const [filter, setFilter] = useState('');
   const [open, setOpen] = useState(true);
   const [shut, setShut] = useState<Set<string>>(new Set());
@@ -523,3 +524,4 @@ export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
     </aside>
   );
 };
+export const LeftPanel = steady(LeftPanelView);

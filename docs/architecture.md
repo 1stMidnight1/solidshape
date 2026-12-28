@@ -100,13 +100,25 @@ A feature whose values were measured from other geometry (`follow.ts`, `isWorked
 
 After a change only what is new is read from the engine and sent to the browser (`server/src/cache.mjs`):
 
-- **Marks.** The engine's timeline notes how long each feature took to build. That number is new when the feature is built again and comes back with undo. Marks of the features behind a part, along with its size, area and centre, tell whether the part still is the one read before. A file does not keep the times, so the marks are remembered per file.
+- **Marks.** The engine's timeline notes how long each feature took to build. That number is new when the feature is built again and comes back with undo. Marks of the features behind a part, along with its place among the parts those features made, tell whether the part still is the one read before. A file does not keep the times, so the marks are remembered per file.
 - **Shapes.** The triangles, edges and faces of a part are a `Shape`: written to JSON once, and in a state only a number. Details of sketches work the same way. Up to 150 million characters are kept, those not used longest go first.
 - **Browsers.** Each window has an id (`X-Browser`, or `?browser=` on the WebSocket). An answer adds `shapes` with only the ones that window lacks; `unpack` in `web/src/api.ts` puts them back, and asks `/api/shapes` for any it is missing. The window that made a change gets the state in its answer, the others over the WebSocket. `seq` keeps an older state from replacing a newer one.
-- **Previews** measure only parts the document does not have yet.
 - **Large parts.** `model.mesh` refuses more than 16,384 triangles; those parts are read from an STL file instead.
 - **Remote clients** get answers and app files compressed. The computer itself gets them as they are, which is faster there. `x-forwarded-for` tells clients behind `tailscale serve` from local ones.
-- **In the viewport** a part that did not change keeps its geometry on the graphics card, and picking tests boxes of 64 triangles before the triangles themselves.
+- **New version.** The server names the app's script when a window connects. A window running another one reloads itself, once.
+- **In the viewport** a part that did not change keeps its geometry on the graphics card, and picking tests boxes of 64 triangles before the triangles themselves. Materials, compiled shaders and label pictures are shared and kept (`scene.ts`). The panels around it are drawn again only when what they show is different (`steady.tsx`).
+
+## Keeping it quick
+
+The engine needs about 1.5 ms for a message however small, and 3–15 ms for an ordinary change. Nearly everything else that can take time is arranged around it:
+
+- **One message.** A change and all questions about the design after it go to the engine together (`lookAfter`, `run`). Answers are remembered until the next change (`memo`).
+- **Two engines** (`server/src/twin.mjs`). Every change is made in both at the same time. Previews run in the second and are taken back with undo; history and files are written from it. Before use the two are compared, and if they ever differ the second loads the document again. `SOLIDSHAPE_DEBUG=1` prints why.
+- **Previews come twice.** First as triangles, with faces and edges guessed from them (`guessGeometry`); once the values stay the same for 50 ms, with the real ones. When the dialog is accepted with the values on screen, those shapes are taken over and not read again.
+- **Detailed parts are shown before they are read.** Real faces, edges and sizes cost 1–3 ms per face. Parts that would take more than 40 ms arrive as triangles marked `rough`, and `refine` reads the rest in steps of 40 ms, so that it never holds up the next change. Until then a part marked `rough` cannot be selected.
+- **Start-up.** Writing a part to a file for the first time takes the engine a second, so both do it once when the server starts (`warmUp`).
+
+What is left for heavy parts is the engine's own time: cutting through a plate with 240 holes takes it about half a second.
 
 ## Host and client
 

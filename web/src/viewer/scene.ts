@@ -64,8 +64,50 @@ const raw = (hex: string) => new THREE.Color().setStyle(hex, THREE.LinearSRGBCol
 /** Canvas width over height, shared by every shaded material. */
 const ASPECT = { value: 1.5 };
 
+/** Materials by what they look like. Nothing changes one after it was made, so whatever looks the same shares it. */
+const materials = new Map<string, THREE.Material>();
+const shared = new WeakSet<THREE.Material>();
+function material<M extends THREE.Material>(look: unknown[], make: () => M): M {
+  const key = JSON.stringify(look);
+  const hit = materials.get(key) as M | undefined;
+  if (hit) return hit;
+  if (materials.size > 400) materials.clear();
+  const made = make();
+  shared.add(made);
+  materials.set(key, made);
+  return made;
+}
+const clipKey = (clip: THREE.Plane[] = NONE) => clip.map((p) => [p.normal.x, p.normal.y, p.normal.z, p.constant]);
+
+/** What a preview volume is drawn in: first where it is, then its colour. */
+type Pass = 'depth' | 'walls' | 'ends' | 'mark';
+function shaded(base: string, opacity: number, clip: THREE.Plane[], pass?: Pass): THREE.ShaderMaterial {
+  return material(['shaded', base, opacity, clipKey(clip), pass], () => {
+    const mat = shade(base, opacity, clip, pass === 'mark' ? 0.33 : 0);
+    if (!pass) return mat;
+    mat.transparent = true;
+    mat.depthWrite = pass === 'depth';
+    if (pass === 'mark') {
+      mat.polygonOffsetFactor = 0.5;
+      mat.polygonOffsetUnits = 1;
+      return mat;
+    }
+    mat.colorWrite = pass !== 'depth';
+    if (pass === 'depth') {
+      mat.stencilWrite = true;
+      mat.stencilRef = 1;
+      mat.stencilZPass = THREE.ReplaceStencilOp;
+    }
+    if (pass === 'ends') {
+      covered(mat);
+      mat.depthFunc = THREE.AlwaysDepth;
+    }
+    return mat;
+  });
+}
+
 /** Part shading as sampled from Onshape: a light fixed to the camera, up and to the right. */
-function shaded(base: string, opacity: number, clip: THREE.Plane[], soft = 0): THREE.ShaderMaterial {
+function shade(base: string, opacity: number, clip: THREE.Plane[], soft: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { base: { value: raw(base) }, opacity: { value: opacity }, aspect: ASPECT, soft: { value: soft } },
     vertexShader: `
@@ -204,16 +246,34 @@ interface LineOpts {
   covered?: boolean;
   /** Painted onto the background before the parts, so it never tints them. */
   under?: boolean;
+  /** The points belong to a part: they stay on the graphics card as long as its shape does. */
+  kept?: boolean;
 }
+const partLines = new WeakMap<number[], LineSegmentsGeometry>();
 function fatLines(pos: number[], color: string, o: LineOpts = {}): LineSegments2 | null {
   if (!pos.length) return null;
-  const geo = new LineSegmentsGeometry();
-  geo.setPositions(pos);
+  let geo = o.kept ? partLines.get(pos) : undefined;
+  if (!geo) {
+    geo = new LineSegmentsGeometry();
+    geo.setPositions(pos);
+    if (o.kept) partLines.set(pos, geo);
+  }
+  const { order, late, kept, ...look } = o;
+  // Anything drawn over the model has to wait for the see-through volumes.
+  const over = Boolean(late) || (order ?? 5) >= 8;
+  const mat = material(['line', color, over, { ...look, clip: clipKey(o.clip) }], () => lineMaterial(color, o, over));
+  const line = new LineSegments2(geo, mat);
+  if (o.dashed) line.computeLineDistances();
+  line.userData.shared = Boolean(kept);
+  line.renderOrder = order ?? 5;
+  line.frustumCulled = false;
+  return line;
+}
+function lineMaterial(color: string, o: LineOpts, over: boolean): LineMaterial {
   const mat = new LineMaterial({
     color: new THREE.Color(color),
     linewidth: o.width ?? 1.3,
-    // Anything drawn over the model has to wait for the see-through volumes.
-    transparent: (o.opacity ?? 1) < 1 || Boolean(o.through) || Boolean(o.late) || (o.order ?? 5) >= 8,
+    transparent: (o.opacity ?? 1) < 1 || Boolean(o.through) || over,
     opacity: o.opacity ?? 1,
     depthTest: !o.through,
     depthWrite: false,
@@ -223,11 +283,7 @@ function fatLines(pos: number[], color: string, o: LineOpts = {}): LineSegments2
     clippingPlanes: o.clip ?? [],
   });
   if (o.covered) covered(mat);
-  const line = new LineSegments2(geo, mat);
-  if (o.dashed) line.computeLineDistances();
-  line.renderOrder = o.order ?? 5;
-  line.frustumCulled = false;
-  return line;
+  return mat;
 }
 
 /** Shows a material only where the nearest thing is a preview volume (see setGhosts). */
@@ -246,24 +302,17 @@ function lift(line: LineSegments2 | null): LineSegments2 | null {
 }
 
 function flatFill(geo: THREE.BufferGeometry, color: string, opacity: number, o: LineOpts = {}): THREE.Mesh {
-  const mesh = new THREE.Mesh(
-    geo,
-    new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      depthTest: !o.through,
-      clippingPlanes: o.clip ?? [],
-    })
-  );
-  if (o.covered) covered(mesh.material);
-  if (o.under) {
-    // three.js draws everything marked transparent after the solid parts, whatever its order.
-    mesh.material.transparent = false;
-    mesh.material.blending = THREE.CustomBlending;
-  }
+  const mat = material(['fill', color, opacity, o.through, o.covered, o.under, clipKey(o.clip)], () => {
+    const m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, depthTest: !o.through, clippingPlanes: o.clip ?? [] });
+    if (o.covered) covered(m);
+    if (o.under) {
+      // three.js draws everything marked transparent after the solid parts, whatever its order.
+      m.transparent = false;
+      m.blending = THREE.CustomBlending;
+    }
+    return m;
+  });
+  const mesh = new THREE.Mesh(geo, mat);
   mesh.renderOrder = o.under ? -1 : o.order ?? 3;
   mesh.frustumCulled = false;
   return mesh;
@@ -310,7 +359,16 @@ function faceBoundary(m: BodyModel, test: (face: number) => boolean): number[] {
   return out;
 }
 
-function labelTexture(text: string): { tex: THREE.CanvasTexture; w: number; h: number } {
+type Label = { tex: THREE.CanvasTexture; w: number; h: number };
+/** Names are drawn once: the outline of an open sketch is made anew with every line. */
+const labels = new Map<string, Label>();
+function labelTexture(text: string): Label {
+  const hit = labels.get(text);
+  if (hit) return hit;
+  if (labels.size > 100) {
+    for (const l of labels.values()) l.tex.dispose();
+    labels.clear();
+  }
   const k = 4;
   const c = document.createElement('canvas');
   const font = `600 ${18.5 * k}px "Open Sans", "Segoe UI", Arial, sans-serif`;
@@ -327,7 +385,9 @@ function labelTexture(text: string): { tex: THREE.CanvasTexture; w: number; h: n
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
-  return { tex, w, h };
+  const made = { tex, w, h };
+  labels.set(text, made);
+  return made;
 }
 
 let discTexture: THREE.CanvasTexture | null = null;
@@ -381,8 +441,10 @@ export class StudioScene {
   private ghostModels: Array<{ m: BodyModel; edge: string; order?: number }> = [];
   private markOutlines: Array<{ layer: string; m: BodyModel; test: (f: number) => boolean; color: string; width: number }> = [];
   private seen = -1;
+  private viewed = -1;
   private lastQ = new THREE.Quaternion(9, 9, 9, 9);
   private lastPersp = false;
+  private shaders = new WeakSet<object>();
   dirty = true;
   cut: Cut = NO_CUT;
 
@@ -416,7 +478,8 @@ export class StudioScene {
       const mesh = o as THREE.Mesh;
       if (!mesh.userData.shared) mesh.geometry?.dispose();
       const mat = mesh.material as THREE.MeshBasicMaterial | undefined;
-      mat?.map?.dispose();
+      if (mat && shared.has(mat)) continue;
+      if (!mesh.userData.named) mat?.map?.dispose();
       mat?.dispose?.();
     }
     this.dirty = true;
@@ -458,10 +521,10 @@ export class StudioScene {
       }
       if (style !== 'shaded') {
         const line = style === 'wireframe' ? color : edge;
-        this.add('bodies', lift(fatLines(m.outline, line, { clip: cutsOf(this.cut, m), order: 4, opacity: opacity < 1 ? Math.max(0.35, opacity) : 1 })));
+        this.add('bodies', lift(fatLines(m.outline, line, { kept: true, clip: cutsOf(this.cut, m), order: 4, opacity: opacity < 1 ? Math.max(0.35, opacity) : 1 })));
         this.silhouetteModels.push({ m, edge: line });
       }
-      if (style !== 'wireframe') this.add('bodies', lift(fatLines(m.threads, edge, { clip: cutsOf(this.cut, m), order: 4, width: 1, opacity: 0.5 * opacity })));
+      if (style !== 'wireframe') this.add('bodies', lift(fatLines(m.threads, edge, { kept: true, clip: cutsOf(this.cut, m), order: 4, width: 1, opacity: 0.5 * opacity })));
     }
     if (this.cut.planes.length) this.addCaps(list, style, edge);
     this.tidy();
@@ -482,7 +545,7 @@ export class StudioScene {
         }
         if (this.cut.ghost) {
           const gone = plane.clone().negate();
-          this.add('bodies', fatLines(m.outline, '#e09a3c', { width: 1, order: 4.2, clip: [gone], opacity: 0.75 }));
+          this.add('bodies', fatLines(m.outline, '#e09a3c', { kept: true, width: 1, order: 4.2, clip: [gone], opacity: 0.75 }));
         }
       }
     }
@@ -510,29 +573,17 @@ export class StudioScene {
           .map((f) => f.index)
       );
       // Depth first, then colour: only the nearest faces and edges of the volume show.
-      for (const pass of ['depth', 'walls', 'ends']) {
+      for (const pass of ['depth', 'walls', 'ends'] as const) {
         const part = pass === 'depth' || !ends.size ? null : faceGeometry(m, (f) => ends.has(f) === (pass === 'ends'));
         if (pass === 'ends' && !part) continue;
         // The walls of a tool volume read denser than its ends: two of them lie behind each other.
         const solid = part && pass === 'walls' && !cut ? 1 - (1 - opacity) ** 1.7 : opacity;
-        const mesh = new THREE.Mesh(part ?? m.geometry, shaded(color, solid, cutsOf(this.cut, m)));
+        const mesh = new THREE.Mesh(part ?? m.geometry, shaded(color, solid, cutsOf(this.cut, m), pass));
         mesh.userData.shared = !part;
-        mesh.material.transparent = true;
-        mesh.material.colorWrite = pass !== 'depth';
-        mesh.material.depthWrite = pass === 'depth';
-        if (pass === 'depth') {
-          mesh.material.stencilWrite = true;
-          mesh.material.stencilRef = 1;
-          mesh.material.stencilZPass = THREE.ReplaceStencilOp;
-        }
-        if (pass === 'ends') {
-          covered(mesh.material);
-          mesh.material.depthFunc = THREE.AlwaysDepth;
-        }
         mesh.renderOrder = pass === 'depth' ? 6 : pass === 'walls' ? 6.5 : 6.8;
         this.add('ghosts', mesh);
       }
-      this.add('ghosts', lift(fatLines(m.outline, edge, { order: 6.55, clip: cutsOf(this.cut, m), opacity: 0.8 })));
+      this.add('ghosts', lift(fatLines(m.outline, edge, { kept: true, order: 6.55, clip: cutsOf(this.cut, m), opacity: 0.8 })));
       this.ghostModels.push({ m, edge, order: 6.55 });
     }
     this.tidy();
@@ -553,6 +604,7 @@ export class StudioScene {
       new THREE.PlaneGeometry(1, 1),
       new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false })
     );
+    mesh.userData.named = true;
     mesh.renderOrder = 5;
     mesh.frustumCulled = false;
     mesh.quaternion.setFromRotationMatrix(basis.matrix());
@@ -694,12 +746,7 @@ export class StudioScene {
     if (style === 'select' || style === 'dialog') {
       const g = faceGeometry(m, test);
       if (g) {
-        const mat = shaded(COLORS.select, style === 'select' ? 0.86 : 0.24, cutsOf(this.cut, m), 0.33);
-        mat.polygonOffsetFactor = 0.5;
-        mat.polygonOffsetUnits = 1;
-        mat.depthWrite = false;
-        mat.transparent = true;
-        const mesh = new THREE.Mesh(g, mat);
+        const mesh = new THREE.Mesh(g, shaded(COLORS.select, style === 'select' ? 0.86 : 0.24, cutsOf(this.cut, m), 'mark'));
         mesh.renderOrder = 3;
         this.add(layer, mesh);
       }
@@ -839,7 +886,9 @@ export class StudioScene {
     if (rig.version !== this.seen) {
       this.seen = rig.version;
       this.dirty = true;
-      if (rig.pose.q.angleTo(this.lastQ) > 1e-4 || !isFinite(this.lastQ.x) || this.lastQ.x > 8 || rig.perspective !== this.lastPersp || rig.perspective) {
+      const moved = rig.version !== this.viewed;
+      this.viewed = rig.version;
+      if (this.lastQ.x > 8 || rig.perspective !== this.lastPersp || (moved && (rig.perspective || rig.pose.q.angleTo(this.lastQ) > 1e-4))) {
         this.lastQ.copy(rig.pose.q);
         this.lastPersp = rig.perspective;
         this.updateSilhouettes();
@@ -869,6 +918,12 @@ export class StudioScene {
     if (!this.dirty) return;
     this.dirty = false;
     this.renderer.render(this.scene, rig.camera);
+    // three.js drops a shader with the last material that uses it, and building one again takes longer than all the rest.
+    for (const p of (this.renderer.info.programs ?? []) as Array<{ usedTimes: number }>) {
+      if (this.shaders.has(p)) continue;
+      this.shaders.add(p);
+      p.usedTimes++;
+    }
   }
 }
 

@@ -71,7 +71,11 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const [final, setFinal] = useState(false);
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
-  const abort = useRef<AbortController | null>(null);
+  /** The preview that is asked for next, whether one is on its way, and which dialog they are for. */
+  const waiting = useRef<(() => Promise<void>) | null>(null);
+  const running = useRef(false);
+  const era = useRef(0);
+  const quiet = useRef(0);
 
   const ctx = useMemo<Ctx>(
     () => ({ state, bodies: session?.base ?? state.bodies, editing: Boolean(session?.editing) }),
@@ -91,12 +95,15 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
 
   const stopPreview = useCallback(() => {
     seq.current++;
-    abort.current?.abort();
+    era.current++;
+    waiting.current = null;
+    window.clearTimeout(quiet.current);
     setPreview(null);
   }, []);
 
   // Live preview, rerun whenever what would be sent changes.
   const editing = session?.editing ?? null;
+  const naming = session?.name;
   const key = build ? JSON.stringify([build.command, build.params, build.before, build.steps, build.setup, build.iso, editing, final]) : '';
   useEffect(() => {
     if (!build) {
@@ -104,10 +111,8 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       return;
     }
     const mine = ++seq.current;
-    const ctrl = new AbortController();
-    const timer = window.setTimeout(() => {
-      abort.current?.abort();
-      abort.current = ctrl;
+    const now = era.current;
+    const ask = async () => {
       const tool = ['add', 'remove', 'intersect'].includes(build.op) && !final && 'operation' in build.params;
       const { targets, ...rest } = build.params;
       void targets;
@@ -117,10 +122,10 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         editing && !final && build.params.operation === 'new_body'
           ? ctx.state.bodies.find((b) => !before.has(b.name) && b.faces.some((f) => ownerFeature(f.name) === editing.id))?.name
           : undefined;
-      api
-        .previewFeature(
-          {
+      try {
+        const r = await api.previewFeature({
             command: build.command,
+            name: naming,
             params: own ? { ...build.params, body_name: own } : build.params,
             before: build.before,
             or: build.or,
@@ -130,21 +135,39 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
             finalPreview: final,
             iso: build.iso,
             ghost: tool ? { command: build.command, params: { ...rest, operation: 'new_body' } } : null,
-          },
-          ctrl.signal
-        )
-        .then((r) => {
-          if (mine !== seq.current || r.stale) return;
-          // The engine still holds the name for the rolled-back part and answers with "Part 1 (2)".
-          const made = own && r.created?.length === 1 ? r.created[0] : null;
-          const bodies = made ? r.bodies?.map((b) => (b.name === made ? { ...b, name: own! } : b)) : r.bodies;
-          setPreview({ ...r, bodies, created: made ? [own!] : r.created, op: build.op });
-        })
-        .catch((e) => {
-          if (mine === seq.current && e?.name !== 'AbortError') setPreview({ ok: false, error: e.message });
-        });
-    }, 40);
-    return () => window.clearTimeout(timer);
+          });
+        // While something is dragged, one that is a step behind still shows where it is going.
+        if (now !== era.current || r.stale || (mine !== seq.current && r.ok === false)) return;
+        // The engine still holds the name for the rolled-back part and answers with "Part 1 (2)".
+        const made = own && r.created?.length === 1 ? r.created[0] : null;
+        const named = (list: PreviewResponse['bodies']) => (made ? list?.map((b) => (b.name === made ? { ...b, name: own! } : b)) : list);
+        const shown = { ...r, bodies: named(r.bodies), created: made ? [own!] : r.created, op: build.op };
+        setPreview(shown);
+        if (!r.rough || mine !== seq.current) return;
+        // Once things are quiet it gets its exact faces and edges.
+        window.clearTimeout(quiet.current);
+        quiet.current = window.setTimeout(async () => {
+          if (mine !== seq.current || running.current) return;
+          const f = await api.finePreview().catch(() => null);
+          if (f?.bodies && mine === seq.current) setPreview((p) => (p === shown ? { ...shown, bodies: named(f.bodies) } : p));
+        }, 50);
+      } catch (e) {
+        if (mine === seq.current) setPreview({ ok: false, error: (e as Error).message });
+      }
+    };
+    // One at a time, always the newest: the next starts the moment the last is back.
+    waiting.current = ask;
+    if (!running.current) {
+      running.current = true;
+      void (async () => {
+        while (waiting.current) {
+          const next = waiting.current;
+          waiting.current = null;
+          await next();
+        }
+        running.current = false;
+      })();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
@@ -299,6 +322,8 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const accept = useCallback(async (): Promise<AppState | undefined> => {
     if (!session || !build || busy) return;
     setBusy(true);
+    waiting.current = null;
+    window.clearTimeout(quiet.current);
     try {
       const f = allFields(fields, session.values);
       lastSizes[session.kind] = {

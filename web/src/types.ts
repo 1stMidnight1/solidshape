@@ -44,6 +44,8 @@ export interface EdgePolyline {
 export interface BodySnapshot {
   name: string;
   volumeMm3: number | null;
+  /** Only its triangles are known so far; the real faces and edges follow. */
+  rough?: boolean;
   areaMm2: number | null;
   bounds: unknown;
   visible: boolean;
@@ -480,6 +482,8 @@ export interface PreviewRequest {
   or?: { command: string; params: Record<string, unknown> };
   steps?: Array<{ command: string; params: Record<string, unknown>; may?: boolean }>;
   setup?: Array<{ command: string; params: Record<string, unknown> }>;
+  /** What the feature will be called, so that the preview can become the feature. */
+  name?: string;
   editing?: { id: number; position: number } | null;
   finalPreview?: boolean;
   /** Isoparametric curves wanted on the faces it makes. */
@@ -502,6 +506,8 @@ export interface PreviewResponse {
   created?: string[];
   error?: string | null;
   warning?: string | null;
+  /** Its new parts are only triangles so far; `finePreview` gives them their faces and edges. */
+  rough?: boolean;
   /** What the request that produced this did; set by the client. */
   op?: PreviewOp;
 }

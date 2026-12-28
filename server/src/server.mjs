@@ -6,11 +6,12 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { WebSocketServer } from 'ws';
-import { SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
+import { WHOLE, SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
 import { readOwn, writeWithOwn } from './scfile.mjs';
 import { Shape, Slots, allShapes, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile } from './cache.mjs';
-import { classifyBodyGeometry, readStl } from './geometry.mjs';
+import { classifyBodyGeometry, guessGeometry, readStl } from './geometry.mjs';
+import { LOOK, Twin } from './twin.mjs';
 import { History } from './history.mjs';
 import { devices } from './device.mjs';
 import { exportModel } from './exports.mjs';
@@ -188,8 +189,16 @@ function tabSnapshotPath(tabId) {
 async function saveActiveTabSnapshot() {
   const snap = tabSnapshotPath(metaState.activeTabId);
   const tab = activeTab();
-  tab.unsaved ||= isChanged(tab, await bridge.inspect(false));
-  await writeStudio(snap, { ui: packTabMeta(tab.meta) });
+  const design = await bridge.inspect();
+  tab.unsaved ||= isChanged(tab, design);
+  const own = { ui: packTabMeta(tab.meta) };
+  // A studio that was only looked at is still what its file says.
+  const from = tab.loaded?.revision === design.revision && recallFile(tab.loaded.file) ? tab.loaded.file : null;
+  if (from) {
+    const marks = marksOf(bridge, design);
+    await writeWithOwn(from, snap, own);
+    rememberFile(snap, marks);
+  } else await writeStudio(snap, own);
   tab.filePath = snap;
   tab.mark = null;
 }
@@ -219,10 +228,10 @@ async function loadTab(tab) {
     await bridge.execute('file.new', {});
     await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
   }
-  const design = await bridge.inspect(false);
+  const design = await bridge.inspect();
   tab.savedRevision = design?.revision ?? null;
+  tab.loaded = { file: tab.filePath, revision: design?.revision };
   tab.known = known(design);
-  syncedPreviewKey = null;
 }
 
 /** Folder next to a document that holds its other part studios. */
@@ -256,7 +265,7 @@ async function saveDocument(target) {
   await writeStudio(target, { id: metaState.docId, ui: packTabMeta(tm()), studios });
   metaState.fileTime = fs.statSync(target).mtimeMs;
   for (const t of metaState.tabs) t.unsaved = false;
-  activeTab().savedRevision = (await bridge.inspect(false))?.revision ?? null;
+  activeTab().savedRevision = (await bridge.inspect())?.revision ?? null;
 }
 
 /** Names of files that hold a design; anything else is part of the name: "Bracket v1.2". */
@@ -319,12 +328,11 @@ async function openDocument(filePath) {
   metaState.currentFilePath = filePath;
   metaState.displayName = path.basename(filePath, path.extname(filePath));
   metaState.fileTime = fs.statSync(filePath).mtimeMs;
-  const design = await bridge.inspect(false);
+  const design = await bridge.inspect();
   if (design?.units) metaState.units = design.units;
   activeTab().savedRevision = design?.revision ?? null;
   activeTab().known = known(design);
   told.add('Open file');
-  syncedPreviewKey = null;
   return res;
 }
 
@@ -378,20 +386,21 @@ function describe(design) {
 }
 
 /**
- * Notes the state of the document; run between two engine jobs. The engine's part is the file that the next
- * preview needs anyway. What comes back does the writing, which nobody has to wait for.
+ * Notes the state of the document; run between two engine jobs. What comes back does the writing, which nobody
+ * has to wait for.
  */
 async function noteState() {
   clearTimeout(keepTimer);
   keepTimer = keepSince = null;
   if (metaState.viewing) return null;
-  const design = await bridge.inspect(false);
+  const design = await bridge.inspect();
   if (!history.now && metaState.tabs.length === 1 && !design?.timeline?.length) return null;
-  await syncPreviewFile();
   const tab = activeTab();
   const what = design?.active_sketch == null ? describe(design) : '';
   const copy = path.join(TAB_CACHE_DIR, `_keep-${++keepSeq}.sc`);
-  await fs.promises.copyFile(PREVIEW_SYNC_FILE, copy);
+  // The preview engine writes it, so nobody waits.
+  const { done } = await twin.start(() => previewBridge.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
+  const written = done.catch(() => bridge.runSerial(() => bridge.execute('file.save_as', { path: copy, overwrite: true })));
   const own = { ui: JSON.parse(JSON.stringify(packTabMeta(tab.meta))) };
   const tabs = metaState.tabs.map((t) => ({ t, name: t.name, type: t.type, mark: t.mark, file: t === tab ? copy : t.filePath }));
   const now = {
@@ -400,10 +409,11 @@ async function noteState() {
     path: metaState.currentFilePath,
     fileTime: metaState.fileTime,
     units: metaState.units,
-    dirty: !metaState.currentFilePath || isChanged(tab, await bridge.inspect(false)) || metaState.tabs.some((t) => t.unsaved),
+    dirty: !metaState.currentFilePath || isChanged(tab, await bridge.inspect()) || metaState.tabs.some((t) => t.unsaved),
     active: metaState.tabs.indexOf(tab),
   };
   return async () => {
+    await written;
     now.studios = [];
     for (const s of tabs) {
       let mark = s.t === tab ? null : s.mark;
@@ -448,7 +458,7 @@ let fileTimer = null;
 async function autoSave() {
   const file = metaState.currentFilePath;
   if (!prefs.autoSave || !file || metaState.viewing || openSketch != null) return false;
-  if (!isChanged(activeTab(), await bridge.inspect(false)) && !metaState.tabs.some((t) => t.unsaved)) return false;
+  if (!isChanged(activeTab(), await bridge.inspect()) && !metaState.tabs.some((t) => t.unsaved)) return false;
   // A file that someone else changed or moved is not touched without being asked.
   const time = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
   if (time == null || Math.abs(time - metaState.fileTime) > 1) {
@@ -537,9 +547,9 @@ let revived = 0;
 /** The engine went down with the document in it. Its last noted state is loaded again, or an earlier one if that keeps failing. */
 bridge.onLost = async () => {
   await bridge.start();
+  twin.forget();
   await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
   openSketch = null;
-  syncedPreviewKey = null;
   const back = revived++;
   const entry = back === 0 ? history.now : history.entries.at(-1 - back);
   if (entry) {
@@ -550,9 +560,7 @@ bridge.onLost = async () => {
   broadcast({ type: 'state', state: await collectFullState() });
   broadcast({ type: 'notice', text: 'The CAD engine stopped and was started again. Your document is back; only the very last change may be missing.' });
 };
-previewBridge.onLost = async () => {
-  syncedPreviewKey = null;
-};
+previewBridge.onLost = async () => twin.forget();
 
 /** Files that hold shapes without how they were made. */
 const SHAPES = /\.(step|stp|stl|3mf|obj)$/i;
@@ -569,15 +577,14 @@ async function freshDocument(name, units = metaState.units) {
 
 /** Brings the parts of a STEP or mesh file into the open studio, as one feature. */
 async function insertShape(file, called = path.basename(file)) {
-  const had = ((await bridge.inspect(false))?.bodies || []).map((b) => b.name);
-  const r = await bridge.execute(/\.st(e?)p$/i.test(file) ? 'file.insert_step' : 'file.insert_mesh', { path: file }, 600000).catch((e) => {
+  const had = ((await bridge.inspect())?.bodies || []).map((b) => b.name);
+  const r = await bridge.execute(/\.st(e?)p$/i.test(file) ? 'file.insert_step' : 'file.insert_mesh', { path: file }, { timeout: 600000 }).catch((e) => {
     const why = String(e.message).replaceAll(file, '').replace(/^[\s:]*(invalid input[\s:]*)?/i, '');
     throw new Error(`${called} could not be read: ${why}`);
   });
-  const n = ((await bridge.inspect(false))?.timeline || []).filter((t) => /^Import \d+$/.test(t.name)).length + 1;
+  const n = ((await bridge.inspect())?.timeline || []).filter((t) => /^Import \d+$/.test(t.name)).length + 1;
   await bridge.execute('timeline.rename', { feature: r.feature, name: `Import ${n}` }).catch(() => {});
   await nameParts(r.feature, had);
-  syncedPreviewKey = null;
 }
 
 /** Runs what replaces the whole document. If that fails, the old document comes back. */
@@ -622,50 +629,84 @@ const isCut = ({ cylinder: c }, t) => {
   return Math.hypot(...off.map((x, k) => x - along * t.axis[k])) < 1e-3;
 };
 
-/** The parts of the document as they were last read, by name and the features that made them. A preview starts from these. */
-let standing = new Map();
+/** Questions about the design after a change, asked along with it. */
+function lookAfter(command) {
+  const drawing = openSketch != null && /^sketch\./.test(command) && !/^sketch\.(create|create3d|finish|cancel|edit|open|redefine)$/.test(command);
+  if (drawing) return [WHOLE, ['parameters.list', {}], ['timeline.inspect', { features: [openSketch] }], ['sketch.inspect', {}]];
+  const opens = openSketch != null || /^sketch\.(create|create3d|edit|open|redefine)$/.test(command);
+  return [WHOLE, ['parameters.list', {}], ['timeline.inspect', { features: 'all' }], ['model.body_features', {}], ['model.threads', {}], ...(opens ? [['sketch.inspect', {}]] : [])];
+}
 
-async function snapshotBodiesFrom(targetBridge, includeHidden = false) {
-  const main = targetBridge === bridge;
-  const design = await targetBridge.inspect(main);
-  const bodyEntries = Array.isArray(design?.bodies) ? design.bodies : [];
-  const bodies = [];
-  const alone = bodyEntries.some((b) => tm().isolated?.includes(b.name ?? b)) ? tm().isolated : null;
-  const threaded = bodyEntries.length && design.timeline?.some((t) => /thread|hole/i.test(`${t.kind} ${t.type} ${t.command}`));
-  const threads = threaded ? (await targetBridge.execute('model.threads', {}).catch(() => null))?.threads || [] : [];
-  const marks = marksOf(targetBridge, design);
-  const makers = bodyEntries.length ? await makersOf(targetBridge, design, marks) : new Map();
-  const place = (name) => JSON.stringify([name, makers.get(name)?.map((id) => marks.get(id)), threads.filter((t) => t.body === name)]);
-  const measured = new Map();
-  if (!main) {
-    const fresh = bodyEntries.map((b) => b.name).filter((n) => !standing.has(place(n)));
-    const r = fresh.length ? await targetBridge.execute('inspect.measure', { bodies: fresh }).catch(() => targetBridge.inspect(true)) : null;
-    for (const b of r?.bodies || []) measured.set(b.name, b);
-  }
-  const now = new Map();
-  for (let b of bodyEntries) {
-    const { name } = b;
-    if (!name) continue;
-    const as = main ? null : standing.get(place(name));
-    if (as) {
-      bodies.push({ ...as, visible: includeHidden || isShown(name, alone), ...lookOf(name) });
-      continue;
+/**
+ * The parts in one of the engines. What was read before comes from memory, whichever engine it was read from.
+ * With `soon`, parts that take long to read come as their triangles only, marked `rough`. With `probe` nothing is
+ * read: `open` tells what would be.
+ */
+async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, { soon = false, probe = false } = {}) {
+  const design = await br.inspect();
+  const names = (design.bodies || []).map((b) => b.name).filter(Boolean);
+  if (!names.length) return { design, bodies: [], open: [] };
+  const alone = names.some((n) => tm().isolated?.includes(n)) ? tm().isolated : null;
+  const marks = twin.marks(br, design);
+  const { makers, threads } = await makersOf(br, design, marks);
+  // Parts go by the features they come from and their place among those with the same ones, since names change.
+  const keyOf = (made, own, at, marked) => JSON.stringify([metaState.activeTabId, made.map(marked), at, own]);
+  const taken = br === bridge ? twin.taken : null;
+  const found = new Map();
+  let open = [];
+  const look = () => {
+    const count = new Map();
+    open = [];
+    for (const name of names) {
+      const made = makers.get(name);
+      const own = threads.filter((t) => t.body === name).map(({ body, ...t }) => t);
+      if (!made?.length) {
+        open.push({ name, key: null, threads: own });
+        continue;
+      }
+      const at = count.get(made.join()) ?? 0;
+      count.set(made.join(), at + 1);
+      const key = keyOf(made, own, at, (id) => marks.get(id));
+      let known = findShape(key);
+      // The preview before this change has read it already.
+      const mine = taken && made.includes(taken.first);
+      const both = mine || (br === bridge && twin.ok && twin.opened);
+      if (!known && mine) {
+        known = findShape(keyOf(made, own, at, (id) => (id === taken.first ? taken.mark : marks.get(id))));
+        if (known) keepShape(key, known);
+      }
+      if (known) found.set(name, known);
+      else open.push({ name, key, threads: own, mine, both });
     }
-    b = measured.get(name) ?? b;
-    const own = threads.filter((t) => t.body === name);
-    const made = makers.get(name);
-    const key = made?.length ? JSON.stringify([b, made.map((id) => marks.get(id)), own]) : null;
-    let shape = key && findShape(key);
-    if (!shape) {
-      shape = await readShape(targetBridge, name, own);
-      if (key && shape !== NO_SHAPE) keepShape(key, shape);
+  };
+  look();
+  if (probe) return { design, open: open.map((b) => b.name) };
+  if (soon && open.length) {
+    const quick = async (list) => {
+      const missing = list.filter((b) => !roughs.has(b.key));
+      const have = new Map(list.map((b) => [b.key, roughs.get(b.key)]));
+      for (const [i, b] of (await readQuickly(br, missing)).entries()) have.set(missing[i].key, { ...b, rough: true });
+      for (const [key, body] of have) keepRough(key, body);
+      return list.map((b) => ({ ...have.get(b.key), name: b.name }));
+    };
+    for (const b of await quick(open.filter((b) => b.key && !faceCount.has(b.name)))) faceCount.set(b.name, b.shape.faces.length);
+    const slow = open.filter((b) => b.key);
+    if (slow.reduce((ms, b) => ms + readingTime(b.name), 0) > 40) {
+      for (const b of await quick(slow)) found.set(b.name, b);
+      open = open.filter((b) => !b.key);
     }
-    const body = { name, volumeMm3: b.volume_mm3 ?? null, areaMm2: b.area_mm2 ?? null, bounds: b.bbox ?? null, shape };
-    if (key) now.set(place(name), body);
-    bodies.push({ ...body, visible: includeHidden || isShown(name, alone), ...lookOf(name) });
   }
-  if (main) standing = now;
-  return { design, bodies };
+  // It is still being read.
+  if (reading && open.some((b) => b.mine)) {
+    await reading.catch(() => {});
+    look();
+  }
+  // Parts that are in both engines are read by both, half of them each.
+  const half = open.filter((b) => b.both).slice(0, open.length >> 1);
+  const rest = open.filter((b) => !half.includes(b));
+  const parts = await Promise.all([rest.length ? read(br, rest) : [], half.length ? previewBridge.runSerial(() => read(previewBridge, half)).catch(() => read(br, half)) : []]);
+  for (const b of parts.flat()) found.set(b.name, b);
+  return { design, open: [], bodies: names.map((name) => ({ ...found.get(name), name, visible: includeHidden || isShown(name, alone), ...lookOf(name) })) };
 }
 
 const isShown = (name, alone) => !tm().hiddenBodies.has(name) && (!alone || alone.includes(name));
@@ -679,36 +720,140 @@ async function largeMesh(br, name) {
   try {
     await br.execute('file.save_mesh', { path: file, bodies: [name], flat_faces: 'compact', curved_faces: 'chord' });
     return readStl(await fs.promises.readFile(file));
+  } catch {
+    return null;
   } finally {
     fs.rm(file, { force: true }, () => {});
   }
 }
 
-/** Mesh, faces and edges of a part. */
-async function readShape(br, name, threads) {
+/** Parts the engine did not hand over directly. */
+const tooLarge = new Set();
+/** Triangles of parts. They stay in the engine's memory until the next change, like its other answers. */
+async function readMeshes(br, names) {
+  const question = (body) => ['model.mesh', { body }];
+  const direct = names.filter((n) => !tooLarge.has(n));
+  const got = new Map((await br.ask(direct.map(question))).map((m, i) => [direct[i], m]));
+  for (const n of names) {
+    let mesh = got.get(n) ?? br.memo.get(question(n)[0] + JSON.stringify(question(n)[1]));
+    if (!mesh) {
+      tooLarge.add(n);
+      br.keep(question(n), (mesh = await largeMesh(br, n)));
+    }
+    got.set(n, mesh);
+  }
+  return names.map((n) => got.get(n));
+}
+
+/** Part -> how many faces it had when it was last read, which tells how long reading it takes. */
+const faceCount = new Map();
+/** Milliseconds for a face, roughly. */
+const QUESTIONS = [['model.faces', 1], ['model.edges', 1.5], ['inspect.measure', 1]];
+const readingTime = (name) => 5 + 3.5 * (faceCount.get(name) ?? 0);
+
+/**
+ * Reads parts in steps of some 40 ms, so that nothing else has to wait long. `valid` tells before each whether it is
+ * still worth it. The answers stay in the engine's memory, for `readShapes`.
+ */
+async function readInSteps(br, names, valid) {
+  const steps = [];
+  let ms = Infinity;
+  for (const name of names) {
+    for (const [command, each] of QUESTIONS) {
+      const own = each * (faceCount.get(name) ?? 5);
+      if (ms + own > 40) steps.push([]), (ms = 0);
+      ms += own;
+      steps.at(-1).push([command, command === 'inspect.measure' ? { bodies: [name] } : { body: name }]);
+    }
+  }
+  for (const step of steps) if (!(await br.runSerial(async () => valid() && (await br.ask(step), true)))) return false;
+  return true;
+}
+
+/** Parts by their triangles only, until they are read in full. */
+const roughs = new Map();
+function keepRough(key, body) {
+  roughs.delete(key);
+  roughs.set(key, body);
+  if (roughs.size > 200) roughs.delete(roughs.keys().next().value);
+}
+
+let refining = false;
+let wanted = false;
+/** Reads in full what a state had to show by its triangles, and sends it to everyone. */
+async function refine() {
+  wanted = true;
+  if (refining) return;
+  refining = true;
   try {
-    const { mesh, faces, edges } = await br.getBodySnapshot(name, largeMesh);
-    const { positions = [], triangles = [] } = mesh || {};
-    const { triFaceIds, edgeSegments, edgePolylines } = classifyBodyGeometry(positions, triangles, faces, edges);
-    return new Shape({ positions, triangles, faces, edges, triFaceIds, edgeSegments, edgePolylines, threads: threads.filter((t) => faces.some((f) => isCut(f, t))) });
-  } catch {
-    return NO_SHAPE;
+    while (wanted) {
+      wanted = false;
+      if (reading) await reading.catch(() => {});
+      const { at, open } = await bridge.runSerial(async () => ({ open: (await snapshotBodiesFrom(bridge, false, readShapes, { probe: true })).open, at: bridge.revision }));
+      const valid = () => bridge.revision === at;
+      const state = (await readInSteps(bridge, open, valid)) && (await bridge.runSerial(() => valid() && collectFullState(true)));
+      if (state) broadcast({ type: 'state', state });
+      else {
+        wanted = true;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+  } catch (e) {
+    console.warn('[Parts]', e.message);
+  } finally {
+    refining = false;
   }
 }
 
-/** Part -> the features that made and changed it; asked again when a feature other than the open sketch was built. */
+/** Reads parts: { name, key, threads } each. Those with a key are remembered under it. */
+async function readShapes(br, list) {
+  await readMeshes(br, list.map((b) => b.name));
+  const read = await br.readBodies(list.map((b) => b.name), largeMesh);
+  return read.map(({ name, size, mesh, faces, edges }, i) => {
+    let shape = NO_SHAPE;
+    if (mesh) {
+      const { positions = [], triangles = [] } = mesh;
+      const { triFaceIds, edgeSegments, edgePolylines } = classifyBodyGeometry(positions, triangles, faces, edges);
+      shape = new Shape({ positions, triangles, faces, edges, triFaceIds, edgeSegments, edgePolylines, threads: list[i].threads.filter((t) => faces.some((f) => isCut(f, t))) });
+    }
+    const body = { name, volumeMm3: size.volume_mm3 ?? null, areaMm2: size.area_mm2 ?? null, bounds: size.bbox ?? null, shape };
+    if (list[i].key && mesh) keepShape(list[i].key, body);
+    faceCount.set(name, faces.length);
+    volumes.set(name, body.volumeMm3);
+    return body;
+  });
+}
+
+/** Part -> its volume when it was last read, null for surfaces. */
+const volumes = new Map();
+
+/** Reads parts by their triangles: how they look, and nothing else. */
+async function readQuickly(br, list) {
+  const meshes = await readMeshes(br, list.map((b) => b.name));
+  return Promise.all(
+    list.map(async ({ name, threads }, i) => {
+      const { positions = [], triangles = [] } = meshes[i] ?? {};
+      const { faces, triFaceIds, edgeSegments, volume, closed } = guessGeometry(positions, triangles);
+      // A large mesh may have tiny gaps, which make no surface of a part.
+      const solid = closed || (volumes.has(name) ? volumes.get(name) != null : tooLarge.has(name) && !/^Surface/.test(name));
+      return { name, volumeMm3: solid ? volume : null, areaMm2: null, bounds: null, shape: new Shape({ positions, triangles, faces, edges: [], triFaceIds, edgeSegments, edgePolylines: [], threads }) };
+    })
+  );
+}
+
+/** Part -> the features that made and changed it, and the threads. Asked again when a feature other than the open sketch was built. */
 async function makersOf(br, design, marks) {
   const built = JSON.stringify([br.loaded?.n, design.bodies.map((b) => b.name), [...marks].filter(([id]) => id !== design.active_sketch).map(([, m]) => m)]);
   if (br.makers?.built !== built) {
-    const r = await br.execute('model.body_features', {}).catch(() => null);
-    br.makers = { built, map: new Map((r?.bodies || []).map((b) => [b.body, b.features.map((f) => f.id)])) };
+    const [r, t] = await br.ask([['model.body_features', {}], ['model.threads', {}]]);
+    br.makers = { built, makers: new Map((r?.bodies || []).map((b) => [b.body, b.features.map((f) => f.id)])), threads: t?.threads || [] };
   }
-  return br.makers.map;
+  return br.makers;
 }
 
 /**
  * Resolved frames of construction planes. SolidCraft has no read command for them, so the
- * preview worker opens a throwaway sketch on each plane and reads the sketch frame back.
+ * preview worker rehearses a sketch on each plane and reads its frame.
  */
 /** Plane -> { key, frame }; the key names every feature up to the plane, so later ones do not matter. */
 let planeFrames = new Map();
@@ -722,21 +867,20 @@ async function resolvePlaneFrames(planes) {
   }
   if (!names.length) return frames;
   try {
-    await syncPreviewFile();
-    await previewBridge.runSerial(async () => {
-      await previewBridge.ensureReady();
-      await previewBridge.execute('doc.open', { path: PREVIEW_SYNC_FILE });
-      const d = await previewBridge.inspect(false);
-      if (d?.active_sketch != null) await previewBridge.execute('sketch.finish', {}).catch(() => {});
-      for (const name of names) {
-        try {
-          await previewBridge.execute('sketch.create', { plane: name, name: '_frame_probe' });
-          const sk = await previewBridge.execute('sketch.inspect', {});
+    await twin.wait(async (d) => {
+      twin.ahead = true;
+      const probe = (list) => previewBridge.rehearse([...(d.active_sketch != null ? [['sketch.finish', {}]] : []), ...list.flatMap((name) => [['sketch.create', { plane: name, name: '_frame_probe' }], ['sketch.inspect', {}], ['sketch.cancel', {}]])]);
+      const skip = d.active_sketch != null ? 1 : 0;
+      for (let rest = names; rest.length; ) {
+        const { results } = await probe(rest);
+        const good = Math.floor((results.length - skip) / 3);
+        rest.slice(0, Math.max(0, good)).forEach((name, i) => {
+          const sk = results[skip + 3 * i + 1];
           frames[name] = sk?.world_plane || sk?.plane || null;
-          await previewBridge.execute('sketch.cancel', {});
-        } catch {
-          frames[name] = null;
-        }
+        });
+        // The next one did not work; go on after it.
+        if (good < rest.length) frames[rest[Math.max(0, good)]] = null;
+        rest = rest.slice(Math.max(0, good) + 1);
       }
     });
   } catch {
@@ -754,15 +898,21 @@ const withHelpers = (ids) => ids.flatMap((id) => [...(helpersOf.get(Number(id)) 
 /** Sketches the engine made for the faces a feature starts from; they stand right before it. */
 const faceSketches = (d) => [d, ...(d?.sections || [])].filter((s) => s?.profiles?.type === 'linked_faces' && s.sketch != null).map((s) => s.sketch);
 
+/** Feature -> its definition. While a sketch is drawn only its own can change. */
+let defined = { design: null, map: new Map() };
+async function definitions() {
+  const own = bridge.memo.get(`timeline.inspect${JSON.stringify({ features: [openSketch] })}`);
+  if (own && defined.design === bridge.loaded) for (const f of own.features) defined.map.set(f.id, f);
+  else {
+    const [all] = await bridge.ask([['timeline.inspect', { features: 'all' }]]);
+    defined = { design: bridge.loaded, map: new Map((all?.features || []).map((f) => [f.id, f])) };
+  }
+  return defined.map;
+}
+
 /** Adds what the feature list needs: 1-based position, engine-made helper sketches, parents. */
 async function annotateTimeline(timeline) {
-  let defs = new Map();
-  try {
-    const all = await bridge.execute('timeline.inspect', { features: 'all' });
-    defs = new Map((all?.features || []).map((f) => [f.id, f]));
-  } catch {
-    defs = new Map();
-  }
+  const defs = await definitions();
   const nameById = new Map(timeline.map((t) => [t.id, t.name]));
   for (const [id, was] of Object.entries(tm().partsWas)) {
     // Undo can give a number to another feature, so they must stand right before the one they belong to.
@@ -790,6 +940,7 @@ async function annotateTimeline(timeline) {
     for (const id of d.features || []) parents.add(id);
     return {
       ...item,
+      ms: undefined,
       pos: i + 1,
       auto: autoSketches.has(item.id),
       parents: [...parents].filter((id) => !autoSketches.has(id)).map((id) => nameById.get(id)).filter(Boolean),
@@ -924,14 +1075,14 @@ function markUsed(detail, sketchId) {
   }
 }
 
-const sketchSlots = new Slots();
-/** Sketch -> { key, wires } with the points of its curves in space. */
-let wirePoints = new Map();
+const slots = new Slots();
 let pictures = { key: null, list: [] };
 
-async function collectFullState() {
-  const { design, bodies: bodySnapshots } = await snapshotBodiesFrom(bridge, false);
-  openSketch = design?.active_sketch ?? null;
+async function collectFullState(exact = false) {
+  const design = await bridge.inspect();
+  openSketch = design.active_sketch ?? null;
+  // Everything at once, unless it came along with the change.
+  await bridge.ask([['parameters.list', {}], ...(openSketch != null ? [['sketch.inspect', {}]] : [])]);
   if (design?.units) metaState.units = design.units;
   const meta = tm();
   meta.undoDepth = design?.undo ?? 0;
@@ -942,8 +1093,10 @@ async function collectFullState() {
   const dirty = isChanged(activeTab(), design) || metaState.tabs.some((t) => t.unsaved);
   const timeline = await annotateTimeline(Array.isArray(design?.timeline) ? design.timeline : []);
   const autoIds = new Set(timeline.filter((t) => t.auto).map((t) => t.id));
+  const { bodies: bodySnapshots } = await snapshotBodiesFrom(bridge, false, readShapes, { soon: !exact });
+  if (bodySnapshots.some((b) => b.rough)) void refine();
   const planeItems = timeline.filter((t) => t.kind === 'construction_plane' && !t.rolled_back && !t.error);
-  const marks = marksOf(bridge, design);
+  const marks = twin.marks(bridge, design);
   const order = timeline.map((t) => t.id);
   const frames = await resolvePlaneFrames(
     planeItems.map((t) => ({
@@ -955,61 +1108,67 @@ async function collectFullState() {
     .filter((t) => frames[t.name])
     .map((t) => ({ id: t.id, name: t.name, frame: frames[t.name], hidden: tm().hiddenPlanes.has(t.name) }));
 
-  // The look at the design has every sketch in full.
-  const inspected = new Map((design?.sketches || []).filter((s) => s.curves && s.points).map((s) => [s.id, s]));
+  const [listed, drawing] = await bridge.ask([['parameters.list', {}], ...(openSketch != null ? [['sketch.inspect', {}]] : [])]);
+  const params = listed?.parameters || [];
+  const lookAt = async (list) => {
+    const wired = list.filter((d) => d?.wires?.length);
+    if (wired.length) await addWires(bridge, wired, syncPreviewFile, PREVIEW_SYNC_FILE);
+  };
+
   let activeSketchDetail = null;
-  if (design?.active_sketch != null) {
-    try {
-      activeSketchDetail = inspected.get(design.active_sketch) ?? (await bridge.execute('sketch.inspect', { sketch: design.active_sketch }));
-      activeSketchDetail.dimText = tm().dimText[design.active_sketch] || {};
-      markHelpers(activeSketchDetail, design.active_sketch);
-      markUsed(activeSketchDetail, design.active_sketch);
-      markPatterns(activeSketchDetail, design.active_sketch);
-      markOffsets(activeSketchDetail);
-    } catch {
-      activeSketchDetail = null;
-    }
+  if (drawing) {
+    // The answer stays in memory as it is; marks go on a copy.
+    activeSketchDetail = structuredClone(drawing);
+    activeSketchDetail.dimText = tm().dimText[openSketch] || {};
+    markHelpers(activeSketchDetail, openSketch);
+    markUsed(activeSketchDetail, openSketch);
+    markPatterns(activeSketchDetail, openSketch);
+    markOffsets(activeSketchDetail);
+    if (tm().built[openSketch]?.steps) markDrawn(activeSketchDetail);
+    await lookAt([activeSketchDetail]);
   }
 
-  const sketchDetails = [];
-  const sketches = Array.isArray(design?.sketches) ? design.sketches : [];
-  for (const s of sketches) {
-    const sid = s.id ?? s.sketch ?? s.feature ?? s.index;
-    if (sid == null) continue;
-    if (autoIds.has(Number(sid))) continue;
-    let detail = null;
-    try {
-      const open = sid === design.active_sketch;
-      detail = (open && activeSketchDetail) || inspected.get(sid) || (await bridge.execute('sketch.inspect', { sketch: sid }));
-      if (!open || !activeSketchDetail) {
-        markHelpers(detail, sid);
-        markUsed(detail, sid);
-      }
-      if (tm().built[sid]?.steps) markDrawn(detail);
-    } catch {
-      detail = null;
-    }
-    sketchDetails.push({
-      id: sid,
-      name: detail?.name ?? s.name,
-      hidden: tm().hiddenSketches.has(Number(sid)),
-      detail,
-    });
+  // A sketch is read again when it was built again, or when what is noted about it changed.
+  const sizes = new Map();
+  for (const p of params) if (p.feature != null) sizes.set(p.feature, [...(sizes.get(p.feature) || []), p.name, p.expression]);
+  const listOf = (design.sketches || []).filter((s) => !autoIds.has(Number(s.id)));
+  const details = new Map();
+  const open = [];
+  for (const s of listOf) {
+    if (s.id === openSketch) continue;
+    const key = JSON.stringify(['sketch', metaState.activeTabId, marks.get(s.id) ?? `R${bridge.loaded.last.get(s.id) ?? bridge.revision}`, s, sizes.get(s.name), tm().helpers[s.id], tm().used[s.id], Boolean(tm().built[s.id]?.steps)]);
+    const known = findShape(key);
+    if (known) details.set(s.id, known);
+    else open.push({ id: s.id, key });
   }
-
-  // Curves in space are read from the file, but only when one of them changed.
-  const spatial = sketchDetails.filter((s) => s.detail?.wires?.length).map((s) => ({ ...s, key: JSON.stringify([marks.get(s.id), s.detail]) }));
-  if (spatial.some((s) => wirePoints.get(s.id)?.key !== s.key)) {
-    await addWires(bridge, spatial.map((s) => s.detail), syncPreviewFile, PREVIEW_SYNC_FILE);
-    wirePoints = new Map(spatial.map((s) => [s.id, { key: s.key, wires: s.detail.wires }]));
-  } else for (const s of spatial) s.detail.wires = wirePoints.get(s.id).wires;
+  if (open.length) {
+    const read = (await bridge.ask(open.map((s) => ['sketch.inspect', { sketch: s.id }]))).map((d) => structuredClone(d));
+    await lookAt(read);
+    for (const [i, { id, key }] of open.entries()) {
+      const detail = read[i];
+      if (!detail) continue;
+      markHelpers(detail, id);
+      markUsed(detail, id);
+      if (tm().built[id]?.steps) markDrawn(detail);
+      const item = { name: detail.name, shape: new Shape(detail) };
+      keepShape(key, item);
+      details.set(id, item);
+    }
+  }
+  const sketchDetails = listOf.map((s) => ({
+    id: s.id,
+    name: s.name,
+    hidden: tm().hiddenSketches.has(Number(s.id)),
+    detail: s.id === openSketch ? activeSketchDetail && 'open' : details.get(s.id)?.shape ?? null,
+  }));
 
   const pictured = JSON.stringify([metaState.activeTabId, design?.revision, design?.active_sketch]);
   let images = pictured === pictures.key ? pictures.list : [];
   if (tm().pictures && pictured !== pictures.key) {
     try {
       await syncPreviewFile();
-      const byId = new Map([...sketchDetails.map((s) => [s.id, s.detail]), [design?.active_sketch, activeSketchDetail]]);
+      const all = await bridge.ask(listOf.map((s) => ['sketch.inspect', { sketch: s.id }]));
+      const byId = new Map([...listOf.map((s, i) => [s.id, all[i]]), [openSketch, activeSketchDetail]]);
       images = readImages(PREVIEW_SYNC_FILE, UPLOAD_DIR, (id) => byId.get(id));
       pictures = { key: pictured, list: images };
     } catch (e) {
@@ -1017,15 +1176,6 @@ async function collectFullState() {
     }
   }
 
-  let paramsList = [];
-  try {
-    const pr = await bridge.execute('parameters.list', {});
-    if (Array.isArray(pr?.parameters)) paramsList = pr.parameters;
-  } catch {
-    paramsList = Array.isArray(design?.params) ? design.params : [];
-  }
-
-  sketchSlots.only(sketchDetails.map((s) => s.id));
   return {
     seq: nextId(),
     engine: {
@@ -1050,16 +1200,16 @@ async function collectFullState() {
     activeTabId: metaState.activeTabId,
     activeSketch: design?.active_sketch ?? null,
     activeSketchDetail,
-    timeline,
-    planes,
+    timeline: slots.get('timeline', timeline),
+    planes: slots.get('planes', planes),
     hiddenPlanes: [...tm().hiddenPlanes],
-    sketches: sketchDetails.map((s) => ({ ...s, detail: !s.detail ? null : s.detail === activeSketchDetail ? 'open' : sketchSlots.get(s.id, s.detail) })),
-    images,
+    sketches: sketchDetails,
+    images: slots.get('images', images),
     bodies: bodySnapshots,
     isolated: tm().isolated,
-    folders: (design?.timeline_folders || []).map((f) => ({ id: f.id, name: f.name, features: f.features || [] })),
-    params: paramsList,
-    props: tm().props,
+    folders: slots.get('folders', (design?.timeline_folders || []).map((f) => ({ id: f.id, name: f.name, features: f.features || [] }))),
+    params: slots.get('params', params),
+    props: slots.get('props', tm().props),
   };
 }
 
@@ -1115,7 +1265,7 @@ async function drawSteps(br, steps) {
   for (const s of steps) {
     if (!wires && JSON.stringify(s.params).includes('"along"')) {
       const file = br === bridge ? PREVIEW_SYNC_FILE : PREVIEW_WIRES_FILE;
-      const open = (await br.inspect(false))?.active_sketch;
+      const open = (await br.inspect())?.active_sketch;
       await br.execute('file.save_as', { path: file, overwrite: true });
       wires = readWires(file)[open];
     }
@@ -1196,7 +1346,7 @@ async function runFeature(br, { command, params = {}, before = [], or, steps, se
   const parts = [];
   try {
     await runParts(br, before, parts);
-    const run = (s) => br.execute(s.command, { ...fillParts(s.params, parts), ...(name ? { name } : {}) });
+    const run = (s) => br.execute(s.command, { ...fillParts(s.params, parts), ...(name ? { name } : {}) }, { also: LOOK });
     const r = await run({ command, params }).catch((e) => (or ? run(or).catch(() => Promise.reject(e)) : Promise.reject(e)));
     return { ...r, parts: parts.map((p) => p.feature), filled: fillParts(params, parts) };
   } catch (e) {
@@ -1219,7 +1369,7 @@ async function followCurves(sketch, from, to) {
     }
     return inside && typeof v === 'string' ? swap(v) : v;
   };
-  const order = ((await bridge.inspect(false))?.timeline || []).map((t) => t.id);
+  const order = ((await bridge.inspect())?.timeline || []).map((t) => t.id);
   for (const id of order.slice(order.indexOf(sketch) + 1)) {
     const ui = tm().featureUi[id];
     if (ui) tm().featureUi[id] = { ...ui, sels: rename(ui.sels, false) };
@@ -1274,16 +1424,19 @@ function syncRenames(depth) {
 
 /** Calls new bodies "Part 2" or "Surface 1"; the engine names them after the body or the profile they come from. */
 async function nameParts(id, had, remade = []) {
-  const now = (await bridge.inspect(true))?.bodies || [];
+  const now = (await bridge.inspect()).bodies || [];
   const used = new Set(now.map((b) => b.name));
+  if (!now.some((b) => remade.includes(b.name) || !had.includes(b.name))) return;
+  const sizes = new Map([...(await bridge.measure(now.map((b) => b.name).filter((n) => remade.includes(n) || !had.includes(n))))].map(([n, m]) => [n, m.volume_mm3]));
+  const calls = [];
   for (const b of now) {
-    const kind = (b.volume ?? b.volume_mm3) ? 'Part' : 'Surface';
+    const kind = sizes.get(b.name) ? 'Part' : 'Surface';
     const plain = b.name.match(/^(Part|Surface) \d+$/)?.[1];
     if (remade.includes(b.name) ? !plain || plain === kind : had.includes(b.name) || plain) continue;
     let n = 1;
     while (used.has(`${kind} ${n}`)) n++;
     const name = `${kind} ${n}`;
-    await bridge.execute('body.rename', { body: b.name, name });
+    calls.push(['body.rename', { body: b.name, name }]);
     used.add(name);
     if (remade.includes(b.name)) {
       carryName({ kind: 'body', from: b.name, to: name });
@@ -1291,6 +1444,7 @@ async function nameParts(id, had, remade = []) {
     }
     (tm().renamed[id] ??= {})[b.name] = name;
   }
+  await bridge.run(calls, { also: lookAfter('feature') });
 }
 
 /** A feature that names a body it makes itself, like a copy, finds it under the name it got since. */
@@ -1329,7 +1483,7 @@ async function changeFeature(id, job) {
   const kinds = JSON.stringify(before.map((s) => [s.command, Boolean(s.draw)]));
   const flat = before.some((s) => s.draw && s.command !== 'sketch.create3d');
   if (had.length !== before.length || flat || (tm().partKinds[id] ?? kinds) !== kinds) {
-    const at = ((await bridge.inspect(false))?.timeline || []).findIndex((t) => t.id === (had[0] ?? id));
+    const at = ((await bridge.inspect())?.timeline || []).findIndex((t) => t.id === (had[0] ?? id));
     await bridge.execute('timeline.roll_to', { position: at });
     const parts = [];
     let r;
@@ -1359,7 +1513,7 @@ async function changeFeature(id, job) {
 
 /** Puts a feature of another kind in the place of one, under the same id, so that what comes after still finds its faces. */
 async function replaceFeature(id, { command, params }) {
-  const line = (await bridge.inspect(false))?.timeline || [];
+  const line = (await bridge.inspect())?.timeline || [];
   const at = line.findIndex((t) => t.id === id);
   const old = await bridge.execute('timeline.inspect', { feature: id });
   const worked = new Set(line.slice(at + 1).filter((t) => !t.error).map((t) => t.id));
@@ -1380,7 +1534,7 @@ async function replaceFeature(id, { command, params }) {
   const r = await bridge.execute('timeline.add', { feature: def });
   await bridge.execute('timeline.roll_to', { position: 'end' });
   // What lost its hold on the shape looks for it again where it was picked.
-  for (const t of (await bridge.inspect(false))?.timeline || []) {
+  for (const t of (await bridge.inspect())?.timeline || []) {
     const built = tm().built[t.id];
     if (t.error && worked.has(t.id) && built?.command) await bridge.execute('timeline.redefine', { feature: t.id, command: built.command, params: built.params }).catch(() => {});
   }
@@ -1405,95 +1559,133 @@ async function redraw(id, steps) {
   return old;
 }
 
-/** Writes the main document to the preview worker's sync file when it changed. */
-async function syncPreviewFile() {
-  const d = await bridge.inspect(false);
-  const revKey = `${metaState.activeTabId}:${d?.revision ?? 0}:${d?.active_sketch ?? 'none'}`;
-  if (revKey !== syncedPreviewKey) {
-    const tab = activeTab();
-    const changed = isChanged(tab, d);
-    await bridge.execute('file.save_as', { path: PREVIEW_SYNC_FILE, overwrite: true });
-    // The first save under another name counts as a revision of its own.
-    const revision = (await bridge.inspect(false))?.revision ?? null;
-    if (!changed) tab.savedRevision = revision;
-    syncedPreviewKey = `${metaState.activeTabId}:${revision ?? 0}:${d?.active_sketch ?? 'none'}`;
-    rememberFile(PREVIEW_SYNC_FILE, marksOf(bridge, d));
-  }
-  return d;
+/** Brings the sync file up to date with the document, from inside a job of the main engine. */
+async function syncPreviewFile(br = null) {
+  const d = await bridge.inspect();
+  const revKey = `${metaState.activeTabId}:${d.revision}`;
+  if (revKey === syncedPreviewKey) return;
+  const write = (by) => by.execute('file.save_as', { path: PREVIEW_SYNC_FILE, overwrite: true });
+  if (br) await write(br);
+  else await twin.wait(() => write(previewBridge));
+  syncedPreviewKey = revKey;
+  rememberFile(PREVIEW_SYNC_FILE, marksOf(bridge, d));
 }
+/** The preview engine, which holds a copy of the document. */
+const twin = new Twin(bridge, previewBridge, PREVIEW_SYNC_FILE, () => syncPreviewFile(bridge));
 
-async function openPreviewSnapshot(position) {
-  await previewBridge.ensureReady();
-  await previewBridge.execute('doc.open', { path: PREVIEW_SYNC_FILE });
-  const d = await previewBridge.inspect(false);
-  if (d?.active_sketch != null) await previewBridge.execute('sketch.finish', {}).catch(() => {});
-  if (position != null) await previewBridge.execute('timeline.roll_to', { position });
-}
+/** For jobs that change the copy in ways undo may not take back. It loads the document again after them. */
+const onLoan = (fn) =>
+  twin.use(async (d) => {
+    try {
+      if (d.active_sketch != null) await previewBridge.execute('sketch.finish', {}).catch(() => {});
+      return await fn(d);
+    } finally {
+      twin.drop('it was on loan');
+    }
+  });
 
 /**
  * Live B-rep preview on the isolated worker: the user's document, undo stack and dirty flag are
  * never touched. `ghost` runs the same shape as its own body, for the translucent tool volume that
  * Add, Remove and Intersect show.
  */
-async function computePreview({ command, params = {}, before = [], or, steps, setup, editing = null, finalPreview = false, ghost = null, iso = 0 }) {
-  const mySeq = ++previewSeq;
-  await bridge.runSerial(() => syncPreviewFile());
-  if (mySeq !== previewSeq) return { stale: true };
+async function computePreview(job) {
+  const mine = ++previewSeq;
+  const late = () => mine !== previewSeq;
+  return twin.use((d) => (late() ? { stale: true } : runPreview(job, d, late)), { keep: true });
+}
 
-  return previewBridge.runSerial(async () => {
-    if (mySeq !== previewSeq) return { stale: true };
-    const known = new Set(iso ? ((await bridge.inspect(false))?.timeline || []).map((t) => t.id) : []);
-    let result;
-    if (editing && finalPreview && !steps && !before.length) {
-      await openPreviewSnapshot(null);
-      result = await previewBridge.execute('timeline.redefine', { feature: editing.id, command, params });
-      result = { ...result, feature: editing.id };
-    } else {
-      await openPreviewSnapshot(editing ? editing.position - 1 : null);
-      result = await runFeature(previewBridge, { command, params, before, or, steps, setup });
-    }
-    const { bodies } = await snapshotBodiesFrom(previewBridge, true);
-    let drawn = null;
-    let picture = null;
-    if (command === 'canvas.decal') {
-      await previewBridge.execute('file.save_as', { path: PREVIEW_WIRES_FILE, overwrite: true });
-      const detail = await previewBridge.execute('sketch.inspect', { sketch: result.feature });
-      fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-      picture = readImages(PREVIEW_WIRES_FILE, UPLOAD_DIR, (id) => (id === result.feature ? detail : null)).find((i) => i.sketch === result.feature) || null;
-    }
-    const isoCurves = iso ? await isoCurvesOn(previewBridge, bodies, iso, (id) => !known.has(id) || id === editing?.id) : [];
-    if (steps) {
-      const detail = await previewBridge.execute('sketch.inspect', { sketch: result.feature });
-      await addWires(previewBridge, [detail], () => previewBridge.execute('file.save_as', { path: PREVIEW_WIRES_FILE, overwrite: true }), PREVIEW_WIRES_FILE);
-      markDrawn(detail);
-      drawn = detail;
-    }
-    if (mySeq !== previewSeq) return { stale: true };
+/** Parts the last preview made or changed. The next one very likely has the same, so they are asked for along with it. */
+const likely = new Map();
 
-    let ghostBodies = [];
-    if (ghost) {
-      try {
-        await openPreviewSnapshot(editing ? editing.position - 1 : null);
-        const g = await runFeature(previewBridge, { ...ghost, before });
-        const made = new Set(g?.created_bodies || []);
-        ghostBodies = (await snapshotBodiesFrom(previewBridge, true)).bodies.filter((b) => made.has(b.name));
-      } catch {
-        ghostBodies = [];
-      }
+async function runPreview({ command, params = {}, name = null, before = [], or, steps, setup, editing = null, finalPreview = false, ghost = null, iso = 0 }, d, late) {
+  const br = previewBridge;
+  // A sketch that is open would be finished by the feature, which undo does not take back.
+  if (d.active_sketch != null) {
+    await br.execute('sketch.finish', {}).catch(() => {});
+    twin.drop('a sketch was open');
+  }
+  const whole = editing && finalPreview && !steps && !before.length;
+  const position = editing && !whole ? editing.position - 1 : null;
+  const simple = !before.length && !steps && !setup?.length && !or && command !== 'canvas.decal' && d.active_sketch == null;
+  const read = iso ? readShapes : readQuickly;
+
+  let ghostBodies = [];
+  if (ghost) {
+    try {
+      const of = `ghost ${command}`;
+      const g = simple ? await twin.show([ghost.command, ghost.params], position, guess(of)) : (await twin.stand(position), await twin.build(() => runFeature(br, { ...ghost, before, setup })));
+      const made = new Set(g?.created_bodies || []);
+      ghostBodies = (await snapshotBodiesFrom(br, true, readQuickly)).bodies.filter((b) => made.has(b.name));
+      noteLikely(of, g);
+    } catch {
+      ghostBodies = [];
     }
-    return {
-      ok: true,
-      bodies,
-      drawn,
-      picture,
-      iso: isoCurves,
-      ghostBodies,
-      feature: result?.feature ?? null,
-      created: result?.created_bodies || [],
-      changed: result?.changed_bodies || [],
-      warning: result?.warning || null,
-    };
-  });
+    if (late()) return { stale: true };
+  }
+
+  let result;
+  if (whole) {
+    result = await twin.show(['timeline.redefine', { feature: editing.id, command, params }], null, iso ? [] : guess(command));
+    result = { ...result, feature: editing.id };
+  } else if (simple) {
+    result = await twin.show([command, { ...params, ...(name && !editing ? { name } : {}) }], position, iso ? [] : guess(command));
+  } else {
+    await twin.stand(position);
+    result = await twin.build(() => runFeature(br, { command, params, before, or, steps, setup }));
+  }
+  noteLikely(command, result);
+  const { bodies } = await snapshotBodiesFrom(br, true, read);
+  let drawn = null;
+  let picture = null;
+  if (command === 'canvas.decal') {
+    await br.execute('file.save_as', { path: PREVIEW_WIRES_FILE, overwrite: true });
+    const detail = await br.execute('sketch.inspect', { sketch: result.feature });
+    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    picture = readImages(PREVIEW_WIRES_FILE, UPLOAD_DIR, (id) => (id === result.feature ? detail : null)).find((i) => i.sketch === result.feature) || null;
+  }
+  const known = new Set(d.timeline.map((t) => t.id));
+  const isoCurves = iso ? await isoCurvesOn(br, bodies, iso, (id) => !known.has(id) || id === editing?.id) : [];
+  if (steps) {
+    drawn = structuredClone(await br.execute('sketch.inspect', { sketch: result.feature }));
+    await addWires(br, [drawn], () => br.execute('file.save_as', { path: PREVIEW_WIRES_FILE, overwrite: true }), PREVIEW_WIRES_FILE);
+    markDrawn(drawn);
+  }
+  return {
+    ok: true,
+    bodies,
+    drawn,
+    picture,
+    iso: isoCurves,
+    ghostBodies,
+    feature: result?.feature ?? null,
+    created: result?.created_bodies || [],
+    changed: result?.changed_bodies || [],
+    warning: result?.warning || null,
+    // Only a preview that is still there can be asked for its faces and edges.
+    rough: !iso,
+  };
+}
+const guess = (of) => (likely.get(of) || []).map((body) => ['model.mesh', { body }]);
+const noteLikely = (of, r) => likely.set(of, [...(r?.created_bodies || []), ...(r?.changed_bodies || [])]);
+
+/** The parts of the preview that is standing, with their real faces and edges. Taking them over is quick then. */
+let reading = null;
+async function finePreview() {
+  const mine = previewSeq;
+  const br = previewBridge;
+  // Writing the document for the history gets in between now and then.
+  for (let tries = 0; tries < 3 && mine === previewSeq; tries++) {
+    const start = await twin.use(async () => mine === previewSeq && twin.standing && { of: twin.standing, at: br.revision, ...(await snapshotBodiesFrom(br, true, readShapes, { probe: true })) }, { keep: true, reads: true });
+    if (!start) break;
+    // It may become part of the document meanwhile.
+    const valid = () => mine === previewSeq && br.revision === start.at && (twin.standing === start.of || twin.taken === start.of);
+    const job = readInSteps(br, start.open, valid).then((ok) => ok && br.runSerial(async () => valid() && (await snapshotBodiesFrom(br, true)).bodies));
+    reading = job;
+    const bodies = await job.finally(() => reading === job && (reading = null));
+    if (bodies) return mine === previewSeq ? { bodies } : { stale: true };
+  }
+  return { stale: true };
 }
 
 /** Isoparametric curves on the faces made by new features, without the flat ends. */
@@ -1512,18 +1704,15 @@ async function isoCurvesOn(br, bodies, n, isNew) {
 
 /** Bodies as they stand just before a feature: what its dialog picks against while editing. */
 async function bodiesBefore(position) {
-  await bridge.runSerial(() => syncPreviewFile());
-  return previewBridge.runSerial(async () => {
-    await openPreviewSnapshot(position - 1);
+  return twin.use(async () => {
+    await twin.stand(position - 1);
     return (await snapshotBodiesFrom(previewBridge, true)).bodies;
   });
 }
 
 /** Bodies as they will be once the open sketch is finished and the later features are back. */
 async function finalBodies() {
-  await bridge.runSerial(() => syncPreviewFile());
-  return previewBridge.runSerial(async () => {
-    await openPreviewSnapshot(null);
+  return onLoan(async () => {
     await previewBridge.execute('timeline.roll_to', { position: 'end' });
     return (await snapshotBodiesFrom(previewBridge, true)).bodies;
   });
@@ -1660,7 +1849,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/shapes' && req.method === 'POST') {
       const { ids } = await readJsonBody(req);
       res.browser = null;
-      const all = [...sketchSlots.slots.values(), ...allShapes()].filter((s) => ids?.includes(s.id));
+      const all = [...slots.slots.values(), ...allShapes()].filter((s) => ids?.includes(s.id));
       return sendJson(res, 200, { bodies: all.map((shape) => ({ shape })) });
     }
 
@@ -1681,6 +1870,8 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    if (pathname === '/api/preview/fine' && req.method === 'POST') return sendJson(res, 200, await finePreview());
+
     if (pathname === '/api/final' && req.method === 'POST') {
       return sendJson(res, 200, { bodies: await finalBodies() });
     }
@@ -1689,7 +1880,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const data = await bridge.runSerial(async () => {
         const info = await bridge.execute('timeline.inspect', { feature: body.feature });
-        const d = await bridge.inspect(false);
+        const d = await bridge.inspect();
         const idx = (d?.timeline || []).findIndex((t) => t.id === info?.id);
         return { info, position: idx >= 0 ? idx + 1 : null, featurePos: idx >= 0 ? idx + 1 : null, ui: tm().featureUi[info?.id] || null, sig: tm().sig[info?.id] || null };
       });
@@ -1703,12 +1894,12 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/feature/commit' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const outcome = await bridge.runSerial(async () => {
-        const d = await bridge.inspect(false);
+        const d = await bridge.inspect();
         if (d?.active_sketch != null) await bridge.execute('sketch.finish', {});
         let result;
         let id;
         if (body.editing != null) edited(body.editing);
-        const before = await bridge.inspect(false);
+        const before = await bridge.inspect();
         const depth = before?.undo ?? 0;
         if (body.editing != null) {
           result = await changeFeature(body.editing, body);
@@ -1742,8 +1933,7 @@ const server = http.createServer(async (req, res) => {
         const had = (before?.bodies || []).map((b) => b.name);
         if (id != null) await nameParts(id, had, result?.remade);
         // A new part may get the name of one that was hidden or coloured and is gone.
-        if (body.editing == null) for (const { name } of (await bridge.inspect(false))?.bodies || []) if (!had.includes(name)) forgetLook(name);
-        syncedPreviewKey = null;
+        if (body.editing == null) for (const { name } of (await bridge.inspect())?.bodies || []) if (!had.includes(name)) forgetLook(name);
         const state = await collectFullState();
         noteGesture('feature', body.gesture || `feature-${Date.now()}`, depth, state.doc.undo);
         return { result: { ...result, feature: id }, state };
@@ -1759,7 +1949,6 @@ const server = http.createServer(async (req, res) => {
           feature: body.feature,
           set: body.set || {},
         });
-        syncedPreviewKey = null;
         const state = await collectFullState();
         return { result, state };
       });
@@ -1795,7 +1984,6 @@ const server = http.createServer(async (req, res) => {
         } else {
           throw new Error(`Unknown parameter action: ${body.action}`);
         }
-        syncedPreviewKey = null;
         const state = await collectFullState();
         return { result, state };
       });
@@ -1864,20 +2052,19 @@ const server = http.createServer(async (req, res) => {
           command === 'body.rename'
             ? { kind: 'body', from: params.body, to: params.name }
             : command === 'timeline.rename'
-            ? { kind: 'feature', id: params.feature, from: (await bridge.inspect(false))?.timeline?.find((t) => t.id === params.feature)?.name, to: params.name }
+            ? { kind: 'feature', id: params.feature, from: (await bridge.inspect())?.timeline?.find((t) => t.id === params.feature)?.name, to: params.name }
             : null;
-        const steps = /^edit\.(undo|redo)$/.test(command) ? new Set((await bridge.inspect(false))?.timeline?.map((t) => t.id)) : null;
+        const steps = /^edit\.(undo|redo)$/.test(command) ? new Set((await bridge.inspect())?.timeline?.map((t) => t.id)) : null;
         const run = tm().gestures.find(([from, to]) => (command === 'edit.undo' ? to === depth : command === 'edit.redo' && from === depth));
-        let result = await bridge.execute(command, params);
-        if (run) for (let i = run[1] - run[0]; i > 1; i--) result = await bridge.execute(command, params).catch(() => result);
+        const result = await bridge.run(Array(run ? run[1] - run[0] : 1).fill([command, params]), { also: lookAfter(command) });
         if (renaming) {
           tm().renames = tm().renames.filter((r) => r.on);
-          tm().renames.push({ ...renaming, depth: (await bridge.inspect(false))?.undo ?? 0, on: true });
+          tm().renames.push({ ...renaming, depth: (await bridge.inspect())?.undo ?? 0, on: true });
           carryName(renaming);
         }
         if (steps) {
           // Sketches a feature used up show again when it goes, and hide when it comes back.
-          const design = await bridge.inspect(false);
+          const design = await bridge.inspect();
           syncRenames(design?.undo ?? 0);
           const now = new Set(design?.timeline?.map((t) => t.id));
           for (const [id, used] of Object.entries(tm().hid))
@@ -1887,7 +2074,6 @@ const server = http.createServer(async (req, res) => {
           const id = result?.feature ?? result?.sketch;
           if (typeof id === 'number') tm().featureUi[id] = body.ui;
         }
-        syncedPreviewKey = null;
         if (/^canvas\.(insert|decal)$/.test(command)) {
           tm().pictures = true;
           fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -1960,7 +2146,6 @@ const server = http.createServer(async (req, res) => {
         touchDocument();
         await bridge.execute('file.new', {});
         await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
-        syncedPreviewKey = null;
         return { state: await collectFullState() };
       });
       broadcast({ type: 'state', state: outcome.state }, res);
@@ -1984,7 +2169,7 @@ const server = http.createServer(async (req, res) => {
           await loadTab(activeTab());
           throw e;
         }
-        tab.known = known(await bridge.inspect(false));
+        tab.known = known(await bridge.inspect());
         told.add(`Import : ${body.file || tab.name}`);
         touchDocument();
         return { state: await collectFullState() };
@@ -2205,11 +2390,7 @@ const server = http.createServer(async (req, res) => {
       const looks = Object.fromEntries(
         Object.keys({ ...meta.bodyColors, ...meta.bodyOpacity }).map((n) => [n, { color: meta.bodyColors[n] ?? '#8cb8d4', opacity: meta.bodyOpacity[n] ?? 1 }])
       );
-      await bridge.runSerial(() => syncPreviewFile());
-      let file = await previewBridge.runSerial(async () => {
-        await openPreviewSnapshot(null);
-        return exportModel(previewBridge, EXPORT_DIR, { ...body, looks });
-      });
+      let file = await onLoan(() => exportModel(previewBridge, EXPORT_DIR, { ...body, looks }));
       if (body.folder) {
         const folder = safeResolveProjectPath(body.folder, '');
         fs.mkdirSync(folder, { recursive: true });
@@ -2327,11 +2508,9 @@ const server = http.createServer(async (req, res) => {
 
     // How long each feature takes to build, measured on the second engine so nobody waits for it.
     if (pathname === '/api/times' && req.method === 'POST') {
-      await bridge.runSerial(() => syncPreviewFile());
-      const times = await previewBridge.runSerial(async () => {
-        await openPreviewSnapshot(null);
+      const times = await onLoan(async () => {
         await previewBridge.execute('timeline.compute_all', {});
-        return ((await previewBridge.inspect(false))?.timeline || []).map((t) => ({ id: t.id, ms: t.ms ?? null }));
+        return ((await previewBridge.inspect())?.timeline || []).map((t) => ({ id: t.id, ms: t.ms ?? null }));
       });
       // A feature takes as long as its hidden steps and itself.
       const ms = new Map(times.map((t) => [t.id, t.ms || 0]));
@@ -2365,12 +2544,22 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+/** The script of the page as it is built now. A window that runs another one loads itself again. */
+function builtScript() {
+  try {
+    return fs.readFileSync(path.join(WEB_DIST, 'index.html'), 'utf8').match(/\/assets\/index-[^"]+\.js/)?.[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 const wss = new WebSocketServer({ server, path: '/ws', perMessageDeflate: { threshold: 2048, zlibDeflateOptions: { level: 3 } } });
 wss.on('connection', async (ws, req) => {
   ws.browser = new URL(req.url, 'http://localhost').searchParams.get('browser');
   ws.near = isNear(req);
   wsClients.add(ws);
   ws.on('close', () => (wsClients.delete(ws), forgetBrowser(ws.browser)));
+  ws.send(JSON.stringify({ type: 'build', text: builtScript() }));
   try {
     const state = await bridge.runSerial(() => collectFullState());
     ws.send(encode({ type: 'state', state }, ws.browser), { compress: !ws.near });
@@ -2379,16 +2568,30 @@ wss.on('connection', async (ws, req) => {
   }
 });
 
+/** Starts an engine. Its first save of a part loads the writer and takes about a second, which nobody should have to wait for later. */
+async function warmUp(br) {
+  await br.start();
+  const file = path.join(path.dirname(PREVIEW_SYNC_FILE), `warm-${nextId()}.sc`);
+  try {
+    await br.execute('solid.box', { length: 1, width: 1, height: 1 });
+    await br.execute('file.save_as', { path: file, overwrite: true });
+  } catch (e) {
+    console.warn('[Engine] could not warm up:', e.message);
+  }
+  await br.execute('file.new', {});
+  fs.rmSync(file, { force: true });
+}
+
 async function main() {
   if (!cliPath) {
     console.error('[solidshape-server] ERROR: solidcraft-cli not found in bin/');
     process.exit(1);
   }
-  await Promise.all([bridge.start(), previewBridge.start()]);
+  await Promise.all([bridge, previewBridge].map(warmUp));
   await bridge.runSerial(() => seedSampleIfEnabled());
   await bridge.runSerial(resume).catch((e) => console.warn('[History] could not carry on:', e.message));
-  // The engine's first save loads its writer and takes about a second; do it before anyone waits on a preview.
-  await bridge.runSerial(() => syncPreviewFile()).catch(() => {});
+  // The copy loads the document before the first preview needs it.
+  await bridge.runSerial(() => twin.wait(() => {})).catch(() => {});
   server.listen(PORT, HOST, () => {
     console.log(`[solidshape-server] Listening on http://${HOST}:${PORT}`);
     console.log(`[solidshape-server] Dual SolidCraft workers active (main + isolated preview)`);

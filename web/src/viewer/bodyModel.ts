@@ -48,9 +48,9 @@ export function nearRay(m: BodyModel, ray: THREE.Ray, each: (a: THREE.Vector3, b
 }
 
 /** Boxes a hair larger than the triangles in them, since a flat one is easily missed. */
-function runBoxes(pos: number[]): THREE.Box3[] {
+function runBoxes(pos: Float32Array): THREE.Box3[] {
   const out: THREE.Box3[] = [];
-  for (let i = 0; i < pos.length; i += RUN * 9) out.push(new THREE.Box3().setFromArray(pos.slice(i, i + RUN * 9)).expandByScalar(1e-3));
+  for (let i = 0; i < pos.length; i += RUN * 9) out.push(new THREE.Box3().setFromArray(pos.subarray(i, i + RUN * 9)).expandByScalar(1e-3));
   return out;
 }
 
@@ -95,6 +95,96 @@ function threadLine(t: NonNullable<BodySnapshot['threads']>[number]): number[] {
   return out;
 }
 
+/**
+ * The corners and normals of every triangle, in three.js space. Plain numbers throughout: a part can have tens of
+ * thousands of triangles, and this runs for every preview of it.
+ */
+function shape(snap: BodySnapshot, faces: Map<number, FaceInfo>) {
+  const { positions: P, triangles: T, triFaceIds } = snap;
+  const pos = new Float32Array(T.length * 9);
+  const nor = new Float32Array(T.length * 9);
+  const faceOf: number[] = new Array(T.length);
+  // Points in the same place count as one, whichever triangle they came with.
+  const same = new Int32Array(P.length).fill(-1);
+  const places = new Map<string, number>();
+  const place = (k: number) => {
+    if (same[k] >= 0) return same[k];
+    const p = P[k];
+    const id = `${Math.round(p[0] * 1e3)},${Math.round(p[1] * 1e3)},${Math.round(p[2] * 1e3)}`;
+    let at = places.get(id);
+    if (at === undefined) places.set(id, (at = places.size));
+    return (same[k] = at);
+  };
+  // Curved faces without an analytic normal: add up the triangle normals around each point, per face.
+  const slots = new Map<number, number>();
+  const sums: number[] = [];
+  const corner = new Int32Array(T.length * 3).fill(-1);
+
+  let known: number | null = null;
+  let info: FaceInfo | undefined;
+  let round = false;
+  let ox = 0, oy = 0, oz = 0, dx = 0, dy = 0, dz = 0;
+  const put = (at: number, x: number, y: number, z: number) => {
+    const l = Math.sqrt(x * x + y * y + z * z) || 1;
+    nor[at] = x / l;
+    nor[at + 1] = y / l;
+    nor[at + 2] = z / l;
+  };
+  for (let i = 0; i < T.length; i++) {
+    const t = T[i];
+    const f = triFaceIds[i] ?? -1;
+    faceOf[i] = f;
+    if (f !== known) {
+      known = f;
+      info = faces.get(f);
+      round = info?.surface_type === 'cylinder' && Boolean(info.cylinder);
+      if (info?.cylinder) {
+        const [o, d] = [info.cylinder.origin, info.cylinder.axis];
+        const l = Math.hypot(d[0], d[1], d[2]) || 1;
+        [ox, oy, oz, dx, dy, dz] = [o[0], o[2], -o[1], d[0] / l, d[2] / l, -d[1] / l];
+      }
+    }
+    const a = P[t[0]], b = P[t[1]], c = P[t[2]];
+    const ax = a[0], ay = a[2], az = -a[1];
+    const ux = b[0] - ax, uy = b[2] - ay, uz = -b[1] - az;
+    const vx = c[0] - ax, vy = c[2] - ay, vz = -c[1] - az;
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    for (let k = 0; k < 3; k++) {
+      const p = P[t[k]];
+      const at = i * 9 + k * 3;
+      const x = p[0], y = p[2], z = -p[1];
+      pos[at] = x;
+      pos[at + 1] = y;
+      pos[at + 2] = z;
+      if (round) {
+        const rx = x - ox, ry = y - oy, rz = z - oz;
+        const along = rx * dx + ry * dy + rz * dz;
+        const qx = rx - along * dx, qy = ry - along * dy, qz = rz - along * dz;
+        const way = qx * nx + qy * ny + qz * nz < 0 ? -1 : 1;
+        put(at, way * qx, way * qy, way * qz);
+      } else {
+        put(at, nx, ny, nz);
+        if (!info || info.surface_type === 'plane') continue;
+        const key = place(t[k]) * 65536 + f;
+        let s = slots.get(key);
+        if (s === undefined) {
+          slots.set(key, (s = sums.length));
+          sums.push(0, 0, 0);
+        }
+        sums[s] += nx;
+        sums[s + 1] += ny;
+        sums[s + 2] += nz;
+        corner[i * 3 + k] = s;
+      }
+    }
+  }
+  for (let i = 0; i < corner.length; i++) {
+    const s = corner[i];
+    if (s >= 0) put(i * 3, sums[s], sums[s + 1], sums[s + 2]);
+  }
+  return { pos, nor, faceOf };
+}
+
 const cache = new WeakMap<BodySnapshot, BodyModel>();
 /** By its points: another name or colour leaves the shape as it is. */
 const byShape = new WeakMap<Vec3[], BodyModel>();
@@ -109,65 +199,20 @@ export function bodyModel(snap: BodySnapshot): BodyModel {
     return m;
   }
 
-  const P = snap.positions.map(toThree);
   const faces = new Map(snap.faces.map((f) => [f.index, f]));
-  const pos: number[] = [];
-  const nor: number[] = [];
-  const faceOf: number[] = [];
-
-  // Curved faces without an analytic normal: average the triangle normals around each vertex, per face.
-  const sums = new Map<string, THREE.Vector3>();
-  const keyOf = (f: number, p: THREE.Vector3) => `${f}|${Math.round(p.x * 1e3)},${Math.round(p.y * 1e3)},${Math.round(p.z * 1e3)}`;
-  const triNormal: THREE.Vector3[] = [];
-  snap.triangles.forEach((t, i) => {
-    const [a, b, c] = t.map((k) => P[k]);
-    const n = new THREE.Vector3().crossVectors(b.clone().sub(a), c.clone().sub(a));
-    const f = snap.triFaceIds[i] ?? -1;
-    if (faces.get(f)?.surface_type !== 'plane') {
-      for (const p of [a, b, c]) {
-        const k = keyOf(f, p);
-        const s = sums.get(k);
-        if (s) s.add(n);
-        else sums.set(k, n.clone());
-      }
-    }
-    triNormal.push(n.clone().normalize());
-  });
-
-  snap.triangles.forEach((t, i) => {
-    const f = snap.triFaceIds[i] ?? -1;
-    const info = faces.get(f);
-    const n = triNormal[i];
-    faceOf.push(f);
-    for (const k of t) {
-      const p = P[k];
-      pos.push(p.x, p.y, p.z);
-      let v = n;
-      if (info?.surface_type === 'cylinder' && info.cylinder) {
-        const o = toThree(info.cylinder.origin);
-        const d = toThree(info.cylinder.axis).normalize();
-        const r = p.clone().sub(o);
-        v = r.addScaledVector(d, -r.dot(d)).normalize();
-        if (v.dot(n) < 0) v.negate();
-      } else if (info && info.surface_type !== 'plane') {
-        v = (sums.get(keyOf(f, p)) || n).clone().normalize();
-      }
-      nor.push(v.x, v.y, v.z);
-    }
-  });
-
+  const { pos, nor, faceOf } = shape(snap, faces);
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
 
-  const rim = openRim(snap);
+  let rim: ReturnType<typeof openRim> | null = null;
   const edges: EdgeModel[] = [];
   const vmap = new Map<string, THREE.Vector3>();
   const polyByIndex = new Map(snap.edgePolylines.map((e) => [e.index, e.segments]));
   for (const info of snap.edges) {
     // A name with one face in it is the seam of a closed surface, not an edge anyone drew.
     const segs = (polyByIndex.get(info.index) || []).flatMap(([a, b]) => [toThree(a), toThree(b)]);
-    if (!segs.length || (splitTopLevel(info.name || '').length < 2 && !rim(segs))) continue;
+    if (!segs.length || (splitTopLevel(info.name || '').length < 2 && !(rim ??= openRim(snap))(segs))) continue;
     let total = 0;
     for (let i = 0; i < segs.length; i += 2) total += segs[i].distanceTo(segs[i + 1]);
     let dir: Vec3 | null = null;
@@ -194,9 +239,9 @@ export function bodyModel(snap: BodySnapshot): BodyModel {
     runs: runBoxes(pos),
     faces,
     edges,
-    outline: snap.edgeSegments.flatMap(([a, b]) => [...toThree(a).toArray(), ...toThree(b).toArray()]),
+    outline: snap.edgeSegments.flatMap(([a, b]) => [a[0], a[2], -a[1], b[0], b[2], -b[1]]),
     verts: [...vmap.values()],
-    box: new THREE.Box3().setFromPoints(P),
+    box: new THREE.Box3().setFromArray(pos),
   };
   cache.set(snap, model);
   byShape.set(snap.positions, model);

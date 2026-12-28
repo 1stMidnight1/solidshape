@@ -155,6 +155,64 @@ export function readStl(buf) {
 }
 
 /**
+ * Faces and edges guessed from the triangles alone, for a preview that is still being dragged: asking the engine
+ * for the real ones takes longer than building the feature. Smooth seams between faces are not seen.
+ */
+export function guessGeometry(positions, triangles) {
+  const n = triangles.length;
+  const normals = new Float64Array(n * 3);
+  const size = positions.length;
+  /** Edge -> the triangle on one side; then one more on the other. */
+  const sides = new Map();
+  const next = new Int32Array(n * 3).fill(-1);
+  for (let t = 0; t < n; t++) {
+    const [i, j, k] = triangles[t];
+    const c = norm(cross(sub(positions[j], positions[i]), sub(positions[k], positions[i])));
+    normals.set(c, t * 3);
+    for (let e = 0; e < 3; e++) {
+      const [a, b] = [triangles[t][e], triangles[t][(e + 1) % 3]];
+      const key = a < b ? a * size + b : b * size + a;
+      const other = sides.get(key);
+      if (other === undefined) sides.set(key, t * 3 + e);
+      else {
+        next[t * 3 + e] = (other / 3) | 0;
+        next[other] = t;
+      }
+    }
+  }
+  const bend = (a, b) => normals[a * 3] * normals[b * 3] + normals[a * 3 + 1] * normals[b * 3 + 1] + normals[a * 3 + 2] * normals[b * 3 + 2];
+  const triFaceIds = new Array(n).fill(-1);
+  const faces = [];
+  for (let s = 0; s < n; s++) {
+    if (triFaceIds[s] >= 0) continue;
+    const id = faces.length;
+    let flat = true;
+    const queue = [s];
+    triFaceIds[s] = id;
+    while (queue.length) {
+      const t = queue.pop();
+      if (bend(s, t) < 0.99999) flat = false;
+      for (let e = 0; e < 3; e++) {
+        const o = next[t * 3 + e];
+        if (o >= 0 && triFaceIds[o] < 0 && bend(t, o) > 0.88) (triFaceIds[o] = id), queue.push(o);
+      }
+    }
+    faces.push({ index: id, name: '', surface_type: flat ? 'plane' : 'other', ...(flat && { plane_normal: [...normals.slice(s * 3, s * 3 + 3)], point: positions[triangles[s][0]] }) });
+  }
+  const edgeSegments = [];
+  for (const at of sides.values()) {
+    const t = (at / 3) | 0;
+    const o = next[at];
+    if (o < 0 || triFaceIds[o] !== triFaceIds[t]) edgeSegments.push([positions[triangles[t][at % 3]], positions[triangles[t][((at % 3) + 1) % 3]], triFaceIds[t], o < 0 ? -1 : triFaceIds[o]]);
+  }
+  let volume = 0;
+  let closed = n > 0;
+  for (const at of sides.values()) if (next[at] < 0) closed = false;
+  for (const [i, j, k] of triangles) volume += dot(positions[i], cross(positions[j], positions[k])) / 6;
+  return { faces, triFaceIds, edgeSegments, volume, closed };
+}
+
+/**
  * Computes exact per-triangle face IDs and true B-rep boundary edge polylines.
  */
 export function classifyBodyGeometry(positions, triangles, faces, edges) {

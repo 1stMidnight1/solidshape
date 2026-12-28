@@ -494,6 +494,8 @@ export const App: React.FC = () => {
       if (s.body) {
         const b = state.bodies.find((x) => x.name === s.body);
         if (!b) return false;
+        // Its faces and edges are on the way.
+        if (b.rough) return true;
         if (s.kind === 'face') return Boolean(findFace([bodyModel(b)], s));
         if (s.kind === 'edge') return Boolean(findEdge([bodyModel(b)], s));
         return s.kind !== 'vertex' || !s.point || bodyModel(b).verts.some((v) => v.distanceTo(toThree(s.point!)) < 1e-3);
@@ -509,7 +511,7 @@ export const App: React.FC = () => {
     };
     setSelection((list) => (list.every(there) ? list : list.filter(there)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version]);
+  }, [version, state.bodies.some((b) => b.rough)]);
 
   const applyConstraint = useCallback(
     (c: ConstraintTool, picks: SelectionItem[]): boolean => {
@@ -1103,7 +1105,15 @@ export const App: React.FC = () => {
     }
     const before = new Set((session?.base ?? state.bodies).map((b) => b.name));
     return { base, bodies, ghosts, names, coming: new Set(names.filter((b) => !before.has(b.name)).map((b) => b.name)) };
-  }, [state.bodies, session?.base, session, feature.preview, feature.final, feature.opacity, theme.part, finished]);
+  }, [state.bodies, session?.base, session?.kind, feature.preview, feature.final, feature.opacity, theme.part, finished]);
+
+  /** What the list of parts shows of them. */
+  const partRows = useMemo(() => shown.names.map((b) => ({ name: b.name, visible: b.visible, volumeMm3: b.volumeMm3 == null ? null : 0 })), [shown.names]);
+  // Answers name their parts anew, also those that did not change.
+  const bodiesDrawn = useRef<BodySnapshot[]>([]);
+  bodiesDrawn.current = keepList(bodiesDrawn.current, shown.bodies, (b) => b.name);
+  const bodiesPicked = useRef<BodySnapshot[]>([]);
+  bodiesPicked.current = keepList(bodiesPicked.current, shown.base, (b) => b.name);
 
   const limit = session?.editing?.featurePos ?? Infinity;
   const posOf = useMemo(() => new Map(state.timeline.map((t) => [t.id, t.pos])), [state.timeline]);
@@ -1114,11 +1124,11 @@ export const App: React.FC = () => {
     const used = new Set(session ? picked.map((m) => m.sketch) : []);
     return new Set(state.sketches.filter((s) => (posOf.get(Number(s.id)) ?? 0) < limit && (!s.hidden || used.has(Number(s.id)))).map((s) => Number(s.id)));
   }, [state.sketches, session, picked, posOf, limit]);
+  const madePlanes = useMemo(() => state.planes.filter((x) => (posOf.get(x.id) ?? 0) < limit), [state.planes, posOf, limit]);
   const planes = useMemo(() => {
-    const list = state.planes.filter((x) => (posOf.get(x.id) ?? 0) < limit);
-    if (session?.kind !== 'plane' || !feature.build?.arrow) return list;
-    return [...list, { id: -1, name: session.name, hidden: false, frame: frameAt(feature.build.arrow, session.sels.base?.[0], state) }];
-  }, [state, posOf, limit, session, feature.build]);
+    if (session?.kind !== 'plane' || !feature.build?.arrow) return madePlanes;
+    return [...madePlanes, { id: -1, name: session.name, hidden: false, frame: frameAt(feature.build.arrow, session.sels.base?.[0], state) }];
+  }, [madePlanes, session, feature.build, session?.kind === 'plane' ? state : null]);
 
   /** Rows of the feature and part lists that belong to what is lit up in the view. */
   const related = useMemo(() => {
@@ -1335,7 +1345,7 @@ export const App: React.FC = () => {
               onWidthChange={setLeftWidth}
               onToggleCollapse={() => setLeftClosed((v) => !v)}
               timeline={state.timeline}
-              bodies={shown.names}
+              bodies={partRows}
               coming={shown.coming}
               folders={state.folders}
               isolated={state.isolated}
@@ -1391,11 +1401,11 @@ export const App: React.FC = () => {
                 handle={view}
                 rig={rig}
                 sketch={sketch}
-                bodies={shown.bodies}
+                bodies={bodiesDrawn.current}
                 ghosts={shown.ghosts}
                 wires={drawn}
                 isocurves={feature.preview?.iso}
-                pickBodies={shown.base}
+                pickBodies={bodiesPicked.current}
                 timeline={state.timeline}
                 planes={planes}
                 hiddenPlanes={state.hiddenPlanes}

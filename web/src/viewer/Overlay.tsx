@@ -7,7 +7,7 @@ import { valueOf, type PatternView, type SketchTools } from './SketchTools';
 import type { ShiftGrip } from './shift';
 import { Icon } from '../icons';
 import { sharpCorners } from './modify';
-import { bare, Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isPulled, linePair, middleAt, shownDims, type DimShape } from './sketchGeom';
+import { bare, Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isDriven, isPulled, linePair, middleAt, shownDims, type DimShape } from './sketchGeom';
 import { planeCorners, type PlaneDraw } from './scene';
 
 type P = { x: number; y: number };
@@ -412,10 +412,11 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
             shape={shape}
             text={text}
             label={showExpressions ? expressionOf(k) : undefined}
+            driven={isDriven(k)}
             px={px}
             basis={basis}
             rig={rig}
-            cls={picked.has(id) ? 'sel' : hover?.ref === id ? 'hot' : ''}
+            cls={`${isDriven(k) ? 'driven' : ''} ${picked.has(id) ? 'sel' : hover?.ref === id ? 'hot' : ''}`}
             onMove={(e) => {
               const r = (e.target as Element).ownerDocument.querySelector('.ss-overlay')!.getBoundingClientRect();
               if (sketch.tool === 'dimension') sketch.move(e.clientX - r.left, e.clientY - r.top);
@@ -800,11 +801,13 @@ const Dimension: React.FC<{
   valueOnly?: boolean;
   /** Written instead of the size. */
   label?: string;
+  /** Only measures. */
+  driven?: boolean;
   onDown?: (e: React.PointerEvent) => void;
   onMove?: (e: React.PointerEvent) => void;
   onDouble?: () => void;
-}> = ({ shape, text, px, basis, rig, cls = '', bare, valueOnly, label, onDown, onMove, onDouble }) => {
-  const g = dimGraphics(shape, text, px, label);
+}> = ({ shape, text, px, basis, rig, cls = '', bare, valueOnly, label, driven, onDown, onMove, onDouble }) => {
+  const g = dimGraphics(shape, text, px, label, driven);
   const p2 = (p: Vec2) => rig.project(basis.to3(p));
   const arrows = g.arrows.map(({ at, dir }) => {
     const back: Vec2 = [at[0] - dir[0] * 15 * px, at[1] - dir[1] * 15 * px];

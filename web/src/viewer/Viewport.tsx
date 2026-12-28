@@ -233,6 +233,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     },
     under: (x, y) => {
       const r = canvasRef.current!.getBoundingClientRect();
+      sketch.listed = { x: x - r.left, y: y - r.top };
       return pickAll({ ...world, sketches: allSketches.filter((s) => s === active || props.shownSketches.has(s.id)) }, x - r.left, y - r.top);
     },
     cursor: () => over.current,
@@ -585,23 +586,32 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       }
     };
     const noMenu = (e: MouseEvent) => e.preventDefault();
+    // The view also turns, moves and zooms from on top of a handle or a label.
+    const wrap = wrapRef.current!;
+    const onTop = (e: PointerEvent) => {
+      if (e.button === 0 || e.target === el || e.pointerType === 'touch') return;
+      e.stopPropagation();
+      down(e);
+    };
+    wrap.addEventListener('pointerdown', onTop, true);
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
     el.addEventListener('pointerleave', leave);
-    el.addEventListener('wheel', wheel, { passive: false });
+    wrap.addEventListener('wheel', wheel, { passive: false });
     el.addEventListener('dblclick', dbl);
-    el.addEventListener('contextmenu', noMenu);
+    wrap.addEventListener('contextmenu', noMenu);
     return () => {
+      wrap.removeEventListener('pointerdown', onTop, true);
       el.removeEventListener('pointerdown', down);
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
       el.removeEventListener('pointercancel', up);
       el.removeEventListener('pointerleave', leave);
-      el.removeEventListener('wheel', wheel);
+      wrap.removeEventListener('wheel', wheel);
       el.removeEventListener('dblclick', dbl);
-      el.removeEventListener('contextmenu', noMenu);
+      wrap.removeEventListener('contextmenu', noMenu);
     };
   }, [rig, sketch]);
 

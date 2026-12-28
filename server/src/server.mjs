@@ -104,6 +104,8 @@ function freshTabMeta() {
     dimText: {},
     /** sketchId -> curves the engine adds to hold a shape together, like a centre rectangle's diagonals. */
     helpers: {},
+    /** sketchId -> copies of a pattern that were deleted while others stay. */
+    dropped: {},
     /** sketchId -> { patternId -> { kind, source, ids } }: which constraints belong to which sketch pattern. */
     patterns: {},
     /** sketchId -> ids of the curves and points brought in with Use, to tell them from the outline of the sketch's face. */
@@ -1427,6 +1429,14 @@ function noteGesture(command, id, before, after) {
 
 function markHelpers(detail, sketchId) {
   const ids = tm().helpers[sketchId] || [];
+  const dropped = tm().dropped?.[sketchId];
+  if (dropped) {
+    const ends = (c) => [c.start, c.end, c.center];
+    for (const c of detail.curves || []) if (c.construction && dropped.includes(c.id)) c.helper = c.dropped = true;
+    const alone = new Set(detail.curves.filter((c) => c.dropped).flatMap(ends));
+    for (const c of detail.curves) if (!c.helper) for (const p of ends(c)) alone.delete(p);
+    for (const p of detail.points || []) if (alone.has(p.id) || (p.construction && dropped.includes(p.id))) p.helper = true;
+  }
   for (const c of detail.curves || []) {
     // The engine names the lines to a spline's handles or between its control points h1, h2, ...
     if (ids.includes(c.id) || (/^h\d+$/.test(c.id) && c.type === 'line')) c.helper = true;
@@ -2599,7 +2609,8 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const { command } = body || {};
       // `$held` marks geometry that only holds a constraint to something outside the sketch: it stays invisible.
-      const { $held: isHeld, ...params } = body?.params || {};
+      // `$dropped` marks copies of a pattern that were deleted while others stay.
+      const { $held: isHeld, $dropped: isDropped, ...params } = body?.params || {};
       if (!command || typeof command !== 'string') {
         return sendJson(res, 400, { error: 'Missing command id' });
       }
@@ -2674,6 +2685,7 @@ const server = http.createServer(async (req, res) => {
           const made = [...(result?.created?.curves || []), ...(result?.created?.points || []), ...(result?.created?.dimensions || [])];
           // Undoing gives ids free again.
           if (tm().helpers[open]) tm().helpers[open] = tm().helpers[open].filter((id) => !made.includes(id));
+          if (isDropped) ((tm().dropped ||= {})[open] ||= []).push(...params.curves, ...params.points);
           if (isHeld) (tm().helpers[open] ||= []).push(...made);
           else if (result?.links) (tm().used[open] ||= []).push(...(result.created?.curves || []), ...(result.created?.points || []));
         }

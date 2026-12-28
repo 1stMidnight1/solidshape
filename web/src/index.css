@@ -653,6 +653,7 @@ input[type="text"], input[type="number"] {
 .ss-ov-glyph.near > * { scale: 1.11; }
 
 .ss-ov-dim { color: #e6e6e6; }
+.ss-ov-dim.driven { color: #9a9f9c; }
 .ss-ov-dim .line { fill: none; stroke: currentColor; stroke-width: 1; }
 .ss-ov-dim .head { fill: currentColor; }
 .ss-ov-dim text { fill: currentColor; font: 500 17px var(--ss-font-ui); }

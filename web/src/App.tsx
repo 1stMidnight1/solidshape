@@ -1159,7 +1159,7 @@ export const App: React.FC = () => {
       const pictures = (state.images || []).filter((p) => p.sketch === state.activeSketch && p.frame.some((f) => ends.includes(f)));
       void (async () => {
         for (const p of pictures) await run('canvas.delete', { canvas: p.id });
-        if (refs.length) await run('sketch.delete', { entities: sketch.whole(refs) });
+        if (refs.length) await sketch.remove(refs);
       })().catch(fail);
     },
     toFolder: (ids) => {
@@ -1887,7 +1887,7 @@ export const App: React.FC = () => {
                   onListed={setListedSigns}
                   onDelete={(ids) => {
                     setSelection(selection.filter((s) => !ids.includes(String(s.ref))));
-                    run('sketch.delete', { entities: ids }).catch(fail);
+                    void sketch.remove(ids);
                   }}
                   onClose={() => setInspector(null)}
                 />
@@ -1980,7 +1980,7 @@ export const App: React.FC = () => {
                   onPick={(s) => {
                     setOthers(null);
                     setListHover(null);
-                    onPick(s);
+                    if (!inSketch || !sketch.takeOther(s)) onPick(s);
                   }}
                   onClose={() => {
                     setOthers(null);

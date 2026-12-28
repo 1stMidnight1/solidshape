@@ -635,14 +635,18 @@ export function defaultDimText(detail: SketchDetail | null, s: DimShape, px: num
 }
 
 /** Lays a dimension out in sketch coordinates. `px` is one CSS pixel in millimetres. */
-export function dimGraphics(s: DimShape, text: Vec2, px: number, label?: string): DimGraphics {
+/** A size that only measures: the engine gives it no parameter. */
+export const isDriven = (k: Record<string, unknown>) => k.value != null && k.param == null && k.expression == null;
+
+export function dimGraphics(s: DimShape, text: Vec2, px: number, written?: string, driven?: boolean): DimGraphics {
   const v = s.kind === 'angle' ? fmt(s.value) : bare(s.value);
+  const label = written ?? (s.kind === 'diameter' ? `Ø${v}` : s.kind === 'radius' ? `R${v}` : s.kind === 'angle' ? `${v}°` : v);
   const g: DimGraphics = {
     lines: [],
     arcs: [],
     arrows: [],
     text,
-    label: label ?? (s.kind === 'diameter' ? `Ø${v}` : s.kind === 'radius' ? `R${v}` : s.kind === 'angle' ? `${v}°` : v),
+    label: driven ? `(${label})` : label,
   };
   if (s.kind === 'linear') {
     const n: Vec2 = [-s.u[1], s.u[0]];

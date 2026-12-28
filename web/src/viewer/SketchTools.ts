@@ -25,6 +25,7 @@ import {
   spacingText,
   sub2,
   type DimShape,
+  isDriven,
 } from './sketchGeom';
 import {
   chainOf,
@@ -40,6 +41,7 @@ import {
   outerSide,
   outward,
   slotCaps,
+  smooth,
   tangentArc,
   type Corner,
   type FreeEnd,
@@ -197,6 +199,8 @@ const LEVEL_PX = 6;
  * The sketcher's state machine: what has been clicked, what the cursor snaps to, which size box is open.
  * Drawing it is the overlay's job.
  */
+const endsOf = (c: SketchCurve) => [c.start, c.end].filter(Boolean).map(String);
+
 export class SketchTools {
   detail: SketchDetail | null = null;
   basis: Basis | null = null;
@@ -299,7 +303,9 @@ export class SketchTools {
     } else if (patterns(tool) || tool === 'transform') {
       for (const ref of this.preset) {
         const c = this.curve(ref);
-        if (c && editable(c)) patterns(tool) ? this.pickPattern(c) : this.pickShift(c);
+        const at = patterns(tool) && !c ? this.loosePoints().find((p) => String(p.id) === ref)?.at : null;
+        if (at) this.pickPattern(ref, at);
+        else if (c && editable(c)) patterns(tool) ? this.pickPattern(ref) : this.pickShift(c);
       }
     } else if (tool === 'sketchFillet' || tool === 'sketchChamfer') {
       for (const ref of this.preset) {
@@ -356,7 +362,7 @@ export class SketchTools {
     return this.host.run(command, params, this.gesture);
   }
 
-  private enqueue(job: () => Promise<void>, gesture?: string) {
+  private enqueue(job: () => Promise<void>, gesture?: string): Promise<void> {
     this.busy++;
     this.queue = this.queue
       .then(() => {
@@ -544,6 +550,22 @@ export class SketchTools {
   }
 
   /* -------------------------------------------------------------- drawing */
+
+  /** "Select other" while a tool is on: the tool gets just this, as if it had been clicked. */
+  takeOther(item: SelectionItem): boolean {
+    if (!this.listed || !(modifies(this.tool) || this.tool === 'dimension')) return false;
+    this.only = item;
+    this.click(this.listed.x, this.listed.y);
+    this.only = null;
+    return true;
+  }
+  /** Where the list of everything under the cursor was asked for. */
+  listed: { x: number; y: number } | null = null;
+  private only: SelectionItem | null = null;
+  private beyond(x: number, y: number) {
+    if (!this.only) return this.outside(x, y);
+    return this.isOwn(this.only) || this.only.kind === 'origin' ? null : this.only;
+  }
 
   click(x: number, y: number) {
     if (!this.basis || !this.detail || this.lettering) return;
@@ -1219,11 +1241,13 @@ export class SketchTools {
     const hit = this.basis!.hit(this.rig.ray(x, y).ray);
     if (!hit) return null;
     let best: { c: SketchCurve; at: Vec2; d: number } | null = null;
+    // An offset can also follow the outline of the sketch's own face.
+    const outline = this.tool === 'offset' || this.tool === 'slot';
     for (const c of this.detail!.curves || []) {
-      const q = c.id !== but?.id && editable(c) && closestOnCurve(c, hit);
+      const q = c.id !== but?.id && (!this.only || (this.isOwn(this.only) && this.only.ref === String(c.id))) && (editable(c) || (outline && isImprint(c))) && closestOnCurve(c, hit);
       if (!q) continue;
       const s = this.screen(q.at);
-      const d = Math.hypot(s.x - x, s.y - y);
+      const d = Math.hypot(s.x - x, s.y - y) + (isImprint(c) ? 0.5 : 0);
       if (d < CURVE_PX && (!best || d < best.d)) best = { c, at: q.at, d };
     }
     return best;
@@ -1264,7 +1288,10 @@ export class SketchTools {
       if (hit && p?.met) this.snap = { at: p.to, ref: String(hit.c.id), kind: 'curve', guides: [] };
       return;
     }
-    if (!hit) return;
+    if (!hit) {
+      if (this.tool === 'offset' || this.tool === 'slot') this.hoverItem = this.edgeUnder(x, y);
+      return;
+    }
     if (this.tool === 'extend') {
       const end = freeEnd(this.detail, hit.c, hit.at);
       if (!end) return;
@@ -1320,13 +1347,22 @@ export class SketchTools {
       return;
     }
     if (patterns(this.tool)) {
-      if (hit) this.pickPattern(hit.c);
+      const p = this.looseAt(x, y);
+      if (p) this.pickPattern(String(p.id), p.at!);
+      else if (hit) this.pickPattern(String(hit.c.id));
       else this.makePattern();
       return;
     }
     if (this.tool === 'offset' || this.tool === 'slot') {
-      if (!hit) this.picks = [];
-      else this.pickOffset(hit.c);
+      const edge = hit ? null : this.edgeUnder(x, y);
+      if (hit) this.pickOffset(hit.c);
+      else if (edge)
+        void this.enqueue(async () => {
+          const c = this.curve(await this.hold(edge));
+          if (c) this.pickOffset(c);
+          this.emit();
+        });
+      else this.picks = [];
       return;
     }
     if (!hit) return;
@@ -1475,6 +1511,72 @@ export class SketchTools {
       this.host.setTool('transform');
     });
   }
+  /** Deletes things of the sketch. An offset that loses its size stays an offset, at whatever distance the rest gives it. */
+  remove(refs: string[]) {
+    return this.enqueue(async () => {
+      const { constraints = [], curves = [] } = this.detail!;
+      const sizes = constraints.filter((k) => k.type === 'offset_distance' && !refs.includes(String(k.output)));
+      const gone = new Set(sizes.filter((k) => refs.includes(String(k.id))).map((k) => k.param));
+      const freed = sizes.filter((k) => gone.has(k.param) && k.output != null);
+      const chains = freed.map((k) => {
+        const chain = curves.filter((c) => c.id === k.output);
+        for (let i = 0; i < chain.length; i++) chain.push(...curves.filter((c) => !c.helper && !chain.includes(c) && endsOf(c).some((p) => endsOf(chain[i]).includes(p))));
+        return chain;
+      });
+      const dropped = this.dropped(refs);
+      if (dropped.length) await this.run('sketch.construction', { curves: dropped.filter((r) => this.curve(r)), points: dropped.filter((r) => !this.curve(r)), value: true, $dropped: true });
+      const rest = refs.filter((r) => !dropped.includes(r) && !gone.has(sizes.find((k) => String(k.id) === r)?.param));
+      if (rest.length) await this.run('sketch.delete', { entities: this.whole(rest) });
+      for (const chain of chains) await this.unbind(chain);
+    });
+  }
+  /**
+   * Holds an offset by ordinary constraints. The engine places a copy after its original and nothing else can move it,
+   * so an offset without a size, or one whose original depends on where the copy ends up, needs this.
+   */
+  private async unbind(chain: SketchCurve[]) {
+    const { constraints = [], curves = [] } = this.detail!;
+    const source = (c: SketchCurve) =>
+      curves.find((o) => !chain.includes(o) && (c.center ? o.center === c.center : constraints.some((k) => k.type === 'parallel' && curves[Number(k.b)] === c && curves[Number(k.a)] === o)));
+    const from = new Map(chain.map((c) => [c, source(c)]));
+    // The engine lets go of an offset altogether; only its lines stay parallel.
+    await this.run('sketch.offset.break', { curve: chain[0].id });
+    for (const c of chain) if (c.center && from.get(c)) await this.run('sketch.constraint.concentric', { a: from.get(c)!.id, b: c.id });
+    for (const [i, a] of chain.entries()) for (const b of chain.slice(i + 1)) if (smooth(a, b)) await this.run('sketch.constraint.tangent', { a: a.id, b: b.id }).catch(() => {});
+    // The ends of an open chain stay straight across from the ends of the original.
+    for (const c of chain) {
+      const o = from.get(c);
+      for (const k of ['start', 'end'] as const) {
+        const [p, at] = [c[k], c[`${k}_at`]];
+        if (!o || !p || !at || chain.some((x) => x !== c && endsOf(x).includes(String(p)))) continue;
+        const near = o.start_at && o.end_at && dist2(at, o.start_at) < dist2(at, o.end_at) ? o.start : o.end;
+        const line = (await this.run('sketch.line', { points: [near, p], construction: true, $held: true })).result.created?.curves?.[0];
+        if (!line) continue;
+        if (o.center) await this.run('sketch.constraint.coincident', { a: o.center, b: line, $held: true });
+        else await this.run('sketch.constraint.perpendicular', { a: o.id, b: line, $held: true });
+      }
+    }
+    return from;
+  }
+
+  /**
+   * Copies of a pattern that go while others stay. The engine would end the pattern with any of them,
+   * so they only become invisible.
+   */
+  private dropped(refs: string[]): string[] {
+    const { constraints = [], curves = [], points = [], patterns: made = [] } = this.detail!;
+    const ends = (c: SketchCurve) => (c.start ? [c.start, c.end] : [c.center]).map(String);
+    const held = constraints.filter((k) => k.type === 'pattern_point');
+    return made.flatMap((p) => {
+      const from = new Set([...p.source, ...curves.filter((c) => p.source.includes(String(c.id))).flatMap(ends)]);
+      const to = new Set(held.filter((k) => from.has(String(points[Number(k.p)]?.id))).map((k) => String(points[Number(k.q)]?.id)));
+      const copies = curves.filter((c) => !c.helper && !p.source.includes(String(c.id)) && ends(c).every((e) => to.has(e))).map((c) => String(c.id));
+      copies.push(...this.loosePoints().map((q) => String(q.id)).filter((q) => to.has(q)));
+      const out = copies.filter((c) => refs.includes(c));
+      return out.length < copies.length ? out : [];
+    });
+  }
+
   /** Letters are deleted with their whole text. */
   whole(refs: string[]): string[] {
     const out = new Set(refs);
@@ -1597,17 +1699,14 @@ export class SketchTools {
   /** First the mirror line, which may be a plane or an edge of the model; then every curve or point clicked is mirrored at once. */
   private mirrorable(x: number, y: number): DimPick | null {
     if (this.axis) {
-      const near = this.loosePoints().find((p) => {
-        const s = this.screen(p.at!);
-        return Math.hypot(s.x - x, s.y - y) < POINT_PX;
-      });
+      const near = this.looseAt(x, y);
       if (near) return { ref: String(near.id), at: near.at };
     }
     const c = this.curveAt(x, y)?.c;
     if (c && this.axis) return String(c.id) === this.axis.ref ? null : { ref: String(c.id), curve: c };
     const line = c && linePair(c);
     if (line) return { ref: String(c.id), curve: c, line };
-    const item = this.axis || c ? null : this.outside(x, y);
+    const item = this.axis || c ? null : this.beyond(x, y);
     const p = item && this.asPick(item);
     return p?.line ? p : null;
   }
@@ -1631,6 +1730,13 @@ export class SketchTools {
     const used = new Set((d.curves || []).filter((c) => !c.helper).flatMap((c) => [c.start, c.end, c.center, ...(c.points || [])].map(String)));
     return (d.points || []).filter((p) => p.at && !p.link && String(p.id) !== 'origin' && !hidden.has(String(p.id)) && !used.has(String(p.id)));
   }
+  private looseAt(x: number, y: number) {
+    return this.loosePoints().find((p) => {
+      if (this.only && !(this.only.kind === 'sketchPoint' && this.isOwn(this.only) && this.only.ref === String(p.id))) return false;
+      const s = this.screen(p.at!);
+      return Math.hypot(s.x - x, s.y - y) < POINT_PX;
+    });
+  }
   /** Tools that work on what a box is drawn around. */
   get boxes() {
     return (this.tool === 'mirror' && Boolean(this.axis)) || patterns(this.tool) || this.tool === 'transform';
@@ -1650,7 +1756,8 @@ export class SketchTools {
     if (this.tool === 'mirror') {
       const loose = new Set(this.loosePoints().map((p) => String(p.id)));
       this.mirror([...curves, ...points.filter((p) => loose.has(p))]);
-    } else for (const ref of curves) if (!this.picks.some((p) => p.ref === ref)) patterns(this.tool) ? this.pickPattern(this.curve(ref)!) : this.pickShift(this.curve(ref)!);
+    } else for (const ref of curves) if (!this.picks.some((p) => p.ref === ref)) patterns(this.tool) ? this.pickPattern(ref) : this.pickShift(this.curve(ref)!);
+    if (patterns(this.tool)) for (const p of this.loosePoints()) if (points.includes(String(p.id)) && !this.picks.some((q) => q.ref === String(p.id))) this.pickPattern(String(p.id), p.at!);
     this.emit();
   }
 
@@ -1670,6 +1777,12 @@ export class SketchTools {
         if (start && end) await this.run('sketch.arc.center_point', { center, start, end, construction: this.construction || undefined });
       }
     }
+  }
+
+  /** An edge of the model for Offset and Slot. */
+  private edgeUnder(x: number, y: number) {
+    const item = this.beyond(x, y);
+    return item?.kind === 'edge' ? item : null;
   }
 
   private pickOffset(c: SketchCurve) {
@@ -1711,16 +1824,20 @@ export class SketchTools {
 
   /* -------------------------------------------------------------- patterns */
 
-  private pickPattern(c: SketchCurve) {
-    const ref = String(c.id);
-    this.picks = this.picks.some((p) => p.ref === ref) ? this.picks.filter((p) => p.ref !== ref) : [...this.picks, { ref, curve: c }];
+  private pickPattern(ref: string, at?: Vec2) {
+    this.picks = this.picks.some((p) => p.ref === ref) ? this.picks.filter((p) => p.ref !== ref) : [...this.picks, at ? { ref, at } : { ref, curve: this.curve(ref)! }];
     this.pattern = this.picks.length ? this.pattern ?? newPattern() : null;
+  }
+
+  /** The middle of what is picked for a pattern. */
+  private patternFrom() {
+    return middleOfAll(this.picks.flatMap((p): SketchCurve[] => (p.at ? [{ type: 'line', start_at: p.at, end_at: p.at } as SketchCurve] : [this.curve(p.ref)!].filter(Boolean))));
   }
 
   patternView(): PatternView | null {
     const d = this.pattern;
     const curves = this.picks.map((p) => this.curve(p.ref)).filter((c): c is SketchCurve => Boolean(c));
-    const from = middleOfAll(curves);
+    const from = this.patternFrom();
     if (!d || !from) return null;
     const { px } = this;
     const circular = this.tool === 'patternCircular';
@@ -1761,7 +1878,7 @@ export class SketchTools {
   /** A handle of the pattern was dragged to here. */
   dragPattern(grip: string, to: Vec2, done: boolean) {
     const d = this.pattern;
-    const from = middleOfAll(this.picks.map((p) => this.curve(p.ref)).filter((c): c is SketchCurve => Boolean(c)));
+    const from = this.patternFrom();
     if (!d || !from) return;
     this.held = done ? null : grip;
     if (grip === 'center') {
@@ -1975,7 +2092,9 @@ export class SketchTools {
           : tool === 'sketchFillet'
           ? await this.run('sketch.fillet', { points: corners, radius: len(size) })
           : await this.run('sketch.chamfer.two_distance', { points: corners, distance: size, distance2: size });
-      const made: string[] = result.created?.dimensions || [];
+      let made: string[] = result.created?.dimensions || [];
+      const pair = tool === 'offset' && detail ? await this.freeOffset(picks.map((p) => p.curve!), result.created?.curves || []) : null;
+      if (pair) made = (await this.run('sketch.dimension', { entities: pair, value: len(size), text_at: view.dims[0].text })).result.created?.dimensions || [];
       if (!made[0] || !detail || this.tool !== tool) return;
       this.ask(made[0], {
         lit: tool === 'offset' ? [...picks.map((p) => p.ref), ...(result.created?.curves || [])] : undefined,
@@ -1983,6 +2102,21 @@ export class SketchTools {
       });
     });
     this.emit();
+  }
+
+  /** An offset of something that can still move must be able to move it. Gives the two lines its size goes between. */
+  private async freeOffset(source: SketchCurve[], made: string[]): Promise<string[] | null> {
+    const ids = new Set(source.map((c) => String(c.id)));
+    const now = (this.detail!.curves || []).filter((c) => ids.has(String(c.id)));
+    const chain = (this.detail!.curves || []).filter((c) => made.includes(String(c.id)));
+    const run = chainOf(now);
+    if (!run || now.every((c) => c.fully_constrained) || chain.length !== now.length) return null;
+    // At a sharp corner every line would need a size of its own.
+    if (run.some((r, i) => i > 0 && !smooth(run[i - 1].c, r.c)) || (run.length > 2 && dist2(run[0].a, run[run.length - 1].b) < 1e-6 && !smooth(run[0].c, run[run.length - 1].c))) return null;
+    if (!chain.some((c) => c.type === 'line') || chain.some((c) => c.type !== 'line' && c.type !== 'arc')) return null;
+    const from = await this.unbind(chain);
+    const line = [...from].find(([c, o]) => c.type === 'line' && o);
+    return line ? [String(line[1]!.id), String(line[0].id)] : null;
   }
 
   /** Opens the size box on a dimension a tool just made. */
@@ -2018,23 +2152,25 @@ export class SketchTools {
       const s = this.screen(p);
       return Math.hypot(s.x - x, s.y - y);
     };
-    if (d([0, 0]) < POINT_PX) return { ref: 'origin', at: [0, 0] };
+    const { only } = this;
+    if (only ? only.kind === 'origin' : d([0, 0]) < POINT_PX) return { ref: 'origin', at: [0, 0] };
+    const wanted = (kind: string, id: unknown) => !only || (only.kind === kind && this.isOwn(only) && only.ref === String(id));
     const hidden = hiddenPoints(this.detail);
     let best: { d: number; pick: DimPick } | null = null;
     for (const p of this.detail.points || []) {
-      if (!p.at || hidden.has(String(p.id))) continue;
+      if (!p.at || hidden.has(String(p.id)) || !wanted('sketchPoint', p.id)) continue;
       const r = d(p.at);
       if (r < POINT_PX && (!best || r < best.d)) best = { d: r, pick: { ref: String(p.id), at: p.at } };
     }
     if (best) return (best as { pick: DimPick }).pick;
     for (const c of this.detail.curves || []) {
-      const q = !c.helper && closestOnCurve(c, hit);
+      const q = !c.helper && wanted('sketchCurve', c.id) && closestOnCurve(c, hit);
       if (!q) continue;
       const r = d(q.at) + (isImprint(c) ? 0.5 : 0);
       if (r < CURVE_PX && (!best || r < best.d)) best = { d: r, pick: { ref: String(c.id), line: linePair(c) ?? undefined, curve: c } };
     }
     if (best) return (best as { pick: DimPick }).pick;
-    const item = this.outside(x, y);
+    const item = this.beyond(x, y);
     return item && this.asPick(item);
   }
 
@@ -2307,6 +2443,7 @@ export class SketchTools {
   }
 
   editDimension(k: Record<string, any>, at: Vec2) {
+    if (isDriven(k)) return;
     const text = String(k.expression ?? len(k.value, 5));
     const half = text.match(/^\((.+)\) ?\/ ?2$/)?.[1];
     const shape = dimShape(this.detail!, k);
@@ -2334,12 +2471,19 @@ export class SketchTools {
             else if (e === `${p.ref}.center`) entities[i] = this.curve(id)?.center ?? `${id}.center`;
           });
         }
-        await this.run('sketch.dimension', {
+        const size = {
           entities,
           value: box.plan.shape.kind === 'angle' && box.plan.shape.reflex ? rest(withUnit(value, 'deg')) : withUnit(value, angle ? 'deg' : LENGTH.name),
           orientation: box.plan.orientation,
           text_at: box.at,
-        });
+        };
+        try {
+          await this.run('sketch.dimension', size);
+        } catch (e) {
+          // What the sketch settles already is only measured.
+          if (!/already determined/.test(String(e))) throw e;
+          await this.run('sketch.dimension', { ...size, value: undefined, driven: true });
+        }
       } else if (withUnit(value, unit) !== box.value) {
         await this.run('parameters.change', { name: box.param, expression: box.wrap === 'turn' ? rest(withUnit(value, 'deg')) : box.wrap ? halved(withUnit(value)) : withUnit(value, unit) });
       }

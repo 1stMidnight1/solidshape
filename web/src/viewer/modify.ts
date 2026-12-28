@@ -164,6 +164,20 @@ export function slotCaps(chain: Run[], r: number): Array<{ curve: SketchCurve; c
   });
 }
 
+/** Two curves that share an end and run on into each other there, at least one of them round. */
+export function smooth(a: SketchCurve, b: SketchCurve): boolean {
+  if (!a.center_at && !b.center_at) return false;
+  const at = [a.start_at, a.end_at].find((p) => p && [b.start_at, b.end_at].some((q) => q && dist2(p, q) < NEAR));
+  if (!at) return false;
+  const along = (c: SketchCurve): Vec2 => {
+    if (!c.center_at) return norm2(sub2(c.end_at!, c.start_at!));
+    const r = norm2(sub2(at, c.center_at));
+    return [-r[1], r[0]];
+  };
+  const [u, v] = [along(a), along(b)];
+  return Math.abs(u[0] * v[1] - u[1] * v[0]) < 1e-4;
+}
+
 /** Direction in which a curve leaves the sketch at one of its ends. */
 export function outward(detail: SketchDetail, at: Vec2): { dir: Vec2; ref: string } | null {
   for (const c of detail.curves || []) {

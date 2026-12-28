@@ -752,14 +752,12 @@ async function freshDocument(name, units = metaState.units) {
 
 /** Brings the parts of a STEP or mesh file into the open studio, as one feature. */
 async function insertShape(file, called = path.basename(file)) {
-  const had = ((await bridge.inspect())?.bodies || []).map((b) => b.name);
   const r = await bridge.execute(/\.st(e?)p$/i.test(file) ? 'file.insert_step' : 'file.insert_mesh', { path: file }, { timeout: 600000 }).catch((e) => {
     const why = String(e.message).replaceAll(file, '').replace(/^[\s:]*(invalid input[\s:]*)?/i, '');
     throw new Error(`${called} could not be read: ${why}`);
   });
   const n = ((await bridge.inspect())?.timeline || []).filter((t) => /^Import \d+$/.test(t.name)).length + 1;
   await bridge.execute('timeline.rename', { feature: r.feature, name: `Import ${n}` }).catch(() => {});
-  await nameParts(r.feature, had);
 }
 
 /** Runs what replaces the whole document. If that fails, the old document comes back. */
@@ -959,11 +957,9 @@ async function showTab(tab) {
   await loadTab(tab);
   if (metaState.viewing || !(isStale(tab) || Object.keys(tab.meta.uses).length)) return;
   if (isDrawing(tab)) await bridge.execute('drawing.close', {});
-  const had = ((await bridge.inspect()).bodies || []).map((b) => b.name);
   await syncTab(bridge, tab);
   const now = await bridge.inspect();
   if (now.revision === tab.loaded.revision) return;
-  if (tab.type === 'part-studio') await nameParts(null, had, [], true);
   // It is no step of the user's that could be undone.
   await saveActiveTabSnapshot();
   await loadTab(tab);
@@ -1995,8 +1991,11 @@ function syncRenames(depth) {
   for (const r of tm().renames) if (!r.on && depth >= r.depth) carryName(r), (r.on = true);
 }
 
-/** Calls new bodies "Part 2" or "Surface 1"; the engine names them after the body or the profile they come from. */
-async function nameParts(id, had, remade = [], linked = false) {
+/**
+ * Calls new bodies "Part 2" or "Surface 1"; the engine names them after the body or the profile they come from.
+ * Parts of files and of other studios keep the names they come with.
+ */
+async function nameParts(id, had, remade = []) {
   const now = (await bridge.inspect()).bodies || [];
   const used = new Set(now.map((b) => b.name));
   if (!now.some((b) => remade.includes(b.name) || !had.includes(b.name))) return;
@@ -2006,8 +2005,6 @@ async function nameParts(id, had, remade = [], linked = false) {
     const kind = sizes.get(b.name) ? 'Part' : 'Surface';
     const plain = b.name.match(/^(Part|Surface) \d+$/)?.[1];
     if (remade.includes(b.name) ? !plain || plain === kind : had.includes(b.name) || plain) continue;
-    // Parts of other studios keep their names, unless there is one of that name already.
-    if (linked && !/ \(\d+\)$/.test(b.name)) continue;
     let n = 1;
     while (used.has(`${kind} ${n}`)) n++;
     const name = `${kind} ${n}`;
@@ -2529,7 +2526,7 @@ const server = http.createServer(async (req, res) => {
           if (id != null) (tm().hid[id] ??= []).push(sid);
         }
         const had = (before?.bodies || []).map((b) => b.name);
-        if (id != null && activeTab().type !== 'assembly') await nameParts(id, had, result?.remade, Boolean(body.source));
+        if (id != null && !body.source && activeTab().type !== 'assembly') await nameParts(id, had, result?.remade);
         // A new part may get the name of one that was hidden or coloured and is gone.
         if (body.editing == null) for (const { name } of (await bridge.inspect())?.bodies || []) if (!had.includes(name)) forgetLook(name);
         const state = await collectFullState();

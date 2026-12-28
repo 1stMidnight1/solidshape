@@ -629,6 +629,9 @@ input[type="text"], input[type="number"] {
 .ss-ov-draft.dash { stroke-dasharray: 9 3 2 3; }
 .ss-ov-draft.long { stroke-dasharray: 26 6 3 6; }
 .ss-ov-draft-end { fill: #4a9fc4; }
+.ss-ov-laid { fill: none; stroke: #4a90e2; stroke-width: 1.9; }
+.ss-ov-laid.dash { stroke-width: 1.3; stroke-dasharray: 9 3 2 3; }
+.ss-dlg.leaving { visibility: hidden; }
 .ss-ov-guide { stroke: #f0a41e; stroke-width: 1; stroke-dasharray: 4 3; }
 .ss-ov-snap { fill: none; stroke: #d99a2b; stroke-width: 1.5; }
 .ss-ov-snap-dot { fill: #f5c48a; }

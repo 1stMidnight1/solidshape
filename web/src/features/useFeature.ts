@@ -70,6 +70,8 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const [opacity, setOpacity] = useState(0.7);
   const [final, setFinal] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** The same at once, so that a double click does not build the feature twice. */
+  const sending = useRef(false);
   const seq = useRef(0);
   /** The preview that is asked for next, whether one is on its way, and which dialog they are for. */
   const waiting = useRef<(() => Promise<void>) | null>(null);
@@ -320,7 +322,8 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
 
   /** Gives the model as it is then, or nothing when it did not work. */
   const accept = useCallback(async (): Promise<AppState | undefined> => {
-    if (!session || !build || busy) return;
+    if (!session || !build || sending.current) return;
+    sending.current = true;
     setBusy(true);
     waiting.current = null;
     window.clearTimeout(quiet.current);
@@ -355,9 +358,11 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       setPreview((p) => ({ ...(p || {}), ok: false, error: m }));
       onError(m);
     } finally {
+      // The dialog is gone once React has drawn.
+      setTimeout(() => (sending.current = false), 50);
       setBusy(false);
     }
-  }, [session, build, busy, fields, onState, onError, close]);
+  }, [session, build, fields, onState, onError, close]);
 
   const error = typeof built === 'string' ? built : preview && preview.ok === false ? preview.error || 'This cannot be built.' : null;
   const invalid = Boolean(session) && (!build || Boolean(error));

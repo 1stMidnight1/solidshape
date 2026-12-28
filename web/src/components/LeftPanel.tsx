@@ -41,9 +41,9 @@ interface LeftPanelProps {
   onToggleSketch: (id: number) => void;
   onToggleBody: (name: string) => void;
   onLeaveIsolate: () => void;
-  onRenameFeature: (item: TimelineItem, name: string) => void;
-  onRenameBody: (name: string, next: string) => void;
-  onRenameFolder: (id: number, name: string) => void;
+  onRenameFeature: (item: TimelineItem, name: string) => Promise<unknown>;
+  onRenameBody: (name: string, next: string) => Promise<unknown>;
+  onRenameFolder: (id: number, name: string) => Promise<unknown>;
   onRollTo: (position: number) => void;
   onRollToEnd: () => void;
   /** Puts features after another one, null being the top, inside or outside a folder. */
@@ -94,6 +94,8 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
   const [open, setOpen] = useState(true);
   const [shut, setShut] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState<{ key: string; text: string } | null>(null);
+  /** A new name on its way to the engine. */
+  const [said, setSaid] = useState<{ key: string; text: string } | null>(null);
   const [barAt, setBarAt] = useState<number | null>(null);
   const [landing, setLanding] = useState<Landing | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -263,7 +265,7 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
     lastRow.current = key;
     p.onSelect(item);
   };
-  const nameCell = (key: string, name: string, commit: (n: string) => void) =>
+  const nameCell = (key: string, name: string, commit: (n: string) => Promise<unknown>) =>
     p.renaming === key ? (
       <input
         autoFocus
@@ -281,7 +283,9 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
           const keep = draft?.key === key && !dropped.current;
           setDraft(null);
           p.onRenaming(null);
-          if (keep && text && text !== name) commit(text);
+          if (!keep || !text || text === name) return;
+          setSaid({ key, text });
+          void commit(text).finally(() => setSaid(null));
         }}
         onKeyDown={(e) => {
           e.stopPropagation();
@@ -295,7 +299,7 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
         }}
       />
     ) : (
-      <span className="name">{name}</span>
+      <span className="name">{said?.key === key ? said.text : name}</span>
     );
   const eye = (visible: boolean, name: string, toggle: () => void) => (
     <button

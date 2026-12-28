@@ -5,11 +5,14 @@ import readline from 'node:readline';
 import { loaded, noteWrite } from './cache.mjs';
 
 /** Only these are known now; everything before is out of date. */
-function setAnswers(bridge, questions, answers) {
+function setAnswers(bridge, questions, answers, listed) {
   bridge.memo.clear();
+  if (listed) bridge.memo.set(PARAMETERS, listed);
   answers.forEach((a, i) => bridge.keep(questions[i], a));
 }
 
+/** Where the answer about the design's parameters is kept. */
+export const PARAMETERS = 'parameters.list{}';
 /** The question about the whole design. */
 export const WHOLE = ['document.inspect', { measure: false }];
 
@@ -272,7 +275,9 @@ export class SolidCraftBridge {
         done = Math.min(steps.length, r.results.length);
         result = r.results[done - 1];
         if (done < steps.length) failed = r.failed;
-        if (this.writing === 1) setAnswers(this, also, r.results.slice(steps.length));
+        // Asked for everything but the parameters: they are the same as before.
+        const listed = also[0] === WHOLE && also.some(([c]) => c === 'sketch.inspect') && !also.some(([c]) => c === 'parameters.list') ? this.memo.get(PARAMETERS) : null;
+        if (this.writing === 1) setAnswers(this, also, r.results.slice(steps.length), listed);
         else this.memo.clear();
       } else {
         result = await this.call(...steps[0], timeout);

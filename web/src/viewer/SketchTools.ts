@@ -202,6 +202,8 @@ export class SketchTools {
   points: Snap[] = [];
   snap: Snap | null = null;
   pending: PendingDim[] = [];
+  /** Curves that are drawn but not in the sketch yet: they stay on the screen until it has them. */
+  laid: SketchCurve[][] = [];
   /** Where the last click was, while the cursor still rests there. */
   rested: { x: number; y: number } | null = null;
   /** Text being typed into the current size box; null shows the measured size. */
@@ -272,7 +274,10 @@ export class SketchTools {
     const other = (detail?.id ?? detail?.sketch) !== (this.detail?.id ?? this.detail?.sketch);
     this.detail = detail;
     this.basis = basis;
-    if (!detail || other) this.reset();
+    if (!detail || other) {
+      this.reset();
+      this.laid = [];
+    }
     this.emit();
   }
 
@@ -359,6 +364,7 @@ export class SketchTools {
       .catch((e) => {
         this.points = [];
         this.pending = [];
+        this.laid = [];
         this.extending = null;
         this.host.error(e instanceof Error ? e.message : String(e));
         this.emit();
@@ -367,6 +373,17 @@ export class SketchTools {
         this.busy--;
       });
     return this.queue;
+  }
+  /** Keeps curves on the screen until what was just queued is done and drawn. */
+  private lay(curves: SketchCurve[]) {
+    if (!curves.length) return;
+    const mine = this.construction ? curves.map((c) => ({ ...c, construction: true })) : curves;
+    this.laid = [...this.laid, mine];
+    const off = () => {
+      this.laid = this.laid.filter((c) => c !== mine);
+      this.emit();
+    };
+    void this.queue.then(() => requestAnimationFrame(() => requestAnimationFrame(off)));
   }
   idle() {
     return this.queue;
@@ -572,6 +589,11 @@ export class SketchTools {
       this.emit();
       return;
     }
+    this.snap = s;
+    // The oval an elliptical arc lies on is only a help.
+    const drawn = this.draft().filter((c) => this.tool !== 'arcElliptical' || c.type === 'path');
+    this.snap = null;
+    const under = this.busy;
     const pts = [...this.points, s];
     this.points = pts;
     const construction = this.construction || undefined;
@@ -792,6 +814,7 @@ export class SketchTools {
         this.points = [];
         break;
     }
+    if (this.busy > under) this.lay(drawn);
     this.emit();
   }
 
@@ -801,6 +824,8 @@ export class SketchTools {
     if (!threads(this.tool) || !pts.length) return;
     const bezier = this.tool === 'bezier';
     const construction = this.construction || undefined;
+    this.snap = null;
+    const drawn = this.draft();
     this.points = [];
     this.emit();
     if (pts.length < 2) return;
@@ -819,6 +844,7 @@ export class SketchTools {
         await this.align(pts[i], ids[i]);
       }
     });
+    if (!closed) this.lay(drawn);
   }
   /** Everything drawn is in the sketch. */
   settle() {

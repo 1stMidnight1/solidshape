@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { WebSocketServer } from 'ws';
-import { WHOLE, SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
+import { PARAMETERS, WHOLE, SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
 import { readOwn, writeWithOwn } from './scfile.mjs';
 import { Shape, Slots, allShapes, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile } from './cache.mjs';
@@ -632,6 +632,8 @@ const isCut = ({ cylinder: c }, t) => {
 /** Questions about the design after a change, asked along with it. */
 function lookAfter(command) {
   const drawing = openSketch != null && /^sketch\./.test(command) && !/^sketch\.(create|create3d|finish|cancel|edit|open|redefine)$/.test(command);
+  // Curves and points bring no sizes with them, so the list of those is still good.
+  if (drawing && bridge.memo.has(PARAMETERS) && /^sketch\.(line|point|circle|arc|ellipse|conic)(\.|$)/.test(command)) return [WHOLE, ['timeline.inspect', { features: [openSketch] }], ['sketch.inspect', {}]];
   if (drawing) return [WHOLE, ['parameters.list', {}], ['timeline.inspect', { features: [openSketch] }], ['sketch.inspect', {}]];
   const opens = openSketch != null || /^sketch\.(create|create3d|edit|open|redefine)$/.test(command);
   return [WHOLE, ['parameters.list', {}], ['timeline.inspect', { features: 'all' }], ['model.body_features', {}], ['model.threads', {}], ...(opens ? [['sketch.inspect', {}]] : [])];

@@ -1,4 +1,4 @@
-import React, { useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as THREE from 'three';
 import type {
   Accept,
@@ -288,8 +288,9 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     };
   }, [rig]);
 
-  useEffect(() => sceneRef.current?.setBackground(theme.background), [theme, ready]);
-  useEffect(() => {
+  // Layout effects, so that the picture changes in the same frame as the page around it.
+  useLayoutEffect(() => sceneRef.current?.setBackground(theme.background), [theme, ready]);
+  useLayoutEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
     scene.cut = cut;
@@ -299,15 +300,15 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       theme.edge
     );
   }, [props.bodies, visualStyle, theme, cut, ready]);
-  useEffect(() => sceneRef.current?.setPlanes(planes, theme.planeBorder), [planes, theme, ready]);
-  useEffect(() => sceneRef.current?.setSketches(sketches), [sketches, ready]);
-  useEffect(() => sceneRef.current?.setWires(props.wires || [], props.isocurves), [props.wires, props.isocurves, ready]);
+  useLayoutEffect(() => sceneRef.current?.setPlanes(planes, theme.planeBorder), [planes, theme, ready]);
+  useLayoutEffect(() => sceneRef.current?.setSketches(sketches), [sketches, ready]);
+  useLayoutEffect(() => sceneRef.current?.setWires(props.wires || [], props.isocurves), [props.wires, props.isocurves, ready]);
   // A picture in a sketch is seen as long as the sketch is.
   const images = JSON.stringify((props.images || []).filter((p) => p.sketch == null || p.sketch === active?.id || props.shownSketches.has(p.sketch)));
-  useEffect(() => sceneRef.current?.setImages(JSON.parse(images)), [images, ready]);
+  useLayoutEffect(() => sceneRef.current?.setImages(JSON.parse(images)), [images, ready]);
   const note = JSON.stringify(props.callout);
-  useEffect(() => sceneRef.current?.setCallout(JSON.parse(note)), [note, ready]);
-  useEffect(() => {
+  useLayoutEffect(() => sceneRef.current?.setCallout(JSON.parse(note)), [note, ready]);
+  useLayoutEffect(() => {
     const [w, h] = outline.current?.half ?? [0, 0];
     sceneRef.current?.setActiveSketch(active, [middle[0] - w, middle[1] - h, middle[0] + w, middle[1] + h]);
     sketch.setContext(active?.detail ?? null, active?.basis ?? null);
@@ -318,7 +319,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     const picked = new Set(selection.filter((s) => s.kind === 'region' || s.kind === 'sketch').map((s) => s.sketch));
     return allSketches.filter((s) => picked.has(s.id)).map((s) => s.basis);
   }, [selection, allSketches]));
-  useEffect(() => {
+  useLayoutEffect(() => {
     sceneRef.current?.setGhosts(
       props.ghosts
         .filter((g) => g.snap.triangles.length)
@@ -326,14 +327,14 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       profiles
     );
   }, [props.ghosts, profiles, theme, cut, ready]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const faint = props.ghosts.some((g) => g.cut);
     const marks: Mark[] = selection.map((item) => ({ item, style: inDialog ? 'dialog' : 'select', faint }));
     for (const p of measured) if (p.item) marks.push({ item: p.item, style: 'select' });
     sceneRef.current?.setMarks('marks', marks, known, planes, allSketches);
   }, [selection, measured, inDialog, known, planes, allSketches, cut, ready]);
   const shownHover = hover ?? props.listHover;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const on = shownHover && !selection.some((s) => s.kind === shownHover.kind && s.id === shownHover.id);
     sceneRef.current?.setMarks('hover', on ? [{ item: shownHover, style: 'hover' }] : [], known, planes, allSketches);
   }, [shownHover, selection, known, planes, allSketches, cut, ready]);

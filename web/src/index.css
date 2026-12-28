@@ -1190,6 +1190,13 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
   cursor: pointer;
   white-space: nowrap;
 }
+.ss-tab > svg {
+  flex: none;
+}
+.ss-tab > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ss-tab:hover {
   color: #fff;
   background: #282828;

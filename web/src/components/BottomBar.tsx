@@ -129,7 +129,7 @@ const BottomBarView: React.FC<BottomBarProps> = ({
               }}
             />
           ) : (
-            <span>{tab.name}</span>
+            <span title={tab.name}>{tab.name}</span>
           )}
         </button>
       ))}

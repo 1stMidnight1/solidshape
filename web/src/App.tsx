@@ -1103,8 +1103,10 @@ export const App: React.FC = () => {
     }
     const before = new Set((session?.base ?? state.bodies).map((b) => b.name));
     return { base, bodies, ghosts, names, coming: new Set(names.filter((b) => !before.has(b.name)).map((b) => b.name)) };
-  }, [state.bodies, session?.base, session, feature.preview, feature.final, feature.opacity, theme.part, finished]);
+  }, [state.bodies, session?.base, session?.kind, feature.preview, feature.final, feature.opacity, theme.part, finished]);
 
+  /** What the list of parts shows of them. */
+  const partRows = useMemo(() => shown.names.map((b) => ({ name: b.name, visible: b.visible, volumeMm3: b.volumeMm3 == null ? null : 0 })), [shown.names]);
   // Answers name their parts anew, also those that did not change.
   const bodiesDrawn = useRef<BodySnapshot[]>([]);
   bodiesDrawn.current = keepList(bodiesDrawn.current, shown.bodies, (b) => b.name);
@@ -1341,7 +1343,7 @@ export const App: React.FC = () => {
               onWidthChange={setLeftWidth}
               onToggleCollapse={() => setLeftClosed((v) => !v)}
               timeline={state.timeline}
-              bodies={shown.names}
+              bodies={partRows}
               coming={shown.coming}
               folders={state.folders}
               isolated={state.isolated}

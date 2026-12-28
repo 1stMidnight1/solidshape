@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { steady } from '../steady';
 import { Icon } from '../icons';
 import type { MenuEntry, TabItem } from '../types';
 
@@ -16,7 +17,7 @@ interface BottomBarProps {
   onOpenMenu: (x: number, y: number, entries: MenuEntry[]) => void;
 }
 
-export const BottomBar: React.FC<BottomBarProps> = ({
+const BottomBarView: React.FC<BottomBarProps> = ({
   tabs,
   activeTabId,
   onSelectTab,
@@ -126,3 +127,4 @@ export const BottomBar: React.FC<BottomBarProps> = ({
     </footer>
   );
 };
+export const BottomBar = steady(BottomBarView);

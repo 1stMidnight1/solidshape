@@ -141,7 +141,7 @@ export class Slots {
 
 /* ------------------------------------------------------------------ what each browser has */
 
-/** Browser -> { tick, has: shape number -> when it was last named }. The browser forgets later than this does. */
+/** Browser -> { tick, has: shape number -> when it was last named, held: those of its last state, which stay }. The browser forgets later than this does. */
 const browsers = new Map();
 const KEEP = 12;
 
@@ -168,13 +168,14 @@ export function encode(data, browser = null) {
   const used = data && typeof data === 'object' ? shapesIn(data) : new Map();
   if (!used.size) return json;
   let known = browser && browsers.get(browser);
-  if (browser && !known) browsers.set(browser, (known = { tick: 0, has: new Map() }));
+  if (browser && !known) browsers.set(browser, (known = { tick: 0, has: new Map(), held: new Set() }));
   const send = [];
   if (known) known.tick++;
+  if (known && (data.state ?? data).timeline) known.held = new Set(used.keys());
   for (const s of used.values()) {
     if (!known?.has.has(s.id)) send.push(`"${s.id}":${s.json}`);
     known?.has.set(s.id, known.tick);
   }
-  if (known) for (const [id, tick] of known.has) if (tick < known.tick - KEEP) known.has.delete(id);
+  if (known) for (const [id, tick] of known.has) if (tick < known.tick - KEEP && !known.held.has(id)) known.has.delete(id);
   return `${json.slice(0, -1)},"shapes":{${send.join(',')}}}`;
 }

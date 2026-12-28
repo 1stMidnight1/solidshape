@@ -1,4 +1,5 @@
 import React from 'react';
+import { steady } from '../steady';
 import { Icon } from '../icons';
 import { tipOf } from '../keys';
 import type { DialogKind } from '../types';
@@ -15,7 +16,7 @@ const ANALYSIS: typeof PANELS = [
 ];
 
 /** Panel buttons that float over the right edge of the view, and the measuring ones at the bottom right. */
-export const RightRail: React.FC<{ active: DialogKind | null; onOpen: (kind: DialogKind) => void }> = ({ active, onOpen }) => {
+const RightRailView: React.FC<{ active: DialogKind | null; onOpen: (kind: DialogKind) => void }> = ({ active, onOpen }) => {
   const button = (p: (typeof PANELS)[number]) => (
     <button key={p.icon} type="button" className={p.kind && active === p.kind ? 'active' : ''} title={tipOf(p.tip, p.id ?? p.kind ?? '')} disabled={!p.kind} onClick={() => p.kind && onOpen(p.kind)}>
       <Icon name={p.icon} size={17} />
@@ -32,3 +33,4 @@ export const RightRail: React.FC<{ active: DialogKind | null; onOpen: (kind: Dia
     </>
   );
 };
+export const RightRail = steady(RightRailView);

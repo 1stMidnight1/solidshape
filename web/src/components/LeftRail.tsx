@@ -1,4 +1,5 @@
 import React from 'react';
+import { steady } from '../steady';
 import { Icon } from '../icons';
 import { tipOf } from '../keys';
 
@@ -13,7 +14,7 @@ interface LeftRailProps {
   onTabs: () => void;
 }
 
-export const LeftRail: React.FC<LeftRailProps> = ({
+const LeftRailView: React.FC<LeftRailProps> = ({
   historyOpen,
   viewing,
   onHistory,
@@ -88,3 +89,4 @@ export const LeftRail: React.FC<LeftRailProps> = ({
     </div>
   </aside>
 );
+export const LeftRail = steady(LeftRailView);

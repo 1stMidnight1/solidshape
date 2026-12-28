@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { steady } from '../steady';
 import { Icon } from '../icons';
 import { keyOf } from '../keys';
 import type { MenuEntry } from '../types';
@@ -28,7 +29,7 @@ interface TopBarProps {
   onError: (m: string) => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({
+const TopBarView: React.FC<TopBarProps> = ({
   docName,
   dirty,
   units,
@@ -131,3 +132,4 @@ export const TopBar: React.FC<TopBarProps> = ({
     </header>
   );
 };
+export const TopBar = steady(TopBarView);

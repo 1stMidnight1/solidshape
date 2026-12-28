@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { steady } from '../steady';
 import * as THREE from 'three';
 import { keyOf } from '../keys';
 import type { MenuEntry, Vec3, VisualStyle } from '../types';
@@ -88,7 +89,7 @@ function spanOf(n: Vec3): [Vec3, Vec3] {
  * The view cube, drawn as SVG from the live camera orientation. It is an orthographic projection of a
  * chamfered cube, so every face, edge strip and corner is an exact shape and nothing can be clipped.
  */
-export const ViewCube: React.FC<ViewCubeProps> = (props) => {
+const ViewCubeView: React.FC<ViewCubeProps> = (props) => {
   const { rig, onOpenMenu } = props;
   const [, redraw] = useState(0);
   const [hover, setHover] = useState<string | null>(null);
@@ -294,3 +295,4 @@ export const ViewCube: React.FC<ViewCubeProps> = (props) => {
 };
 
 export { VIEWS };
+export const ViewCube = steady(ViewCubeView);

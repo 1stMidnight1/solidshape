@@ -390,7 +390,7 @@ async function noteState() {
   const what = design?.active_sketch == null ? describe(design) : '';
   const copy = path.join(TAB_CACHE_DIR, `_keep-${++keepSeq}.sc`);
   // The preview engine writes it, so nobody waits.
-  const { done } = await twin.start(() => previewBridge.execute('file.save_as', { path: copy, overwrite: true }));
+  const { done } = await twin.start(() => previewBridge.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
   const written = done.catch(() => bridge.runSerial(() => bridge.execute('file.save_as', { path: copy, overwrite: true })));
   const own = { ui: JSON.parse(JSON.stringify(packTabMeta(tab.meta))) };
   const tabs = metaState.tabs.map((t) => ({ t, name: t.name, type: t.type, mark: t.mark, file: t === tab ? copy : t.filePath }));

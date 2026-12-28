@@ -14,6 +14,7 @@ import { WHOLE } from './solidcraft-bridge.mjs';
 export const OUT_OF_STEP = new Error('The preview engine has to load the document again. Try once more.');
 
 const UNDO = ['edit.undo', {}];
+const REDO = ['edit.redo', {}];
 export const LOOK = [WHOLE, ['model.body_features', {}], ['model.threads', {}]];
 /** Changes that make no new feature. */
 const NO_NEW = /^(edit|body|parameters|document|material)\.|^timeline\.(rename|delete|suppress|edit|redefine|group|ungroup|rename_group|move_many|reorder|roll_to)$/;
@@ -150,9 +151,9 @@ export class Twin {
   /**
    * Runs something on the copy as the document is now. Call it from a job of the main engine, which need not wait
    * for it: gives { done }, a promise. With `keep` what a preview left stays, for the
-   * next preview to deal with; `reads` says that nothing is changed.
+   * next preview to deal with; with `aside` it is taken back and put there again afterwards. `reads` says that nothing is changed.
    */
-  async start(fn, { keep = false, reads = false } = {}) {
+  async start(fn, { keep = false, reads = false, aside = false } = {}) {
     const design = await this.main.inspect();
     this.seen(design);
     const load = !this.ok;
@@ -166,6 +167,8 @@ export class Twin {
         await this.copy.execute('doc.open', { path: this.file });
         this.ahead = true;
       }
+      const { left, rolled, standing } = this;
+      const steps = aside && !load && this.at === design.revision ? left + (rolled?.steps ?? 0) : 0;
       if (!keep || load || this.at !== design.revision) {
         if (!load) await this.back();
         const own = await this.copy.inspect();
@@ -183,7 +186,13 @@ export class Twin {
         const mine = marksOf(this.copy, own);
         for (const [id, mark] of marksOf(this.main, design)) this.alias.set(mine.get(id), mark);
       }
-      return fn(design);
+      const result = await fn(design);
+      if (steps && this.ok) {
+        await this.copy.run(Array(steps).fill(REDO), { also: LOOK });
+        if (this.copy.done === steps) Object.assign(this, { left, rolled, standing });
+        else this.drop('a preview could not be put back');
+      }
+      return result;
     });
     if (!reads) this.count(done);
     done.catch(() => {});

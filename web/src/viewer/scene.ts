@@ -64,8 +64,50 @@ const raw = (hex: string) => new THREE.Color().setStyle(hex, THREE.LinearSRGBCol
 /** Canvas width over height, shared by every shaded material. */
 const ASPECT = { value: 1.5 };
 
+/** Materials by what they look like. Nothing changes one after it was made, so whatever looks the same shares it. */
+const materials = new Map<string, THREE.Material>();
+const shared = new WeakSet<THREE.Material>();
+function material<M extends THREE.Material>(look: unknown[], make: () => M): M {
+  const key = JSON.stringify(look);
+  const hit = materials.get(key) as M | undefined;
+  if (hit) return hit;
+  if (materials.size > 400) materials.clear();
+  const made = make();
+  shared.add(made);
+  materials.set(key, made);
+  return made;
+}
+const clipKey = (clip: THREE.Plane[] = NONE) => clip.map((p) => [p.normal.x, p.normal.y, p.normal.z, p.constant]);
+
+/** What a preview volume is drawn in: first where it is, then its colour. */
+type Pass = 'depth' | 'walls' | 'ends' | 'mark';
+function shaded(base: string, opacity: number, clip: THREE.Plane[], pass?: Pass): THREE.ShaderMaterial {
+  return material(['shaded', base, opacity, clipKey(clip), pass], () => {
+    const mat = shade(base, opacity, clip, pass === 'mark' ? 0.33 : 0);
+    if (!pass) return mat;
+    mat.transparent = true;
+    mat.depthWrite = pass === 'depth';
+    if (pass === 'mark') {
+      mat.polygonOffsetFactor = 0.5;
+      mat.polygonOffsetUnits = 1;
+      return mat;
+    }
+    mat.colorWrite = pass !== 'depth';
+    if (pass === 'depth') {
+      mat.stencilWrite = true;
+      mat.stencilRef = 1;
+      mat.stencilZPass = THREE.ReplaceStencilOp;
+    }
+    if (pass === 'ends') {
+      covered(mat);
+      mat.depthFunc = THREE.AlwaysDepth;
+    }
+    return mat;
+  });
+}
+
 /** Part shading as sampled from Onshape: a light fixed to the camera, up and to the right. */
-function shaded(base: string, opacity: number, clip: THREE.Plane[], soft = 0): THREE.ShaderMaterial {
+function shade(base: string, opacity: number, clip: THREE.Plane[], soft: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { base: { value: raw(base) }, opacity: { value: opacity }, aspect: ASPECT, soft: { value: soft } },
     vertexShader: `
@@ -216,11 +258,22 @@ function fatLines(pos: number[], color: string, o: LineOpts = {}): LineSegments2
     geo.setPositions(pos);
     if (o.kept) partLines.set(pos, geo);
   }
+  const { order, late, kept, ...look } = o;
+  // Anything drawn over the model has to wait for the see-through volumes.
+  const over = Boolean(late) || (order ?? 5) >= 8;
+  const mat = material(['line', color, over, { ...look, clip: clipKey(o.clip) }], () => lineMaterial(color, o, over));
+  const line = new LineSegments2(geo, mat);
+  if (o.dashed) line.computeLineDistances();
+  line.userData.shared = Boolean(kept);
+  line.renderOrder = order ?? 5;
+  line.frustumCulled = false;
+  return line;
+}
+function lineMaterial(color: string, o: LineOpts, over: boolean): LineMaterial {
   const mat = new LineMaterial({
     color: new THREE.Color(color),
     linewidth: o.width ?? 1.3,
-    // Anything drawn over the model has to wait for the see-through volumes.
-    transparent: (o.opacity ?? 1) < 1 || Boolean(o.through) || Boolean(o.late) || (o.order ?? 5) >= 8,
+    transparent: (o.opacity ?? 1) < 1 || Boolean(o.through) || over,
     opacity: o.opacity ?? 1,
     depthTest: !o.through,
     depthWrite: false,
@@ -230,12 +283,7 @@ function fatLines(pos: number[], color: string, o: LineOpts = {}): LineSegments2
     clippingPlanes: o.clip ?? [],
   });
   if (o.covered) covered(mat);
-  const line = new LineSegments2(geo, mat);
-  if (o.dashed) line.computeLineDistances();
-  line.userData.shared = Boolean(o.kept);
-  line.renderOrder = o.order ?? 5;
-  line.frustumCulled = false;
-  return line;
+  return mat;
 }
 
 /** Shows a material only where the nearest thing is a preview volume (see setGhosts). */
@@ -254,24 +302,17 @@ function lift(line: LineSegments2 | null): LineSegments2 | null {
 }
 
 function flatFill(geo: THREE.BufferGeometry, color: string, opacity: number, o: LineOpts = {}): THREE.Mesh {
-  const mesh = new THREE.Mesh(
-    geo,
-    new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      depthTest: !o.through,
-      clippingPlanes: o.clip ?? [],
-    })
-  );
-  if (o.covered) covered(mesh.material);
-  if (o.under) {
-    // three.js draws everything marked transparent after the solid parts, whatever its order.
-    mesh.material.transparent = false;
-    mesh.material.blending = THREE.CustomBlending;
-  }
+  const mat = material(['fill', color, opacity, o.through, o.covered, o.under, clipKey(o.clip)], () => {
+    const m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, depthTest: !o.through, clippingPlanes: o.clip ?? [] });
+    if (o.covered) covered(m);
+    if (o.under) {
+      // three.js draws everything marked transparent after the solid parts, whatever its order.
+      m.transparent = false;
+      m.blending = THREE.CustomBlending;
+    }
+    return m;
+  });
+  const mesh = new THREE.Mesh(geo, mat);
   mesh.renderOrder = o.under ? -1 : o.order ?? 3;
   mesh.frustumCulled = false;
   return mesh;
@@ -437,6 +478,7 @@ export class StudioScene {
       const mesh = o as THREE.Mesh;
       if (!mesh.userData.shared) mesh.geometry?.dispose();
       const mat = mesh.material as THREE.MeshBasicMaterial | undefined;
+      if (mat && shared.has(mat)) continue;
       if (!mesh.userData.named) mat?.map?.dispose();
       mat?.dispose?.();
     }
@@ -531,25 +573,13 @@ export class StudioScene {
           .map((f) => f.index)
       );
       // Depth first, then colour: only the nearest faces and edges of the volume show.
-      for (const pass of ['depth', 'walls', 'ends']) {
+      for (const pass of ['depth', 'walls', 'ends'] as const) {
         const part = pass === 'depth' || !ends.size ? null : faceGeometry(m, (f) => ends.has(f) === (pass === 'ends'));
         if (pass === 'ends' && !part) continue;
         // The walls of a tool volume read denser than its ends: two of them lie behind each other.
         const solid = part && pass === 'walls' && !cut ? 1 - (1 - opacity) ** 1.7 : opacity;
-        const mesh = new THREE.Mesh(part ?? m.geometry, shaded(color, solid, cutsOf(this.cut, m)));
+        const mesh = new THREE.Mesh(part ?? m.geometry, shaded(color, solid, cutsOf(this.cut, m), pass));
         mesh.userData.shared = !part;
-        mesh.material.transparent = true;
-        mesh.material.colorWrite = pass !== 'depth';
-        mesh.material.depthWrite = pass === 'depth';
-        if (pass === 'depth') {
-          mesh.material.stencilWrite = true;
-          mesh.material.stencilRef = 1;
-          mesh.material.stencilZPass = THREE.ReplaceStencilOp;
-        }
-        if (pass === 'ends') {
-          covered(mesh.material);
-          mesh.material.depthFunc = THREE.AlwaysDepth;
-        }
         mesh.renderOrder = pass === 'depth' ? 6 : pass === 'walls' ? 6.5 : 6.8;
         this.add('ghosts', mesh);
       }
@@ -716,12 +746,7 @@ export class StudioScene {
     if (style === 'select' || style === 'dialog') {
       const g = faceGeometry(m, test);
       if (g) {
-        const mat = shaded(COLORS.select, style === 'select' ? 0.86 : 0.24, cutsOf(this.cut, m), 0.33);
-        mat.polygonOffsetFactor = 0.5;
-        mat.polygonOffsetUnits = 1;
-        mat.depthWrite = false;
-        mat.transparent = true;
-        const mesh = new THREE.Mesh(g, mat);
+        const mesh = new THREE.Mesh(g, shaded(COLORS.select, style === 'select' ? 0.86 : 0.24, cutsOf(this.cut, m), 'mark'));
         mesh.renderOrder = 3;
         this.add(layer, mesh);
       }

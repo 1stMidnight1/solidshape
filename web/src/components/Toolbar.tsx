@@ -1,4 +1,5 @@
 import React from 'react';
+import { steady } from '../steady';
 import { Icon } from '../icons';
 import { keyOf, tipOf, toolId } from '../keys';
 import type { DialogKind, MenuEntry, SketchTool } from '../types';
@@ -112,7 +113,7 @@ const history = (p: Shared): Tool[] => [
 const LATER = 'SolidCraft does this in another way; not built yet';
 const gap = (label: string, tooltip = 'Not available in SolidCraft'): MenuEntry => ({ label, disabled: true, tooltip });
 
-export const FeatureToolbar: React.FC<Shared & { active: DialogKind | null; onOpen: (k: DialogKind) => void }> = (p) => {
+const FeatureToolbarView: React.FC<Shared & { active: DialogKind | null; onOpen: (k: DialogKind) => void }> = (p) => {
   const tool = (kind: DialogKind, icon: string, tip: string, menu?: MenuEntry[]): Tool => ({
     icon,
     tip: tipOf(tip, kind),
@@ -305,7 +306,7 @@ const GROUPS: Array<Array<{ tool: SketchTool; label: string; icon: string }>> = 
   ],
 ];
 
-export const SketchToolbar: React.FC<
+const SketchToolbarView: React.FC<
   Shared & {
     /** Off until the sketch has a plane. */
     ready: boolean;
@@ -389,3 +390,5 @@ export const SketchToolbar: React.FC<
     />
   );
 };
+export const FeatureToolbar = steady(FeatureToolbarView);
+export const SketchToolbar = steady(SketchToolbarView);

@@ -3,8 +3,9 @@ import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, Pr
 /** Names this window to the server, which then sends only what the window does not have yet. */
 const BROWSER = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
-/** Large things the server sends once and then calls by number: parts and sketches. Those not named for a while go. */
+/** Large things the server sends once and then calls by number: parts and sketches. Those not named for a while go, except what the last state is made of. */
 const shapes = new Map<number, { data: any; tick: number }>();
+let held = new Set<number>();
 const KEEP = 30;
 let tick = 0;
 
@@ -24,6 +25,7 @@ async function unpack(msg: any): Promise<any> {
   const state = msg.state ?? (msg.timeline && msg.doc ? msg : null);
   const lists = [msg.bodies, msg.ghostBodies, msg.baseBodies, msg.state?.bodies].filter(Array.isArray) as Packed[][];
   const ids = [...lists.flat().map((b) => b.shape), ...(state?.sketches || []).map((s: Packed) => s.detail), ...(state ? PARTS.map((k) => state[k]) : [])].filter((x): x is number => typeof x === 'number');
+  if (state) held = new Set(ids);
   const missing = ids.filter((id) => !shapes.has(id));
   if (missing.length) {
     const more = await fetch('/api/shapes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: missing }) }).then((r) => r.json());
@@ -38,7 +40,7 @@ async function unpack(msg: any): Promise<any> {
   if (state) for (const k of PARTS) if (typeof state[k] === 'number') state[k] = take(state[k]);
   for (const list of lists) for (const [i, { shape, ...rest }] of list.entries()) if (typeof shape === 'number') list[i] = { ...rest, ...take(shape) };
   for (const s of state?.sketches || []) s.detail = s.detail === 'open' ? state.activeSketchDetail : typeof s.detail === 'number' ? take(s.detail) : s.detail;
-  for (const [id, s] of shapes) if (s.tick < tick - KEEP) shapes.delete(id);
+  for (const [id, s] of shapes) if (s.tick < tick - KEEP && !held.has(id)) shapes.delete(id);
   return msg;
 }
 

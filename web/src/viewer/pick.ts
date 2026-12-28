@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Accept, SelectionItem, SelectionKind, TimelineItem, Vec3 } from '../types';
-import { bodyItem, edgeItem, faceItem, featureName, vertexItem, type BodyModel } from './bodyModel';
+import { bodyItem, edgeItem, faceItem, featureName, nearRay, vertexItem, type BodyModel } from './bodyModel';
 import type { CameraRig } from './rig';
 import { toCad, toThree } from './rig';
 import type { Cut, PlaneDraw, SketchDraw } from './scene';
@@ -33,9 +33,6 @@ export interface FaceHit {
 
 export function hitFace(ray: THREE.Ray, models: BodyModel[], cut: Cut): FaceHit | null {
   let best: FaceHit | null = null;
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
-  const c = new THREE.Vector3();
   const out = new THREE.Vector3();
   const n = new THREE.Vector3();
   for (const m of models) {
@@ -43,20 +40,17 @@ export function hitFace(ray: THREE.Ray, models: BodyModel[], cut: Cut): FaceHit 
     const cuts = cutsOf(cut, m);
     // How far along the ray the last of the planes lets something be seen.
     const open = cuts.length && m.snap.volumeMm3 != null ? Math.max(...cuts.map((p) => (p.normal.dot(ray.direction) > 1e-9 ? -p.distanceToPoint(ray.origin) / p.normal.dot(ray.direction) : -Infinity))) : 0;
-    const pos = m.geometry.getAttribute('position');
-    let near: FaceHit | null = null;
+    const found: FaceHit[] = [];
     let back = false;
-    for (let i = 0; i < m.faceOf.length; i++) {
-      a.fromBufferAttribute(pos, i * 3);
-      b.fromBufferAttribute(pos, i * 3 + 1);
-      c.fromBufferAttribute(pos, i * 3 + 2);
-      if (!ray.intersectTriangle(a, b, c, false, out)) continue;
-      if (cuts.some((p) => p.distanceToPoint(out) < 0)) continue;
+    nearRay(m, ray, (a, b, c, i) => {
+      if (!ray.intersectTriangle(a, b, c, false, out)) return;
+      if (cuts.some((p) => p.distanceToPoint(out) < 0)) return;
       const t = out.clone().sub(ray.origin).dot(ray.direction);
-      if (near && t >= near.t) continue;
-      near = { m, face: m.faceOf[i], at: out.clone(), t };
+      if (found[0] && t >= found[0].t) return;
+      found[0] = { m, face: m.faceOf[i], at: out.clone(), t };
       back = n.crossVectors(b.sub(a), c.sub(a)).dot(ray.direction) > 0;
-    }
+    });
+    let near = found[0];
     if (!near) continue;
     // Coming out of the part before going into it: the plane has cut it open here.
     if (back && open && Number.isFinite(open)) near = { m, face: -1, at: ray.at(open, new THREE.Vector3()), t: open, inside: true };
@@ -70,14 +64,11 @@ export function throughAll(p: THREE.Vector3, normal: THREE.Vector3, models: Body
   let far = 0;
   for (const side of [-1, 1]) {
     const ray = new THREE.Ray(p.clone(), normal.clone().multiplyScalar(side));
-    const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
     const out = new THREE.Vector3();
     for (const m of models) {
-      const pos = m.geometry.getAttribute('position');
-      for (let i = 0; i < m.faceOf.length; i++) {
-        v.forEach((q, k) => q.fromBufferAttribute(pos, i * 3 + k));
-        if (ray.intersectTriangle(v[0], v[1], v[2], false, out)) far = Math.max(far, out.distanceTo(p));
-      }
+      nearRay(m, ray, (a, b, c) => {
+        if (ray.intersectTriangle(a, b, c, false, out)) far = Math.max(far, out.distanceTo(p));
+      });
     }
   }
   return far;
@@ -326,20 +317,16 @@ export function pickAll(w: PickWorld, x: number, y: number): SelectionItem[] {
     }
     return hit?.p;
   };
-  const [a, b, c, out] = [0, 1, 2, 3].map(() => new THREE.Vector3());
+  const out = new THREE.Vector3();
   for (const m of w.models) {
     const cuts = cutsOf(w.cut, m);
     const gone = (p: THREE.Vector3) => cuts.some((k) => k.distanceToPoint(p) < -1e-6);
-    const pos = m.geometry.getAttribute('position');
     const faces = new Map<number, THREE.Vector3>();
-    for (let i = 0; i < m.faceOf.length; i++) {
-      a.fromBufferAttribute(pos, i * 3);
-      b.fromBufferAttribute(pos, i * 3 + 1);
-      c.fromBufferAttribute(pos, i * 3 + 2);
-      if (!ray.intersectTriangle(a, b, c, false, out) || gone(out)) continue;
+    nearRay(m, ray, (a, b, c, i) => {
+      if (!ray.intersectTriangle(a, b, c, false, out) || gone(out)) return;
       const old = faces.get(m.faceOf[i]);
       if (!old || at(out) < at(old)) faces.set(m.faceOf[i], out.clone());
-    }
+    });
     for (const [f, p] of faces) found.push({ t: at(p), item: faceItem(m, f, w.timeline, p) });
     if (faces.size) found.push({ t: Math.min(...[...faces.values()].map(at)) + 1e-3, item: bodyItem(m.snap.name) });
     for (const e of m.edges) {

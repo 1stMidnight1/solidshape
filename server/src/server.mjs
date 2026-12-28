@@ -709,12 +709,17 @@ async function makersOf(br, design, marks) {
  * Resolved frames of construction planes. SolidCraft has no read command for them, so the
  * preview worker opens a throwaway sketch on each plane and reads the sketch frame back.
  */
-let planeFrameCache = { key: null, frames: {} };
-async function resolvePlaneFrames(names, revKey) {
-  if (!names.length) return {};
-  const key = `${revKey}:${names.join('|')}`;
-  if (planeFrameCache.key === key) return planeFrameCache.frames;
+/** Plane -> { key, frame }; the key names every feature up to the plane, so later ones do not matter. */
+let planeFrames = new Map();
+async function resolvePlaneFrames(planes) {
   const frames = {};
+  const names = [];
+  for (const { name, key } of planes) {
+    const was = planeFrames.get(name);
+    if (was?.key === key) frames[name] = was.frame;
+    else names.push(name);
+  }
+  if (!names.length) return frames;
   try {
     await syncPreviewFile();
     await previewBridge.runSerial(async () => {
@@ -736,7 +741,7 @@ async function resolvePlaneFrames(names, revKey) {
   } catch {
     // Plane frames are display-only; the document itself is unaffected.
   }
-  planeFrameCache = { key, frames };
+  planeFrames = new Map(planes.map(({ name, key }) => [name, { key, frame: frames[name] }]));
   return frames;
 }
 
@@ -919,6 +924,9 @@ function markUsed(detail, sketchId) {
 }
 
 const sketchSlots = new Slots();
+/** Sketch -> { key, wires } with the points of its curves in space. */
+let wirePoints = new Map();
+let pictures = { key: null, list: [] };
 
 async function collectFullState() {
   const { design, bodies: bodySnapshots } = await snapshotBodiesFrom(bridge, false);
@@ -934,13 +942,17 @@ async function collectFullState() {
   const timeline = await annotateTimeline(Array.isArray(design?.timeline) ? design.timeline : []);
   const autoIds = new Set(timeline.filter((t) => t.auto).map((t) => t.id));
   const planeItems = timeline.filter((t) => t.kind === 'construction_plane' && !t.rolled_back && !t.error);
-  const planeFrames = await resolvePlaneFrames(
-    planeItems.map((t) => t.name),
-    `${metaState.activeTabId}:${design?.revision ?? 0}`
+  const marks = marksOf(bridge, design);
+  const order = timeline.map((t) => t.id);
+  const frames = await resolvePlaneFrames(
+    planeItems.map((t) => ({
+      name: t.name,
+      key: JSON.stringify([metaState.activeTabId, order.slice(0, order.indexOf(t.id) + 1).map((id) => marks.get(id)), t.inputs, design.params]),
+    }))
   );
   const planes = planeItems
-    .filter((t) => planeFrames[t.name])
-    .map((t) => ({ id: t.id, name: t.name, frame: planeFrames[t.name], hidden: tm().hiddenPlanes.has(t.name) }));
+    .filter((t) => frames[t.name])
+    .map((t) => ({ id: t.id, name: t.name, frame: frames[t.name], hidden: tm().hiddenPlanes.has(t.name) }));
 
   // The look at the design has every sketch in full.
   const inspected = new Map((design?.sketches || []).filter((s) => s.curves && s.points).map((s) => [s.id, s]));
@@ -984,14 +996,21 @@ async function collectFullState() {
     });
   }
 
-  await addWires(bridge, sketchDetails.map((s) => s.detail), syncPreviewFile, PREVIEW_SYNC_FILE);
+  // Curves in space are read from the file, but only when one of them changed.
+  const spatial = sketchDetails.filter((s) => s.detail?.wires?.length).map((s) => ({ ...s, key: JSON.stringify([marks.get(s.id), s.detail]) }));
+  if (spatial.some((s) => wirePoints.get(s.id)?.key !== s.key)) {
+    await addWires(bridge, spatial.map((s) => s.detail), syncPreviewFile, PREVIEW_SYNC_FILE);
+    wirePoints = new Map(spatial.map((s) => [s.id, { key: s.key, wires: s.detail.wires }]));
+  } else for (const s of spatial) s.detail.wires = wirePoints.get(s.id).wires;
 
-  let images = [];
-  if (tm().pictures) {
+  const pictured = JSON.stringify([metaState.activeTabId, design?.revision, design?.active_sketch]);
+  let images = pictured === pictures.key ? pictures.list : [];
+  if (tm().pictures && pictured !== pictures.key) {
     try {
       await syncPreviewFile();
       const byId = new Map([...sketchDetails.map((s) => [s.id, s.detail]), [design?.active_sketch, activeSketchDetail]]);
       images = readImages(PREVIEW_SYNC_FILE, UPLOAD_DIR, (id) => byId.get(id));
+      pictures = { key: pictured, list: images };
     } catch (e) {
       console.warn('[images]', e.message);
     }
@@ -1542,6 +1561,14 @@ function readJsonBody(req) {
     });
     req.on('error', reject);
   });
+}
+
+/** File of the app -> { time, data }, packed once. */
+const packedFiles = new Map();
+async function packedFile(file) {
+  const time = fs.statSync(file).mtimeMs;
+  if (packedFiles.get(file)?.time !== time) packedFiles.set(file, { time, data: zlib.gzipSync(await fs.promises.readFile(file), { level: 9 }) });
+  return packedFiles.get(file).data;
 }
 
 function sendJson(res, status, data) {
@@ -2318,7 +2345,16 @@ const server = http.createServer(async (req, res) => {
         filePath = path.join(WEB_DIST, 'index.html');
       }
       const ext = path.extname(filePath).toLowerCase();
-      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+      const head = {
+        'Content-Type': MIME[ext] || 'application/octet-stream',
+        // The names of these files change with what is in them.
+        'Cache-Control': pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+      };
+      if (res.packed && /^\.(js|css|html|svg)$/.test(ext)) {
+        res.writeHead(200, { ...head, 'Content-Encoding': 'gzip' });
+        return res.end(await packedFile(filePath));
+      }
+      res.writeHead(200, head);
       return fs.createReadStream(filePath).pipe(res);
     }
 

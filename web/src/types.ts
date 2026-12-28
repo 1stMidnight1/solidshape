@@ -91,6 +91,8 @@ export interface FeatureUi {
 export interface SketchCurve {
   /** Added by the engine to hold a shape together; never shown. */
   helper?: boolean;
+  /** Brought in with Use: linked and fixed like the outline of the sketch's face, but part of the drawing. */
+  used?: boolean;
   /** Made by the Offset tool. */
   offset?: boolean;
   id?: number | string;
@@ -103,7 +105,15 @@ export interface SketchCurve {
   end_at?: Vec2;
   center_at?: Vec2;
   radius?: number;
-  points?: Vec2[];
+  /** Ids of the points a spline is laid through or pulled by. */
+  points?: unknown[];
+  points_at?: Vec2[];
+  /** A spline pulled towards its points instead of passing through them. */
+  control?: boolean;
+  degree?: number;
+  /** Closed; the first point is repeated at the end. */
+  periodic?: boolean;
+  tangent_handles?: Array<{ at: Vec2; curve: string; point: string }>;
   start?: string;
   end?: string;
   center?: string;
@@ -126,7 +136,18 @@ export interface SketchPoint {
   [k: string]: unknown;
 }
 
+export interface SketchPattern {
+  id: string;
+  kind: 'linear' | 'circular';
+  /** The curves it copies. */
+  source: string[];
+  counts: [number, number];
+  steps: [number, number];
+  center: Vec2 | null;
+}
+
 export interface SketchDetail {
+  patterns?: SketchPattern[];
   id?: number;
   sketch?: number;
   name?: string;
@@ -311,7 +332,13 @@ export type SketchTool =
   | 'ellipse'
   | 'arcTangent'
   | 'arcCenter'
-  | 'polygonOuter';
+  | 'polygonOuter'
+  | 'spline'
+  | 'bezier'
+  | 'patternLinear'
+  | 'patternCircular'
+  | 'use'
+  | 'intersect';
 
 export type VisualStyle = 'shadedEdges' | 'shaded' | 'wireframe';
 

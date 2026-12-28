@@ -2,10 +2,11 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { PreviewArrow, SelectionItem, Vec2 } from '../types';
 import type { CameraRig } from './rig';
 import { toThree } from './rig';
-import type { SketchTools } from './SketchTools';
+import { patternNotes } from './pattern';
+import { valueOf, type PatternView, type SketchTools } from './SketchTools';
 import { Icon } from '../icons';
 import { sharpCorners } from './modify';
-import { Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, shownDims, type DimShape } from './sketchGeom';
+import { Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isPulled, shownDims, type DimShape } from './sketchGeom';
 import { planeCorners, type PlaneDraw } from './scene';
 
 type P = { x: number; y: number };
@@ -163,7 +164,8 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   const px = sketch.px;
   const p2 = (p: Vec2) => rig.project(basis.to3(p));
   const picked = new Set(selection.filter((s) => s.sketch === detail.id || s.sketch === detail.sketch).map((s) => s.ref));
-  const dimRefs = new Set(sketch.picks.map((p) => p.ref));
+  // While a number is typed the pattern's original is not marked.
+  const dimRefs = new Set(sketch.tally ? [] : sketch.picks.map((p) => p.ref));
 
   const dims = shownDims(detail);
   const defined = new Map<string, boolean>();
@@ -181,28 +183,91 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   const drafts = sketch.draft();
   const target = sketch.tool === 'select' ? null : sketch.hoverRef;
   const preview = sketch.preview();
+  const pattern = sketch.patternView();
   const sides = sketch.sideHandle();
   // Points that sit on a curve without ending it are open circles.
   const riding = new Set((detail.constraints || []).filter((k) => k.type === 'midpoint' || k.type === 'point_on_curve').map((k) => String(detail.points?.[k.p as number]?.id)));
+  const pulls = new Set((detail.curves || []).flatMap((c) => (isPulled(c) ? c.points || [] : []).map(String)));
   const plan = sketch.tool === 'dimension' && !sketch.box && !sketch.rested ? sketch.plan(sketch.picks, sketch.cursor) : null;
   const box = sketch.box;
   const lit = [...dimRefs, sketch.extending?.ref, target, ...((box?.mode === 'edit' && box.lit) || [])].filter((r): r is string => Boolean(r));
   // With the size box open the picked geometry shows what the size belongs to.
   const measured = box?.mode === 'new' ? sketch.picks.map((p) => p.ref) : [];
+  /** Follows the pointer until it is let go; one step at a time while the server is busy. */
+  const dragOver = (to: (at: Vec2, done: boolean, id: string) => unknown) => (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const area = (e.target as Element).ownerDocument.querySelector('.ss-overlay')!;
+    const start = { x: e.clientX, y: e.clientY };
+    const id = `${Date.now()}`;
+    let moved = false;
+    let busy = false;
+    const where = (ev: PointerEvent) => {
+      const r = area.getBoundingClientRect();
+      return basis.hit(rig.ray(ev.clientX - r.left, ev.clientY - r.top).ray);
+    };
+    const move = (ev: PointerEvent) => {
+      moved ||= Math.hypot(ev.clientX - start.x, ev.clientY - start.y) >= 4;
+      const at = moved && !busy && where(ev);
+      if (!at) return;
+      busy = true;
+      void Promise.resolve(to(at, false, id)).finally(() => (busy = false));
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      const at = moved && where(ev);
+      if (at) void to(at, true, id);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const dragText = (id: string) =>
+    dragOver((at, done) => {
+      sketch.textDrag = { id, at };
+      sketch.emit();
+      if (done) onDimensionText(id, at);
+    });
   // A label only takes the pointer when nothing else could be meant.
   const labels = sketch.tool === 'select' || (sketch.tool === 'dimension' && !sketch.picks.length && !target);
 
   return (
     <g>
       {(detail.points || []).map((p) => {
-        if (!p.at || hidden.has(String(p.id)) || (p.link && !real.has(String(p.id)))) return null;
+        if (!p.at || hidden.has(String(p.id)) || (p.link && !p.used && !real.has(String(p.id)))) return null;
         const s = p2(p.at);
         if (Math.hypot(...p.at) < 1e-9 && !picked.has(String(p.id))) return null;
         const own = !real.has(String(p.id));
         if (/^corner/.test(String(p.id))) return null;
         const cls = picked.has(String(p.id)) ? 'sel' : (p.fully_constrained ?? defined.get(String(p.id))) ? 'done' : '';
+        if (pulls.has(String(p.id)) && !cls) return <circle key={String(p.id)} className="ss-ov-corner" cx={s.x} cy={s.y} r="3.4" />;
         if (own && !cls && riding.has(String(p.id))) return <circle key={String(p.id)} className="ss-ov-corner" cx={s.x} cy={s.y} r="3.2" />;
         return <circle key={String(p.id)} className={`ss-ov-node ${cls}`} cx={s.x} cy={s.y} r={own ? 3.6 : 3.3} />;
+      })}
+
+      {/* Control points pull a Bezier curve, handles bend the ends of a spline. */}
+      {(detail.curves || []).map((c) => (isPulled(c) && c.points_at ? <path key={String(c.id)} className="ss-ov-web" d={pathOf(c.points_at.map(p2))} /> : null))}
+      {(detail.curves || []).map((c) => {
+        if (!isPulled(c) || !c.points_at || sketch.tool !== 'select') return null;
+        const pts = curvePoints(c);
+        const tip = pts[pts.length >> 1];
+        const id = `deg:${c.id}`;
+        return <Leader key={id} text={`Deg ${c.degree}`} tip={tip} at={sketch.textDrag?.id === id ? sketch.textDrag.at : detail.dimText?.[id] ?? [tip[0] - 75 * px, tip[1] + 46 * px]} px={px} p2={p2} onDown={dragText(id)} />;
+      })}
+      {sketch.splineEnds().map((h) => {
+        const [a, b] = [p2(h.from), p2(h.at)];
+        return (
+          <g key={h.curve + h.last}>
+            {h.bent ? <path className="ss-ov-web" d={pathOf([a, b])} /> : null}
+            <circle
+              className={`ss-ov-corner ${sketch.tool === 'select' ? 'grab' : ''}`}
+              cx={b.x}
+              cy={b.y}
+              r="3.4"
+              onPointerDown={sketch.tool === 'select' ? dragOver((at, done, id) => sketch.moveHandle(h.curve, h.last, at, done, id)) : undefined}
+            />
+          </g>
+        );
       })}
 
       {/* Where a corner was before it was cut. */}
@@ -217,7 +282,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
       {lit.map((ref) => {
         const cls = (dimRefs.has(ref) && !measured.includes(ref)) || ref === sketch.extending?.ref ? 'sel' : 'hot';
         const c = sketch.curve(ref);
-        if (c) return <path key={ref + cls} className={`ss-ov-lit ${cls} ${['offset', 'slot'].includes(sketch.tool) && cls === 'sel' ? 'thick' : ''}`} d={pathOf(curvePoints(c).map(p2))} />;
+        if (c) return <path key={ref + cls} className={`ss-ov-lit ${cls} ${['offset', 'slot', 'patternLinear', 'patternCircular'].includes(sketch.tool) && cls === 'sel' ? 'thick' : ''}`} d={pathOf(curvePoints(c).map(p2))} />;
         const at = sketch.pointAt(ref);
         if (!at) return null;
         const s = p2(at);
@@ -284,6 +349,29 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         return <Glyph key={g.id} name={g.name} x={s.x + 13 + g.slot * 17} y={s.y + 13} cls={picked.has(g.id) ? 'sel' : ''} />;
       }) : null}
 
+      {patternNotes(detail, px).map(({ pattern, labels, axes }) => (
+        <g key={pattern.id}>
+          {axes.map((c, i) => (
+            <path key={i} className="ss-ov-axis" d={pathOf(curvePoints(c).map(p2))} />
+          ))}
+          {labels.map((l) =>
+            sketch.tally?.id === l.id ? null : (
+              <Leader
+                key={l.id}
+                text={`${l.count}x`}
+                tip={l.tip}
+                at={sketch.textDrag?.id === l.id ? sketch.textDrag.at : l.at}
+                px={px}
+                p2={p2}
+                onDown={labels.length && sketch.tool === 'select' ? dragText(l.id) : undefined}
+                onDouble={() => sketch.askCount(pattern.id, pattern.kind === 'circular', l)}
+              />
+            )
+          )}
+        </g>
+      ))}
+      {pattern ? <PatternLayer view={pattern} sketch={sketch} px={px} basis={basis} rig={rig} p2={p2} grab={(grip) => dragOver((at, done) => sketch.dragPattern(grip, at, done))} /> : null}
+
       {preview?.curves.map((c, i) => {
         const pts = curvePoints(c).map(p2);
         return (
@@ -310,7 +398,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         return (
           <g key={i}>
             <path className={`ss-ov-draft ${c.construction ? 'dash' : ''}`} d={pathOf(pts)} />
-            {c.type === 'circle' || c.type === 'ellipse' || c.construction ? null : [pts[0], pts[pts.length - 1]].map((p, k) => (p ? <circle key={k} className="ss-ov-draft-end" cx={p.x} cy={p.y} r="2.8" /> : null))}
+            {['circle', 'ellipse', 'spline', 'path'].includes(String(c.type)) || c.construction ? null : [pts[0], pts[pts.length - 1]].map((p, k) => (p ? <circle key={k} className="ss-ov-draft-end" cx={p.x} cy={p.y} r="2.8" /> : null))}
           </g>
         );
       })}
@@ -328,6 +416,89 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
     </g>
   );
 };
+
+/** The copies to come, with what changes them: squares and arrows to drag, numbers to double-click. */
+const PatternLayer: React.FC<{
+  view: PatternView;
+  sketch: SketchTools;
+  px: number;
+  basis: Basis;
+  rig: CameraRig;
+  p2: (p: Vec2) => P;
+  grab: (grip: string) => (e: React.PointerEvent) => void;
+}> = ({ view, sketch, px, basis, rig, p2, grab }) => {
+  const { fan } = view;
+  const round = (r: number, from: number, to: number) => {
+    const n = Math.max(2, Math.ceil(Math.abs(to - from) * 24));
+    return pathOf(Array.from({ length: n + 1 }, (_, i) => p2(polar(fan!.c, r, fan!.a0 - from - ((to - from) * i) / n))));
+  };
+  const hold = (e: React.PointerEvent) => e.stopPropagation();
+  const size = fan ? { r: fan.r + 72 * px, gap: 26 / ((fan.r + 72 * px) / px) } : null;
+  return (
+    <g>
+      {fan ? (
+        <>
+          <path
+            className={`ss-ov-fan ${sketch.held === 'sweep' ? 'on' : ''}`}
+            d={round(fan.r + 36 * px, 0, fan.sweep) + [0, fan.sweep].map((a) => pathOf([p2(fan.c), p2(polar(fan.c, fan.r + 56 * px, fan.a0 - a))])).join('')}
+          />
+          {fan.measured && size ? (
+            <g className="ss-ov-dim live">
+              <path className="line" d={round(size.r, 0, Math.max(0, fan.sweep / 2 - size.gap)) + round(size.r, Math.min(fan.sweep, fan.sweep / 2 + size.gap), fan.sweep)} />
+              {[0, fan.sweep].map((a, i) => {
+                const tip = polar(fan.c, size.r, fan.a0 - a);
+                const w = (i ? 1 : -1) * (15 / (size.r / px));
+                const [b, c] = [-3.8, 3.8].map((o) => polar(fan.c, size.r + o * px, fan.a0 - a + w));
+                return <path key={i} className="head" d={`${pathOf([tip, b, c].map(p2))}Z`} />;
+              })}
+              <text x={p2(polar(fan.c, size.r, fan.a0 - fan.sweep / 2)).x} y={p2(polar(fan.c, size.r, fan.a0 - fan.sweep / 2)).y} textAnchor="middle" dominantBaseline="central">
+                {fmt((fan.sweep * 180) / Math.PI)}°
+              </text>
+            </g>
+          ) : null}
+        </>
+      ) : null}
+      {view.axes.map((c, i) => (
+        <path key={i} className="ss-ov-draft long" d={pathOf(curvePoints(c).map(p2))} />
+      ))}
+      {view.copies.map((c, i) => (
+        <path key={i} className="ss-ov-draft" d={pathOf(curvePoints(c).map(p2))} />
+      ))}
+      {view.dims.map((d) =>
+        sketch.tally?.id === `step${d.way}` ? null : (
+          <Dimension key={d.way} shape={d.shape} text={d.text} px={px} basis={basis} rig={rig} cls="live" onDown={hold} onDouble={() => sketch.askPattern('step', d.way, d.text)} />
+        )
+      )}
+      {view.labels.map((l) =>
+        sketch.tally?.id === `count${l.way}` ? null : (
+          <Leader key={l.id} text={`${l.count}x`} tip={l.tip} at={l.at} px={px} p2={p2} onDown={hold} onDouble={() => sketch.askPattern('count', l.way, l.at)} />
+        )
+      )}
+      {view.arrows.map((a) => {
+        const [o, t] = [p2(a.at), p2([a.at[0] + a.dir[0], a.at[1] + a.dir[1]])];
+        const angle = (Math.atan2(t.y - o.y, t.x - o.x) * 180) / Math.PI;
+        const d = a.grip === 'sweep' ? 'M0 0H20M20 -9L49 1L20 9Z' : 'M8 0H39M39 -10L69 0L39 10Z';
+        return (
+          <g key={a.grip} className={`ss-ov-arrow ${sketch.held === a.grip ? 'on' : ''}`} transform={`translate(${o.x} ${o.y}) rotate(${angle})`} onPointerDown={grab(a.grip)}>
+            <rect className="hit" x="10" y="-13" width="62" height="26" />
+            <path className="edge" d={d} />
+            <path className="shape" d={d} />
+          </g>
+        );
+      })}
+      {view.squares.map((s) => {
+        const o = p2(s.at);
+        return (
+          <g key={s.grip ?? '-'} className={`ss-ov-square ${s.grip ? 'grab' : ''} ${s.grip && sketch.held === s.grip ? 'on' : ''}`} transform={`translate(${o.x} ${o.y})`} onPointerDown={s.grip ? grab(s.grip) : undefined}>
+            <rect className="edge" x="-7" y="-7" width="14" height="14" />
+            <rect className="shape" x="-7" y="-7" width="14" height="14" />
+          </g>
+        );
+      })}
+    </g>
+  );
+};
+const polar = (c: Vec2, r: number, a: number): Vec2 => [c[0] + r * Math.cos(a), c[1] + r * Math.sin(a)];
 
 /** Number of sides between two arrowheads: moving out or in changes it. */
 const SideCount: React.FC<{ at: Vec2; dir: Vec2; count: number; p2: (p: Vec2) => P }> = ({ at, dir, count, p2 }) => {
@@ -359,6 +530,31 @@ const CornerLabel: React.FC<{ text: string; at: Vec2; tip: Vec2; dir: Vec2; px: 
       <text x={s.x} y={s.y} textAnchor="middle" dominantBaseline="central">
         {text}
       </text>
+    </g>
+  );
+};
+
+/** A note with a line and an arrowhead to what it is about. */
+const Leader: React.FC<{ text: string; at: Vec2; tip: Vec2; px: number; p2: (p: Vec2) => P; onDown?: (e: React.PointerEvent) => void; onDouble?: () => void }> = ({ text, at, tip, px, p2, onDown, onDouble }) => {
+  const d: Vec2 = [tip[0] - at[0], tip[1] - at[1]];
+  const l = Math.hypot(...d) || 1;
+  const u: Vec2 = [d[0] / l, d[1] / l];
+  const w = text.length * 9 + 8;
+  // The line starts where it leaves the text's box.
+  const out = Math.min(w / 2 / Math.max(1e-6, Math.abs(u[0])), 12 / Math.max(1e-6, Math.abs(u[1]))) * px;
+  const back: Vec2 = [tip[0] - u[0] * 15 * px, tip[1] - u[1] * 15 * px];
+  const n: Vec2 = [-u[1] * 3.8 * px, u[0] * 3.8 * px];
+  const s = p2(at);
+  return (
+    <g className="ss-ov-dim">
+      {l > out ? <path className="line" d={pathOf([p2([at[0] + u[0] * out, at[1] + u[1] * out]), p2(tip)])} /> : null}
+      <path className="head" d={`${pathOf([tip, [back[0] + n[0], back[1] + n[1]], [back[0] - n[0], back[1] - n[1]]].map((p) => p2(p as Vec2)))}Z`} />
+      <g className={onDown ? 'grab' : ''} transform={`translate(${s.x} ${s.y})`} onPointerDown={onDown} onDoubleClick={onDouble}>
+        <rect x={-w / 2} y="-9" width={w} height="18" className="pad" />
+        <text textAnchor="middle" dominantBaseline="central">
+          {text}
+        </text>
+      </g>
     </g>
   );
 };
@@ -500,6 +696,11 @@ const SizeBoxes: React.FC<{ sketch: SketchTools; basis: Basis; rig: CameraRig }>
       />
     );
   }
+  if (sketch.tally) {
+    const t = sketch.tally;
+    const s = rig.project(basis.to3(t.at));
+    return <TallyInput key={t.id} x={s.x} y={s.y} value={t.value} onEnd={(text) => sketch.endTally(text)} />;
+  }
   const box = sketch.box;
   if (!box || box.mode === 'pending') return null;
   const s = rig.project(basis.to3(box.at));
@@ -534,6 +735,30 @@ const SizeInput: React.FC<{
         if (e.key === 'Escape') onEscape();
       }}
     />
+  );
+};
+
+/** The value on the right, and what it works out to beside the box. */
+const TallyInput: React.FC<{ x: number; y: number; value: string; onEnd: (text?: string) => void }> = ({ x, y, value, onEnd }) => {
+  const [text, setText] = useState(value);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => ref.current?.select(), []);
+  const worth = valueOf(text);
+  return (
+    <div className="ss-tally" style={{ left: x, top: y }}>
+      <input
+        ref={ref}
+        autoFocus
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') onEnd(text);
+          if (e.key === 'Escape') onEnd();
+        }}
+      />
+      {worth == null ? null : <span>{fmt(worth)}</span>}
+    </div>
   );
 };
 

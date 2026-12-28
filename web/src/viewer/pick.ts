@@ -5,7 +5,7 @@ import type { CameraRig } from './rig';
 import { toCad } from './rig';
 import type { PlaneDraw, SketchDraw } from './scene';
 import { planeCorners } from './scene';
-import { Basis, closestOnCurve, insideRegion, isDrawn, linePair, norm2, sketchRegions, sub2 } from './sketchGeom';
+import { Basis, closestOnCurve, hiddenPoints, insideRegion, isDrawn, linePair, norm2, sketchRegions, sub2 } from './sketchGeom';
 
 export interface PickWorld {
   rig: CameraRig;
@@ -128,8 +128,9 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
   }
   if (want('sketchPoint')) {
     for (const s of w.sketches) {
+      const hidden = hiddenPoints(s.detail);
       for (const pt of s.detail.points || []) {
-        if (!pt.at) continue;
+        if (!pt.at || hidden.has(String(pt.id))) continue;
         near(s.basis.to3(pt.at), () => ({
           kind: 'sketchPoint',
           id: `${s.id}:${pt.id}`,

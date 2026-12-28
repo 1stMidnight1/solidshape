@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { legText } from './modify';
+import { middleOfAll, sourceOf } from './pattern';
+import { splinePoints } from './spline';
 import type { Frame, SketchCurve, SketchDetail, Vec2, Vec3 } from '../types';
 import { toThree } from './rig';
 
@@ -62,16 +64,27 @@ export function sketchFrame(detail: SketchDetail | null | undefined): Frame | nu
 }
 
 /** Curves that belong to the drawing. Imprinted face outlines come in as linked, fixed curves. */
-export const isImprint = (c: SketchCurve) => Boolean(c.link) && Boolean(c.fixed);
+export const isImprint = (c: SketchCurve) => Boolean(c.link) && Boolean(c.fixed) && !c.used;
 /** Drawn by hand: neither imprinted nor added by the engine to hold a shape together. */
 export const isDrawn = (c: SketchCurve) => !c.helper && !isImprint(c);
 
+/** Drawn with the Bezier tool: its control points are there to be moved. */
+export const isPulled = (c: SketchCurve) => Boolean(c.control) && !c.link;
+
+const hiddenCache = new WeakMap<SketchDetail, Set<string>>();
+
 /** Points that only belong to curves nobody sees, like the ends of the axes that hold an ellipse. */
 export function hiddenPoints(detail: SketchDetail): Set<string> {
-  const of = (list: SketchCurve[]) => list.flatMap((c) => [c.start, c.end, c.center].filter(Boolean).map(String));
+  const cached = hiddenCache.get(detail);
+  if (cached) return cached;
+  const of = (list: SketchCurve[]) => list.flatMap((c) => [c.start, c.end, c.center, ...(c.type === 'spline' ? c.points || [] : [])].filter(Boolean).map(String));
   const curves = detail.curves || [];
   const shown = new Set(of(curves.filter(isDrawn)));
-  return new Set(of(curves.filter((c) => c.helper)).filter((id) => !shown.has(id)));
+  const hidden = new Set(of(curves.filter((c) => c.helper)).filter((id) => !shown.has(id)));
+  // A spline taken from the model comes with control points nobody can pull.
+  for (const c of curves) if (c.control && c.link) for (const id of (c.points || []).slice(1, -1).map(String)) hidden.add(id);
+  hiddenCache.set(detail, hidden);
+  return hidden;
 }
 
 export function arcSweep(c: SketchCurve): { a0: number; sweep: number } {
@@ -111,6 +124,7 @@ export function curvePoints(c: SketchCurve): Vec2[] {
       return add2(add2(c.center_at!, u, Math.cos(a)), [-n[1], n[0]], Math.sin(a) * b);
     });
   }
+  if (c.type === 'spline' && c.points_at) return splinePoints(c);
   if (Array.isArray(c.points) && c.points.length >= 2 && Array.isArray(c.points[0])) return c.points as Vec2[];
   if (c.start_at && c.end_at) return [c.start_at, c.end_at];
   return [];
@@ -414,6 +428,14 @@ export function dimShape(detail: SketchDetail, k: Record<string, unknown>): DimS
       const mid: Vec2 | undefined = sweep ? [Math.cos(a0 + sweep / 2), Math.sin(a0 + sweep / 2)] : undefined;
       return { kind: k.type as 'diameter' | 'radius', c: c.center_at, r: c.radius, value, mid };
     }
+    case 'pattern_spacing': {
+      const p = detail.patterns?.find((x) => x.id === k.pattern);
+      const a = p && middleOfAll(sourceOf(detail, p));
+      if (!a) return null;
+      const way = k.second ? 1 : 0;
+      const u: Vec2 = way ? [0, 1] : [1, 0];
+      return { kind: 'linear', a, b: add2(a, u, p.steps[way]), u, value: Math.abs(value) };
+    }
     case 'offset_distance': {
       const out = (detail.curves || []).find((c) => String(c.id) === String(k.output));
       const cap = slotCap(detail, k);
@@ -486,12 +508,17 @@ export function dimTextAt(detail: SketchDetail, k: Record<string, unknown>, s: D
   if (placed) return placed;
   if (k.type === 'offset_distance' && s.kind === 'diameter') return [s.c[0], s.c[1] + s.r + 94 * px];
   if (k.type === 'offset_distance' && s.kind === 'linear') return [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2];
+  if (k.type === 'pattern_spacing' && s.kind === 'linear') return spacingText(s.a, s.b, Boolean(k.second), px);
   if (s.kind === 'linear') {
     const legs = chamferLegs(detail, k);
     if (legs) return legText(s.a, s.b, legs, px);
   }
   return defaultDimText(detail, s, px);
 }
+
+/** The spacing of a pattern is written well clear of it: below, or to the left. */
+export const spacingText = (a: Vec2, b: Vec2, upright: boolean, px: number): Vec2 =>
+  upright ? [a[0] - 100 * px, (a[1] + b[1]) / 2] : [(a[0] + b[0]) / 2, a[1] - 100 * px];
 
 const isLeg = (detail: SketchDetail, k: Record<string, unknown>) =>
   k.type === 'distance' && typeof k.p === 'number' && /^corner/.test(String(detail.points?.[k.p]?.id)) && /^chamfer_/.test(String(k.param));

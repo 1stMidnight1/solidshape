@@ -144,7 +144,10 @@ function profile(list: SelectionItem[] | undefined, c: Ctx): Profile | string | 
   const whole = list.some((s) => s.kind === 'sketch');
   const own = ownRegions(detail);
   let first = whole ? own[0] : regions[0];
-  if (!whole || (own.length && own.length < regions.length)) {
+  // Asked for the whole sketch, the engine leaves out regions with nothing but edges taken from the model.
+  const linked = new Set((detail.curves || []).filter((x) => x.link).map((x) => String(x.id)));
+  const passedOver = own.some((r) => r.key.split('#')[0].split('+').every((x) => linked.has(x)));
+  if (!whole || passedOver || (own.length && own.length < regions.length)) {
     const picks = whole ? own : list.map((s) => regions.find((r) => r.key === s.regionKey));
     if (picks.some((r) => !r)) return 'A selected region no longer exists in the sketch.';
     first = picks[0]!;

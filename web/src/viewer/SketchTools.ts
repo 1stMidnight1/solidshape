@@ -1,5 +1,5 @@
-import type { SketchCurve, SketchDetail, SketchTool, Vec2 } from '../types';
-import type { CameraRig } from './rig';
+import type { SelectionItem, SketchCurve, SketchDetail, SketchTool, Vec2 } from '../types';
+import { toThree, type CameraRig } from './rig';
 import {
   Basis,
   add2,
@@ -10,11 +10,13 @@ import {
   dist2,
   dot2,
   fmt,
+  hiddenPoints,
   isImprint,
   lineAngle,
   linePair,
   norm2,
   pointLine,
+  spacingText,
   sub2,
   type DimShape,
 } from './sketchGeom';
@@ -36,12 +38,18 @@ import {
   type Corner,
   type FreeEnd,
 } from './modify';
+import { copies, countLabels, middleOfAll, newPattern, sweepOf, turned, type CountLabel, type PatternDraft } from './pattern';
+import { MAX_DEGREE, naturalHandles } from './spline';
 
 /** Tools that change what is already drawn, instead of drawing. */
-const MODIFY: SketchTool[] = ['trim', 'extend', 'split', 'sketchFillet', 'sketchChamfer', 'offset', 'slot', 'mirror'];
+const MODIFY: SketchTool[] = ['trim', 'extend', 'split', 'sketchFillet', 'sketchChamfer', 'offset', 'slot', 'mirror', 'patternLinear', 'patternCircular'];
 export const modifies = (t: SketchTool) => MODIFY.includes(t);
 /** Tools that place points. */
-export const draws = (t: SketchTool) => !['select', 'constraint', 'dimension'].includes(t) && !modifies(t);
+export const draws = (t: SketchTool) => !['select', 'constraint', 'dimension'].includes(t) && !modifies(t) && !brings(t);
+/** Tools that take something of the model into the sketch. */
+export const brings = (t: SketchTool) => t === 'use' || t === 'intersect';
+const patterns = (t: SketchTool) => t === 'patternLinear' || t === 'patternCircular';
+const threads = (t: SketchTool) => t === 'spline' || t === 'bezier';
 const START_SIZE = 5;
 const SLOT_SIZE = 20;
 const START_SIDES = 6;
@@ -53,6 +61,31 @@ export interface SketchHost {
   /** Tells what the tool waits for; null takes it away. */
   hint(message: string | null): void;
   setTool(tool: SketchTool): void;
+  /** Makes curves of the outline of the sketch's face part of the drawing. */
+  adopt(sketch: number, ids: string[]): Promise<void>;
+  /** Keeps where the texts of sizes and labels are. */
+  place(sketch: number, texts: Record<string, Vec2>): Promise<void>;
+}
+
+/** A plain box over a label, for a number of copies or a spacing. */
+export interface Tally {
+  id: string;
+  value: string;
+  at: Vec2;
+  apply(text: string): void;
+}
+
+/** A pattern before it is made. */
+export interface PatternView {
+  copies: SketchCurve[];
+  axes: SketchCurve[];
+  dims: Array<{ way: 0 | 1; shape: DimShape; text: Vec2 }>;
+  labels: CountLabel[];
+  /** Square handles; the ones without a name only mark a place. */
+  squares: Array<{ grip: 'step0' | 'step1' | 'center' | null; at: Vec2 }>;
+  arrows: Array<{ grip: 'step0' | 'step1' | 'sweep'; at: Vec2; dir: Vec2 }>;
+  /** Round a centre: from the original clockwise to the last copy. */
+  fan: { c: Vec2; r: number; a0: number; sweep: number; measured: boolean } | null;
 }
 
 /** Where the next click lands and what it attaches to. */
@@ -154,6 +187,10 @@ export class SketchTools {
   cursor: Vec2 | null = null;
   hoverRef: string | null = null;
   box: ValueBox | null = null;
+  tally: Tally | null = null;
+  pattern: PatternDraft | null = null;
+  /** The pattern handle being dragged. */
+  held: string | null = null;
   textDrag: { id: string; at: Vec2 } | null = null;
   /** Point marked along with `hoverRef`: a corner, the end to extend, the place to split. */
   hoverAt: Vec2 | null = null;
@@ -206,6 +243,7 @@ export class SketchTools {
   setTool(tool: SketchTool) {
     if (tool === this.tool) return;
     if (this.tool === 'mirror') this.host.hint(null);
+    this.endSpline();
     this.tool = tool;
     this.reset();
     if (tool === 'mirror') this.host.hint('Select a mirror line.');
@@ -213,6 +251,11 @@ export class SketchTools {
       for (const ref of this.preset) {
         const c = this.curve(ref);
         if (c && editable(c)) this.pickOffset(c);
+      }
+    } else if (patterns(tool)) {
+      for (const ref of this.preset) {
+        const c = this.curve(ref);
+        if (c && editable(c)) this.pickPattern(c);
       }
     } else if (tool === 'sketchFillet' || tool === 'sketchChamfer') {
       for (const ref of this.preset) {
@@ -231,6 +274,9 @@ export class SketchTools {
     this.typed = null;
     this.picks = [];
     this.box = null;
+    this.tally = null;
+    this.pattern = null;
+    this.held = null;
     this.hoverRef = null;
     this.hoverAt = null;
     this.extending = null;
@@ -247,11 +293,11 @@ export class SketchTools {
     return this.host.run(command, params, this.gesture);
   }
 
-  private enqueue(job: () => Promise<void>) {
+  private enqueue(job: () => Promise<void>, gesture?: string) {
     this.busy++;
     this.queue = this.queue
       .then(() => {
-        this.gesture = `${Date.now()}`;
+        this.gesture = gesture ?? `${Date.now()}`;
         return job();
       })
       .catch((e) => {
@@ -305,8 +351,11 @@ export class SketchTools {
       if (r <= reach && (!best || r < best.d)) best = { d: r, snap: { ...snap, at, guides: [] } };
     };
     offer([0, 0], { ref: 'origin', point: 'origin', kind: 'point' }, POINT_PX);
+    // Back at its first point a spline closes.
+    if (threads(this.tool) && this.points.length > 2) offer(this.where(this.points[0]), { ref: FIRST, point: FIRST, kind: 'point' }, POINT_PX);
+    const hidden = hiddenPoints(this.detail);
     for (const p of this.detail.points || []) {
-      if (p.at && String(p.id) !== 'origin') offer(p.at, { ref: String(p.id), point: String(p.id), kind: 'point' }, POINT_PX);
+      if (p.at && String(p.id) !== 'origin' && !hidden.has(String(p.id))) offer(p.at, { ref: String(p.id), point: String(p.id), kind: 'point' }, POINT_PX);
     }
     if (best) {
       const s = (best as { snap: Snap }).snap;
@@ -371,7 +420,7 @@ export class SketchTools {
   move(x: number, y: number) {
     if (!this.basis) return;
     this.cursor = this.basis.hit(this.rig.ray(x, y).ray);
-    if (this.box) return;
+    if (this.box || this.tally) return;
     if (this.rested && Math.hypot(x - this.rested.x, y - this.rested.y) < 3) return;
     this.rested = null;
     if (this.tool === 'dimension') this.hoverRef = this.entityAt(x, y)?.ref ?? null;
@@ -416,6 +465,11 @@ export class SketchTools {
 
   click(x: number, y: number) {
     if (!this.basis || !this.detail) return;
+    if (this.tally) {
+      this.tally = null;
+      this.emit();
+      return;
+    }
     if (this.box) {
       this.closeBox();
       return;
@@ -446,6 +500,10 @@ export class SketchTools {
       this.snap = s;
       this.track();
       this.snap = null;
+    }
+    if (threads(this.tool) && prev && (s.ref === FIRST || dist2(this.where(prev), s.at) < this.px * 0.5)) {
+      this.endSpline(s.ref === FIRST);
+      return;
     }
     if (prev && !this.counting && dist2(this.where(prev), s.at) < this.px * 0.5) {
       this.points = [];
@@ -608,6 +666,76 @@ export class SketchTools {
     this.emit();
   }
 
+  /** Lays the spline through what was clicked so far; a single point is dropped. */
+  endSpline(closed = false) {
+    const pts = this.points;
+    if (!threads(this.tool) || !pts.length) return;
+    const bezier = this.tool === 'bezier';
+    const construction = this.construction || undefined;
+    this.points = [];
+    this.emit();
+    if (pts.length < 2) return;
+    void this.enqueue(async () => {
+      const points = pts.map((s) => this.where(s));
+      if (closed && bezier) points.push(points[0]);
+      const { result } = bezier
+        ? await this.run('sketch.spline.control_point', { points, degree: Math.min(MAX_DEGREE, points.length - 1), control_polygon: true, construction })
+        : await this.run('sketch.spline.fit_point', { points, periodic: closed, construction });
+      const made = (result.created?.curves || []).map((id: string) => this.curve(id)).find((c: SketchCurve | null) => c?.type === 'spline');
+      if (!made) return;
+      const ids = made.points.map(String);
+      if (closed && bezier) await this.run('sketch.constraint.coincident', { a: ids[ids.length - 1], b: ids[0] }).catch(() => {});
+      for (let i = 0; i < pts.length; i++) {
+        await this.attach(pts[i], ids[i]);
+        await this.align(pts[i], ids[i]);
+      }
+    });
+  }
+  /** Everything drawn is in the sketch. */
+  settle() {
+    this.endSpline();
+    return this.queue;
+  }
+
+  /** The handles at both ends of an open spline, which bend it. The engine only has them once one was moved. */
+  splineEnds(): Array<{ curve: string; last: boolean; from: Vec2; at: Vec2; bent: boolean }> {
+    return (this.detail?.curves || []).flatMap((c) => {
+      const p = c.points_at;
+      if (c.type !== 'spline' || c.control || c.periodic || c.helper || !p || p.length < 2) return [];
+      const own = c.tangent_handles?.length === p.length ? c.tangent_handles : null;
+      const h = own ? null : naturalHandles(p);
+      const n = p.length - 1;
+      return [false, true].map((last) => {
+        const i = last ? n : 0;
+        const at = own ? own[i].at : add2(p[i], h![i], last ? -1 : 1);
+        return { curve: String(c.id), last, from: p[i], at, bent: Boolean(own) && (closestOnCurve(c, at)?.d ?? 0) > 1.5 * this.px };
+      });
+    });
+  }
+  moveHandle(id: string, last: boolean, to: Vec2, done: boolean, gesture: string) {
+    return this.enqueue(async () => {
+      if (!this.curve(id)?.tangent_handles?.length) await this.run('sketch.spline.handles', { curve: id });
+      const all = this.curve(id)?.tangent_handles;
+      const k = all?.[last ? all.length - 1 : 0];
+      if (!k) return;
+      if (dist2(k.at, to) > 1e-9) await this.run('sketch.drag', { entity: k.point, from: k.at, to });
+      if (done) await this.relax(id);
+    }, gesture);
+  }
+  /** Between its ends the spline runs as smoothly as it can: the engine would hold the directions there. */
+  private async relax(id: string) {
+    const c = this.curve(id);
+    const all = c?.tangent_handles;
+    const p = c?.points_at;
+    if (!c || !p || !all || c.periodic || all.length !== p.length || p.length < 3) return;
+    const n = p.length - 1;
+    const want = naturalHandles(p, false, sub2(all[0].at, p[0]), sub2(p[n], all[n].at));
+    for (let i = 1; i < n; i++) {
+      const to = add2(p[i], want[i]);
+      if (dist2(to, all[i].at) > 1e-6) await this.run('sketch.drag', { entity: all[i].point, from: all[i].at, to });
+    }
+  }
+
   private cursorAt(x: number, y: number) {
     return this.basis!.hit(this.rig.ray(x, y).ray);
   }
@@ -705,6 +833,18 @@ export class SketchTools {
       return p ? [p.piece] : [];
     }
     const p = this.points;
+    if (threads(this.tool)) {
+      const at = [...p.map((s) => this.where(s)), ...(this.snap ? [this.snap.at] : [])].filter((q, i, all) => !i || dist2(q, all[i - 1]) > 1e-9);
+      if (at.length < 2) return [];
+      if (at.length === 2) return [{ type: 'line', start_at: at[0], end_at: at[1] }];
+      if (this.tool === 'bezier') {
+        return [
+          { type: 'spline', control: true, points_at: at },
+          { type: 'path', points: at, construction: true },
+        ];
+      }
+      return [{ type: 'spline', periodic: this.snap?.ref === FIRST, points_at: at }];
+    }
     // After the second of three clicks the shape so far stays up.
     const cur = this.snap?.at ?? (p.length === 2 && HOLD.includes(this.tool) ? this.where(p[1]) : undefined);
     if (!p.length || !cur) return [];
@@ -790,6 +930,7 @@ export class SketchTools {
   /** Points worth showing while drawing, besides the ends of the curves. */
   draftPoints(): Vec2[] {
     const p = this.points;
+    if (threads(this.tool)) return p.map((s) => this.where(s));
     if (!p.length || (!this.snap && p.length < 2)) return [];
     if (this.tool === 'circle3') return p.map((s) => s.at);
     if (['lineMid', 'polygon', 'polygonOuter', 'ellipse'].includes(this.tool)) return [this.where(p[0])];
@@ -971,6 +1112,11 @@ export class SketchTools {
       if (hit) this.clickMirror(hit.c);
       return;
     }
+    if (patterns(this.tool)) {
+      if (hit) this.pickPattern(hit.c);
+      else this.makePattern();
+      return;
+    }
     if (this.tool === 'offset' || this.tool === 'slot') {
       if (!hit) this.picks = [];
       else this.pickOffset(hit.c);
@@ -1027,6 +1173,192 @@ export class SketchTools {
     }
     if (!this.picks.length) this.side = outerSide(this.detail!, c, this.cursor);
     this.picks = picks;
+  }
+
+  /* -------------------------------------------------------------- from the model */
+
+  /** A click with Use or Intersection. */
+  bring(item: SelectionItem) {
+    const ref = modelRef(item);
+    if (!ref) return;
+    const use = this.tool === 'use';
+    void this.enqueue(async () => {
+      try {
+        const { result } = await this.run(use ? 'sketch.project' : 'sketch.intersect', { refs: [ref] });
+        if (result.already_projected?.length) await this.adopt(item, null);
+      } catch (e) {
+        const text = e instanceof Error ? e.message : String(e);
+        // The outline of the sketch's own face is there from the start.
+        if (/already projected/.test(text)) await this.adopt(item, text.match(/reference (j\d+)/)?.[1] ?? null);
+        else throw new Error(use ? 'Could not project the selected entities into the current sketch.' : 'The selected entities do not cross the sketch plane.');
+      }
+    });
+  }
+  private async adopt(item: SelectionItem, link: string | null) {
+    const id = this.detail?.id ?? this.detail?.sketch;
+    const outline = (this.detail?.curves || []).filter((c) => isImprint(c) && (!link || c.link === link));
+    const at = item.kind === 'face' || !item.point ? null : this.basis!.to2(toThree(item.point));
+    const mine = at ? outline.filter((c) => (closestOnCurve(c, at)?.d ?? 1) < 0.02).slice(0, 1) : outline;
+    if (id != null && mine.length) await this.host.adopt(Number(id), mine.map((c) => String(c.id)));
+  }
+
+  /* -------------------------------------------------------------- patterns */
+
+  private pickPattern(c: SketchCurve) {
+    const ref = String(c.id);
+    this.picks = this.picks.some((p) => p.ref === ref) ? this.picks.filter((p) => p.ref !== ref) : [...this.picks, { ref, curve: c }];
+    this.pattern = this.picks.length ? this.pattern ?? newPattern() : null;
+  }
+
+  patternView(): PatternView | null {
+    const d = this.pattern;
+    const curves = this.picks.map((p) => this.curve(p.ref)).filter((c): c is SketchCurve => Boolean(c));
+    const from = middleOfAll(curves);
+    if (!d || !from) return null;
+    const { px } = this;
+    const circular = this.tool === 'patternCircular';
+    const labels = countLabels(circular, d.counts, d.steps, from, d.center.at, px, 'n');
+    const base = { copies: copies(curves, circular, d), labels };
+    if (circular) {
+      const c = d.center.at;
+      const r = dist2(from, c);
+      const a0 = Math.atan2(from[1] - c[1], from[0] - c[0]);
+      const sweep = sweepOf(d);
+      const end = turned(from, c, -sweep);
+      const out = r > 1e-6 ? norm2(sub2(end, c)) : ([0, 1] as Vec2);
+      return {
+        ...base,
+        axes: [{ type: 'circle', center_at: c, radius: r, construction: true }],
+        dims: [],
+        squares: [{ grip: null, at: from }, { grip: 'center', at: c }],
+        arrows: [{ grip: 'sweep', at: add2(end, out, 36 * px), dir: [out[1], -out[0]] }],
+        fan: { c, r, a0, sweep, measured: this.held === 'sweep' },
+      };
+    }
+    const ways = ([0, 1] as const).map((way) => {
+      const u: Vec2 = way ? [0, 1] : [1, 0];
+      const to = add2(from, u, d.steps[way]);
+      const dir: Vec2 = d.steps[way] < 0 ? [-u[0], -u[1]] : u;
+      return { way, u, to, dir, on: way === 0 || d.counts[1] > 1 };
+    });
+    return {
+      ...base,
+      axes: ways.filter((w) => w.on).map((w) => ({ type: 'line', start_at: from, end_at: w.to, construction: true })),
+      dims: ways.filter((w) => w.on).map((w) => ({ way: w.way, shape: { kind: 'linear', a: from, b: w.to, u: w.u, value: Math.abs(d.steps[w.way]) }, text: spacingText(from, w.to, w.way === 1, px) })),
+      squares: [{ grip: null, at: from }, ...ways.map((w) => ({ grip: `step${w.way}` as const, at: w.to }))],
+      arrows: ways.map((w) => ({ grip: `step${w.way}` as const, at: w.to, dir: w.dir })),
+      fan: null,
+    };
+  }
+
+  /** A handle of the pattern was dragged to here. */
+  dragPattern(grip: string, to: Vec2, done: boolean) {
+    const d = this.pattern;
+    const from = middleOfAll(this.picks.map((p) => this.curve(p.ref)).filter((c): c is SketchCurve => Boolean(c)));
+    if (!d || !from) return;
+    this.held = done ? null : grip;
+    if (grip === 'center') {
+      const near = (at: Vec2) => dist2(at, to) < POINT_PX * this.px;
+      const hidden = hiddenPoints(this.detail!);
+      const hit = (this.detail!.points || []).find((p) => p.at && String(p.id) !== 'origin' && !hidden.has(String(p.id)) && near(p.at));
+      const center = near([0, 0]) ? { at: [0, 0] as Vec2, ref: 'origin' } : hit ? { at: hit.at!, ref: String(hit.id) } : { at: to, ref: to };
+      this.pattern = { ...d, center };
+    } else if (grip === 'sweep') {
+      const angle = (p: Vec2) => Math.atan2(p[1] - d.center.at[1], p[0] - d.center.at[0]);
+      const sweep = (angle(from) - angle(to) + Math.PI * 4) % (Math.PI * 2);
+      const even = (Math.PI * 2 * (d.counts[0] - 1)) / d.counts[0];
+      // Near the original, or near where a full turn puts the last copy, they spread evenly.
+      const full = sweep < 0.09 || sweep > Math.PI * 2 - 0.09 || Math.abs(sweep - even) < 0.03;
+      this.pattern = { ...d, sweep: full ? null : sweep };
+    } else {
+      const way = grip === 'step1' ? 1 : 0;
+      const steps: [number, number] = [...d.steps];
+      const v = Number((to[way] - from[way]).toFixed(3));
+      if (Math.abs(v) > this.px) steps[way] = v;
+      this.pattern = { ...d, steps };
+    }
+    this.emit();
+  }
+
+  /** Double click on a number of the pattern being made. */
+  askPattern(what: 'count' | 'step', way: 0 | 1, at: Vec2) {
+    const d = this.pattern;
+    if (!d) return;
+    this.tally = {
+      id: what + way,
+      value: what === 'count' ? String(d.counts[way]) : `${fmt(Math.abs(d.steps[way]))} mm`,
+      at,
+      apply: (text) => {
+        const now = this.pattern;
+        if (!now) return;
+        if (what === 'count') {
+          const n = countOf(text);
+          if (n == null) return this.host.error('Enter a whole number of copies.');
+          this.pattern = { ...now, counts: way ? [now.counts[0], n] : [n, now.counts[1]] };
+        } else {
+          const v = lengthOf(text);
+          if (!v) return this.host.error('Enter a length.');
+          const signed = Math.sign(now.steps[way]) * v;
+          this.pattern = { ...now, steps: way ? [now.steps[0], signed] : [signed, now.steps[1]] };
+        }
+      },
+    };
+    this.emit();
+  }
+  /** Double click on the number of a pattern that is in the sketch. */
+  askCount(id: string, circular: boolean, label: CountLabel) {
+    this.tally = {
+      id: label.id,
+      value: String(label.count),
+      at: label.at,
+      apply: (text) => {
+        const n = countOf(text);
+        if (n == null || n < 2) return this.host.error('Enter a whole number of copies, 2 or more.');
+        if (n === label.count) return;
+        void this.enqueue(async () => void (await this.run(circular ? 'sketch.pattern.circular' : 'sketch.pattern.rectangular', { pattern: id, [label.way ? 'count2' : 'count']: n })));
+      },
+    };
+    this.emit();
+  }
+  endTally(text?: string) {
+    const t = this.tally;
+    this.tally = null;
+    if (t && text != null) t.apply(text);
+    this.emit();
+  }
+
+  /** A click beside everything takes the pattern as it is. */
+  private makePattern() {
+    const d = this.pattern;
+    const view = this.patternView();
+    if (!d || !view) return;
+    const entities = this.picks.map((p) => p.ref);
+    const circular = this.tool === 'patternCircular';
+    const [n, m] = d.counts;
+    this.picks = [];
+    this.pattern = null;
+    this.host.setTool('select');
+    if (n * (circular ? 1 : m) < 2) return;
+    const step = (way: 0 | 1) => `${fmt(Math.abs(d.steps[way]))} mm`;
+    void this.enqueue(async () => {
+      const { result, detail } = circular
+        ? await this.run('sketch.pattern.circular', { entities, center: d.center.ref, count: n, angle: d.sweep == null ? 360 : (d.sweep * 180) / Math.PI, reversed: true })
+        : await this.run('sketch.pattern.rectangular', {
+            entities,
+            count: n,
+            spacing: step(0),
+            reversed: d.steps[0] < 0 || undefined,
+            ...(m > 1 ? { count2: m, spacing2: step(1), reversed2: d.steps[1] < 0 || undefined } : {}),
+          });
+      const id = detail?.id ?? detail?.sketch;
+      if (id == null || !result.pattern) return;
+      const texts: Record<string, Vec2> = {};
+      for (const l of view.labels) if (l.count > 1) texts[l.way ? `${result.pattern}:2` : result.pattern] = l.at;
+      (result.created?.dimensions || []).forEach((k: string, i: number) => {
+        if (view.dims[i]) texts[k] = view.dims[i].text;
+      });
+      await this.host.place(Number(id), texts);
+    });
   }
 
   /** A corner the current tool can cut: a chamfer needs two straight lines. */
@@ -1180,9 +1512,10 @@ export class SketchTools {
       return Math.hypot(s.x - x, s.y - y);
     };
     if (d([0, 0]) < POINT_PX) return { ref: 'origin', at: [0, 0] };
+    const hidden = hiddenPoints(this.detail);
     let best: { d: number; pick: DimPick } | null = null;
     for (const p of this.detail.points || []) {
-      if (!p.at) continue;
+      if (!p.at || hidden.has(String(p.id))) continue;
       const r = d(p.at);
       if (r < POINT_PX && (!best || r < best.d)) best = { d: r, pick: { ref: String(p.id), at: p.at } };
     }
@@ -1302,9 +1635,16 @@ export class SketchTools {
   /** Returns true when the key was the sketcher's to handle. */
   key(e: KeyboardEvent): boolean {
     if (!this.detail || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (threads(this.tool) && this.points.length && (e.key === 'Escape' || e.key === 'Enter')) {
+      this.endSpline();
+      return true;
+    }
     if (e.key === 'Escape') {
-      if (this.box || this.pending.length || this.points.length || this.picks.length || this.extending) {
+      if (this.tally || this.box || this.pending.length || this.points.length || this.picks.length || this.extending) {
         this.closeBox();
+        this.tally = null;
+        this.pattern = null;
+        this.held = null;
         this.extending = null;
         this.pending = [];
         this.typed = null;
@@ -1319,6 +1659,7 @@ export class SketchTools {
       }
       return false;
     }
+    if (e.key === 'Enter' && patterns(this.tool)) return true;
     if (e.key === 'Enter' && modifies(this.tool) && this.picks.length) {
       this.make();
       return true;
@@ -1338,10 +1679,15 @@ export class SketchTools {
     return false;
   }
 
-  drag(entity: string, from: Vec2, to: Vec2) {
+  drag(entity: string, from: Vec2, to: Vec2, gesture?: string) {
     return this.enqueue(async () => {
       await this.run('sketch.drag', { entity, from, to });
-    });
+    }, gesture);
+  }
+  /** After dragging a point of a spline that was bent by hand. */
+  dragged(entity: string, gesture?: string) {
+    const bent = (this.detail?.curves || []).filter((c) => c.tangent_handles?.length && (c.id === entity || c.points?.includes(entity)));
+    for (const c of bent) void this.enqueue(() => this.relax(String(c.id)), gesture);
   }
 }
 
@@ -1391,7 +1737,55 @@ function minorOf(c: Vec2, major: Vec2, p: Vec2): number {
   return Math.max(a * 1e-3, Math.abs(w[1] * n[0] - w[0] * n[1]) / Math.sqrt(1 - x * x));
 }
 
+/** Stands for the first point of the spline being drawn, which the engine does not know yet. */
+const FIRST = 'first';
 const HOLD: SketchTool[] = ['polygon', 'polygonOuter', 'circle3', 'ellipse', 'rectAligned'];
+/** A whole number, possibly worked out: "2*3". */
+export function countOf(text: string): number | null {
+  const v = valueOf(text);
+  return v != null && Number.isInteger(v) && v >= 1 && v <= 500 ? v : null;
+}
+const UNITS: Record<string, number> = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8 };
+function lengthOf(text: string): number | null {
+  const m = text.trim().match(/^(.*?)\s*(mm|cm|m|in|ft)?$/)!;
+  const v = valueOf(m[1]);
+  return v == null ? null : Math.abs(v) * (UNITS[m[2]] ?? 1);
+}
+/** Plus, minus, times, divided by and brackets. */
+export function valueOf(text: string): number | null {
+  const t = text.match(/\d+\.?\d*|\.\d+|[-+*/()]/g) || [];
+  if (!t.length || t.join('') !== text.replace(/\s/g, '')) return null;
+  let i = 0;
+  const atom = (): number => {
+    const k = t[i++];
+    if (k === '-') return -atom();
+    if (k === '+') return atom();
+    if (k !== '(') return k === undefined ? NaN : Number(k);
+    const v = sum();
+    return t[i++] === ')' ? v : NaN;
+  };
+  const product = (): number => {
+    let v = atom();
+    while (t[i] === '*' || t[i] === '/') v = t[i++] === '*' ? v * atom() : v / atom();
+    return v;
+  };
+  const sum = (): number => {
+    let v = product();
+    while (t[i] === '+' || t[i] === '-') v = t[i++] === '+' ? v + product() : v - product();
+    return v;
+  };
+  const v = sum();
+  return i === t.length && Number.isFinite(v) ? v : null;
+}
+
+/** What the engine calls a picked piece of the model or of another sketch. */
+function modelRef(s: SelectionItem): Record<string, unknown> | string | null {
+  if (s.kind === 'edge' || s.kind === 'face' || s.kind === 'vertex') return s.point ? { [s.kind]: s.point, body: s.body } : null;
+  if (s.kind === 'sketchCurve') return { sketch: s.sketch, curve: s.ref };
+  if (s.kind === 'sketchPoint') return { sketch: s.sketch, point: s.ref };
+  return null;
+}
+
 /** What a command takes for a clicked point. */
 const ref = (s: Snap) => (s.kind === 'free' || s.point === 'origin' ? s.at : s.ref);
 const halved = (size: string) => `(${size})/2`;

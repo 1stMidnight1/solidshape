@@ -254,12 +254,20 @@ export function offsetPreview(chain: Run[], lead: SketchCurve, side: 1 | -1, siz
       const at = (p?: Vec2) => p && add2(c.center_at!, norm2(sub2(p, c.center_at!)), radius);
       return [{ r, k: { type: c.type, center_at: c.center_at, radius, start_at: at(c.start_at), end_at: at(c.end_at) } as SketchCurve }];
     }
+    if (c.type === 'spline') {
+      const p = curvePoints(c);
+      const points = p.map((q, i) => {
+        const u = norm2(sub2(p[Math.min(i + 1, p.length - 1)], p[Math.max(i - 1, 0)]));
+        return add2(q, [-u[1], u[0]], left);
+      });
+      return [{ r, k: { type: 'path', points } as SketchCurve }];
+    }
     if (c.type !== 'line') return [];
     const n = middleOf(c).left;
     return [{ r, k: { type: 'line', start_at: add2(c.start_at!, n, left), end_at: add2(c.end_at!, n, left) } as SketchCurve }];
   });
   const join = (p: (typeof moved)[0], q: (typeof moved)[0]) => {
-    if (dist2(p.r.b, q.r.a) > NEAR) return;
+    if (dist2(p.r.b, q.r.a) > NEAR || p.k.type === 'path' || q.k.type === 'path') return;
     const x = meet(p.k, q.k, p.r.b);
     if (!x) return;
     p.k[p.r.back ? 'start_at' : 'end_at'] = x;
@@ -302,7 +310,7 @@ export function freeEnd(detail: SketchDetail, c: SketchCurve, near: Vec2): FreeE
 export function extension(e: FreeEnd, cursor: Vec2, target: SketchCurve | null): { to: Vec2; piece: SketchCurve; met: boolean } | null {
   const { curve: c } = e;
   let to: Vec2 | null = null;
-  if (target) to = meet(c, target, cursor);
+  if (target && ['line', 'arc', 'circle'].includes(String(target.type))) to = meet(c, target, cursor);
   // The crossing has to lie on the target itself, not on its extension.
   if (to && target && !onCurve(target, to)) to = null;
   const met = Boolean(to);

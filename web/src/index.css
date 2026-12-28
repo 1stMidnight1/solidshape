@@ -574,6 +574,16 @@ input[type="text"], input[type="number"] {
 .ss-ov-node { fill: #4a90e2; stroke: #1c1c1c; stroke-width: 0.7; }
 .ss-ov-node.done { fill: #f2f2f2; }
 .ss-ov-corner { fill: none; stroke: #4a90e2; stroke-width: 1.4; }
+.ss-ov-corner.grab { fill: #2b2d2b; pointer-events: auto; cursor: pointer; }
+.ss-ov-corner.grab:hover { fill: #f5c48a; }
+.ss-ov-web { fill: none; stroke: #8f9396; stroke-width: 1; }
+.ss-ov-axis { fill: none; stroke: #4a90e2; stroke-width: 1.8; stroke-dasharray: 26 6 3 6; }
+.ss-ov-fan { fill: none; stroke: #a9adaf; stroke-width: 1.5; }
+.ss-ov-fan.on { stroke: #5b86cf; }
+.ss-ov-square .shape { fill: transparent; stroke: #e9eef0; stroke-width: 1.7; }
+.ss-ov-square .edge { fill: none; stroke: rgba(40, 44, 48, 0.75); stroke-width: 3.6; }
+.ss-ov-square.grab { pointer-events: auto; cursor: pointer; }
+.ss-ov-square.grab:hover .shape, .ss-ov-square.on .shape, .ss-ov-arrow.on .shape { stroke: #6fa0ea; }
 .ss-ov-node.sel { fill: #f0a41e; }
 .ss-ov-lit { fill: none; stroke: #f5c48a; stroke-width: 2.4; }
 .ss-ov-lit.sel { stroke: #f0a41e; }
@@ -581,6 +591,7 @@ input[type="text"], input[type="number"] {
 .ss-ov-lit.owner { stroke: #f2ee77; stroke-width: 4.5; }
 .ss-ov-draft { fill: none; stroke: #4a9fc4; stroke-width: 1.8; }
 .ss-ov-draft.dash { stroke-dasharray: 9 3 2 3; }
+.ss-ov-draft.long { stroke-dasharray: 26 6 3 6; }
 .ss-ov-draft-end { fill: #4a9fc4; }
 .ss-ov-guide { stroke: #f0a41e; stroke-width: 1; stroke-dasharray: 4 3; }
 .ss-ov-snap { fill: none; stroke: #d99a2b; stroke-width: 1.5; }
@@ -617,6 +628,30 @@ input[type="text"], input[type="number"] {
   font-weight: 600;
   text-align: right;
   user-select: text;
+}
+.ss-tally { position: absolute; transform: translate(-50%, -50%); z-index: 10; }
+.ss-tally input {
+  height: 26px;
+  width: 100px;
+  padding: 0 6px;
+  background: #2b2d2b;
+  border: 1px solid color-mix(in srgb, var(--ss-accent) 55%, #fff);
+  border-bottom: 3px solid var(--ss-accent);
+  border-radius: 4px;
+  outline: none;
+  font-size: 14px;
+  text-align: right;
+}
+.ss-tally input::selection { background: var(--ss-accent-solid); color: #fff; }
+.ss-tally span {
+  position: absolute;
+  left: calc(100% + 1px);
+  top: 0;
+  padding: 0 4px;
+  background: #5a5f5c;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 26px;
 }
 .ss-dim-popup {
   display: grid;

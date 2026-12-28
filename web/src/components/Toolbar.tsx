@@ -242,6 +242,10 @@ const GROUPS: Array<Array<{ tool: SketchTool; label: string; icon: string; key?:
     { tool: 'polygonOuter', label: 'Circumscribed polygon', icon: 'polygonOuter' },
   ],
   [
+    { tool: 'spline', label: 'Spline', icon: 'spline' },
+    { tool: 'bezier', label: 'Bezier', icon: 'bezier' },
+  ],
+  [
     { tool: 'sketchFillet', label: 'Fillet', icon: 'sketchFillet', key: 'shift+f' },
     { tool: 'sketchChamfer', label: 'Chamfer', icon: 'sketchChamfer' },
   ],
@@ -253,6 +257,14 @@ const GROUPS: Array<Array<{ tool: SketchTool; label: string; icon: string; key?:
   [
     { tool: 'offset', label: 'Offset', icon: 'offset', key: 'o' },
     { tool: 'slot', label: 'Slot', icon: 'slot' },
+  ],
+  [
+    { tool: 'use', label: 'Use', icon: 'project', key: 'u' },
+    { tool: 'intersect', label: 'Intersection', icon: 'intersect' },
+  ],
+  [
+    { tool: 'patternLinear', label: 'Linear pattern', icon: 'patternLinear' },
+    { tool: 'patternCircular', label: 'Circular pattern', icon: 'patternCircular' },
   ],
 ];
 
@@ -302,17 +314,17 @@ export const SketchToolbar: React.FC<
         group('circle'),
         group('arc3pt', [gap('Elliptical arc'), gap('Conic')]),
         group('polygon'),
-        { icon: 'spline', tip: 'Spline (planned)', off: true, menu: [planned('Spline'), planned('Bezier'), planned('Spline point')] },
+        group('spline', [planned('Spline control point')]),
         tool('point', 'point', 'Point'),
         { icon: 'text', tip: 'Text (planned)', off: true },
-        { icon: 'project', tip: 'Use (planned)', off: true, menu: [planned('Use'), planned('Intersection')] },
+        group('use'),
         { icon: 'construction', tip: 'Construction (q)', active: p.construction, off: !p.ready, run: p.onConstruction },
         '|',
         group('sketchFillet'),
         group('trim'),
         group('offset'),
         tool('mirror', 'mirror', 'Mirror'),
-        { icon: 'patternLinear', tip: 'Linear pattern (planned)', off: true, menu: [planned('Linear pattern'), planned('Circular pattern'), planned('Transform')] },
+        group('patternLinear', [planned('Transform')]),
         { icon: 'dxf', tip: 'Insert DXF or DWG (planned)', off: true, menu: [planned('Insert DXF or DWG'), planned('Insert image')] },
         '|',
         tool('dimension', 'dimension', 'Dimension (d)'),

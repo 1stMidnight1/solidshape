@@ -1379,8 +1379,17 @@ export class SketchTools {
   }
   private async addPicture(path: string, [a, b]: [Vec2, Vec2], first: Snap) {
     const [x0, x1, y0, y1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[1], b[1])];
-    const { result, detail } = await this.run('canvas.insert', { path, plane: this.detail!.plane, center: [(x0 + x1) / 2, (y0 + y1) / 2], width: x1 - x0, opacity: 1, frame: true });
-    const f = result.frame;
+    const made = await this.run('canvas.insert', { path, plane: this.detail!.plane, center: [(x0 + x1) / 2, (y0 + y1) / 2], width: x1 - x0, opacity: 1, frame: true });
+    const { result } = made;
+    let { detail } = made;
+    let f = result.frame;
+    const placed = detail?.points?.find((p) => p.id === f.bottom_left)?.at;
+    if (!placed || dist2(placed, [x0, y0]) > 1e-3) {
+      // On a face the engine takes the outline of the face for the frame, so the picture gets one of its own.
+      const { corners } = (await this.run('sketch.rectangle.two_point', { p0: [x0, y0], p1: [x1, y1], construction: true, $held: true })).result;
+      f = { ...corners, sketch: f.sketch };
+      detail = (await this.run('canvas.edit', { canvas: result.canvas, anchor: { sketch: f.sketch, bottom_left: f.bottom_left, bottom_right: f.bottom_right, top_left: f.top_left } })).detail;
+    }
     const base = detail?.curves?.find((c) => c.start === f.bottom_left && c.end === f.bottom_right);
     const corner = detail?.curves?.find((c) => c.start === f.bottom_right)?.end;
     if (!base || !corner) return;

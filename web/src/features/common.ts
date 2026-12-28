@@ -96,6 +96,11 @@ export function approx(text: unknown, c: Ctx, fallback = 0): number {
   const p = c.state.params.find((x) => x.name === t.replace(/^#/, ''));
   return p?.value ?? fallback;
 }
+/** The sizes a dialog starts with, as round numbers of the document's unit: 25 mm becomes 1 in. Holes and threads have sizes of their own. */
+export function startIn(defaults: Values, kind: string, unit: string): Values {
+  if (unit !== 'in' || /hole|thread/i.test(kind)) return defaults;
+  return Object.fromEntries(Object.entries(defaults).map(([k, v]) => [k, typeof v === 'string' && /^[\d.]+ mm$/.test(v) ? `${Number((parseFloat(v) / 25).toFixed(4))} in` : v]));
+}
 /** Finishes what was typed: a bare number gets its unit. Null: not something that can be evaluated. */
 export function tidy(text: string, unit: string): string | null {
   const t = text.trim().replace(/#/g, '');

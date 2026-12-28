@@ -399,6 +399,13 @@ export function closestOnCurve(c: SketchCurve, p: Vec2): { at: Vec2; d: number }
 }
 
 /** Trims a length to at most three decimals, the way Onshape shows one. */
+/** The document's unit of length; the engine itself counts in millimetres. */
+export const LENGTH = { name: 'mm', mm: 1 };
+export const setLength = (unit: string) => Object.assign(LENGTH, unit === 'in' ? { name: 'in', mm: 25.4 } : { name: 'mm', mm: 1 });
+/** Millimetres as a number of the document's unit, without and with its name. */
+export const bare = (mm: number, digits = 3) => fmt(mm / LENGTH.mm, digits);
+export const len = (mm: number, digits = LENGTH.name === 'in' ? 5 : 3) => `${bare(mm, digits)} ${LENGTH.name}`;
+
 export const fmt = (v: number, digits = 3) => {
   const s = v.toFixed(digits).replace(/\.?0+$/, '');
   return s === '-0' ? '0' : s;
@@ -624,7 +631,7 @@ export function defaultDimText(detail: SketchDetail | null, s: DimShape, px: num
 
 /** Lays a dimension out in sketch coordinates. `px` is one CSS pixel in millimetres. */
 export function dimGraphics(s: DimShape, text: Vec2, px: number, label?: string): DimGraphics {
-  const v = fmt(s.value);
+  const v = s.kind === 'angle' ? fmt(s.value) : bare(s.value);
   const g: DimGraphics = {
     lines: [],
     arcs: [],

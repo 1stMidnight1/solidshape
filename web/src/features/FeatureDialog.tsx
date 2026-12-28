@@ -211,7 +211,7 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
         <div className={`ss-dlg-row num ${x.plusMinus ? 'pair' : ''} ${x.icon ? 'pic' : ''} ${x.off ? 'off' : ''}`} title={x.off ?? (x.icon ? x.label : undefined)}>
           {x.plusMinus ? <span className="chev dim" /> : null}
           {x.icon ? <Picture name={x.icon} /> : <span className="lbl">{x.label}</span>}
-          <NumberField value={String(v[x.key] ?? '')} unit={x.unit ?? 'mm'} off={Boolean(x.off)} onCommit={(t) => f.setValue(x.key, t)} onAccept={() => void f.accept()} />
+          <NumberField value={String(v[x.key] ?? '')} unit={(x.unit ?? 'mm') === 'mm' ? f.unit : x.unit!} off={Boolean(x.off)} onCommit={(t) => f.setValue(x.key, t)} onAccept={() => void f.accept()} />
           {x.plusMinus ? (
             <span className="ss-dlg-side off" title="Tolerances are planned">
               <Icon name="tolerance" size={17} />

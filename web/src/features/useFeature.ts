@@ -5,6 +5,7 @@ import { bodyModel, ownerFeature } from '../viewer/bodyModel';
 import { asNow, followAll, signature } from './follow';
 import { FEATURES, allFields, holeSize, hostBody, requiredBoxes, type Build, type Ctx, type Field, type Sels, type Values } from './defs';
 import { bodyItem } from '../viewer/bodyModel';
+import { startIn } from './common';
 
 export interface Session {
   kind: DialogKind;
@@ -31,6 +32,10 @@ const lastSizes: Partial<Record<DialogKind, Values>> = (() => {
     return {};
   }
 })();
+
+/** Sizes typed in another unit stay behind. */
+const carried = (kind: DialogKind, unit: string): Values =>
+  Object.fromEntries(Object.entries(lastSizes[kind] ?? {}).filter(([, v]) => !/^[-\d.]+ (mm|in)$/.test(String(v)) || String(v).endsWith(unit)));
 
 export function nextName(timeline: TimelineItem[], title: string): string {
   let n = 0;
@@ -173,7 +178,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     (kind: DialogKind, picked: SelectionItem[], from: AppState = state) => {
       const d = FEATURES[kind];
       if (!d) return;
-      const values = { ...d.defaults, ...lastSizes[kind] };
+      const values = { ...startIn(d.defaults, kind, from.doc.units), ...carried(kind, from.doc.units) };
       const c: Ctx = { state: from, bodies: from.bodies, editing: false };
       const boxes = boxFields(d.fields(values, {}, c), values);
       const sels: Sels = {};
@@ -335,6 +340,8 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const hasLater = Boolean(session?.editing && state.timeline.some((t) => t.pos > session.editing!.featurePos));
 
   return {
+    /** What a bare number stands for. */
+    unit: state.doc.units,
     session, hasLater, def, fields, missing, build, preview, error, invalid, busy, opacity, final,
     setOpacity, setFinal, open, edit, close, accept, setValue, pick, removePick, update,
   };

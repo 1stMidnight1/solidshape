@@ -42,7 +42,7 @@ import { ViewCube } from './viewer/ViewCube';
 import { Viewport, type GhostDraw, type ViewportHandle } from './viewer/Viewport';
 import { CameraRig, VIEWS, toThree, uprightView, type StandardView } from './viewer/rig';
 import { SketchTools, brings } from './viewer/SketchTools';
-import { Basis, DEFAULT_FRAMES, frameNormal, isDrawn, sketchFrame } from './viewer/sketchGeom';
+import { Basis, DEFAULT_FRAMES, frameNormal, isDrawn, setLength, sketchFrame } from './viewer/sketchGeom';
 import { NO_CUT, type Cut, type SceneTheme } from './viewer/scene';
 
 const EMPTY: AppState = {
@@ -301,6 +301,7 @@ export const App: React.FC = () => {
 
   /* ------------------------------------------------------------ sketches */
 
+  setLength(state.doc.units);
   const inSketch = state.activeSketch != null;
   const sketchItem = state.timeline.find((t) => t.id === state.activeSketch) ?? null;
 

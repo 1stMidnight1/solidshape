@@ -7,7 +7,7 @@ import { valueOf, type PatternView, type SketchTools } from './SketchTools';
 import type { ShiftGrip } from './shift';
 import { Icon } from '../icons';
 import { sharpCorners } from './modify';
-import { Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isPulled, linePair, middleAt, shownDims, type DimShape } from './sketchGeom';
+import { bare, Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isPulled, linePair, middleAt, shownDims, type DimShape } from './sketchGeom';
 import { planeCorners, type PlaneDraw } from './scene';
 
 type P = { x: number; y: number };
@@ -853,7 +853,7 @@ const SizeBoxes: React.FC<{ sketch: SketchTools; basis: Basis; rig: CameraRig }>
     const value = ({ diameter: 'Ø', radius: 'R' } as Record<string, string>)[first.shape.kind] ?? '';
     return sketch.typed == null ? (
       <div className="ss-size-hint" style={{ left: s.x, top: s.y }}>
-        {value + fmt(first.shape.value)}
+        {value + bare(first.shape.value)}
       </div>
     ) : (
       <SizeInput

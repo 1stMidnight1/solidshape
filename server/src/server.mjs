@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { PARAMETERS, WHOLE, SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
-import { gist, readOwn, writeWithDrawings, writeWithOwn } from './scfile.mjs';
+import { gist, readOwn, readZip, writeWithDrawings, writeWithOwn } from './scfile.mjs';
 import { Shape, Slots, allShapes, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile } from './cache.mjs';
 import { classifyBodyGeometry, guessGeometry, readStl, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
@@ -289,15 +289,15 @@ async function saveDocument(target) {
     let file = `${base}.sc`;
     for (let i = 2; taken.has(file.toLowerCase()); i++) file = `${base} (${i}).sc`;
     taken.add(file.toLowerCase());
-    return { ...is, file, from: t.filePath };
+    return { ...is, file, copy: t.filePath };
   });
   if (taken.size) fs.mkdirSync(folder, { recursive: true });
   for (const s of studios) {
     if (!s.file) continue;
     // A studio that was never drawn in has no snapshot: it comes back empty.
-    if (s.from && fs.existsSync(s.from)) fs.copyFileSync(s.from, path.join(folder, s.file));
+    if (s.copy && fs.existsSync(s.copy)) fs.copyFileSync(s.copy, path.join(folder, s.file));
     else s.file = '';
-    delete s.from;
+    delete s.copy;
   }
   await writeStudio(target, { id: metaState.docId, ui: packTabMeta(tm()), studios });
   metaState.fileTime = fs.statSync(target).mtimeMs;
@@ -361,6 +361,13 @@ async function openDocument(filePath) {
       fs.copyFileSync(from, tab.filePath);
       tab.metaPending = true;
     }
+  }
+  // Documents were once saved without what their studios take from each other.
+  for (const [i, tab] of tabs.entries()) {
+    const file = tab.from ? null : studios[i].file === null ? filePath : tab.filePath;
+    if (!file || tab.type === 'variable-studio') continue;
+    const text = String(readZip(file).get('document.json')?.() ?? '');
+    for (const { key } of tabs) if (key !== tab.key && new RegExp(`\\b${key}(-\\w+)?\\.sc\\b`).test(text)) (tab.from ??= {})[key] = '';
   }
   metaState.tabs = tabs;
   metaState.currentFilePath = filePath;

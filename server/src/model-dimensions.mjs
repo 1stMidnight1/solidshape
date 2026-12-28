@@ -50,7 +50,7 @@ async function tidy(br, box, others, ids) {
     rows[`${c}${side}${i}`].push(d);
     const line = side ? box.max[c] + GAP + ROW * i : box.min[c] - GAP - ROW * i;
     const mid = (d.from + d.to) / 2;
-    await br.call('drawing.dimension.edit', { dimension: d.id, set: { line_through_mm: d.k ? [line, mid] : [mid, line] } }).catch(() => {});
+    await br.execute('drawing.dimension.edit', { dimension: d.id, set: { line_through_mm: d.k ? [line, mid] : [mid, line] } }).catch(() => {});
   }
 }
 
@@ -162,7 +162,7 @@ async function match(br, want, views, parts, shown) {
     const what = JSON.stringify(r.record.kind);
     if (shown.has(what)) return { view, id: null };
     shown.add(what);
-    return { view, id: (await br.call('drawing.dimension.add', { view: view.id, kind })).dimension };
+    return { view, id: (await br.execute('drawing.dimension.add', { view: view.id, kind })).dimension };
   };
   const facing = (v) => want.normal && Math.abs(dot(want.normal, v.look)) > 0.9999;
   if (want.radius != null) {
@@ -246,7 +246,7 @@ export async function modelDimensions(br, { sheet, view }) {
   const added = new Map(views.map((v) => [v.id, []]));
   const left = new Map();
   for (const v of views) {
-    const r = await br.call('drawing.dimension.from_model', { view: v.id });
+    const r = await br.execute('drawing.dimension.from_model', { view: v.id });
     added.get(v.id).push(...r.added.map((a) => a.dimension));
     for (const s of r.skipped) if (s.reason !== 'already_shown') left.set(JSON.stringify(s.from), s.from);
     for (const s of r.skipped) if (s.reason === 'already_shown') left.delete(JSON.stringify(s.from));

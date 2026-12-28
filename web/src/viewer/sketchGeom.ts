@@ -186,6 +186,62 @@ export function insidePolygon(p: Vec2, poly: Vec2[]): boolean {
 }
 export const insideRegion = (p: Vec2, r: Region) => insidePolygon(p, r.outer) && !r.holes.some((h) => insidePolygon(p, h));
 
+/** Where curves only touch: ends that lie on a round curve, and points of tangency. The straight pieces drawn for a round curve miss them. */
+function touches(curves: SketchCurve[]): Vec2[] {
+  const TOUCH = 1e-5;
+  const at: Vec2[] = [];
+  const rounds = curves.filter((c) => (c.type === 'circle' || c.type === 'arc') && c.center_at && c.radius);
+  for (const c of curves) if (c.start_at && c.end_at) at.push(c.start_at, c.end_at);
+  rounds.forEach((c, i) => {
+    const [o, r] = [c.center_at!, c.radius!];
+    for (const l of curves) {
+      if (l.type !== 'line' || !l.start_at || !l.end_at) continue;
+      const d = sub2(l.end_at, l.start_at);
+      const u = dot2(sub2(o, l.start_at), d) / (dot2(d, d) || 1);
+      const foot = add2(l.start_at, d, u);
+      if (u > 0 && u < 1 && Math.abs(dist2(foot, o) - r) < TOUCH) at.push(foot);
+    }
+    for (const k of rounds.slice(i + 1)) {
+      const e = sub2(k.center_at!, o);
+      const m = len2(e);
+      if (m < TOUCH) continue;
+      if (Math.abs(m - r - k.radius!) < TOUCH || Math.abs(m - r + k.radius!) < TOUCH) at.push(add2(o, e, r / m));
+      else if (Math.abs(m + r - k.radius!) < TOUCH) at.push(add2(o, e, -r / m));
+    }
+  });
+  return at;
+}
+
+/** The points a curve is drawn with, and those where others touch it. */
+function touchedPoints(c: SketchCurve, touch: Vec2[]): Vec2[] {
+  const pts = curvePoints(c);
+  const [o, r] = [c.center_at, c.radius];
+  if (c.type === 'line') {
+    const d = sub2(pts[1], pts[0]);
+    const l = len2(d);
+    if (l < 1e-7) return pts;
+    const on = touch.flatMap((p) => {
+      const w = sub2(p, pts[0]);
+      const u = dot2(w, d) / (l * l);
+      return u > 0 && u < 1 && Math.abs(w[0] * d[1] - w[1] * d[0]) / l < 1e-5 ? [{ u, p }] : [];
+    });
+    return [pts[0], ...on.sort((a, b) => a.u - b.u).map((x) => x.p), pts[1]];
+  }
+  if ((c.type !== 'circle' && c.type !== 'arc') || !o || !r) return pts;
+  const { a0, sweep } = c.type === 'arc' ? arcSweep(c) : { a0: 0, sweep: Math.PI * 2 };
+  const n = pts.length - 1;
+  const on = touch.flatMap((p) => {
+    if (Math.abs(dist2(p, o) - r) > 1e-5) return [];
+    let a = (Math.atan2(p[1] - o[1], p[0] - o[0]) - a0) % (Math.PI * 2);
+    if (a < 0) a += Math.PI * 2;
+    return a < sweep ? [{ u: (a / sweep) * n, p }] : [];
+  });
+  if (!on.length) return pts;
+  // A point drawn right beside a touching one would only leave a sliver.
+  const drawn = pts.flatMap((p, i) => (i > 0 && i < n && on.some((x) => dist2(x.p, p) < 1e-3) ? [] : [{ u: i, p }]));
+  return [...drawn, ...on].sort((a, b) => a.u - b.u).map((x) => x.p);
+}
+
 const regionCache = new WeakMap<SketchDetail, Region[]>();
 
 /**
@@ -198,9 +254,10 @@ export function sketchRegions(detail: SketchDetail | null | undefined): Region[]
   if (cached) return cached;
 
   const segs: Array<{ a: Vec2; b: Vec2; id: string; cuts: number[] }> = [];
-  for (const c of detail.curves || []) {
-    if (c.construction) continue;
-    const pts = curvePoints(c);
+  const bounds = (detail.curves || []).filter((c) => !c.construction);
+  const touch = touches(bounds);
+  for (const c of bounds) {
+    const pts = touchedPoints(c, touch);
     for (let i = 0; i + 1 < pts.length; i++) {
       if (dist2(pts[i], pts[i + 1]) > 1e-7) segs.push({ a: pts[i], b: pts[i + 1], id: String(c.id), cuts: [0, 1] });
     }

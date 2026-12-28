@@ -479,6 +479,8 @@ export interface PreviewRequest {
   setup?: Array<{ command: string; params: Record<string, unknown> }>;
   editing?: { id: number; position: number } | null;
   finalPreview?: boolean;
+  /** Isoparametric curves wanted on the faces it makes. */
+  iso?: number;
   /** Same shape as its own body: the translucent tool volume of Add, Remove and Intersect. */
   ghost?: { command: string; params: Record<string, unknown> } | null;
 }
@@ -490,6 +492,7 @@ export interface PreviewResponse {
   ghostBodies?: BodySnapshot[];
   /** The sketch in space it makes. */
   drawn?: SketchDetail | null;
+  iso?: Vec3[][];
   /** The picture it puts on a face. */
   picture?: PictureItem | null;
   feature?: number | null;

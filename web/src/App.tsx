@@ -1373,6 +1373,7 @@ export const App: React.FC = () => {
                 bodies={shown.bodies}
                 ghosts={shown.ghosts}
                 wires={drawn}
+                isocurves={feature.preview?.iso}
                 pickBodies={shown.base}
                 timeline={state.timeline}
                 planes={planes}

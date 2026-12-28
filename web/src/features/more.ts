@@ -9,6 +9,8 @@ import {
   detailOf,
   direction,
   edgeRefs,
+  isoField,
+  isoOf,
   nextPart,
   operation,
   opOf,
@@ -86,6 +88,7 @@ export function surface(v: Values, s: Sels, c: Ctx, command: string, params: Rec
     arrow: more.arrow,
     drag: more.drag,
     flip: more.flip,
+    iso: more.iso,
   };
 }
 
@@ -195,7 +198,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
   faceBlend: {
     title: 'Face blend',
     icon: 'faceBlend',
-    defaults: { section: 'rolling', measure: 'radius', radius: '5 mm', control: 'circular', trim: 'walls' },
+    defaults: { section: 'rolling', measure: 'radius', radius: '5 mm', asym: false, radius2: '5 mm', flip: false, control: 'circular', trim: 'walls', isoN: '10' },
     fields: () => [
       { t: 'box', key: 'side1', label: 'Side 1', accept: FACES, max: 1 },
       { t: 'box', key: 'side2', label: 'Side 2', accept: FACES, max: 1 },
@@ -203,21 +206,25 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       { t: 'select', key: 'section', label: 'Cross section', options: [{ id: 'rolling', label: 'Rolling ball' }, { id: 'swept', label: 'Swept profile', off: GAP }] },
       { t: 'select', key: 'measure', label: 'Measurement', options: [{ id: 'radius', label: 'Radius' }, { id: 'width', label: 'Width' }] },
       { t: 'num', key: 'radius', label: 'Radius', unit: 'mm' },
-      { t: 'check', key: 'asym', label: 'Asymmetric', off: GAP },
+      { t: 'check', key: 'asym', label: 'Asymmetric', kids: [{ t: 'num', key: 'radius2', label: 'Second radius', unit: 'mm', flip: 'flip' }] },
       {
         t: 'select', key: 'control', label: 'Control',
         options: [{ id: 'circular', label: 'Circular' }, { id: 'conic', label: 'Conic', off: GAP }, { id: 'curvature', label: 'Curvature' }, { id: 'chamfer', label: 'Chamfer', off: GAP }],
       },
       { t: 'select', key: 'trim', label: 'Trim type', options: [{ id: 'walls', label: 'Walls' }, { id: 'short', label: 'Short', off: GAP }, { id: 'long', label: 'Long', off: GAP }, { id: 'none', label: 'No trim', off: GAP }] },
       { t: 'check', key: 'detach', label: 'Detached', off: GAP },
-      { t: 'check', key: 'iso', label: 'Show isocurves', off: GAP },
+      isoField(),
     ],
     build: (v, s) => {
       const [a, b] = [s.side1?.[0], s.side2?.[0]];
       if (!a || !b) return null;
       if (a.body !== b.body) return 'Both sides must be on the same part.';
       const type = v.measure === 'width' ? 'chord' : v.control === 'curvature' ? 'curvature' : undefined;
-      return { command: 'solid.fillet', params: { between_faces: [a.point, b.point], body: a.body, radius: v.radius, type }, op: 'modify', consumes: [] };
+      if (v.asym) {
+        if (type) return 'SolidCraft takes one of Width, Curvature and Asymmetric at a time.';
+        return { command: 'solid.fillet', params: { between_faces: [a.point, b.point], body: a.body, type: 'two_distance', distance: v.radius, distance2: v.radius2, flip: v.flip }, op: 'modify', flip: 'flip', consumes: [], ...isoOf(v) };
+      }
+      return { command: 'solid.fillet', params: { between_faces: [a.point, b.point], body: a.body, radius: v.radius, type }, op: 'modify', consumes: [], ...isoOf(v) };
     },
   },
 
@@ -458,12 +465,12 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
   boundarySurface: {
     title: 'Boundary surface',
     icon: 'boundarySurface',
-    defaults: { op: 'new', mergeAll: false, cont: 'g0' },
+    defaults: { op: 'new', mergeAll: false, cont: 'g0', isoN: '10' },
     fields: (v) => [
       NEW_ADD,
       { t: 'box', key: 'u', label: 'U profiles', accept: CURVES, whole: true, list: 'Edges and curves' },
       { t: 'box', key: 'w', label: 'V profiles', accept: CURVES, whole: true, optional: true, list: 'Edges and curves' },
-      { t: 'check', key: 'iso', label: 'Show isocurves', off: GAP },
+      isoField(),
       ...scope(v),
     ],
     build: (v, s, c) => {
@@ -471,20 +478,20 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       const consumes = sketchesOf([...(s.u || []), ...(s.w || [])]);
       if (u.length + w.length < 2) return null;
       if (u.length === 1 || (!u.length && w.length < 2)) return 'Pick at least two U profiles.';
-      return surface(v, s, c, 'surface.boundary', { u: u.length ? u : w, ...(u.length && w.length ? { v: w } : {}) }, { consumes });
+      return surface(v, s, c, 'surface.boundary', { u: u.length ? u : w, ...(u.length && w.length ? { v: w } : {}) }, { consumes, ...isoOf(v) });
     },
   },
 
   fill: {
     title: 'Fill',
     icon: 'fill',
-    defaults: { op: 'new', mergeAll: false, cont: 'g0', guides: false },
+    defaults: { op: 'new', mergeAll: false, cont: 'g0', guides: false, isoN: '10' },
     fields: (v) => [
       NEW_ADD,
       { t: 'box', key: 'edges', label: 'Edges', accept: CURVES, whole: true },
       { t: 'select', key: 'cont', label: 'Continuity', options: CONTINUITY },
       { t: 'check', key: 'guides', label: 'Guides', kids: [{ t: 'box', key: 'pts', label: 'Vertices', accept: { kinds: ['vertex', 'sketchPoint', 'origin'] } }] },
-      { t: 'check', key: 'iso', label: 'Show isocurves', off: GAP },
+      isoField(),
       ...scope(v),
     ],
     build: (v, s, c) => {
@@ -495,18 +502,18 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
         if (list.length < 3 || list.length > 4) return 'Edges and sketch curves together fill loops of three or four sides.';
         // Opposite sides pair up.
         const at = list.map((x) => chainRef(c, x));
-        return surface(v, s, c, 'surface.boundary', { u: [at[0], at[2]], v: [at[1], ...(at[3] ? [at[3]] : [])] }, { consumes: sketchesOf(drawn) });
+        return surface(v, s, c, 'surface.boundary', { u: [at[0], at[2]], v: [at[1], ...(at[3] ? [at[3]] : [])] }, { consumes: sketchesOf(drawn), ...isoOf(v) });
       }
       if (drawn.length) {
         const ids = sketchesOf(drawn);
         if (ids.length > 1) return 'All curves must come from the same sketch.';
         const curves = drawn.flatMap((x) => curvesOf(c, x));
         const inSpace = curves.some((k) => /^w/.test(k));
-        if (inSpace) return surface(v, s, c, 'surface.patch', { sketch: ids[0], profiles_3d: [0] }, { consumes: ids });
-        return surface(v, s, c, 'surface.patch', { sketch: ids[0], profiles: [{ curves }] }, { consumes: ids });
+        if (inSpace) return surface(v, s, c, 'surface.patch', { sketch: ids[0], profiles_3d: [0] }, { consumes: ids, ...isoOf(v) });
+        return surface(v, s, c, 'surface.patch', { sketch: ids[0], profiles: [{ curves }] }, { consumes: ids, ...isoOf(v) });
       }
       const points = v.guides ? (s.pts || []).map((p) => p.point) : [];
-      return surface(v, s, c, 'surface.patch', { body: list[0].body, edges: list.map((e) => e.point), ...(v.cont === 'g0' ? {} : { continuity: v.cont }), ...(points.length ? { points } : {}) });
+      return surface(v, s, c, 'surface.patch', { body: list[0].body, edges: list.map((e) => e.point), ...(v.cont === 'g0' ? {} : { continuity: v.cont }), ...(points.length ? { points } : {}) }, isoOf(v));
     },
   },
 
@@ -556,7 +563,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
   ruledSurface: {
     title: 'Ruled surface',
     icon: 'ruledSurface',
-    defaults: { op: 'new', type: 'normal', angle: '0 deg', dist: '25 mm', flip: false, corner: 'round', mergeAll: false },
+    defaults: { op: 'new', type: 'normal', angle: '0 deg', dist: '25 mm', flip: false, corner: 'round', mergeAll: false, isoN: '10' },
     fields: (v) => [
       NEW_ADD,
       { t: 'box', key: 'edges', label: 'Edges and curves for ruled surface path', accept: { kinds: ['edge'] } },
@@ -570,7 +577,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       { t: 'box', key: 'faces', label: 'Reference faces', accept: FACES, max: 1, optional: true },
       { t: 'box', key: 'overrides', label: 'Vertex overrides', accept: { kinds: ['vertex'] }, optional: true, off: GAP },
       { t: 'check', key: 'cubic', label: 'Use cubic interpolation', off: GAP },
-      { t: 'check', key: 'lines', label: 'Show ruled lines', off: GAP },
+      isoField('Show ruled lines'),
       { t: 'select', key: 'corner', label: 'Corner type', options: [{ id: 'round', label: 'Spun corner' }, { id: 'mitre', label: 'Extended corner' }, { id: 'loft', label: 'Lofted corner', off: GAP }, { id: 'none', label: 'No corner', off: GAP }] },
       ...scope(v),
     ],
@@ -586,7 +593,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       } else if (!turn) params.mode = v.type;
       else Object.assign(params, { mode: 'angle', angle: v.type === 'normal' ? v.angle : `90 deg + ${v.angle}` });
       if (s.faces?.length) params.face = s.faces[0].point;
-      return surface(v, s, c, 'surface.ruled', params, { flip: 'flip' });
+      return surface(v, s, c, 'surface.ruled', params, { flip: 'flip', ...isoOf(v) });
     },
   },
 

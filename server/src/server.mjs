@@ -1117,8 +1117,11 @@ async function runFeature(br, { command, params = {}, before = [], or, steps, se
   }
   if (command === 'canvas.decal') {
     // The picture itself is no step of the timeline; the sketch that frames it is.
-    const { canvas } = await br.execute(command, params);
+    const { height, ...rest } = params;
+    const { canvas } = await br.execute(command, rest);
     try {
+      // Without a height of its own it keeps the shape of the picture.
+      if (height) await br.execute('canvas.edit', { canvas, height });
       const { sketch } = await br.execute('canvas.frame_sketch', { canvas, ...(name ? { name } : {}) });
       return { feature: sketch, canvas, created_bodies: [], parts: [] };
     } catch (e) {
@@ -1367,13 +1370,14 @@ async function openPreviewSnapshot(position) {
  * never touched. `ghost` runs the same shape as its own body, for the translucent tool volume that
  * Add, Remove and Intersect show.
  */
-async function computePreview({ command, params = {}, before = [], or, steps, setup, editing = null, finalPreview = false, ghost = null }) {
+async function computePreview({ command, params = {}, before = [], or, steps, setup, editing = null, finalPreview = false, ghost = null, iso = 0 }) {
   const mySeq = ++previewSeq;
   await bridge.runSerial(() => syncPreviewFile());
   if (mySeq !== previewSeq) return { stale: true };
 
   return previewBridge.runSerial(async () => {
     if (mySeq !== previewSeq) return { stale: true };
+    const known = new Set(iso ? ((await bridge.inspect(false))?.timeline || []).map((t) => t.id) : []);
     let result;
     if (editing && finalPreview && !steps && !before.length) {
       await openPreviewSnapshot(null);
@@ -1392,6 +1396,7 @@ async function computePreview({ command, params = {}, before = [], or, steps, se
       fs.mkdirSync(UPLOAD_DIR, { recursive: true });
       picture = readImages(PREVIEW_WIRES_FILE, UPLOAD_DIR, (id) => (id === result.feature ? detail : null)).find((i) => i.sketch === result.feature) || null;
     }
+    const isoCurves = iso ? await isoCurvesOn(previewBridge, bodies, iso, (id) => !known.has(id) || id === editing?.id) : [];
     if (steps) {
       const detail = await previewBridge.execute('sketch.inspect', { sketch: result.feature });
       await addWires(previewBridge, [detail], () => previewBridge.execute('file.save_as', { path: PREVIEW_WIRES_FILE, overwrite: true }), PREVIEW_WIRES_FILE);
@@ -1416,6 +1421,7 @@ async function computePreview({ command, params = {}, before = [], or, steps, se
       bodies,
       drawn,
       picture,
+      iso: isoCurves,
       ghostBodies,
       feature: result?.feature ?? null,
       created: result?.created_bodies || [],
@@ -1423,6 +1429,20 @@ async function computePreview({ command, params = {}, before = [], or, steps, se
       warning: result?.warning || null,
     };
   });
+}
+
+/** Isoparametric curves on the curved faces made by new features. */
+async function isoCurvesOn(br, bodies, n, isNew) {
+  const out = [];
+  for (const b of bodies) {
+    for (const f of b.faces) {
+      const ids = [...String(f.name).matchAll(/F(\d+)/g)].map((m) => Number(m[1]));
+      if (f.surface_type === 'plane' || !ids.length || !isNew(Math.max(...ids))) continue;
+      const r = await br.execute('inspect.isocurve', { faces: [f.point ?? f.centroid], count: Math.max(1, Math.min(100, Math.round(n))), clear: out.length === 0 || undefined }).catch(() => null);
+      out.push(...(r?.curves || []).slice(0, 400));
+    }
+  }
+  return out;
 }
 
 /** Bodies as they stand just before a feature: what its dialog picks against while editing. */

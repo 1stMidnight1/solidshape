@@ -37,6 +37,45 @@ export function roundFace(c: Ctx, s: SelectionItem) {
   return b && e && facesBeside(b, e).find((f) => f.cylinder);
 }
 
+/** Which way a face looks at a point on its border. */
+export function normalAt(b: BodySnapshot, face: BodySnapshot['faces'][number], p: Vec3): Vec3 {
+  if (face.plane_normal) return unit(face.plane_normal as Vec3);
+  let best = Infinity;
+  let n: Vec3 = [0, 0, 1];
+  trisOf(b).forEach((t, i) => {
+    if (b.triFaceIds[i] !== face.index) return;
+    for (const [u, w] of [[t.a, t.b], [t.b, t.c], [t.c, t.a]]) {
+      const d = sub(w, u);
+      const k = Math.max(0, Math.min(1, dot(sub(p, u), d) / (dot(d, d) || 1)));
+      const far = size(sub(p, add(u, d, k)));
+      if (far < best - 1e-9) [best, n] = [far, t.n];
+    }
+  });
+  const c = face.cylinder;
+  if (c) {
+    const out = sub(p, c.origin as Vec3);
+    const r = unit(sub(out, c.axis.map((x) => x * dot(out, unit(c.axis as Vec3))) as Vec3));
+    return dot(r, n) < 0 ? (r.map((x) => -x) as Vec3) : r;
+  }
+  return n;
+}
+/** Picked faces and every face that carries on smoothly from them. */
+export function tangentFaces(b: BodySnapshot, names: string[]): BodySnapshot['faces'] {
+  const own = new Set(names);
+  const edges = bodyModel(b).edges.map((e) => e.info);
+  for (let more = true; more; ) {
+    more = false;
+    for (const e of edges) {
+      const two = facesBeside(b, e);
+      if (two.length !== 2 || own.has(two[0].name) === own.has(two[1].name) || !e.mid) continue;
+      if (dot(normalAt(b, two[0], e.mid), normalAt(b, two[1], e.mid)) < 0.97) continue;
+      two.forEach((f) => own.add(f.name));
+      more = true;
+    }
+  }
+  return b.faces.filter((f) => own.has(f.name));
+}
+
 interface Tri {
   a: Vec3;
   b: Vec3;

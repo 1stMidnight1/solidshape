@@ -627,8 +627,9 @@ export class StudioScene {
   private activeId?: number;
 
   /** Curves in space that an open dialog is about to make. */
-  setWires(list: Vec3[][]) {
+  setWires(list: Vec3[][], fine: Vec3[][] = []) {
     this.clear('wires');
+    this.add('wires', fatLines(fine.flatMap((l) => chain(l.map(toThree))), COLORS.select, { width: 1, order: 11, opacity: 0.8 }));
     this.add('wires', fatLines(list.flatMap((l) => chain(l.map(toThree))), COLORS.select, { width: 2.2, order: 12, through: true }));
   }
 

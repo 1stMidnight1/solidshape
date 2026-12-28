@@ -55,6 +55,8 @@ interface ViewportProps {
   ghosts: GhostDraw[];
   /** Curves in space of the open dialog. */
   wires: Vec3[][] | null;
+  /** Thin lines on the faces of its preview. */
+  isocurves?: Vec3[][];
   /** What the cursor picks against: the model before the open feature, not its preview. */
   pickBodies: BodySnapshot[];
   timeline: TimelineItem[];
@@ -287,7 +289,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   }, [props.bodies, visualStyle, theme, cut, ready]);
   useEffect(() => sceneRef.current?.setPlanes(planes, theme.planeBorder), [planes, theme, ready]);
   useEffect(() => sceneRef.current?.setSketches(sketches), [sketches, ready]);
-  useEffect(() => sceneRef.current?.setWires(props.wires || []), [props.wires, ready]);
+  useEffect(() => sceneRef.current?.setWires(props.wires || [], props.isocurves), [props.wires, props.isocurves, ready]);
   // A picture in a sketch is seen as long as the sketch is.
   const images = JSON.stringify((props.images || []).filter((p) => p.sketch == null || p.sketch === active?.id || props.shownSketches.has(p.sketch)));
   useEffect(() => sceneRef.current?.setImages(JSON.parse(images)), [images, ready]);

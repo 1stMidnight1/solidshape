@@ -13,7 +13,7 @@ let tick = 0;
 type Packed = { shape?: number; detail?: unknown };
 
 /** Fields of a state that the server sends only when they change. */
-const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites', 'configs'];
+const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites', 'configs', 'assembly'];
 
 /** Puts the large things back into an answer of the server. */
 async function unpack(msg: any): Promise<any> {

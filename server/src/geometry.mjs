@@ -215,6 +215,20 @@ export function guessGeometry(positions, triangles) {
 /**
  * Computes exact per-triangle face IDs and true B-rep boundary edge polylines.
  */
+const POINTS = new Set(['centroid', 'point', 'origin', 'apex', 'center', 'start', 'end', 'mid']);
+const WAYS = new Set(['plane_normal', 'axis', 'normal', 'dir', 'x_dir', 'y_dir']);
+/** Takes the placement `m` (16 numbers, column by column) off a point, or off all points and directions in faces and edges. */
+export function unplace(m, data, key = 'point') {
+  if (Array.isArray(data) && typeof data[0] === 'number') {
+    if (data.length !== 3 || !(POINTS.has(key) || WAYS.has(key))) return data;
+    const p = POINTS.has(key) ? data.map((x, k) => x - m[12 + k]) : data;
+    return [0, 4, 8].map((c) => m[c] * p[0] + m[c + 1] * p[1] + m[c + 2] * p[2]);
+  }
+  if (Array.isArray(data)) return data.map((d) => unplace(m, d, key));
+  if (data && typeof data === 'object') return Object.fromEntries(Object.entries(data).map(([k, v]) => [k, typeof v === 'object' ? unplace(m, v, k) : v]));
+  return data;
+}
+
 export function classifyBodyGeometry(positions, triangles, faces, edges) {
   const triCount = triangles.length;
   if (!triCount || !positions.length) {

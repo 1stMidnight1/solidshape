@@ -1140,6 +1140,7 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-insert button[title] { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 9px; background: none; border: none; text-align: left; cursor: pointer; }
 .ss-insert button[title]:hover:not(:disabled) { background: var(--ss-accent-hover); }
 .ss-insert button[title] > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ss-insert button.part { min-height: 26px; padding-left: 32px; }
 .ss-insert small { color: var(--ss-text-secondary); }
 .ss-bom td { padding: 5px 4px; user-select: text; }
 .ss-bom td:nth-child(n + 5), .ss-bom th:nth-child(n + 5), .ss-bom td:nth-child(3), .ss-bom th:nth-child(3) { text-align: right; }
@@ -1470,6 +1471,9 @@ button.ss-probe-row.on { background: var(--ss-accent-select); }
 /* Whatever is thin takes clicks a little beside it. */
 .ss-sheetview .hit.marks g:not([data-kind='view']):not([data-kind='parts_list']) * { stroke: #000; stroke-width: calc(var(--px) * 9px); pointer-events: all; }
 .ss-sheetview .hit.lines g[data-kind='view'] path:not([fill]) { fill: none; stroke-width: calc(var(--px) * 11px); pointer-events: stroke; }
+.ss-gdt { display: flex; justify-content: center; padding: 10px 12px 8px; font-family: 'Segoe UI Symbol', var(--ss-font-ui); font-size: 15px; }
+.ss-gdt span { padding: 3px 9px; border: 1px solid var(--ss-text-secondary); margin-left: -1px; white-space: pre; }
+.ss-sheetview .hit.dims g[data-kind='dimension'] * { stroke: #000; stroke-width: calc(var(--px) * 9px); pointer-events: all; }
 .ss-sheetview .over { overflow: visible; pointer-events: none; }
 .ss-sheetview .page .hot * { stroke: #389648; }
 .ss-sheetview .page .hot [fill]:not([fill='none']) { fill: #389648; }

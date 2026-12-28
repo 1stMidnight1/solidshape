@@ -276,8 +276,11 @@ const AssemblyToolbarView: React.FC<
 export const AssemblyToolbar = steady(AssemblyToolbarView);
 
 /** `onTool` gets the id of a shortcut. */
-export const DrawingToolbar = steady<Shared & { tool: string | null; off: boolean; onTool: (id: string) => void }>((p) => {
+export const DrawingToolbar = steady<Shared & { tool: string | null; off: boolean; model: boolean; onTool: (id: string) => void }>((p) => {
   const tool = (id: string, icon: string, tip: string, name = id): Tool => ({ icon, tip: tipOf(tip, id), active: p.tool === name, off: p.off, run: () => p.onTool(id) });
+  // What the two ways of drawing cannot do: see server/src/drawing.mjs.
+  const unless = (why: string | false, t: Tool): Tool => (why && t !== '|' ? { ...t, tip: why, off: true } : t);
+  const parts = p.model && 'Balloons and parts lists are for drawings of an assembly';
   return (
     <Toolbar
       name="Drawing tools"
@@ -293,12 +296,18 @@ export const DrawingToolbar = steady<Shared & { tool: string | null; off: boolea
         tool('detailView', 'viewDetail', 'Detail view'),
         '|',
         tool('drawDimension', 'dimension', 'Dimension', 'dimension'),
+        unless(!p.model && 'Model dimensions are for drawings of a Part Studio', tool('modelDimensions', 'modelDimension', 'Model dimensions')),
+        tool('tolerance', 'tolerance', 'Dimension tolerance'),
+        '|',
+        tool('geometricTolerance', 'gdtFrame', 'Geometric tolerance', 'frame'),
+        tool('datum', 'datum', 'Datum'),
+        tool('surfaceFinish', 'surfaceFinish', 'Surface finish', 'finish'),
+        '|',
         tool('note', 'note', 'Note'),
         tool('centerMark', 'centerMark', 'Center mark'),
         tool('centerLine', 'centerLine', 'Center line'),
-        tool('balloon', 'balloon', 'Balloon'),
-        '|',
-        tool('partsList', 'bom', 'Parts list'),
+        unless(parts, tool('balloon', 'balloon', 'Balloon')),
+        unless(parts, tool('partsList', 'bom', 'Parts list')),
         '|',
         tool('addSheet', 'sheetAdd', 'Add sheet'),
         tool('sheetProperties', 'notes', 'Sheet properties'),

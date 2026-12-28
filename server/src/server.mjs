@@ -12,7 +12,7 @@ import { readOwn, writeWithDrawings, writeWithOwn } from './scfile.mjs';
 import { Shape, Slots, allShapes, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile } from './cache.mjs';
 import { classifyBodyGeometry, guessGeometry, readStl, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
-import { drawingOf, measure, openDrawing, pickLine } from './drawing.mjs';
+import { drawingOf, holdAt, measure, openDrawing, pickLine } from './drawing.mjs';
 import { modelDimensions } from './model-dimensions.mjs';
 import { Links, stateOf } from './links.mjs';
 import { History } from './history.mjs';
@@ -404,7 +404,7 @@ const DRAWING_LINES = [
   [/gdt\.datum\.edit/, 'Edit datum'],
   [/gdt\.standard/, 'Edit tolerance standard'],
   [/symbol\.place/, 'Insert surface finish'],
-  [/symbol\.edit/, 'Edit surface finish'],
+  [/symbol\.placed\.edit/, 'Edit surface finish'],
   [/view\.edit/, 'Edit view'],
   [/object\.move|view\.move/, 'Move'],
   [/dimension\.add/, 'Insert dimension'],
@@ -2183,7 +2183,7 @@ async function finalBodies() {
 }
 
 /** Commands that only read. */
-const READS = /^(drawing\.(check|template\.list|(view|dimension|note|gdt\.frame|gdt\.datum)\.inspect|gdt\.choices|symbol\.list|view\.projection_for)|inspect\.(measure|interference)|assembly\.bom|model\.\w+|material\.list|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;
+const READS = /^(drawing\.(check|template\.list|(view|dimension|note|gdt\.frame|gdt\.datum)\.inspect|gdt\.choices|symbol\.placed\.inspect|view\.projection_for)|inspect\.(measure|interference)|assembly\.bom|model\.\w+|material\.list|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;
 
 const PICTURES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
@@ -2346,6 +2346,13 @@ const server = http.createServer(async (req, res) => {
         const info = await bridge.execute('timeline.inspect', { feature: body.feature });
         const d = await bridge.inspect();
         const idx = (d?.timeline || []).findIndex((t) => t.id === info?.id);
+        // Parts taken from another studio may have been renamed there.
+        const pick = activeTab().picks?.[links.pickOf(tm().built[info?.id]?.params?.path ?? '')];
+        const ui = tm().featureUi[info?.id];
+        if (pick?.parts && ui?.values) {
+          for (const k of Object.keys(ui.values)) if (k.startsWith('part:')) delete ui.values[k];
+          for (const n of pick.parts) ui.values[`part:${n}`] = true;
+        }
         return { info, position: idx >= 0 ? idx + 1 : null, featurePos: idx >= 0 ? idx + 1 : null, ui: tm().featureUi[info?.id] || null, sig: tm().sig[info?.id] || null };
       });
       // A feature that starts from a face owns a helper sketch right before it: roll back past that too.
@@ -2787,7 +2794,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === '/api/drawing/line' && req.method === 'POST') {
       const asked = await readJsonBody(req);
-      return sendJson(res, 200, { line: await bridge.runSerial(() => pickLine(bridge, asked)) });
+      return sendJson(res, 200, { line: await bridge.runSerial(() => (asked.hold ? holdAt : pickLine)(bridge, asked)) });
     }
     if (pathname === '/api/drawing/export' && req.method === 'POST') {
       const { name, format, sheet, dpi } = await readJsonBody(req);

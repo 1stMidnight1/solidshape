@@ -63,7 +63,7 @@ const EMPTY: AppState = {
   seq: 0,
   engine: { connected: false, version: '', backend: 'solidcraft-cli' },
   doc: { name: 'Untitled document', path: null, dirty: false, revision: 0, units: 'mm', undo: 0, redo: 0, marker: 0, defaultProjectsDir: '' },
-  tabs: [{ id: 'ps-1', key: '', name: 'Part Studio 1', type: 'part-studio', vars: [], from: [], configs: [] }],
+  tabs: [{ id: 'ps-1', key: '', name: 'Part Studio 1', type: 'part-studio', vars: [], from: [], configs: [], parts: [] }],
   activeTabId: 'ps-1',
   activeSketch: null,
   activeSketchDetail: null,
@@ -160,7 +160,7 @@ export const App: React.FC = () => {
   const [selection, setSelection] = useState<SelectionItem[]>([]);
   const [listHover, setListHover] = useState<SelectionItem | null>(null);
   /** What a new drawing is of, by key; null while its dialog is closed. */
-  const [drawingOf, setDrawingOf] = useState<{ key: string | null } | null>(null);
+  const [drawingOf, setDrawingOf] = useState<{ key: string | null; part?: string } | null>(null);
   /** Does in the open drawing what a shortcut stands for. */
   const inDrawing = useRef<((id: string) => boolean) | null>(null);
   /** Parts to export; none stands for the whole studio. */
@@ -215,10 +215,10 @@ export const App: React.FC = () => {
   // Menus and tooltips name the keys, so they are drawn again when those change.
   useKeys();
   const timer = useRef(0);
-  const notify = useCallback((text: string, error = false) => {
+  const notify = useCallback((text: string, error = false, ms = error ? 6000 : 2600) => {
     window.clearTimeout(timer.current);
     setNotice({ text, error });
-    timer.current = window.setTimeout(() => setNotice(null), error ? 6000 : 2600);
+    timer.current = window.setTimeout(() => setNotice(null), ms);
   }, []);
   const fail = useCallback((e: unknown) => notify(readable(e), true), [notify]);
 
@@ -546,6 +546,11 @@ export const App: React.FC = () => {
 
   const assembly = place === 'assembly' ? state.assembly : null;
   const drawing = place === 'drawing' ? state.drawing : null;
+  // Dialogs that take parts from other studios list them, also of those that were not open since the document was.
+  const unlooked = drawing || (session?.kind !== 'derived' && utility !== 'insertParts') ? undefined : state.tabs.find((t) => t.parts === null)?.key;
+  useEffect(() => {
+    if (unlooked) api.tabParts(unlooked).then((r) => setState(r.state), () => {});
+  }, [unlooked]);
   const instanceOf = (body: string | undefined) => assembly?.instances.find((o) => body != null && o.bodies.includes(body));
   /** Instances with something of them selected. */
   const pickedInstances = () => (assembly?.instances ?? []).filter((o) => selection.some((s) => s.body && o.bodies.includes(s.body)));
@@ -1173,6 +1178,7 @@ export const App: React.FC = () => {
       setUtility('material');
     },
     exportBodies: setExporting,
+    drawPart: (part) => setDrawingOf({ key: state.tabs.find((t) => t.id === state.activeTabId)!.key, part }),
     properties: setDescribing,
     exportSketch: (t) =>
       void api
@@ -1559,6 +1565,7 @@ export const App: React.FC = () => {
               perform={inDrawing}
               onState={setState}
               onError={fail}
+              onInfo={(text) => notify(text, false, 8000)}
               before={pastPanel}
             >
               {viewingBanner}
@@ -1901,9 +1908,9 @@ export const App: React.FC = () => {
                   state={state}
                   onError={fail}
                   onClose={() => setUtility(null)}
-                  onInsert={async (studio, configuration) => {
+                  onInsert={async (studio, configuration, parts) => {
                     const first = !state.bodies.length;
-                    setState((await api.insertInstance({ studio, configuration })).state);
+                    setState((await api.insertInstance({ studio, configuration, parts })).state);
                     // Drawn before the view turns to it.
                     if (first) setTimeout(() => view.current?.fit(), 60);
                   }}
@@ -1996,6 +2003,8 @@ export const App: React.FC = () => {
         <CreateDrawing
           state={state}
           from={drawingOf.key}
+          part={drawingOf.part}
+          onState={setState}
           onError={fail}
           onClose={() => setDrawingOf(null)}
           onDone={(s) => {

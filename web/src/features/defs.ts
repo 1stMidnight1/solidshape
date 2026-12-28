@@ -1111,13 +1111,15 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   derived: {
     title: 'Derived',
     icon: 'derived',
-    defaults: { studio: '', config: '' },
+    defaults: { studio: '', config: '', take: 'all' },
     adapt: (v, _s, c) => (!v.studio && sources(c.state).length === 1 ? { studio: sources(c.state)[0].key } : {}),
     fields: (v, _s, c) => {
       const from = sources(c.state);
-      const { vars = [], configs = [] } = from.find((t) => t.key === v.studio) ?? {};
+      const { vars = [], configs = [], parts } = from.find((t) => t.key === v.studio) ?? {};
       return [
         { t: 'select', key: 'studio', label: 'Part Studio', stack: true, options: from.length ? from.map((t) => ({ id: t.key, label: t.name })) : [{ id: '', label: 'There is no other Part Studio' }] },
+        ...(parts && parts.length > 1 ? [{ t: 'select', key: 'take', label: 'Parts', options: [{ id: 'all', label: 'All parts' }, { id: 'some', label: 'Chosen parts' }] } as Field] : []),
+        ...(parts && parts.length > 1 && v.take === 'some' ? parts.map((n) => ({ t: 'check', key: `part:${n}`, label: n }) as Field) : []),
         ...(configs.length ? [{ t: 'select', key: 'config', label: 'Configuration', options: [{ id: '', label: 'The one shown there' }, ...configs.map((r) => ({ id: String(r.id), label: r.name }))] } as Field] : []),
         ...(vars.length ? [{ t: 'group', key: 'vars', label: 'Variables', kids: vars.map((x) => ({ t: 'num', key: `set:${x.name}`, label: `#${x.name}`, unit: /deg|rad/.test(x.unit ?? '') ? 'deg' : x.unit ? 'mm' : '', preset: x.expression })) } as Field] : []),
       ];
@@ -1127,7 +1129,10 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       if (!from) return v.studio ? 'This Part Studio was deleted.' : null;
       const own = from.vars.filter((x) => v[`set:${x.name}`] != null && v[`set:${x.name}`] !== x.expression).map((x) => [x.name, v[`set:${x.name}`]]);
       const config = from.configs.find((r) => String(r.id) === v.config) ?? null;
-      return { command: 'component.insert_design', params: { path: `@studio:${from.key}`, ...(config ? { configuration: config.id } : {}), ...(own.length ? { parameters: Object.fromEntries(own) } : {}) }, op: 'new', consumes: [] };
+      const some = v.take === 'some' && from.parts && from.parts.length > 1;
+      const parts = some ? from.parts!.filter((n) => v[`part:${n}`]) : null;
+      if (parts && !parts.length) return null;
+      return { command: 'component.insert_design', params: { path: `@studio:${from.key}`, ...(parts ? { parts } : {}), ...(config ? { configuration: config.id } : {}), ...(own.length ? { parameters: Object.fromEntries(own) } : {}) }, op: 'new', consumes: [] };
     },
   },
 

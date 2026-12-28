@@ -221,6 +221,8 @@ export interface TabItem {
   /** Keys of the tabs it takes parts or variables from. */
   from: string[];
   configs: Array<{ id: number; name: string }>;
+  /** Names of its solid parts; null while nobody has looked. */
+  parts: string[] | null;
 }
 
 /** A picture on a plane or a face. */
@@ -304,6 +306,11 @@ export interface AppState {
 /** A drawing with one of its sheets. Places are in millimetres on paper, from the lower left corner. */
 export interface DrawingState {
   id: string;
+  /** Whether it shows the design itself, whose dimensions it can take over. */
+  model: boolean;
+  symbols: Array<{ id: string; name: string }>;
+  /** The rules for geometric tolerances: iso or asme. */
+  standard: string;
   projection: string;
   tangentEdges: string;
   /** The sheet that is shown. */

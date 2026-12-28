@@ -29,6 +29,7 @@ export interface Actions {
   appearance(name: string): void;
   material(names: string[]): void;
   exportBodies(names: string[]): void;
+  drawPart(name: string): void;
   properties(name: string): void;
   exportSketch(t: TimelineItem): void;
   exportFace(s: SelectionItem): void;
@@ -142,6 +143,7 @@ export function bodyMenu(names: string[], state: AppState, a: Actions): MenuEntr
     item('Assign material…', () => a.material(names), { shortcut: keyOf('material') }),
     one && item('Edit appearance…', () => a.appearance(names[0]), { shortcut: keyOf('appearances') }),
     names.length > 1 && item('Composite part…', () => a.open('compositePart', names.map(bodyItem))),
+    one && item(`Create drawing of ${names[0]}…`, () => a.drawPart(names[0])),
     item('Export…', () => a.exportBodies(names), { shortcut: keyOf('export') }),
     one && sheetMetal(state) && item('Export flat pattern as DXF…', () => a.exportFlat(names[0])),
     SEP,

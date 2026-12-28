@@ -22,7 +22,10 @@ export async function drawingOf(br, wanted, model = false) {
   const [scene, page] = await br.ask([['drawing.scene', { sheet: sheet.id }], ['drawing.export', { sheet: sheet.id }]]);
   // Why there is no picture is only said when asked for by itself.
   const refused = page ? null : await br.call('drawing.export', { sheet: sheet.id }).then(() => null, (e) => e.message);
+  const [rules] = await br.ask([['drawing.gdt.choices', { pick: 'surface', characteristic: 'flatness' }]]);
   const why = new Map();
+  const tolerances = [...(sheet.gdt?.frames || []), ...(sheet.gdt?.datums || [])];
+  const placed = (d.placed_symbols || []).map((p) => ({ ...p, view: (p.anchor.edge ?? p.anchor.corner ?? p.anchor)?.view })).filter((p) => sheet.views.some((v) => v.id === p.view));
   for (const v of scene?.views || []) if (v.status === 'failed' || v.status === 'placeholder') why.set(v.view, v.reason ?? 'It cannot be drawn.');
   for (const [list, key] of [['dimensions', 'dimension'], ['notes', 'note'], ['balloons', 'balloon'], ['tables', 'table']])
     for (const x of scene?.[list] || []) if (x.why) why.set(x[key], x.why);
@@ -31,7 +34,9 @@ export async function drawingOf(br, wanted, model = false) {
     projection: d.projection,
     /** Whether the drawn design itself is here, so that its dimensions can be shown. */
     model,
-    symbols: d.placed_symbols?.length ?? 0,
+    /** Symbols made for this drawing, and the rules geometric tolerances follow. */
+    symbols: (d.symbols || []).map(({ id, name }) => ({ id, name })),
+    standard: rules?.standard ?? 'iso',
     tangentEdges: d.tangent_edges,
     sheet: sheet.id,
     sheets: d.sheets.map((s) => ({
@@ -41,9 +46,9 @@ export async function drawingOf(br, wanted, model = false) {
       scale: s.scale,
       cells: (s.title_block_cells || []).map(({ name, text, value }) => ({ name, text, own: value !== undefined })),
       tables: s.tables,
-      views: s.views.map(({ id, kind, label, parent, side, dimensions, balloons, notes }) => ({ id, kind, label, parent, side, holds: [...dimensions, ...balloons, ...notes], why: why.get(id) ?? null })),
+      views: s.views.map(({ id, kind, label, parent, side, dimensions, balloons, notes }) => ({ id, kind, label, parent, side, holds: [...dimensions, ...balloons, ...notes, ...[...tolerances, ...placed].filter((t) => t.view === id).map((t) => t.id)], why: why.get(id) ?? null })),
     })),
-    objects: (scene?.objects || [])
+    objects: [...(scene?.objects || []), ...placed.map((p) => symbolBox(p, scene)).filter(Boolean)]
       // The label of a view goes by the name of the view and belongs to it.
       .filter((o) => o.kind !== 'drawing_border' && o.kind !== 'view_label')
       .map((o) => {
@@ -53,6 +58,15 @@ export async function drawingOf(br, wanted, model = false) {
     svg: page?.svg ?? null,
     refused,
   };
+}
+
+/** Where a placed symbol stands on paper; the engine does not say. */
+function symbolBox({ id, view, at }, scene) {
+  const v = scene?.objects.find((o) => o.object === view);
+  if (!v || scene.objects.some((o) => o.object === id)) return null;
+  const { min, max } = v.boundary_mm ?? v.bounds_mm;
+  const [x, y] = [0, 1].map((k) => (min[k] + max[k]) / 2 + at[k]);
+  return { object: id, kind: 'placed_symbol', bounds_mm: { min: [x - 8, y - 8], max: [x + 8, y + 8] } };
 }
 
 /* ------------------------------------------------------------------ what a click on a line means */
@@ -159,3 +173,28 @@ export async function measure(br, { sheet, picks, at, band = 1 }) {
 
 /** What a tool needs to know about the line under a click. */
 export const pickLine = (br, { sheet, at, band = 1 }) => lineAt(br, sheet, at, band);
+
+/**
+ * What a tolerance or a datum on the line under a click is on: { view, controls, round }. An arrow ends in the middle of
+ * an edge, but where one likes on a face; so for a round edge it is the round face beside it, touched at the click.
+ */
+export async function holdAt(br, { sheet, at, band = 1 }) {
+  const line = await lineAt(br, sheet, at, band);
+  if (!line) return null;
+  const { view, edge } = line;
+  const pick = edge ?? line.face;
+  const place = pick.path ? { path: pick.path } : {};
+  let face = line.face;
+  if (edge && !edge.path) {
+    const found = (await br.call('model.edges', { body: edge.body })).edges.find((e) => e.index === edge.index);
+    if (found && Math.hypot(...found.end.map((x, i) => x - found.start[i])) < 1e-4) {
+      // An edge is named after the two faces that meet in it.
+      const wall = (await br.call('model.faces', { body: edge.body })).faces.find((f) => f.surface_type === 'cylinder' && (found.name.startsWith(`${f.name}|`) || found.name.endsWith(`|${f.name}`)));
+      if (wall) face = { body: edge.body, index: wall.index };
+    }
+  }
+  if (!face) return { view, controls: { edge }, round: false };
+  const { extents, boundary_mm: box } = await br.call('drawing.view.inspect', { view });
+  const end = [0, 1].map((k) => extents.min[k] + ((at[k] - box.min[k]) * (extents.max[k] - extents.min[k])) / (box.max[k] - box.min[k]));
+  return { view, controls: { face: { face: { ...bare(face), ...place }, end } }, round: true };
+}

@@ -105,6 +105,8 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><rect x="3" y="5" width="14" height="10" rx="1" /><path d="M10 2.5v15" stroke="var(--ss-accent)" strokeWidth={1.7} /></svg>;
     case 'transform':
       return <svg {...s}><path d="M10 3v14M3 10h14M10 3l-2 2m2-2 2 2M10 17l-2-2m2 2 2-2M3 10l2-2m-2 2 2 2M17 10l-2-2m2 2-2 2" /></svg>;
+    case 'compositePart':
+      return <svg {...s}><path d="M5 2.8H2.8v14.4H5M15 2.8h2.2v14.4H15" /><path d="M10 4.5 13.4 6.3v3.6L10 11.7 6.6 9.9V6.3ZM6.6 6.3 10 8.1l3.4-1.8M10 8.1v3.6" /><path d="M7 15h6" /></svg>;
     case 'deletePart':
       return <svg {...s}><path d="M4 6h12M7 6V4h6v2M6 6l1 11h6l1-11" /></svg>;
     case 'modifyFillet':
@@ -129,6 +131,10 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M3 14a7 7 0 0 1 14 0" /><path d="m10 14 4-6" stroke="var(--ss-accent)" /><circle cx="10" cy="14" r="1.2" fill="currentColor" /></svg>;
     case 'mass':
       return <svg {...s}><path d="M10 3v14M4 7h12M6 17h8" /><path d="M4 7 2.5 12h3L4 7ZM16 7l-1.5 5h3L16 7Z" /></svg>;
+    case 'assembly':
+      return <svg {...s}><path d="M10 2.5 13.5 4.5v4L10 10.5 6.5 8.5v-4ZM6.5 4.5 10 6.5l3.5-2M10 6.5v4" /><path d="M3 12.5h5V17H3ZM12 12.5h5V17h-5Z" /></svg>;
+    case 'drawing':
+      return <svg {...s}><path d="M3 3.5h14v13H3Z" /><path d="M5.5 6h5v4h-5ZM13 6h1.5M13 8h1.5M10.5 13.5H17M10.5 13.5v3" /></svg>;
     case 'cube':
       return <svg {...s}><path d="M10 3 17 7v6l-7 4-7-4V7l7-4Z" /><path d="M3 7l7 4 7-4M10 11v6" /></svg>;
     case 'appearance':

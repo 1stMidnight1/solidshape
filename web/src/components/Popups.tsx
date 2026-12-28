@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from '../icons';
+import { TAB_ICONS } from './BottomBar';
 import type { SelectionItem, TabItem } from '../types';
 
 /** Closes a popup on a click anywhere else. */
@@ -98,7 +99,7 @@ export const TabList: React.FC<{ tabs: TabItem[]; activeId: string; onOpen: (id:
               onClick={() => go(t.id)}
             >
               <span className="ss-menu-label">
-                <Icon name="part" size={15} />
+                <Icon name={TAB_ICONS[t.type]} size={15} />
                 <span>{t.name}</span>
               </span>
               {t.id === activeId ? <span className="ss-menu-meta">open</span> : null}

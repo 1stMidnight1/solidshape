@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { api } from '../api';
+import { api, type OwnMaterial } from '../api';
 import { Icon } from '../icons';
 import { DialogFrame, Dropdown, NumberField, SelectBox } from '../features/FeatureDialog';
 import type { AppState, SelectionItem, TimelineItem, Vec3 } from '../types';
@@ -249,28 +249,91 @@ export const MassPanel: React.FC<PanelProps & { onMaterial: (names: string[]) =>
 
 /* ---------------------------------------------------------------- material */
 
-/** g/cm³ goes with each name, as in Onshape's list. */
-export const MaterialPanel: React.FC<{ names: string[]; onDone: (material: string) => void; onClose: () => void }> = ({ names, onDone, onClose }) => {
-  const [list, setList] = useState<Array<{ name: string; density_g_cm3: number }>>([]);
+/** g/cm³ goes with each name, as in Onshape's list. Without parts it is only there to look after one's own materials. */
+export const MaterialPanel: React.FC<{ names: string[]; onDone: (material: string) => void; /** One that this design uses was changed. */ onEdit: (name: string, m: OwnMaterial) => void; onError: (e: unknown) => void; onClose: () => void }> = ({ names, onDone, onEdit, onError, onClose }) => {
+  const [list, setList] = useState<Array<{ name: string; density_g_cm3: number; user?: boolean }>>([]);
+  const [own, setOwn] = useState<OwnMaterial[]>([]);
   const [find, setFind] = useState('');
   const [pick, setPick] = useState<string | null>(null);
+  /** The form for a new material, or for the one called `was`. */
+  const [form, setForm] = useState<{ was: string | null; name: string; density: string } | null>(null);
+  const assigns = names.length > 0;
   useEffect(() => {
     api.ask<{ materials: typeof list }>('material.list').then((r) => setList(r.materials || []), () => {});
+    api.prefs().then((p) => setOwn(p.materials), () => {});
   }, []);
-  const shown = list.filter((m) => m.name.toLowerCase().includes(find.trim().toLowerCase()));
+  const keep = (materials: OwnMaterial[]) => api.setPrefs({ materials }).then((p) => setOwn(p.materials), onError);
+  const q = find.trim().toLowerCase();
+  const mine = new Set(own.map((m) => m.name.toLowerCase()));
+  const shown = list.filter((m) => !mine.has(m.name.toLowerCase()) && m.name.toLowerCase().includes(q));
+  const density = Number(form?.density.replace(',', '.'));
+  const called = form?.name.trim() ?? '';
+  const taken = form != null && called.toLowerCase() !== form.was?.toLowerCase() && (mine.has(called.toLowerCase()) || list.some((m) => !m.user && m.name.toLowerCase() === called.toLowerCase()));
+  const ready = Boolean(called) && density > 0 && density <= 1000 && !taken;
+  const save = () => {
+    if (!form || !ready) return;
+    const m = { name: called, density };
+    void keep([...own.filter((x) => x.name !== form.was), m].sort((a, b) => a.name.localeCompare(b.name)));
+    if (form.was && list.some((x) => x.user && x.name === form.was)) onEdit(form.was, m);
+    setPick(called);
+    setForm(null);
+  };
+  const row = (m: { name: string; density: number }, more?: React.ReactNode) => (
+    <div key={m.name}>
+      <button type="button" className={assigns && pick === m.name ? 'on' : ''} onClick={() => setPick(m.name)} onDoubleClick={() => assigns && onDone(m.name)}>
+        <span>{m.name}</span>
+        <small>{fmt(m.density)} g/cm³</small>
+      </button>
+      {more}
+    </div>
+  );
   return (
-    <DialogFrame title="Assign material" wide canAccept={Boolean(pick)} onAccept={() => pick && onDone(pick)} onCancel={onClose}>
-      <p className="ss-panel-note">{names.join(', ')}</p>
+    <DialogFrame title={assigns ? 'Assign material' : 'Material library'} wide canAccept={Boolean(pick) && !form} onAccept={assigns ? () => pick && onDone(pick) : undefined} onCancel={onClose}>
+      {assigns ? <p className="ss-panel-note">{names.join(', ')}</p> : null}
       <div className="ss-panel-row">
         <input className="ss-input" autoFocus placeholder="Search materials" value={find} onChange={(e) => setFind(e.target.value)} />
+        <button type="button" className="ss-secondary-btn" onClick={() => setForm({ was: null, name: '', density: '' })}>
+          New…
+        </button>
       </div>
-      <div className="ss-file-list">
-        {shown.map((m) => (
-          <button key={m.name} type="button" className={pick === m.name ? 'on' : ''} onClick={() => setPick(m.name)} onDoubleClick={() => onDone(m.name)}>
-            <span>{m.name}</span>
-            <small>{fmt(m.density_g_cm3)} g/cm³</small>
+      {form ? (
+        <form
+          className="ss-panel-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+        >
+          <input className="ss-input" autoFocus placeholder="Name" maxLength={80} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <input className="ss-input" style={{ width: 70 }} inputMode="decimal" placeholder="g/cm³" title="Density in g/cm³" value={form.density} onChange={(e) => setForm({ ...form, density: e.target.value })} />
+          <button type="submit" className="ss-primary-btn" disabled={!ready}>
+            {form.was ? 'Save' : 'Add'}
           </button>
-        ))}
+          <button type="button" className="ss-icon-btn small" title="Cancel" onClick={() => setForm(null)}>
+            <Icon name="x" size={12} />
+          </button>
+        </form>
+      ) : null}
+      {taken ? <div className="ss-dlg-error">There is already a material called {called}.</div> : null}
+      <div className="ss-file-list">
+        {own.length ? <div className="ss-panel-head">My materials</div> : null}
+        {own
+          .filter((m) => m.name.toLowerCase().includes(q))
+          .map((m) =>
+            row(
+              m,
+              <>
+                <button type="button" className="drop" title={`Edit ${m.name}`} onClick={() => setForm({ was: m.name, name: m.name, density: String(m.density) })}>
+                  <Icon name="pencil" size={13} />
+                </button>
+                <button type="button" className="drop" title={`Delete ${m.name} from the library. Parts keep it.`} onClick={() => void keep(own.filter((x) => x !== m))}>
+                  <Icon name="x" size={12} />
+                </button>
+              </>
+            )
+          )}
+        {own.length ? <div className="ss-panel-head">SolidCraft</div> : null}
+        {shown.map((m) => row({ name: m.name, density: m.density_g_cm3 }))}
       </div>
     </DialogFrame>
   );

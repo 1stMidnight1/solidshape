@@ -5,6 +5,7 @@ import { followAll } from '../features/follow';
 import { DialogFrame } from '../features/FeatureDialog';
 import type { AppState, DialogKind, HistoryList, SelectionItem } from '../types';
 import { when } from './HistoryPanel';
+import { ownVariables, resultOf } from './VariableStudio';
 
 const PART_SWATCHES = ['#8cb8d4', '#7fa898', '#c4a47a', '#b97f7f', '#9a8fc0', '#a8a8a8', '#d4c46a', '#6fb07a', '#5a7fa8', '#e0e0e0'];
 
@@ -57,8 +58,11 @@ const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onCl
       onState(r.state);
       await followAll(r.state, 0, `follow-${Date.now()}`, onState, (m) => onNotice(m, true));
     });
-  // Sizes the engine names itself (d1, d2…) belong to sketches and features, not to this table.
-  const own = state.params.filter((p) => !/^d\d+$/.test(p.name));
+  const all = ownVariables(state.params);
+  const brought = new Set(Object.values(state.uses).flat());
+  const own = all.filter((p) => !brought.has(p.name));
+  const studios = state.tabs.filter((t) => t.type === 'variable-studio');
+  const left = studios.filter((t) => !state.uses[t.key]);
   return (
     <DialogFrame title="Variable table" wide onCancel={onClose}>
       <form
@@ -92,7 +96,39 @@ const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onCl
           </button>
         </div>
       ))}
-      {own.length ? null : <p className="ss-panel-note">No variables yet. Use one in any number field by its name, for example #width / 2.</p>}
+      {studios
+        .filter((t) => state.uses[t.key])
+        .map((t) => (
+          <React.Fragment key={t.key}>
+            <div className="ss-panel-head ss-panel-row">
+              <span className="grow">{t.name}</span>
+              <button type="button" className="ss-icon-btn small" title={`Remove ${t.name}. Variables that are in use stay.`} onClick={() => void manage({ action: 'detach', studio: t.key })}>
+                <Icon name="x" size={12} />
+              </button>
+            </div>
+            {all
+              .filter((p) => state.uses[t.key].includes(p.name))
+              .map((p) => (
+                <div key={p.name} className="ss-panel-row" title={p.comment || undefined}>
+                  <span className="grow mono">#{p.name}</span>
+                  <span className="value mono">{resultOf(p)}</span>
+                </div>
+              ))}
+          </React.Fragment>
+        ))}
+      {left.length ? (
+        <div className="ss-panel-row">
+          <select className="ss-input grow" value="" onChange={(e) => e.target.value && void manage({ action: 'insert', studio: e.target.value })}>
+            <option value="">Insert Variable Studio…</option>
+            {left.map((t) => (
+              <option key={t.key} value={t.key}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+      {all.length ? null : <p className="ss-panel-note">No variables yet. Use one in any number field by its name, for example #width / 2.</p>}
     </DialogFrame>
   );
 };

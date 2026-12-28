@@ -58,7 +58,7 @@ export const Properties: React.FC<PropertiesProps> = ({ part, name: named, props
         }, () => {})
       : undefined;
   useEffect(() => {
-    if (part) api.ask<{ materials: Array<{ name: string }> }>('material.list').then((r) => setMaterials(r.materials.map((m) => m.name)), () => {});
+    if (part) Promise.all([api.prefs(), api.ask<{ materials: Array<{ name: string }> }>('material.list')]).then(([p, r]) => setMaterials([...p.materials, ...r.materials].map((m) => m.name)), () => {});
   }, [part]);
   useEffect(() => void read(), [kept]); // eslint-disable-line react-hooks/exhaustive-deps
 

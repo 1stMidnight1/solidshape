@@ -90,7 +90,8 @@ export class Twin {
     if (taken) {
       number = taken.first - 1;
       this.taken = taken;
-    } else if (this.ahead && !drawing && !NO_NEW.test(steps[0][0])) number = this.top = this.top + 50;
+    } else if (this.taken && steps.some(([, p]) => p?.feature === this.taken.first) && !/rename$/.test(steps[0][0])) this.taken = null;
+    if (!taken && this.ahead && !drawing && !NO_NEW.test(steps[0][0])) number = this.top = this.top + 50;
     // A preview of a changed feature had no number of its own, but others before it may have.
     if (number != null) this.ahead = steps[0][0] === 'timeline.redefine';
     this.standing = null;

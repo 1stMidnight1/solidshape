@@ -54,6 +54,8 @@ export interface Step {
 }
 
 export interface Build {
+  /** Kept by the studio, not built by the engine: what is sent to /api/meta. `command` is empty then. */
+  keep?: Record<string, unknown>;
   command: string;
   params: Record<string, any>;
   op: PreviewOp;

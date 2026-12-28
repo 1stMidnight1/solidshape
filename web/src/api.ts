@@ -1,4 +1,4 @@
-import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse } from './types';
+import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, TabItem } from './types';
 
 /** Names this window to the server, which then sends only what the window does not have yet. */
 const BROWSER = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -13,7 +13,7 @@ let tick = 0;
 type Packed = { shape?: number; detail?: unknown };
 
 /** Fields of a state that the server sends only when they change. */
-const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images'];
+const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites'];
 
 /** Puts the large things back into an answer of the server. */
 async function unpack(msg: any): Promise<any> {
@@ -138,8 +138,10 @@ export const api = {
   /** The part with the sketch that is open finished and every later feature applied. */
   finalBodies: () => requestJson<{ bodies: BodySnapshot[] }>('/api/final', { method: 'POST', body: '{}' }),
   manageParameter: (payload: {
-    action: 'add' | 'change' | 'delete';
-    name: string;
+    action: 'add' | 'change' | 'delete' | 'insert' | 'detach';
+    name?: string;
+    /** Key of a Variable Studio, to insert or detach it. */
+    studio?: string;
     expression?: string;
     new_name?: string;
     comment?: string;
@@ -148,7 +150,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  createTab: (type: 'part-studio' | 'assembly' | 'variable-studio' = 'part-studio', name?: string) =>
+  createTab: (type: TabItem['type'] = 'part-studio', name?: string) =>
     requestJson<{ state: AppState }>('/api/tabs/create', {
       method: 'POST',
       body: JSON.stringify({ type, name }),
@@ -230,8 +232,14 @@ export const api = {
     requestJson<{ commands: unknown }>(`/api/commands?q=${encodeURIComponent(q)}`),
 };
 
+export interface OwnMaterial {
+  name: string;
+  /** g/cm³ */
+  density: number;
+}
 interface Prefs {
   autoSave: boolean;
+  materials: OwnMaterial[];
   keys: Record<string, string[]>;
 }
 /** Short messages from the server besides the state: `saved`, `history`, `notice`, `prefs`. */

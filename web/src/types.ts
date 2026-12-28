@@ -208,9 +208,11 @@ export interface ParameterItem {
 }
 
 export interface TabItem {
+  /** New every time the document is opened; `key` stays. */
   id: string;
+  key: string;
   name: string;
-  type: 'part-studio' | 'assembly' | 'variable-studio';
+  type: 'part-studio' | 'assembly' | 'variable-studio' | 'drawing';
 }
 
 /** A picture on a plane or a face. */
@@ -282,8 +284,19 @@ export interface AppState {
   isolated: string[] | null;
   folders: FolderItem[];
   params: ParameterItem[];
+  /** Keys of inserted Variable Studios -> the variables that came from them. */
+  uses: Record<string, string[]>;
+  composites: CompositePart[];
   /** What the Properties dialog holds, by part; '' is the Part Studio. */
   props: Record<string, PropertyValues>;
+}
+/** Parts that are listed and exported as one. */
+export interface CompositePart {
+  id: number;
+  name: string;
+  /** Its parts are not listed by themselves. */
+  closed: boolean;
+  bodies: string[];
 }
 export type PropertyValues = Record<string, string | boolean | number | undefined> & { /** Kilograms, instead of what the material gives. */ mass?: number };
 
@@ -406,6 +419,7 @@ export type DialogKind =
   | 'bend'
   | 'jog'
   | 'cornerBreak'
+  | 'compositePart'
   | 'measure'
   | 'massProps'
   | 'times'

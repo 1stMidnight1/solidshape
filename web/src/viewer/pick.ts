@@ -44,6 +44,8 @@ export function hitFace(ray: THREE.Ray, models: BodyModel[], cut: Cut): FaceHit 
     // How far along the ray the last of the planes lets something be seen.
     const open = cuts.length && m.snap.volumeMm3 != null ? Math.max(...cuts.map((p) => (p.normal.dot(ray.direction) > 1e-9 ? -p.distanceToPoint(ray.origin) / p.normal.dot(ray.direction) : -Infinity))) : 0;
     const pos = m.geometry.getAttribute('position');
+    let near: FaceHit | null = null;
+    let back = false;
     for (let i = 0; i < m.faceOf.length; i++) {
       a.fromBufferAttribute(pos, i * 3);
       b.fromBufferAttribute(pos, i * 3 + 1);
@@ -51,10 +53,14 @@ export function hitFace(ray: THREE.Ray, models: BodyModel[], cut: Cut): FaceHit 
       if (!ray.intersectTriangle(a, b, c, false, out)) continue;
       if (cuts.some((p) => p.distanceToPoint(out) < 0)) continue;
       const t = out.clone().sub(ray.origin).dot(ray.direction);
-      if (best && t >= best.t) continue;
-      best = { m, face: m.faceOf[i], at: out.clone(), t };
-      if (open && n.crossVectors(b.sub(a), c.sub(a)).dot(ray.direction) > 0) best = { m, face: -1, at: ray.at(open, new THREE.Vector3()), t: open, inside: true };
+      if (near && t >= near.t) continue;
+      near = { m, face: m.faceOf[i], at: out.clone(), t };
+      back = n.crossVectors(b.sub(a), c.sub(a)).dot(ray.direction) > 0;
     }
+    if (!near) continue;
+    // Coming out of the part before going into it: the plane has cut it open here.
+    if (back && open && Number.isFinite(open)) near = { m, face: -1, at: ray.at(open, new THREE.Vector3()), t: open, inside: true };
+    if (!best || near.t < best.t) best = near;
   }
   return best;
 }

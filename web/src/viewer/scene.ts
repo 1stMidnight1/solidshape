@@ -138,7 +138,8 @@ function cap(outline: number[], plane: THREE.Plane, others: THREE.Plane[], color
   for (let i = 0; i < outline.length; i += 6) fan.push(outline[0], outline[1], outline[2], ...outline.slice(i, i + 6));
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(fan, 3));
-  const count = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilWriteMask: 2, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.InvertStencilOp }));
+  // Clipped like the paint, or what the paint leaves out would keep its bit and show up in the next cap.
+  const count = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ clippingPlanes: others, side: THREE.DoubleSide, colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilWriteMask: 2, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.InvertStencilOp }));
   count.renderOrder = order;
 
   const box = new THREE.Box3().setFromArray(outline);

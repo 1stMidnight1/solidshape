@@ -8,6 +8,7 @@ import { execFile } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
+import { readOwn, writeWithOwn } from './scfile.mjs';
 import { classifyBodyGeometry } from './geometry.mjs';
 
 const PORT = Number(process.env.PORT || 4040);
@@ -20,6 +21,8 @@ const TAB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-tabs-'))
 const UPLOAD_DIR = path.join(TAB_CACHE_DIR, 'uploads');
 const PREVIEW_SYNC_FILE = path.join(TAB_CACHE_DIR, '_preview_sync.sc');
 const PREVIEW_WIRES_FILE = path.join(TAB_CACHE_DIR, '_preview_wires.sc');
+/** Where the engine writes a design before the studio's own data goes into it. */
+const SAVE_FILE = path.join(TAB_CACHE_DIR, '_save.sc');
 
 fs.mkdirSync(DEFAULT_PROJECTS_DIR, { recursive: true });
 
@@ -57,7 +60,8 @@ function freshTabMeta() {
     hiddenBodies: new Set(),
     hiddenSketches: new Set(),
     hiddenPlanes: new Set(),
-    isolatedBody: null,
+    /** Names of the parts shown alone. */
+    isolated: null,
     bodyColors: {},
     bodyOpacity: {},
     /** featureId -> dialog values and selections, so editing reopens the dialog as it was left. */
@@ -72,6 +76,8 @@ function freshTabMeta() {
     sig: {},
     /** featureId -> sketches that were hidden because it used them. */
     hid: {},
+    /** Renamed parts and features, as { depth, kind, id, from, to, on }: undo gives the old name back. */
+    renames: [],
     /** sketchId -> { constraintId -> [x, y] } dimension text positions. */
     dimText: {},
     /** sketchId -> curves the engine adds to hold a shape together, like a centre rectangle's diagonals. */
@@ -106,26 +112,20 @@ function tm() {
   return activeTab().meta;
 }
 
-/**
- * The studio's own data in a .sc file. The engine keeps another tool's data only as an object under
- * a reverse-DNS key, of at most 64 KiB.
- */
+/** Files saved before the studio's data had a place of its own keep it in the engine's design properties. */
 const UI_METADATA_KEY = 'app.solidshape.ui';
-/** The other part studios of a document, listed in the file that was saved. */
 const STUDIOS_METADATA_KEY = 'app.solidshape.studios';
-const METADATA_LIMIT = 60_000;
 
-function packTabMeta({ gestures, undoDepth, adopted, ...meta }) {
-  // Undo steps are not part of the file, so neither is how they are grouped.
-  const data = {
-    ...meta,
-    hiddenBodies: [...meta.hiddenBodies],
-    hiddenSketches: [...meta.hiddenSketches],
-    hiddenPlanes: [...meta.hiddenPlanes],
-  };
-  const text = JSON.stringify(data);
-  // A studio with a great many features outgrows the limit as plain values.
-  return Buffer.byteLength(text) < METADATA_LIMIT ? data : { deflated: zlib.deflateSync(text).toString('base64') };
+/** What a file keeps of a studio. Undo steps are not part of the file, so neither is how they are grouped. */
+function packTabMeta({ gestures, undoDepth, adopted, renames, ...meta }) {
+  return { ...meta, hiddenBodies: [...meta.hiddenBodies], hiddenSketches: [...meta.hiddenSketches], hiddenPlanes: [...meta.hiddenPlanes] };
+}
+/** The studio's data in a file: { ui, studios }. */
+async function ownData(file) {
+  const own = readOwn(file);
+  if (own) return own;
+  const saved = (await bridge.execute('document.metadata', {}).catch(() => null))?.metadata ?? {};
+  return { ui: saved[UI_METADATA_KEY], studios: saved[STUDIOS_METADATA_KEY]?.list };
 }
 function unpackTabMeta(saved) {
   const meta = freshTabMeta();
@@ -138,6 +138,7 @@ function unpackTabMeta(saved) {
       hiddenBodies: new Set(raw.hiddenBodies || []),
       hiddenSketches: new Set((raw.hiddenSketches || []).map(Number)),
       hiddenPlanes: new Set(raw.hiddenPlanes || []),
+      isolated: raw.isolated ?? (raw.isolatedBody ? [raw.isolatedBody] : null),
     };
   } catch (err) {
     console.warn('[Studio data] could not be read:', err.message);
@@ -162,9 +163,14 @@ async function saveActiveTabSnapshot() {
   const snap = tabSnapshotPath(metaState.activeTabId);
   const tab = activeTab();
   tab.unsaved ||= isChanged(tab, await bridge.inspect(false));
-  await bridge.execute('document.metadata.set', { values: { [UI_METADATA_KEY]: packTabMeta(tab.meta) } });
-  await bridge.execute('file.save_as', { path: snap, overwrite: true });
+  await writeStudio(snap, { ui: packTabMeta(tab.meta) });
   tab.filePath = snap;
+}
+
+/** Writes the open studio with the data that belongs to it. */
+async function writeStudio(target, own) {
+  await bridge.execute('file.save_as', { path: SAVE_FILE, overwrite: true });
+  await writeWithOwn(SAVE_FILE, target, own);
 }
 
 /** What is hidden, coloured and named is in the saved file too, so changing it leaves the file behind. */
@@ -216,21 +222,46 @@ async function saveDocument(target) {
     else s.file = '';
     delete s.from;
   }
-  await bridge.execute('document.metadata.set', {
-    values: { [UI_METADATA_KEY]: packTabMeta(tm()), [STUDIOS_METADATA_KEY]: { list: studios } },
-  });
-  const res = await bridge.execute('file.save_as', { path: target, overwrite: true });
+  await writeStudio(target, { ui: packTabMeta(tm()), studios });
   for (const t of metaState.tabs) t.unsaved = false;
   activeTab().savedRevision = (await bridge.inspect(false))?.revision ?? null;
-  return res;
+}
+
+/** Names of files that hold a design; anything else is part of the name: "Bracket v1.2". */
+const DESIGN = /\.(sc|scprt|solidcraft)$/i;
+const fileName = (name) => name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'Untitled document';
+
+/** A file for a document that was never saved, next to one of the same name if need be. */
+function unusedFile(name) {
+  const base = path.join(DEFAULT_PROJECTS_DIR, fileName(name));
+  let file = `${base}.sc`;
+  for (let i = 2; fs.existsSync(file); i++) file = `${base} (${i}).sc`;
+  return file;
+}
+
+/** The document is called what its file is called, so a new name moves the file. */
+function renameDocument(name) {
+  const from = metaState.currentFilePath;
+  if (!from) {
+    metaState.displayName = name;
+    return;
+  }
+  const next = fileName(name);
+  const to = path.join(path.dirname(from), `${next}${path.extname(from)}`);
+  if (to === from) return;
+  if (fs.existsSync(to) && to.toLowerCase() !== from.toLowerCase()) throw new Error(`There is already a file called ${path.basename(to)} in this folder.`);
+  if (fs.existsSync(from)) fs.renameSync(from, to);
+  if (fs.existsSync(studiosFolder(from))) fs.renameSync(studiosFolder(from), studiosFolder(to));
+  metaState.currentFilePath = to;
+  metaState.displayName = next;
 }
 
 /** Replaces the open document, with all of its part studios. */
 async function openDocument(filePath) {
   const res = await bridge.execute('doc.open', { path: filePath });
-  const saved = (await bridge.execute('document.metadata', {}).catch(() => null))?.metadata ?? {};
+  const saved = await ownData(filePath);
   // A file from somewhere else has no list.
-  let studios = saved[STUDIOS_METADATA_KEY]?.list;
+  let studios = saved.studios;
   if (!Array.isArray(studios) || studios.filter((s) => s?.file === null).length !== 1) {
     studios = [{ name: 'Part Studio 1', file: null }];
   }
@@ -241,7 +272,7 @@ async function openDocument(filePath) {
     const tab = { id: `ps-${stamp}-${i}`, name: String(s.name || `Part Studio ${i + 1}`), type: 'part-studio', filePath: null, meta: freshTabMeta() };
     tabs.push(tab);
     if (s.file === null) {
-      tab.meta = unpackTabMeta(saved[UI_METADATA_KEY]);
+      tab.meta = unpackTabMeta(saved.ui);
       metaState.activeTabId = tab.id;
     } else if (s.file) {
       const from = path.join(studiosFolder(filePath), path.basename(s.file));
@@ -255,6 +286,29 @@ async function openDocument(filePath) {
   activeTab().savedRevision = (await bridge.inspect(false))?.revision ?? null;
   syncedPreviewKey = null;
   return res;
+}
+
+/** Files that hold shapes without how they were made. */
+const SHAPES = /\.(step|stp|stl|3mf|obj)$/i;
+
+async function freshDocument(name, units = metaState.units) {
+  dropSnapshots();
+  metaState.tabs = [{ id: `ps-${Date.now()}`, name: 'Part Studio 1', type: 'part-studio', filePath: null, meta: freshTabMeta() }];
+  metaState.activeTabId = metaState.tabs[0].id;
+  metaState.displayName = name;
+  metaState.currentFilePath = null;
+  metaState.units = units;
+  await loadTab(metaState.tabs[0]);
+}
+
+/** Brings the parts of a STEP or mesh file into the open studio, as one feature. */
+async function insertShape(file) {
+  const had = ((await bridge.inspect(false))?.bodies || []).map((b) => b.name);
+  const r = await bridge.execute(/\.st(e?)p$/i.test(file) ? 'file.insert_step' : 'file.insert_mesh', { path: file }, 600000);
+  const n = ((await bridge.inspect(false))?.timeline || []).filter((t) => /^Import \d+$/.test(t.name)).length + 1;
+  await bridge.execute('timeline.rename', { feature: r.feature, name: `Import ${n}` }).catch(() => {});
+  await nameParts(r.feature, had);
+  syncedPreviewKey = null;
 }
 
 /** Working copies of the studios that are not on screen. */
@@ -271,8 +325,7 @@ function dropSnapshots() {
 async function readPendingMeta(tab) {
   if (!tab.metaPending) return;
   tab.metaPending = false;
-  const saved = await bridge.execute('document.metadata', {}).catch(() => null);
-  tab.meta = unpackTabMeta(saved?.metadata?.[UI_METADATA_KEY]);
+  tab.meta = unpackTabMeta((await ownData(tab.filePath)).ui);
 }
 
 /** A thread that is only noted stands on a face that is still round; a modelled one has replaced it. */
@@ -287,6 +340,7 @@ async function snapshotBodiesFrom(targetBridge, includeHidden = false) {
   const design = await targetBridge.inspect(true);
   const bodyEntries = Array.isArray(design?.bodies) ? design.bodies : [];
   const bodies = [];
+  const alone = bodyEntries.some((b) => tm().isolated?.includes(b.name ?? b)) ? tm().isolated : null;
   const threaded = bodyEntries.length && design.timeline?.some((t) => /thread|hole/i.test(`${t.kind} ${t.type} ${t.command}`));
   const threads = threaded ? (await targetBridge.execute('model.threads', {}).catch(() => null))?.threads || [] : [];
   for (const b of bodyEntries) {
@@ -301,7 +355,7 @@ async function snapshotBodiesFrom(targetBridge, includeHidden = false) {
       const geo = classifyBodyGeometry(positions, triangles, faces, edges);
       const visible = includeHidden
         ? true
-        : !tm().hiddenBodies.has(name) && (!tm().isolatedBody || tm().isolatedBody === name);
+        : !tm().hiddenBodies.has(name) && (!alone || alone.includes(name));
       bodies.push({
         name,
         volumeMm3: b.volume ?? b.volume_mm3 ?? null,
@@ -376,6 +430,11 @@ async function resolvePlaneFrames(names, revKey) {
   return frames;
 }
 
+/** featureId -> steps the engine needs for it that the feature list leaves out, as of the last look at the model. */
+let helpersOf = new Map();
+/** Features along with their hidden steps, in the order of the timeline. */
+const withHelpers = (ids) => ids.flatMap((id) => [...(helpersOf.get(Number(id)) || []), id]);
+
 /** Adds what the feature list needs: 1-based position, engine-made helper sketches, parents. */
 async function annotateTimeline(timeline) {
   let defs = new Map();
@@ -386,12 +445,12 @@ async function annotateTimeline(timeline) {
     defs = new Map();
   }
   const nameById = new Map(timeline.map((t) => [t.id, t.name]));
-  const autoSketches = new Set();
+  helpersOf = new Map(Object.entries(tm().parts).map(([id, list]) => [Number(id), [...list]]).filter(([id]) => defs.has(id)));
   for (const f of defs.values()) {
     const d = f.definition || {};
-    if (d.profiles?.type === 'linked_faces' && d.sketch != null) autoSketches.add(d.sketch);
+    if (d.profiles?.type === 'linked_faces' && d.sketch != null) helpersOf.set(f.id, [d.sketch, ...(helpersOf.get(f.id) || [])]);
   }
-  for (const [id, list] of Object.entries(tm().parts)) if (defs.has(Number(id))) for (const part of list) autoSketches.add(part);
+  const autoSketches = new Set([...helpersOf.values()].flat());
   return timeline.map((item, i) => {
     const f = defs.get(item.id);
     const d = f?.definition || {};
@@ -539,6 +598,7 @@ function markUsed(detail, sketchId) {
 async function collectFullState() {
   const { design, bodies: bodySnapshots } = await snapshotBodiesFrom(bridge, false);
   openSketch = design?.active_sketch ?? null;
+  if (design?.units) metaState.units = design.units;
   const meta = tm();
   meta.undoDepth = design?.undo ?? 0;
   // What was undone and has been replaced by a new step can't be redone.
@@ -615,15 +675,6 @@ async function collectFullState() {
     paramsList = Array.isArray(design?.params) ? design.params : [];
   }
 
-  let massProperties = null;
-  if (bodySnapshots.length > 0) {
-    try {
-      massProperties = await bridge.execute('assembly.mass_properties', {});
-    } catch {
-      massProperties = null;
-    }
-  }
-
   return {
     engine: {
       connected: bridge.ready,
@@ -652,8 +703,8 @@ async function collectFullState() {
     sketches: sketchDetails,
     images,
     bodies: bodySnapshots,
-    isolatedBody: tm().isolatedBody,
-    massProperties,
+    isolated: tm().isolated,
+    folders: (design?.timeline_folders || []).map((f) => ({ id: f.id, name: f.name, features: f.features || [] })),
     params: paramsList,
   };
 }
@@ -789,6 +840,45 @@ async function followCurves(sketch, from, to) {
     await bridge.execute('timeline.redefine', { feature: id, command: next.command, params: next.params }).catch(() => {});
     tm().built[id] = next;
   }
+}
+
+function forgetLook(name) {
+  tm().hiddenBodies.delete(name);
+  delete tm().bodyColors[name];
+  delete tm().bodyOpacity[name];
+}
+
+/** Dialog values and looks go by name, so they follow a part or feature to its new one. */
+function carryName({ kind, id, from, to }, back) {
+  if (back) [from, to] = [to, from];
+  const meta = tm();
+  const deep = (v) => (Array.isArray(v) ? v.map(deep) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v === from ? to : v);
+  const item = (s) => {
+    if (kind === 'body') {
+      if (s.body !== from) return s;
+      const own = s.id === from || s.id?.startsWith(`${from}/`) || s.id?.startsWith(`${from}@`);
+      return { ...s, body: to, ...(own ? { id: to + s.id.slice(from.length) } : {}), label: s.label === from ? to : s.label?.endsWith(` of ${from}`) ? s.label.slice(0, -from.length) + to : s.label };
+    }
+    if (s.feature !== id && !(s.kind === 'plane' && s.id === from)) return s;
+    return { ...s, ...(s.id === from ? { id: to } : {}), label: s.label === from ? to : s.label?.endsWith(` of ${from}`) ? s.label.slice(0, -from.length) + to : s.label };
+  };
+  for (const [k, ui] of Object.entries(meta.featureUi)) meta.featureUi[k] = { ...ui, sels: Object.fromEntries(Object.entries(ui.sels || {}).map(([box, list]) => [box, list.map(item)])) };
+  for (const [k, job] of Object.entries(meta.built)) if (job.params) meta.built[k] = { ...job, params: deep(job.params) };
+  if (kind === 'body') {
+    for (const names of Object.values(meta.renamed)) for (const [k, v] of Object.entries(names)) if (v === from) names[k] = to;
+    for (const look of [meta.bodyColors, meta.bodyOpacity]) if (from in look) {
+      look[to] = look[from];
+      delete look[from];
+    }
+    if (meta.hiddenBodies.delete(from)) meta.hiddenBodies.add(to);
+    if (meta.isolated) meta.isolated = meta.isolated.map((n) => (n === from ? to : n));
+  } else if (meta.hiddenPlanes.delete(from)) meta.hiddenPlanes.add(to);
+}
+
+/** Undo and redo of a rename. */
+function syncRenames(depth) {
+  for (const r of [...tm().renames].reverse()) if (r.on && depth < r.depth) carryName(r, true), (r.on = false);
+  for (const r of tm().renames) if (!r.on && depth >= r.depth) carryName(r), (r.on = true);
 }
 
 /** Calls new bodies "Part 2" or "Surface 1"; the engine names them after the body or the profile they come from. */
@@ -968,6 +1058,9 @@ async function finalBodies() {
   });
 }
 
+/** Commands that only read. */
+const READS = /^(inspect\.measure|model\.\w+|material\.list|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;
+
 const PICTURES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
 /** Font families installed on this computer, asked for once. */
@@ -1009,17 +1102,11 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
-function safeResolveProjectPath(rawPath, ext = '.sc') {
-  if (!rawPath || typeof rawPath !== 'string') {
-    throw new Error('File path is required');
-  }
-  const normalized = path.isAbsolute(rawPath)
-    ? path.normalize(rawPath)
-    : path.join(DEFAULT_PROJECTS_DIR, rawPath);
-  if (ext && !path.extname(normalized)) {
-    return `${normalized}${ext}`;
-  }
-  return normalized;
+/** A file name goes into the projects folder, a full path anywhere. Without one of the endings in `known` it gets `ext`. */
+function safeResolveProjectPath(rawPath, ext = '.sc', known = DESIGN) {
+  if (!rawPath || typeof rawPath !== 'string') throw new Error('File path is required');
+  const full = path.isAbsolute(rawPath) ? path.normalize(rawPath) : path.join(DEFAULT_PROJECTS_DIR, rawPath);
+  return !ext || known.test(full) ? full : `${full}${ext}`;
 }
 
 function listFilesRecursive(dir) {
@@ -1154,7 +1241,10 @@ const server = http.createServer(async (req, res) => {
           tm().hiddenSketches.add(sid);
           if (id != null) (tm().hid[id] ??= []).push(sid);
         }
-        if (id != null) await nameParts(id, (before?.bodies || []).map((b) => b.name));
+        const had = (before?.bodies || []).map((b) => b.name);
+        if (id != null) await nameParts(id, had);
+        // A new part may get the name of one that was hidden or coloured and is gone.
+        if (body.editing == null) for (const { name } of (await bridge.inspect(false))?.bodies || []) if (!had.includes(name)) forgetLook(name);
         syncedPreviewKey = null;
         const state = await collectFullState();
         noteGesture('feature', body.gesture || `feature-${Date.now()}`, depth, state.doc.undo);
@@ -1223,7 +1313,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/upload' && req.method === 'POST') {
       const ext = path.extname(url.searchParams.get('name') || '').toLowerCase();
-      if (!PICTURES[ext] && ext !== '.dxf') return sendJson(res, 400, { error: `Files of the kind "${ext || 'unknown'}" cannot be inserted.` });
+      if (!PICTURES[ext] && ext !== '.dxf' && !SHAPES.test(ext)) return sendJson(res, 400, { error: `Files of the kind "${ext || 'unknown'}" cannot be inserted.` });
       const chunks = [];
       let size = 0;
       for await (const c of req) {
@@ -1260,23 +1350,36 @@ const server = http.createServer(async (req, res) => {
           return { result: {}, state: await collectFullState() };
         }
         // Parts of a feature come and go with it.
-        const parts = /^timeline\.(delete|suppress)$/.test(command) && tm().parts[params.feature];
-        if (parts?.length) {
-          params.features = [...parts, params.feature];
+        if (/^timeline\.(delete|suppress|group|move_many)$/.test(command)) {
+          if (params.feature != null) params.features = [params.feature];
           delete params.feature;
+          if (params.features) params.features = withHelpers(params.features);
+          // A feature goes after the one before it, whose hidden steps come first; so nothing gets between them.
+          if (command === 'timeline.move_many' && params.after === null) {
+            delete params.after;
+            params.position = 0;
+          }
         }
+        const renaming =
+          command === 'body.rename'
+            ? { kind: 'body', from: params.body, to: params.name }
+            : command === 'timeline.rename'
+            ? { kind: 'feature', id: params.feature, from: (await bridge.inspect(false))?.timeline?.find((t) => t.id === params.feature)?.name, to: params.name }
+            : null;
         const steps = /^edit\.(undo|redo)$/.test(command) ? new Set((await bridge.inspect(false))?.timeline?.map((t) => t.id)) : null;
         const run = tm().gestures.find(([from, to]) => (command === 'edit.undo' ? to === depth : command === 'edit.redo' && from === depth));
         let result = await bridge.execute(command, params);
         if (run) for (let i = run[1] - run[0]; i > 1; i--) result = await bridge.execute(command, params).catch(() => result);
-        // Saving stores the studio's own data in the file as one design-properties step; undo skips over it.
-        if (command === 'edit.undo' && /propert|metadata/i.test(String(result?.undone || ''))) {
-          // With nothing before the save there is nothing left to undo.
-          result = await bridge.execute(command, params).catch(() => result);
+        if (renaming) {
+          tm().renames = tm().renames.filter((r) => r.on);
+          tm().renames.push({ ...renaming, depth: (await bridge.inspect(false))?.undo ?? 0, on: true });
+          carryName(renaming);
         }
         if (steps) {
           // Sketches a feature used up show again when it goes, and hide when it comes back.
-          const now = new Set((await bridge.inspect(false))?.timeline?.map((t) => t.id));
+          const design = await bridge.inspect(false);
+          syncRenames(design?.undo ?? 0);
+          const now = new Set(design?.timeline?.map((t) => t.id));
           for (const [id, used] of Object.entries(tm().hid))
             if (steps.has(Number(id)) !== now.has(Number(id))) for (const sid of used) tm().hiddenSketches[now.has(Number(id)) ? 'add' : 'delete'](sid);
         }
@@ -1362,6 +1465,56 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, outcome);
     }
 
+    if (pathname === '/api/tabs/import' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const outcome = await bridge.runSerial(async () => {
+        const back = metaState.activeTabId;
+        await saveActiveTabSnapshot();
+        const tab = { id: `ps-${Date.now()}`, name: String(body.name || 'Import').slice(0, 60), type: 'part-studio', filePath: null, meta: freshTabMeta() };
+        metaState.tabs.splice(metaState.tabs.indexOf(activeTab()) + 1, 0, tab);
+        metaState.activeTabId = tab.id;
+        await loadTab(tab);
+        try {
+          await insertShape(body.path);
+        } catch (e) {
+          metaState.tabs.splice(metaState.tabs.indexOf(tab), 1);
+          metaState.activeTabId = back;
+          await loadTab(activeTab());
+          throw e;
+        }
+        touchDocument();
+        return { state: await collectFullState() };
+      });
+      broadcast({ type: 'state', state: outcome.state });
+      return sendJson(res, 200, outcome);
+    }
+
+    if (pathname === '/api/tabs/duplicate' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const outcome = await bridge.runSerial(async () => {
+        const from = metaState.tabs.find((t) => t.id === body.id);
+        if (!from) throw new Error('Tab not found');
+        await saveActiveTabSnapshot();
+        const names = new Set(metaState.tabs.map((t) => t.name));
+        let name = `Copy of ${from.name}`;
+        for (let i = 2; names.has(name); i++) name = `Copy of ${from.name} (${i})`;
+        const tab = { id: `ps-${Date.now()}`, name, type: from.type, filePath: null, meta: freshTabMeta() };
+        if (from.filePath && fs.existsSync(from.filePath)) {
+          tab.filePath = tabSnapshotPath(tab.id);
+          fs.copyFileSync(from.filePath, tab.filePath);
+          tab.metaPending = true;
+        }
+        metaState.tabs.splice(metaState.tabs.indexOf(from) + 1, 0, tab);
+        metaState.activeTabId = tab.id;
+        touchDocument();
+        await loadTab(tab);
+        await readPendingMeta(tab);
+        return { state: await collectFullState() };
+      });
+      broadcast({ type: 'state', state: outcome.state });
+      return sendJson(res, 200, outcome);
+    }
+
     if (pathname === '/api/tabs/switch' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const targetId = body.id;
@@ -1417,7 +1570,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/meta' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      if (body.displayName) metaState.displayName = String(body.displayName).slice(0, 120);
+      if (body.displayName) renameDocument(String(body.displayName).trim().slice(0, 120));
       if (body.toggleHideBody) {
         const name = String(body.toggleHideBody);
         if (tm().hiddenBodies.has(name)) tm().hiddenBodies.delete(name);
@@ -1433,13 +1586,12 @@ const server = http.createServer(async (req, res) => {
         if (tm().hiddenPlanes.has(pname)) tm().hiddenPlanes.delete(pname);
         else tm().hiddenPlanes.add(pname);
       }
-      if (body.setBodyVisible?.name) {
-        const { name, visible } = body.setBodyVisible;
-        if (visible) tm().hiddenBodies.delete(name);
-        else tm().hiddenBodies.add(name);
-      }
-      if (body.showAllPlanes != null) {
-        tm().hiddenPlanes = body.showAllPlanes ? new Set() : new Set(['Origin', 'Top', 'Front', 'Right']);
+      // Several at once: { bodies, sketches, planes: names or ids, visible }.
+      if (body.show) {
+        const change = body.show.visible ? 'delete' : 'add';
+        for (const n of body.show.bodies || []) tm().hiddenBodies[change](String(n));
+        for (const n of body.show.sketches || []) tm().hiddenSketches[change](Number(n));
+        for (const n of body.show.planes || []) tm().hiddenPlanes[change](String(n));
       }
       if (body.dimText?.sketch != null && body.dimText?.id) {
         const sid = body.dimText.sketch;
@@ -1450,12 +1602,12 @@ const server = http.createServer(async (req, res) => {
         (tm().used[sketch] ||= []).push(...ids);
         tm().adopted.push([tm().undoDepth, sketch, ids]);
       }
-      if ('isolatedBody' in body) tm().isolatedBody = body.isolatedBody || null;
+      if ('isolated' in body) tm().isolated = body.isolated?.length ? body.isolated.map(String) : null;
       if (body.setBodyColor?.name && body.setBodyColor?.color) {
-        tm().bodyColors[body.setBodyColor.name] = body.setBodyColor.color;
+        for (const n of [body.setBodyColor.name].flat()) tm().bodyColors[n] = body.setBodyColor.color;
       }
       if (body.setBodyOpacity?.name != null && typeof body.setBodyOpacity?.opacity === 'number') {
-        tm().bodyOpacity[body.setBodyOpacity.name] = Math.max(0.05, Math.min(1, body.setBodyOpacity.opacity));
+        for (const n of [body.setBodyOpacity.name].flat()) tm().bodyOpacity[n] = Math.max(0.05, Math.min(1, body.setBodyOpacity.opacity));
       }
       if (Object.keys(body).some((k) => k !== 'displayName')) touchDocument();
       const state = await bridge.runSerial(() => collectFullState());
@@ -1478,13 +1630,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const units = body.units || 'mm';
       const outcome = await bridge.runSerial(async () => {
-        dropSnapshots();
-        metaState.tabs = [{ id: `ps-${Date.now()}`, name: 'Part Studio 1', type: 'part-studio', filePath: null, meta: freshTabMeta() }];
-        metaState.activeTabId = metaState.tabs[0].id;
-        metaState.displayName = body.name || 'Untitled document';
-        metaState.currentFilePath = null;
-        metaState.units = units;
-        await loadTab(metaState.tabs[0]);
+        await freshDocument(body.name || 'Untitled document', units);
         return { state: await collectFullState() };
       });
       broadcast({ type: 'state', state: outcome.state });
@@ -1495,10 +1641,17 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const filePath = safeResolveProjectPath(body.path, '');
       const outcome = await bridge.runSerial(async () => {
-        const res = await openDocument(filePath);
-        metaState.currentFilePath = filePath;
-        metaState.displayName = path.basename(filePath, path.extname(filePath));
-        return { result: res, state: await collectFullState() };
+        const name = path.basename(filePath, path.extname(filePath));
+        if (SHAPES.test(filePath)) {
+          // A model without a history starts a new document; saving never touches the file it came from.
+          await freshDocument(name);
+          await insertShape(filePath);
+        } else {
+          await openDocument(filePath);
+          metaState.currentFilePath = filePath;
+          metaState.displayName = name;
+        }
+        return { state: await collectFullState() };
       });
       broadcast({ type: 'state', state: outcome.state });
       return sendJson(res, 200, outcome);
@@ -1506,16 +1659,16 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/file/save' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const target = safeResolveProjectPath(
-        body.path || metaState.currentFilePath || `${metaState.displayName}.sc`,
-        '.sc'
-      );
+      const target = body.path ? safeResolveProjectPath(body.path) : metaState.currentFilePath || unusedFile(metaState.displayName);
+      if (body.path && !body.overwrite && target !== metaState.currentFilePath && fs.existsSync(target)) {
+        return sendJson(res, 409, { error: `${path.basename(target)} already exists.`, exists: true });
+      }
       fs.mkdirSync(path.dirname(target), { recursive: true });
       const outcome = await bridge.runSerial(async () => {
-        const res = await saveDocument(target);
+        await saveDocument(target);
         metaState.currentFilePath = target;
         metaState.displayName = path.basename(target, path.extname(target));
-        return { path: target, result: res, state: await collectFullState() };
+        return { path: target, state: await collectFullState() };
       });
       broadcast({ type: 'state', state: outcome.state });
       return sendJson(res, 200, outcome);
@@ -1532,7 +1685,7 @@ const server = http.createServer(async (req, res) => {
       };
       const entry = cmdMap[format];
       if (!entry) return sendJson(res, 400, { error: `Unsupported export format: ${format}` });
-      const target = safeResolveProjectPath(body.path || `${metaState.displayName}${entry.ext}`, entry.ext);
+      const target = safeResolveProjectPath(body.path || fileName(metaState.displayName), entry.ext, new RegExp(`\\${entry.ext}$`, 'i'));
       fs.mkdirSync(path.dirname(target), { recursive: true });
       const result = await bridge.runSerial(() =>
         bridge.execute(entry.cmd, {
@@ -1552,15 +1705,30 @@ const server = http.createServer(async (req, res) => {
       const resolved = path.resolve(target);
       res.writeHead(200, {
         'Content-Type': 'application/octet-stream',
-        'Content-Disposition': `attachment; filename="${path.basename(resolved)}"`,
+        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(resolved))}`,
       });
       return fs.createReadStream(resolved).pipe(res);
     }
 
-    if (pathname === '/api/measure' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      const result = await bridge.runSerial(() => bridge.execute('inspect.measure', body || {}));
-      return sendJson(res, 200, { result });
+    // Questions about the model. They change nothing, so nobody needs the model again.
+    if (pathname === '/api/ask' && req.method === 'POST') {
+      const { command, params } = await readJsonBody(req);
+      if (!READS.test(command || '')) return sendJson(res, 400, { error: `Not a question: ${command}` });
+      return sendJson(res, 200, { result: await bridge.runSerial(() => bridge.execute(command, params || {})) });
+    }
+
+    // How long each feature takes to build, measured on the second engine so nobody waits for it.
+    if (pathname === '/api/times' && req.method === 'POST') {
+      await bridge.runSerial(() => syncPreviewFile());
+      const times = await previewBridge.runSerial(async () => {
+        await openPreviewSnapshot(null);
+        await previewBridge.execute('timeline.compute_all', {});
+        return ((await previewBridge.inspect(false))?.timeline || []).map((t) => ({ id: t.id, ms: t.ms ?? null }));
+      });
+      // A feature takes as long as its hidden steps and itself.
+      const ms = new Map(times.map((t) => [t.id, t.ms || 0]));
+      for (const [id, list] of helpersOf) for (const h of list) ms.set(id, (ms.get(id) || 0) + (ms.get(h) || 0));
+      return sendJson(res, 200, { times: Object.fromEntries(ms) });
     }
 
     if (fs.existsSync(WEB_DIST)) {

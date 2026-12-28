@@ -1,28 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
+import { readZip } from './scfile.mjs';
 
 /** Pictures in a design. The engine has no command that lists them, but the file it writes is a zip that holds them. */
-
-function readZip(file) {
-  const buf = fs.readFileSync(file);
-  let end = buf.length - 22;
-  while (end >= 0 && buf.readUInt32LE(end) !== 0x06054b50) end--;
-  if (end < 0) throw new Error('Not a zip file');
-  const entries = new Map();
-  let at = buf.readUInt32LE(end + 16);
-  for (let i = buf.readUInt16LE(end + 10); i > 0; i--) {
-    const [method, size, nameLength, extra, comment, local] = [buf.readUInt16LE(at + 10), buf.readUInt32LE(at + 20), buf.readUInt16LE(at + 28), buf.readUInt16LE(at + 30), buf.readUInt16LE(at + 32), buf.readUInt32LE(at + 42)];
-    const name = buf.toString('utf8', at + 46, at + 46 + nameLength);
-    entries.set(name, () => {
-      const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
-      const data = buf.subarray(start, start + size);
-      return method === 8 ? zlib.inflateRawSync(data) : data;
-    });
-    at += 46 + nameLength + extra + comment;
-  }
-  return entries;
-}
 
 const ORIGIN = {
   XY: { origin: [0, 0, 0], x_dir: [1, 0, 0], y_dir: [0, 1, 0] },

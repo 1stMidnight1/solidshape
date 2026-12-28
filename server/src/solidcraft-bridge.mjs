@@ -96,7 +96,7 @@ export class SolidCraftBridge {
     this.proc.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`);
   }
 
-  _rpc(method, params, timeoutMs = 30000) {
+  _rpc(method, params, timeoutMs = 120000) {
     return new Promise((resolve, reject) => {
       if (!this.proc?.stdin.writable) {
         return reject(new Error('solidcraft-cli stdin not writable'));
@@ -135,7 +135,7 @@ export class SolidCraftBridge {
     }
   }
 
-  async callTool(name, args = {}, timeoutMs = 30000) {
+  async callTool(name, args = {}, timeoutMs = 120000) {
     await this.ensureReady();
     const res = await this._rpc('tools/call', { name, arguments: args }, timeoutMs);
     if (res?.isError) {
@@ -157,7 +157,7 @@ export class SolidCraftBridge {
     }
   }
 
-  async execute(commandId, params = {}, timeoutMs = 30000) {
+  async execute(commandId, params = {}, timeoutMs = 120000) {
     return this.callTool('call_command', { id: commandId, params }, timeoutMs);
   }
 

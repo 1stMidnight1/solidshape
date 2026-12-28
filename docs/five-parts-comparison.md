@@ -96,21 +96,20 @@ the same preview and the same result.
 
 ## What is still different
 
-The five parts use only some of the tools. These sketch tools are in the toolbar but greyed out,
-although SolidCraft has commands for nearly all of them:
-
-- Linear pattern, Circular pattern, Transform
-- Use, Intersection, Text, Spline, Bezier, DXF and image insert
-
-Elliptical arc has no SolidCraft command, and Conic is not wired up.
+The five parts use only some of the tools. These sketch tools are still greyed out: Transform, Text,
+Spline control point, Conic, and DXF and image insert. SolidCraft has commands for nearly all of
+them. Elliptical arc has no SolidCraft command.
 
 The other sketch tools were added after the five parts, each drawn first in Onshape and then with the
 same clicks in SolidShape: Trim, Extend, Split, Offset, Slot, Sketch fillet, Sketch chamfer, Mirror,
-Midpoint line, Aligned rectangle, 3 point circle, Ellipse, Tangent arc, Center point arc and both
-polygons. What still differs there:
+Midpoint line, Aligned rectangle, 3 point circle, Ellipse, Tangent arc, Center point arc, both
+polygons, Spline, Bezier, Linear pattern, Circular pattern, Use and Intersection. What still differs
+there:
 
 - Onshape labels a finished polygon with its number of sides ("8x"), which can be edited. SolidShape
   has no such label; the number is set while drawing.
+- The directions of a linear sketch pattern stay level and upright; in Onshape they can be turned.
+- Use on an edge of the sketch's own face can be undone but not redone.
 - A fillet whose size box is dismissed takes two undos: one brings the size back, one removes the fillet.
 
 Behaviour:

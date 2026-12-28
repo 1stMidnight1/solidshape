@@ -73,13 +73,13 @@ Generated from the live Onshape Part Studio audit (`docs/onshape-part-studio-aud
 | 3-pt / Tangent / Center arc / Conic | `sketch.arc.three_point`, `sketch.arc.tangent`, `sketch.arc.center_point`, `sketch.conic` | Supported | **Active** (Conic disabled) |
 | Elliptical arc | — | **Unsupported** | Disabled (**GAP**) |
 | Polygon (Inscribed / Circumscribed) | `sketch.polygon.inscribed`, `sketch.polygon.circumscribed` | Supported | **Active** |
-| Spline / Bezier / Control point | `sketch.spline.fit_point`, `sketch.spline.control_point`, `sketch.spline.control_knots` | Supported | Disabled (post-V1) |
+| Spline / Bezier / Control point | `sketch.spline.fit_point`, `sketch.spline.control_point`, `sketch.spline.control_knots` | Supported | **Active** (Spline, Bezier) |
 | Point / Text | `sketch.point`, `sketch.text` | Supported | **Active** (Point) |
-| Use / Intersection | `sketch.project`, `sketch.intersect` | Supported | Disabled (post-V1) |
+| Use / Intersection | `sketch.project`, `sketch.intersect` | Supported | **Active** |
 | Construction toggle | `sketch.construction` | Supported | **Active** |
 | Fillet / Chamfer / Trim / Extend / Break / Offset | `sketch.fillet`, `sketch.chamfer.*`, `sketch.trim`, `sketch.extend`, `sketch.break`, `sketch.offset` | Supported | **Active** |
 | Slot | `sketch.slot.*` | Supported | **Active** (built from `sketch.offset` and `sketch.arc.center_point`, so it follows the curve it was made from) |
-| Mirror / Linear / Circular pattern / Transform | `sketch.mirror`, `sketch.pattern.rectangular`, `sketch.pattern.circular`, `sketch.transform` | Supported | **Active** (Mirror) |
+| Mirror / Linear / Circular pattern / Transform | `sketch.mirror`, `sketch.pattern.rectangular`, `sketch.pattern.circular`, `sketch.transform` | Supported | **Active** (Transform disabled) |
 | DXF / DWG / Image insert | `sketch.insert_dxf`, `sketch.insert_svg`, `canvas.insert` | Partial | Disabled (**GAP:** No native DWG reader) |
 | Dimension | `sketch.dimension` | Supported | **Active** |
 | Coincident, Concentric, Parallel, Tangent, Horizontal, Vertical, Perpendicular, Equal, Midpoint, Symmetry, Fix, Curvature | `sketch.constraint.*` | Supported | **Active** (core subset) |

@@ -1,4 +1,4 @@
-import type { AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse } from './types';
+import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse } from './types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -99,8 +99,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  /** Asks before an action that would drop unsaved work. */
-  mayDiscard: (dirty: boolean) => !dirty || window.confirm('This document has changes that are not saved. Continue without saving?'),
+  history: () => requestJson<HistoryList>('/api/history'),
+  /** Names a state of the document, or with id null what it is like now. */
+  nameVersion: (id: number | null, name: string, description: string) => requestJson<{ id: number }>('/api/history/version', { method: 'POST', body: JSON.stringify({ id, name, description }) }),
+  /** Shows an older state; null goes back to the current one. */
+  showHistory: (id: number | null) => requestJson<{ state: AppState }>('/api/history/show', { method: 'POST', body: JSON.stringify({ id }) }),
+  restoreHistory: (id: number) => requestJson<{ state: AppState }>('/api/history/restore', { method: 'POST', body: JSON.stringify({ id }) }),
+  /** Opens a document that was left with work that is in no file. */
+  recover: (doc: string) => requestJson<{ state: AppState }>('/api/history/recover', { method: 'POST', body: JSON.stringify({ doc }) }),
+  setPrefs: (prefs: { autoSave: boolean }) => requestJson<{ autoSave: boolean }>('/api/prefs', { method: 'POST', body: JSON.stringify(prefs) }),
   newFile: (name = 'Untitled document', units = 'mm') =>
     requestJson<{ state: AppState }>('/api/file/new', {
       method: 'POST',
@@ -150,6 +157,17 @@ export const api = {
     requestJson<{ commands: unknown }>(`/api/commands?q=${encodeURIComponent(q)}`),
 };
 
+/** Short messages from the server besides the state: `saved`, `history`, `notice`. */
+interface ServerMessage {
+  type: string;
+  text?: string;
+}
+const listeners = new Set<(m: ServerMessage) => void>();
+export function onServer(fn: (m: ServerMessage) => void): () => void {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+}
+
 export function connectWebSocket(
   onState: (state: AppState) => void,
   onStatus: (connected: boolean) => void
@@ -167,6 +185,7 @@ export function connectWebSocket(
       try {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'state' && msg.state) onState(msg.state);
+        else for (const fn of listeners) fn(msg);
       } catch {
         // ignore malformed frame
       }

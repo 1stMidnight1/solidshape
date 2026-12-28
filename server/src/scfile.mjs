@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 
@@ -36,8 +37,7 @@ export function readOwn(file) {
   }
 }
 
-/** Copies a design to `to` with the studio's data in it. The old file stays whole until the new one is complete. */
-export async function writeWithOwn(from, to, data) {
+function ownEntry(data) {
   const text = Buffer.from(JSON.stringify(data));
   const raw = zlib.deflateRawSync(text);
   const head = Buffer.alloc(46);
@@ -48,9 +48,37 @@ export async function writeWithOwn(from, to, data) {
   head.writeUInt16LE(33, 14);
   head.writeUInt32LE(zlib.crc32(text), 16);
   head.writeUInt32LE(text.length, 24);
-  const entries = directory(await fs.promises.readFile(from)).filter((e) => e.name !== OWN);
-  entries.push({ name: OWN, head, raw });
+  return { name: OWN, head, raw };
+}
 
+/** Copies a design to `to` with the studio's data in it. */
+export async function writeWithOwn(from, to, data) {
+  await writeWhole(to, pack(directory(await fs.promises.readFile(from)).filter((e) => e.name !== OWN), data));
+}
+
+/**
+ * The least that brings a design back: without the solved shapes and the picture, which the engine makes
+ * again. The mark is the same for the same content, whenever it was written.
+ */
+export async function compact(file, data) {
+  const buf = await fs.promises.readFile(file);
+  const entries = directory(buf).filter((e) => !e.name.startsWith('cache/') && (e.name !== OWN || !data));
+  const mark = crypto.createHash('sha1');
+  for (const e of entries) mark.update(`${e.name}:${e.head.readUInt32LE(16)}:${e.head.readUInt32LE(24)};`);
+  if (data) mark.update(JSON.stringify(data));
+  return { mark: mark.digest('hex').slice(0, 20), data: pack(entries, data) };
+}
+
+/** The old file stays whole until the new one is complete. */
+export async function writeWhole(to, data) {
+  const part = `${to}.part`;
+  await fs.promises.writeFile(part, data);
+  await fs.promises.rename(part, to);
+}
+
+function pack(entries, data) {
+  entries = [...entries];
+  if (data) entries.push(ownEntry(data));
   const body = [];
   const dir = [];
   let at = 0;
@@ -77,7 +105,5 @@ export async function writeWithOwn(from, to, data) {
   end.writeUInt16LE(entries.length, 10);
   end.writeUInt32LE(list.length, 12);
   end.writeUInt32LE(at, 16);
-  const part = `${to}.part`;
-  await fs.promises.writeFile(part, Buffer.concat([...body, list, end]));
-  await fs.promises.rename(part, to);
+  return Buffer.concat([...body, list, end]);
 }

@@ -232,6 +232,20 @@ export interface FolderItem {
   features: number[];
 }
 
+/** A change to the document, and its version if it was given a name. */
+export interface HistoryEntry {
+  id: number;
+  t: number;
+  what: string;
+  version?: { name: string; description: string; t: number };
+}
+export interface HistoryList {
+  entries: HistoryEntry[];
+  /** Other documents with work that is in no file. */
+  loose: Array<{ doc: string; name: string; path: string | null; t: number }>;
+  autoSave: boolean;
+}
+
 export interface AppState {
   engine: {
     connected: boolean;
@@ -248,6 +262,8 @@ export interface AppState {
     redo: number;
     marker: number;
     defaultProjectsDir: string;
+    /** The older state on screen, if it is not the current one. */
+    viewing?: { id: number; name: string; t: number } | null;
   };
   tabs: TabItem[];
   activeTabId: string;

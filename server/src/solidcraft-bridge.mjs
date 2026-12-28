@@ -31,6 +31,9 @@ export class SolidCraftBridge {
     this.ready = false;
     this.lastError = null;
     this.queue = Promise.resolve();
+    /** The engine went away by itself; `onLost` brings its document back before anything else runs. */
+    this.lost = false;
+    this.onLost = null;
   }
 
   async start() {
@@ -74,9 +77,14 @@ export class SolidCraftBridge {
       if (text) this.lastError = text.slice(-400);
     });
 
-    this.proc.on('exit', (code) => {
+    const proc = this.proc;
+    proc.on('exit', (code) => {
+      if (proc.closing) return;
       this.ready = false;
-      const err = new Error(`solidcraft-cli exited with code ${code}${this.lastError ? `: ${this.lastError}` : ''}`);
+      console.warn(`[Engine] exited with code ${code}${this.lastError ? `: ${this.lastError}` : ''}`);
+      const err = new Error('The CAD engine stopped and is being started again. The last change may be missing.');
+      this.lost = true;
+      setImmediate(() => this.runSerial(() => {}).catch(() => {}));
       for (const entry of this.pending.values()) entry.reject(err);
       this.pending.clear();
       this.proc = null;
@@ -105,7 +113,9 @@ export class SolidCraftBridge {
       const timer = setTimeout(() => {
         if (this.pending.has(id)) {
           this.pending.delete(id);
-          reject(new Error(`solidcraft-cli timed out after ${timeoutMs}ms on ${method}`));
+          reject(new Error(`The CAD engine did not answer within ${Math.round(timeoutMs / 1000)} seconds.`));
+          // It would hold up everything after this as well.
+          this.proc?.kill();
         }
       }, timeoutMs);
       this.pending.set(id, {
@@ -124,7 +134,14 @@ export class SolidCraftBridge {
 
   /** Serialized execution to guarantee deterministic session state. */
   async runSerial(fn) {
-    const next = this.queue.then(fn, fn);
+    const job = async () => {
+      if (this.lost) {
+        this.lost = false;
+        await this.onLost?.();
+      }
+      return fn();
+    };
+    const next = this.queue.then(job, job);
     this.queue = next.catch(() => {});
     return next;
   }
@@ -184,6 +201,7 @@ export class SolidCraftBridge {
 
   async close() {
     if (this.proc) {
+      this.proc.closing = true;
       this.proc.kill();
       this.proc = null;
       this.ready = false;

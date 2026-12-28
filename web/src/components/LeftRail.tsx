@@ -3,6 +3,10 @@ import { Icon } from '../icons';
 import { keyOf } from '../keys';
 
 interface LeftRailProps {
+  historyOpen: boolean;
+  viewing: boolean;
+  onHistory: () => void;
+  onVersion: () => void;
   onOpenFiles: () => void;
   onDocDetails: () => void;
   onTimes: () => void;
@@ -10,6 +14,10 @@ interface LeftRailProps {
 }
 
 export const LeftRail: React.FC<LeftRailProps> = ({
+  historyOpen,
+  viewing,
+  onHistory,
+  onVersion,
   onOpenFiles,
   onDocDetails,
   onTimes,
@@ -19,17 +27,18 @@ export const LeftRail: React.FC<LeftRailProps> = ({
     <div className="ss-rail-group">
       <button
         type="button"
-        className="ss-rail-btn"
-        title="Open and save"
-        onClick={onOpenFiles}
+        className={`ss-rail-btn ${historyOpen ? 'active' : ''}`}
+        title="Versions and history"
+        onClick={onHistory}
       >
         <Icon name="history" size={17} />
       </button>
       <button
         type="button"
         className="ss-rail-btn"
-        disabled
+        disabled={viewing}
         title="Create version"
+        onClick={onVersion}
       >
         <Icon name="plus" size={16} />
       </button>
@@ -40,6 +49,14 @@ export const LeftRail: React.FC<LeftRailProps> = ({
         title="Comments (not available in SolidCraft)"
       >
         <Icon name="comment" size={16} />
+      </button>
+      <button
+        type="button"
+        className="ss-rail-btn"
+        title="Open and save"
+        onClick={onOpenFiles}
+      >
+        <Icon name="folder" size={16} />
       </button>
       <button
         type="button"

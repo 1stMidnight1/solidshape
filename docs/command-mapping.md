@@ -67,19 +67,19 @@ Generated from the live Onshape Part Studio audit (`docs/onshape-part-studio-aud
 
 | Onshape Sketch Tool | SolidCraft Command | Status | V1 UI |
 |---|---|---|---|
-| Line / Midpoint line | `sketch.line`, `sketch.line.midpoint` | Supported | **Active** (Line) |
-| Corner / Center / Aligned rectangle | `sketch.rectangle.two_point`, `sketch.rectangle.center`, `sketch.rectangle.three_point` | Supported | **Active** (Corner & Center) |
-| Center / 3-pt circle / Ellipse | `sketch.circle.center`, `sketch.circle.three_point`, `sketch.ellipse` | Supported | **Active** (Center circle) |
-| 3-pt / Tangent / Center arc / Conic | `sketch.arc.three_point`, `sketch.arc.tangent`, `sketch.arc.center_point`, `sketch.conic` | Supported | **Active** (3-pt arc) |
+| Line / Midpoint line | `sketch.line`, `sketch.line.midpoint` | Supported | **Active** |
+| Corner / Center / Aligned rectangle | `sketch.rectangle.two_point`, `sketch.rectangle.center`, `sketch.rectangle.three_point` | Supported | **Active** |
+| Center / 3-pt circle / Ellipse | `sketch.circle.center`, `sketch.circle.three_point`, `sketch.ellipse` | Supported | **Active** |
+| 3-pt / Tangent / Center arc / Conic | `sketch.arc.three_point`, `sketch.arc.tangent`, `sketch.arc.center_point`, `sketch.conic` | Supported | **Active** (Conic disabled) |
 | Elliptical arc | — | **Unsupported** | Disabled (**GAP**) |
-| Polygon (Inscribed / Circumscribed) | `sketch.polygon.inscribed`, `sketch.polygon.circumscribed` | Supported | **Active** (Inscribed) |
+| Polygon (Inscribed / Circumscribed) | `sketch.polygon.inscribed`, `sketch.polygon.circumscribed` | Supported | **Active** |
 | Spline / Bezier / Control point | `sketch.spline.fit_point`, `sketch.spline.control_point`, `sketch.spline.control_knots` | Supported | Disabled (post-V1) |
 | Point / Text | `sketch.point`, `sketch.text` | Supported | **Active** (Point) |
 | Use / Intersection | `sketch.project`, `sketch.intersect` | Supported | Disabled (post-V1) |
 | Construction toggle | `sketch.construction` | Supported | **Active** |
-| Fillet / Chamfer / Trim / Extend / Break / Offset | `sketch.fillet`, `sketch.chamfer.*`, `sketch.trim`, `sketch.extend`, `sketch.break`, `sketch.offset` | Supported | Disabled (post-V1) |
-| Slot | `sketch.slot.*` | Supported | Disabled (post-V1) |
-| Mirror / Linear / Circular pattern / Transform | `sketch.mirror`, `sketch.pattern.rectangular`, `sketch.pattern.circular`, `sketch.transform` | Supported | Disabled (post-V1) |
+| Fillet / Chamfer / Trim / Extend / Break / Offset | `sketch.fillet`, `sketch.chamfer.*`, `sketch.trim`, `sketch.extend`, `sketch.break`, `sketch.offset` | Supported | **Active** |
+| Slot | `sketch.slot.*` | Supported | **Active** (built from `sketch.offset` and `sketch.arc.center_point`, so it follows the curve it was made from) |
+| Mirror / Linear / Circular pattern / Transform | `sketch.mirror`, `sketch.pattern.rectangular`, `sketch.pattern.circular`, `sketch.transform` | Supported | **Active** (Mirror) |
 | DXF / DWG / Image insert | `sketch.insert_dxf`, `sketch.insert_svg`, `canvas.insert` | Partial | Disabled (**GAP:** No native DWG reader) |
 | Dimension | `sketch.dimension` | Supported | **Active** |
 | Coincident, Concentric, Parallel, Tangent, Horizontal, Vertical, Perpendicular, Equal, Midpoint, Symmetry, Fix, Curvature | `sketch.constraint.*` | Supported | **Active** (core subset) |

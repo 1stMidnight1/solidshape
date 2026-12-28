@@ -59,7 +59,7 @@ Measured directly from the live logged-in Onshape Part Studio (`1440×900`, dark
 
 | Token | Value |
 |---|---|
-| `--ss-font-ui` | `"Inter", "Open Sans", "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif` |
+| `--ss-font-ui` | `Roboto` (bundled), `"Open Sans", "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif` |
 | `--ss-font-mono` | `"JetBrains Mono", "Cascadia Code", Consolas, monospace` |
 | `--ss-font-size-base` | `13px` (dialogs/tree/menus), `14px` (topbar/tabs) |
 | `--ss-font-size-sm` | `12px` (labels, hints, badges) |

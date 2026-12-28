@@ -91,7 +91,8 @@ const UI_METADATA_KEY = 'app.solidshape.ui';
 const STUDIOS_METADATA_KEY = 'app.solidshape.studios';
 const METADATA_LIMIT = 60_000;
 
-function packTabMeta(meta) {
+function packTabMeta({ gestures, undoDepth, ...meta }) {
+  // Undo steps are not part of the file, so neither is how they are grouped.
   const data = {
     ...meta,
     hiddenBodies: [...meta.hiddenBodies],
@@ -399,7 +400,10 @@ function markOffsets(detail) {
         for (const p of ends(c)) points.add(p);
       }
     }
-    const loose = constraints.some((p) => p.type === 'parallel' && chain.has(curves[p.b]) && !chain.has(curves[p.a]) && curves[p.a] && !curves[p.a].fully_constrained);
+    const source = (c) => c && !chain.has(c) && !c.fully_constrained;
+    const loose =
+      constraints.some((p) => p.type === 'parallel' && chain.has(curves[p.b]) && source(curves[p.a])) ||
+      [...chain].some((c) => c.center && curves.some((o) => o.center === c.center && source(o)));
     for (const c of chain) {
       c.offset = true;
       if (loose) c.fully_constrained = false;
@@ -851,6 +855,9 @@ const server = http.createServer(async (req, res) => {
             ? (result?.created?.curves || []).filter((id) => !(result.curves || []).includes(id))
             : command === 'sketch.polygon.circumscribed'
             ? (result?.created?.curves || []).filter((id) => ![...(result.curves || []), result.support_circle].includes(id))
+            : // Cutting a corner of a polygon keeps the whole sides as construction lines beside the cut ones.
+            command === 'sketch.fillet' || command === 'sketch.chamfer.two_distance'
+            ? (result?.created?.curves || []).filter((id) => !result.curves?.includes(id) && state.activeSketchDetail?.curves?.some((c) => c.id === id && c.type === 'line' && c.construction))
             : [];
         if (props.length && state.activeSketchDetail) {
           (tm().helpers[state.activeSketch] ||= []).push(...props);

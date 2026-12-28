@@ -359,7 +359,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     const { world: w, props: p, active: a, others } = live.current;
     if (a && brings(sketch.tool)) return pickAt({ ...w, sketches: others }, x, y, { kinds: sketch.tool === 'use' ? ['edge', 'face', 'vertex', 'sketchCurve', 'sketchPoint'] : ['face', 'edge', 'sketchCurve'] });
     if (a) {
-      const own = (...kinds: SelectionItem['kind'][]) => pickAt(w, x, y, { kinds });
+      const own = (...kinds: SelectionItem['kind'][]) => pickAt({ ...w, open: a.id }, x, y, { kinds });
       return (
         own('sketchPoint', 'origin') ??
         outside(x, y, ['vertex', 'sketchPoint']) ??

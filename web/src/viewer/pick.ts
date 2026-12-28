@@ -17,6 +17,8 @@ export interface PickWorld {
   timeline: TimelineItem[];
   originVisible: boolean;
   cut: Cut;
+  /** The sketch being drawn: it shows through the parts, so nothing covers it. */
+  open?: number;
 }
 
 export const ORIGIN_ITEM: SelectionItem = { kind: 'origin', id: 'Origin', label: 'Origin', point: [0, 0, 0] };
@@ -164,12 +166,18 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
   const kinds = accept ? new Set<SelectionKind>(accept.kinds) : null;
   const want = (k: SelectionKind) => (kinds ? kinds.has(k) : k !== 'body' && k !== 'feature' && k !== 'sketch');
 
+  const ray = rig.ray(x, y).ray;
+  const depth = (p: THREE.Vector3) => (p.x - ray.origin.x) * ray.direction.x + (p.y - ray.origin.y) * ray.direction.y + (p.z - ray.origin.z) * ray.direction.z;
+  // Of things that lie behind each other on the screen the front one counts.
+  const TIE = 0.25;
+  const before = (a: { d: number; p: THREE.Vector3 }, b: { d: number; p: THREE.Vector3 }) => (Math.abs(a.d - b.d) < TIE ? depth(a.p) < depth(b.p) - 1e-6 : a.d < b.d);
+
   // Points
   let best: { d: number; p: THREE.Vector3; item: () => SelectionItem } | null = null;
-  const near = (p: THREE.Vector3, item: () => SelectionItem) => {
+  const near = (p: THREE.Vector3, item: () => SelectionItem, open = false) => {
     const s = rig.project(p);
     const d = Math.hypot(s.x - x, s.y - y);
-    if (d < POINT_PX && (!best || d < best.d) && isVisible(w, p)) best = { d, p, item };
+    if (d < POINT_PX && (!best || before({ d, p }, best)) && (open || isVisible(w, p))) best = { d, p, item };
   };
   if (want('origin') && w.originVisible) {
     const s = rig.project(new THREE.Vector3());
@@ -180,7 +188,7 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
       const hidden = hiddenPoints(s.detail);
       for (const pt of s.detail.points || []) {
         if (!pt.at || hidden.has(String(pt.id))) continue;
-        near(s.basis.to3(pt.at), () => sketchPointItem(s, String(pt.id)));
+        near(s.basis.to3(pt.at), () => sketchPointItem(s, String(pt.id)), s.id === w.open);
       }
     }
   }
@@ -198,7 +206,7 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
   if (best) return (best as { item: () => SelectionItem }).item();
 
   // Edges and sketch curves
-  const lines: Array<{ d: number; p: THREE.Vector3; item: () => SelectionItem }> = [];
+  const lines: Array<{ d: number; p: THREE.Vector3; item: () => SelectionItem; open?: boolean }> = [];
   if (want('edge')) {
     for (const m of w.models) {
       for (const e of m.edges) {
@@ -235,15 +243,20 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
         const p = s.basis.to3(q.at);
         const scr = rig.project(p);
         const d = Math.hypot(scr.x - x, scr.y - y);
-        if (d < CURVE_PX) lines.push({ d: d - 0.5, p, item: () => sketchCurveItem(s, String(c.id)) });
+        if (d < CURVE_PX) lines.push({ d: d - 0.5, p, item: () => sketchCurveItem(s, String(c.id)), open: s.id === w.open });
       }
     }
   }
   lines.sort((a, b) => a.d - b.d);
-  for (const l of lines) if (isVisible(w, l.p)) return l.item();
+  const shows = (l: (typeof lines)[number]) => l.open || isVisible(w, l.p);
+  const seen = lines.findIndex(shows);
+  if (seen >= 0) {
+    let line = lines[seen];
+    for (const l of lines.slice(seen + 1)) if (l.d < lines[seen].d + TIE && depth(l.p) < depth(line.p) - 1e-6 && shows(l)) line = l;
+    return line.item();
+  }
 
   // Faces and sketch regions
-  const ray = rig.ray(x, y).ray;
   const face = hitFace(ray, w.models, w.cut);
   let surface: { t: number; item: SelectionItem } | null = null;
   if (face && !face.inside) {

@@ -30,23 +30,23 @@ export class Links {
     }
   }
   file(key, pick = null) {
-    return path.join(this.dir, `${path.basename(String(key))}${pick ? `~${path.basename(pick)}` : ''}.sc`);
+    return path.join(this.dir, `${path.basename(String(key))}${pick ? `-${path.basename(pick)}` : ''}.sc`);
   }
   /** The key a linked file belongs to, and the name of its pick if it is one. */
   keyOf(file) {
-    return path.basename(file, '.sc').split('~')[0];
+    return path.basename(file, '.sc').split('-')[0];
   }
   pickOf(file) {
-    return path.basename(file, '.sc').split('~')[1] ?? null;
+    return path.basename(file, '.sc').split('-')[1] ?? null;
   }
   /** Whether the file of a pick holds the studio as it is now. */
   has(tab, pick) {
-    return this.written.get(`${tab.key}~${pick}`) === stateOf(tab) && fs.existsSync(this.file(tab.key, pick));
+    return this.written.get(`${tab.key}-${pick}`) === stateOf(tab) && fs.existsSync(this.file(tab.key, pick));
   }
   keep(tab, pick, from) {
     const file = this.file(tab.key, pick);
     fs.copyFileSync(from, file);
-    this.written.set(`${tab.key}~${pick}`, stateOf(tab));
+    this.written.set(`${tab.key}-${pick}`, stateOf(tab));
     return file;
   }
   /** Writes the file of a studio, if it is not up to date. */

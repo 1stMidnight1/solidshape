@@ -1137,9 +1137,9 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-tree .row.instance span.twist { cursor: inherit; }
 .ss-tree .row .ground { color: var(--ss-text-secondary); }
 .ss-insert { max-height: 46vh; overflow-y: auto; }
-.ss-insert button[title] { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 9px; background: none; border: none; text-align: left; cursor: pointer; }
-.ss-insert button[title]:hover:not(:disabled) { background: var(--ss-accent-hover); }
-.ss-insert button[title] > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ss-insert > div > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 9px; background: none; border: none; text-align: left; cursor: pointer; }
+.ss-insert > div > button:hover:not(:disabled) { background: var(--ss-accent-hover); }
+.ss-insert > div > button > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ss-insert button.part { min-height: 26px; padding-left: 32px; }
 .ss-insert small { color: var(--ss-text-secondary); }
 .ss-bom td { padding: 5px 4px; user-select: text; }

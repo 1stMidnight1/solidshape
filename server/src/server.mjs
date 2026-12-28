@@ -66,6 +66,10 @@ function freshTabMeta() {
     parts: {},
     /** featureId -> what it was made with, to rebuild it when the curves it uses are drawn anew. */
     built: {},
+    /** featureId -> { name the engine gave a body: name it got instead }. */
+    renamed: {},
+    /** featureId -> sketches that were hidden because it used them. */
+    hid: {},
     /** sketchId -> { constraintId -> [x, y] } dimension text positions. */
     dimText: {},
     /** sketchId -> curves the engine adds to hold a shape together, like a centre rectangle's diagonals. */
@@ -771,8 +775,33 @@ async function followCurves(sketch, from, to) {
   }
 }
 
+/** Calls new bodies "Part 2" or "Surface 1"; the engine names them after the body or the profile they come from. */
+async function nameParts(id, had) {
+  const now = (await bridge.inspect(true))?.bodies || [];
+  const used = new Set(now.map((b) => b.name));
+  for (const b of now) {
+    if (had.includes(b.name) || /^(Part|Surface) \d+$/.test(b.name)) continue;
+    const kind = (b.volume ?? b.volume_mm3) ? 'Part' : 'Surface';
+    let n = 1;
+    while (used.has(`${kind} ${n}`)) n++;
+    const name = `${kind} ${n}`;
+    await bridge.execute('body.rename', { body: b.name, name });
+    used.add(name);
+    (tm().renamed[id] ??= {})[b.name] = name;
+  }
+}
+
+/** A feature that names a body it makes itself, like a copy, finds it under the name it got since. */
+function withNames(id, value) {
+  const names = tm().renamed[id];
+  if (!names) return value;
+  const go = (v) => (Array.isArray(v) ? v.map(go) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x)])) : typeof v === 'string' ? names[v] ?? v : v);
+  return go(value);
+}
+
 /** Changes a feature made with `runFeature`, keeping its place and its id. */
-async function changeFeature(id, { command, params = {}, before = [], or, steps, setup = [] }) {
+async function changeFeature(id, job) {
+  const { command, params = {}, before = [], or, steps, setup = [] } = withNames(id, job);
   for (const s of setup) await bridge.execute(s.command, s.params);
   const redefine = () => {
     const run = (s) => bridge.execute('timeline.redefine', { feature: id, command: s.command, params: s.params });
@@ -1065,7 +1094,8 @@ const server = http.createServer(async (req, res) => {
         if (d?.active_sketch != null) await bridge.execute('sketch.finish', {});
         let result;
         let id;
-        const depth = (await bridge.inspect(false))?.undo ?? 0;
+        const before = await bridge.inspect(false);
+        const depth = before?.undo ?? 0;
         if (body.editing != null) {
           result = await changeFeature(body.editing, body);
           id = body.editing;
@@ -1086,7 +1116,12 @@ const server = http.createServer(async (req, res) => {
           fs.mkdirSync(UPLOAD_DIR, { recursive: true });
         }
         if (id != null && body.ui) tm().featureUi[id] = body.ui;
-        for (const sid of body.consumes || []) tm().hiddenSketches.add(Number(sid));
+        for (const sid of (body.consumes || []).map(Number)) {
+          if (tm().hiddenSketches.has(sid)) continue;
+          tm().hiddenSketches.add(sid);
+          if (id != null) (tm().hid[id] ??= []).push(sid);
+        }
+        if (id != null) await nameParts(id, (before?.bodies || []).map((b) => b.name));
         syncedPreviewKey = null;
         const state = await collectFullState();
         noteGesture('feature', `feature-${Date.now()}`, depth, state.doc.undo);
@@ -1197,6 +1232,7 @@ const server = http.createServer(async (req, res) => {
           params.features = [...parts, params.feature];
           delete params.feature;
         }
+        const steps = /^edit\.(undo|redo)$/.test(command) ? new Set((await bridge.inspect(false))?.timeline?.map((t) => t.id)) : null;
         const run = tm().gestures.find(([from, to]) => (command === 'edit.undo' ? to === depth : command === 'edit.redo' && from === depth));
         let result = await bridge.execute(command, params);
         if (run) for (let i = run[1] - run[0]; i > 1; i--) result = await bridge.execute(command, params).catch(() => result);
@@ -1204,6 +1240,12 @@ const server = http.createServer(async (req, res) => {
         if (command === 'edit.undo' && /propert|metadata/i.test(String(result?.undone || ''))) {
           // With nothing before the save there is nothing left to undo.
           result = await bridge.execute(command, params).catch(() => result);
+        }
+        if (steps) {
+          // Sketches a feature used up show again when it goes, and hide when it comes back.
+          const now = new Set((await bridge.inspect(false))?.timeline?.map((t) => t.id));
+          for (const [id, used] of Object.entries(tm().hid))
+            if (steps.has(Number(id)) !== now.has(Number(id))) for (const sid of used) tm().hiddenSketches[now.has(Number(id)) ? 'add' : 'delete'](sid);
         }
         if (body.ui) {
           const id = result?.feature ?? result?.sketch;

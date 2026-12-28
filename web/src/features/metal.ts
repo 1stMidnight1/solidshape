@@ -63,7 +63,7 @@ const angleFields: Field[] = [
 ];
 const LINE_BOX: Field = { t: 'box', key: 'line', label: 'Bend line', accept: { kinds: ['sketchCurve'], straight: true, flat: true }, max: 1 };
 /** Which side of a bend line stays put: the one that was picked on the face. */
-const lineOf = (s: SelectionItem) => ({ line: { sketch: s.sketch, curve: s.ref } });
+const lineOf = (s: SelectionItem) => ({ sketch: s.sketch, curve: s.ref });
 
 export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   decal: {
@@ -247,6 +247,7 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       if (v.type === 'convert') {
         const b = bodyOf(c, s.seeds?.[0]?.body);
         if (!b) return null;
+        if (!s.bends?.length) return 'Pick the edges to bend.';
         return {
           setup, command: 'sheet.convert',
           params: { body: b.name, rule, bends: (s.bends || []).map((e) => e.point), ...(s.skip?.length ? { skip: s.skip.map((f) => f.point) } : {}), keep_body: v.keep, direction: v.flip ? 'outside' : 'inside' },
@@ -347,7 +348,7 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   jog: {
     title: 'Jog',
     icon: 'jog',
-    defaults: { align: 'start', end: 'blind', dist: '5 mm', measure: 'outside', angleType: 'angle', angle: '90 deg', flip: false, other: false, modelRadius: true, radius: '2.75 mm', preserve: true },
+    defaults: { align: 'start', end: 'blind', dist: '10 mm', measure: 'outside', angleType: 'angle', angle: '90 deg', flip: false, other: false, modelRadius: true, radius: '2.75 mm', preserve: true },
     fields: (v) => [
       LINE_BOX,
       { t: 'box', key: 'face', label: 'Sheet metal face', accept: { kinds: ['face'], planar: true }, max: 1, flip: 'other' },

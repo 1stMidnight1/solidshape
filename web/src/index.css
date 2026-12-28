@@ -874,7 +874,7 @@ input[type="text"], input[type="number"] {
 .box + .ss-dlg-row.check + .ss-dlg-row.check { margin-top: 2px; }
 .ss-dlg-row.select { height: 28px; padding: 0 27px 0 5px; gap: 5px; }
 .ss-dlg-row.select:has(> .ss-dlg-side) { padding-right: 0; }
-.ss-dlg .body > .select:first-child { height: 26px; }
+.ss-dlg .body > .select:first-child:not(.stack) { height: 26px; }
 .ss-dlg-row.select.bare { padding-left: 0; }
 .ss-dlg-row.select.bare .ss-drop > button { padding-left: 6px; }
 .box + .ss-dlg-row.select.bare { margin-top: 5px; }

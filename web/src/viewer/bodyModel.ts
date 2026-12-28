@@ -240,6 +240,8 @@ export function vertexItem(m: BodyModel, v: THREE.Vector3): SelectionItem {
     id: `${m.snap.name}@${at.map((c) => c.toFixed(3)).join(',')}`,
     label: `Vertex of ${m.snap.name}`,
     body: m.snap.name,
+    // The edges that meet there tell it apart when the part changes.
+    ref: m.edges.filter((e) => [e.info.start, e.info.end].some((p) => p && toThree(p).distanceTo(v) < 1e-3)).map((e) => e.info.name).join(' + '),
     point: at,
   };
 }

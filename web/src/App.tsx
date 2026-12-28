@@ -8,6 +8,7 @@ import { LeftPanel, isSketch } from './components/LeftPanel';
 import { BottomBar } from './components/BottomBar';
 import { ContextMenu } from './components/ContextMenu';
 import { SearchPalette } from './components/SearchPalette';
+import { followAll } from './features/follow';
 import { UtilityPanel, type Section } from './components/UtilityPanels';
 import { FEATURES, planeFrame, planeRef } from './features/defs';
 import { tracesOfDetail } from './features/trace';
@@ -105,6 +106,8 @@ export const App: React.FC = () => {
   const [constraint, setConstraint] = useState<ConstraintTool | null>(null);
   const [showConstraints, setShowConstraints] = useState(false);
 
+  const latest = useRef(state);
+  latest.current = state;
   const view = useRef<ViewportHandle | null>(null);
   const rig = useMemo(() => new CameraRig(), []);
   const setState = useCallback((next: AppState) => setRawState((prev) => mergeState(prev, next)), []);
@@ -123,11 +126,12 @@ export const App: React.FC = () => {
 
   const run = useCallback(
     async (command: string, params: Record<string, unknown> = {}) => {
+      const at = command === 'sketch.finish' ? (latest.current.timeline.find((t) => t.id === latest.current.activeSketch)?.pos ?? Infinity) : /^timeline\.(delete|suppress)$/.test(command) ? 0 : Infinity;
       const r = await api.execute(command, params);
       setState(r.state);
-      return r;
+      return Number.isFinite(at) ? { ...r, state: await followAll(r.state, at, `follow-${Date.now()}`, setState, fail) } : r;
     },
-    [setState]
+    [setState, fail]
   );
   const meta = useCallback(
     (payload: Record<string, unknown>) =>

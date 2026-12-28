@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import type { AppState, BodySnapshot, DialogKind, PreviewResponse, SelectionItem, TimelineItem } from '../types';
-import { bodyModel, edgeItem, faceItem, findEdge, findFace, ownerFeature } from '../viewer/bodyModel';
+import { bodyModel, ownerFeature } from '../viewer/bodyModel';
+import { asNow, followAll, signature } from './follow';
 import { FEATURES, allFields, holeSize, hostBody, requiredBoxes, type Build, type Ctx, type Field, type Sels, type Values } from './defs';
 import { bodyItem } from '../viewer/bodyModel';
 
@@ -202,22 +203,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       const d = kind && FEATURES[kind];
       if (!ui || !kind || !d) throw new Error(`${item.name} was not made in SolidShape, so its dialog cannot be reopened.`);
       const models = r.baseBodies.map(bodyModel);
-      const sels: Sels = {};
-      for (const [k, list] of Object.entries(ui.sels)) {
-        sels[k] = list.map((s) => {
-          // The model may have changed since: take the entity as it is now.
-          if (s.kind === 'face') {
-            const f = findFace(models, s);
-            const now = f && faceItem(f.m, f.face, state.timeline);
-            return now ? { ...now, point: s.point && f.m.faces.get(f.face)?.surface_type !== 'plane' ? now.point : now.point ?? s.point } : s;
-          }
-          if (s.kind === 'edge') {
-            const e = findEdge(models, s);
-            return e ? edgeItem(e.m, e.e, state.timeline) : s;
-          }
-          return s;
-        });
-      }
+      const sels = asNow(ui.sels, models, state);
       const values = { ...d.defaults, ...ui.values };
       const c: Ctx = { state, bodies: r.baseBodies, editing: true };
       const boxes = boxFields(d.fields(values, sels, c), values);
@@ -313,6 +299,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       };
       if (!CARRY.includes(session.kind)) delete lastSizes[session.kind];
       localStorage.setItem(SIZES_KEY, JSON.stringify(lastSizes));
+      const gesture = `feature-${Date.now()}`;
       const r = await api.commitFeature({
         command: build.command,
         params: build.params,
@@ -324,9 +311,12 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         steps: build.steps,
         setup: build.setup,
         editing: session.editing?.id ?? null,
+        sig: signature(build),
+        gesture,
       });
       onState(r.state);
       close();
+      if (session.editing) await followAll(r.state, r.state.timeline.find((t) => t.id === (r.result.feature ?? session.editing!.id))?.pos ?? 0, gesture, onState, onError);
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
       setPreview((p) => ({ ...(p || {}), ok: false, error: m }));

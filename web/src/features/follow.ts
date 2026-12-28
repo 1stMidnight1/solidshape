@@ -1,0 +1,117 @@
+import * as THREE from 'three';
+import { api } from '../api';
+import type { AppState, DialogKind, SelectionItem, TimelineItem } from '../types';
+import { bodyModel, edgeItem, faceItem, findEdge, findFace, vertexItem, type BodyModel } from '../viewer/bodyModel';
+import { sketchCurveItem } from '../viewer/pick';
+import { toCad, toThree } from '../viewer/rig';
+import { Basis, sketchFrame } from '../viewer/sketchGeom';
+import type { Build, Ctx, Sels, Values } from './common';
+import { CURVE_FEATURES } from './curves';
+import { FEATURES } from './defs';
+
+/**
+ * Some features are worked out here from what was picked: a helix from the cylinder it runs round, a move
+ * from the line it follows. The engine only knows the numbers that came out, so when something earlier
+ * changes they are worked out again.
+ */
+const WORKED_OUT = new Set<DialogKind>([
+  ...(Object.keys(CURVE_FEATURES) as DialogKind[]),
+  'transform', 'moveFace', 'enclose', 'plane', 'mutualTrim', 'thread', 'bodyDraft', 'deleteFace', 'linearPattern', 'circularPattern', 'curvePattern', 'draft',
+]);
+const isWorkedOut = (kind: DialogKind, v: Values) => WORKED_OUT.has(kind) || (kind === 'extrude' && v.end === 'part');
+
+/** What a feature was built from, in short; it changes when the geometry it was worked out from does. */
+export function signature(b: Build): string {
+  const { body_name, ...params } = b.params;
+  void body_name;
+  const text = JSON.stringify([b.command, params, b.before, b.steps], (_k, v) => (typeof v === 'number' ? Math.round(v * 1e5) / 1e5 || 0 : v));
+  let [a, c] = [5381, 52711];
+  for (let i = 0; i < text.length; i++) {
+    a = (a * 33) ^ text.charCodeAt(i);
+    c = (c * 33) ^ text.charCodeAt(text.length - 1 - i);
+  }
+  return `${(a >>> 0).toString(36)}${(c >>> 0).toString(36)}`;
+}
+
+/** Picked entities as they are now: the model may have changed since they were picked. */
+export function asNow(sels: Sels, models: BodyModel[], state: AppState): Sels {
+  const drawn = (id: number | undefined) => {
+    const s = state.sketches.find((k) => Number(k.id) === id);
+    const frame = sketchFrame(s?.detail);
+    return s?.detail && frame ? { id: Number(s.id), name: s.name ?? '', detail: s.detail, basis: new Basis(frame) } : null;
+  };
+  const now = (s: SelectionItem): SelectionItem => {
+    if (s.kind === 'face') {
+      const f = findFace(models, s);
+      const n = f && faceItem(f.m, f.face, state.timeline);
+      return n ? { ...n, point: n.point ?? s.point } : s;
+    }
+    if (s.kind === 'edge') {
+      const e = findEdge(models, s);
+      return e ? edgeItem(e.m, e.e, state.timeline) : s;
+    }
+    if (s.kind === 'vertex') {
+      const m = models.find((x) => x.snap.name === s.body);
+      const names = s.ref?.split(' + ');
+      if (!m || !names || !s.point) return s;
+      const old = toThree(s.point);
+      const meets = (v: THREE.Vector3) => m.edges.filter((e) => names.includes(e.info.name ?? '') && [e.info.start, e.info.end].some((p) => p && toThree(p).distanceTo(v) < 1e-3)).length;
+      const best = m.verts.map((v) => ({ v, n: meets(v), d: v.distanceTo(old) })).sort((a, b) => b.n - a.n || a.d - b.d)[0];
+      return best?.n ? vertexItem(m, best.v) : s;
+    }
+    if (s.kind === 'sketchCurve') {
+      const k = drawn(s.sketch);
+      if (!k || !s.ref) return s;
+      const wire = k.detail.wires?.find((w) => w.id === s.ref);
+      if (!wire && !k.detail.curves?.some((c) => c.id === s.ref)) return s;
+      // The place it was picked at decides which end is meant.
+      const at = s.point && wire?.pts?.map(toThree).sort((a, b) => a.distanceTo(toThree(s.point!)) - b.distanceTo(toThree(s.point!)))[0];
+      const n = sketchCurveItem(k, s.ref, at || undefined);
+      return s.space && at && s.point && at.distanceTo(toThree(s.point)) < size(wire!.pts!) ? { ...n, point: s.point } : n;
+    }
+    if (s.kind === 'sketchPoint') {
+      const k = drawn(s.sketch);
+      const [curve, end] = (s.ref || '').split('.');
+      const wire = k?.detail.wires?.find((w) => w.id === curve);
+      if (wire && (end === 'start' || end === 'end')) return { ...s, point: wire[end] };
+      const p = k?.detail.points?.find((q) => String(q.id) === s.ref);
+      return k && p?.at ? { ...s, point: toCad(k.basis.to3(p.at)) } : s;
+    }
+    return s;
+  };
+  return Object.fromEntries(Object.entries(sels).map(([k, list]) => [k, list.map(now)]));
+}
+/** The longest step between the points of a curve. */
+const size = (pts: number[][]) => Math.max(...pts.slice(1).map((p, i) => Math.hypot(...p.map((x, k) => x - pts[i][k]))));
+
+/** Works out again what comes after a change. `from` is the place in the timeline of what changed. */
+export async function followAll(start: AppState, from: number, gesture: string, onState: (s: AppState) => void, onError: (m: string) => void) {
+  let state = start;
+  const due = (t: TimelineItem) => Boolean(t.pos > from && t.ui && t.ui.values && !t.suppressed && !t.rolled_back && FEATURES[t.ui.kind] && isWorkedOut(t.ui.kind, t.ui.values as Values));
+  for (const { id } of start.timeline.filter(due)) {
+    const t = state.timeline.find((x) => x.id === id);
+    if (!t || !due(t)) continue;
+    const r = await api.inspectFeature(id);
+    if (!r.ui || !r.sig) continue;
+    const d = FEATURES[r.ui.kind]!;
+    const values = { ...d.defaults, ...r.ui.values } as Values;
+    const sels = asNow(r.ui.sels, r.baseBodies.map(bodyModel), state);
+    const c: Ctx = { state, bodies: r.baseBodies, editing: true };
+    const built = d.build(values, sels, c);
+    if (!built || typeof built === 'string') continue;
+    const sig = signature(built);
+    if (sig === r.sig) continue;
+    try {
+      state = (
+        await api.commitFeature({
+          command: built.command, params: built.params, name: t.name, ui: { kind: r.ui.kind, values, sels }, consumes: [],
+          before: built.before, or: built.or, steps: built.steps, setup: built.setup, editing: id, gesture, sig,
+        })
+      ).state;
+      onState(state);
+    } catch (e) {
+      onError(`${t.name} could not follow the change: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return state;
+}

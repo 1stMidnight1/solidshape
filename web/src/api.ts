@@ -28,6 +28,8 @@ export const api = {
       position: number | null;
       featurePos: number | null;
       ui: FeatureUi | null;
+      /** What it was built from, in short. */
+      sig: string | null;
       baseBodies: BodySnapshot[];
     }>('/api/feature/inspect', {
       method: 'POST',
@@ -44,6 +46,9 @@ export const api = {
     steps?: PreviewRequest['steps'];
     setup?: PreviewRequest['setup'];
     editing: number | null;
+    sig?: string;
+    /** Changes with the same mark are undone together. */
+    gesture?: string;
   }) =>
     requestJson<{ result: Record<string, any>; state: AppState }>('/api/feature/commit', {
       method: 'POST',

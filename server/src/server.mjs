@@ -68,6 +68,8 @@ function freshTabMeta() {
     built: {},
     /** featureId -> { name the engine gave a body: name it got instead }. */
     renamed: {},
+    /** featureId -> mark of what the client worked it out from. */
+    sig: {},
     /** featureId -> sketches that were hidden because it used them. */
     hid: {},
     /** sketchId -> { constraintId -> [x, y] } dimension text positions. */
@@ -755,23 +757,26 @@ async function runFeature(br, { command, params = {}, before = [], or, steps, se
 async function followCurves(sketch, from, to) {
   const names = new Map(from.map((id, i) => [id, to[i]]).filter(([, id]) => id));
   if (!names.size || [...names].every(([a, b]) => a === b)) return;
+  // A curve, or an end of one: "w1.start".
+  const swap = (v) => v.replace(/^(w\d+)(?=$|\.(start|end)$)/, (id) => names.get(id) ?? id);
   const rename = (v, inside) => {
     if (Array.isArray(v)) return v.map((x) => rename(x, inside));
     if (v && typeof v === 'object') {
       const mine = [v.sketch, v.path_sketch].some((s) => s != null) ? Number(v.path_sketch ?? v.sketch) === sketch : inside;
-      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'id' && typeof x === 'string' && mine ? x.replace(/:(.+)$/, (_, id) => `:${names.get(id) ?? id}`) : rename(x, mine)]));
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'id' && typeof x === 'string' && mine ? x.replace(/:(.+)$/, (_, id) => `:${swap(id)}`) : rename(x, mine)]));
     }
-    return inside && typeof v === 'string' && names.has(v) ? names.get(v) : v;
+    return inside && typeof v === 'string' ? swap(v) : v;
   };
   const order = ((await bridge.inspect(false))?.timeline || []).map((t) => t.id);
   for (const id of order.slice(order.indexOf(sketch) + 1)) {
+    const ui = tm().featureUi[id];
+    if (ui) tm().featureUi[id] = { ...ui, sels: rename(ui.sels, false) };
     const built = tm().built[id];
     if (!built || built.steps) continue;
     const next = { ...built, params: rename(built.params, false) };
     if (JSON.stringify(next) === JSON.stringify(built)) continue;
     await bridge.execute('timeline.redefine', { feature: id, command: next.command, params: next.params }).catch(() => {});
     tm().built[id] = next;
-    if (tm().featureUi[id]) tm().featureUi[id] = { ...tm().featureUi[id], sels: rename(tm().featureUi[id].sels, false) };
   }
 }
 
@@ -1080,7 +1085,7 @@ const server = http.createServer(async (req, res) => {
         const info = await bridge.execute('timeline.inspect', { feature: body.feature });
         const d = await bridge.inspect(false);
         const idx = (d?.timeline || []).findIndex((t) => t.id === info?.id);
-        return { info, position: idx >= 0 ? idx + 1 : null, featurePos: idx >= 0 ? idx + 1 : null, ui: tm().featureUi[info?.id] || null };
+        return { info, position: idx >= 0 ? idx + 1 : null, featurePos: idx >= 0 ? idx + 1 : null, ui: tm().featureUi[info?.id] || null, sig: tm().sig[info?.id] || null };
       });
       // A face-based extrude owns a helper sketch right before it: roll back past that too.
       if (data.position != null && data.info?.definition?.profiles?.type === 'linked_faces') data.position -= 1;
@@ -1118,6 +1123,7 @@ const server = http.createServer(async (req, res) => {
           fs.mkdirSync(UPLOAD_DIR, { recursive: true });
         }
         if (id != null && body.ui) tm().featureUi[id] = body.ui;
+        if (id != null && body.sig) tm().sig[id] = body.sig;
         for (const sid of (body.consumes || []).map(Number)) {
           if (tm().hiddenSketches.has(sid)) continue;
           tm().hiddenSketches.add(sid);
@@ -1126,7 +1132,7 @@ const server = http.createServer(async (req, res) => {
         if (id != null) await nameParts(id, (before?.bodies || []).map((b) => b.name));
         syncedPreviewKey = null;
         const state = await collectFullState();
-        noteGesture('feature', `feature-${Date.now()}`, depth, state.doc.undo);
+        noteGesture('feature', body.gesture || `feature-${Date.now()}`, depth, state.doc.undo);
         return { result: { ...result, feature: id }, state };
       });
       broadcast({ type: 'state', state: outcome.state });

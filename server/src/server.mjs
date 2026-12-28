@@ -648,7 +648,7 @@ async function travel(way) {
       if (now === before && i < list.length - 1) continue;
       if (now === before) break;
       tab.to = entry.id;
-      tab.ahead = way < 0 ? [...trail.slice(trail.indexOf(entry) + 1).map((e) => e.id), ...ahead] : ahead.slice(ahead.indexOf(entry.id) + 1);
+      tab.ahead = way < 0 ? [trail.at(-1).id, ...ahead] : ahead.slice(ahead.indexOf(entry.id) + 1);
       tab.unsaved = true;
       return true;
     }
@@ -2583,8 +2583,17 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: 'Missing command id' });
       }
       const outcome = await bridge.runSerial(async () => {
-        tellOf(command, params);
         const depth = tm().undoDepth;
+        const way = { 'edit.undo': -1, 'edit.redo': 1 }[command];
+        if (way && tm().adopted.at(-1)?.[0] !== depth) {
+          const design = await bridge.inspect();
+          if (!design?.[way < 0 ? 'undo' : 'redo']) {
+            if (!canTravel(way, design) || !(await travel(way))) throw new Error(`Nothing to ${way < 0 ? 'undo' : 'redo'}.`);
+            tellOf(command, params);
+            return { result: {}, state: await collectFullState() };
+          }
+        }
+        tellOf(command, params);
         if (command === 'material.assign') {
           await bringMaterial(params.material);
           body.gesture ||= `material-${Date.now()}`;
@@ -2594,16 +2603,6 @@ const server = http.createServer(async (req, res) => {
           const [, sid, ids] = adopted;
           tm().used[sid] = (tm().used[sid] || []).filter((id) => !ids.includes(id));
           return { result: {}, state: await collectFullState() };
-        }
-        if (/^edit\.(undo|redo)$/.test(command)) {
-          const design = await bridge.inspect();
-          const way = command === 'edit.undo' ? -1 : 1;
-          if (!design?.[way < 0 ? 'undo' : 'redo'] && canTravel(way, design)) {
-            const went = await travel(way);
-            if (went) tellOf(command, params);
-            else told.delete(way < 0 ? 'Undo' : 'Redo');
-            return { result: {}, state: await collectFullState() };
-          }
         }
         // Parts of a feature come and go with it.
         if (/^timeline\.(delete|suppress|group|move_many)$/.test(command)) {

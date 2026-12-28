@@ -356,6 +356,7 @@ export class StudioScene {
         this.add('bodies', lift(fatLines(m.outline, line, { clip: this.clip, order: 4, opacity: opacity < 1 ? Math.max(0.35, opacity) : 1 })));
         this.silhouetteModels.push({ m, edge: line });
       }
+      if (style !== 'wireframe') this.add('bodies', lift(fatLines(m.threads, edge, { clip: this.clip, order: 4, width: 1, opacity: 0.5 * opacity })));
     }
     this.lastQ.set(9, 9, 9, 9);
   }

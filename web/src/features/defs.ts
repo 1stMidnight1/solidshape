@@ -569,7 +569,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     icon: 'hole',
     defaults: {
       standard: 'metric', style: 'simple', type: 'drilled', tap: 'straight', threadClass: false, size: '5', dia: '5 mm', start: 'part', end: 'blind', flip: false, depth: '12 mm',
-      bolt: 'M5', fit: 'close', pitch: '0.8', tapAll: true, tapDepth: '10 mm', tip: '118 deg', cbDia: '10 mm', cbDepth: '5 mm', csDia: '10 mm', csAngle: '90 deg',
+      bolt: 'M5', fit: 'close', pitch: '0.8', cls: '6H', tapAll: true, tapDepth: '10 mm', tip: '118 deg', cbDia: '10 mm', cbDepth: '5 mm', csDia: '10 mm', csAngle: '90 deg',
     },
     autoTitle: (v) => {
       const mm = (t: string) => String(t).replace(/\s+/g, ' ').trim();
@@ -585,22 +585,22 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         t: 'select', key: 'type', label: 'Hole type', right: true,
         options: [
           { id: 'drilled', label: 'Drilled' },
-          { id: 'clearance', label: 'Clearance', off: v.standard === 'inch' ? 'Metric sizes only for now' : undefined },
-          { id: 'tapped', label: 'Tapped', off: v.standard === 'inch' ? 'Metric sizes only for now' : undefined },
+          { id: 'clearance', label: 'Clearance' },
+          { id: 'tapped', label: 'Tapped' },
         ],
       },
       ...(v.type === 'drilled'
         ? ([{ t: 'select', key: 'size', label: 'Drill size', right: true, options: DRILLS[v.standard === 'inch' ? 'inch' : 'metric'] }] as Field[])
         : v.type === 'clearance'
         ? ([
-            { t: 'select', key: 'bolt', label: 'Size', right: true, options: BOLTS },
-            { t: 'select', key: 'fit', label: 'Fastener fit', right: true, options: [{ id: 'close', label: 'Close' }, { id: 'normal', label: 'Normal' }, { id: 'loose', label: 'Loose' }] },
+            { t: 'select', key: 'bolt', label: 'Size', right: true, options: boltsFor(v) },
+            { t: 'select', key: 'fit', label: 'Fastener fit', right: true, options: fitsFor(v) },
           ] as Field[])
         : ([
-            { t: 'select', key: 'tap', label: 'Tap type', right: true, options: [{ id: 'straight', label: 'Straight tap' }, { id: 'tapered', label: 'Tapered pipe tap', off: 'Planned' }] },
-            { t: 'select', key: 'bolt', label: 'Size', right: true, options: BOLTS },
-            { t: 'select', key: 'pitch', label: 'Pitch', right: true, options: (METRIC[v.bolt] ?? METRIC.M5).pitch.map((p, i) => ({ id: String(p), label: `${p.toFixed(2)} mm (${i ? 'Fine' : 'Coarse'})` })) },
-            { t: 'check', key: 'threadClass', label: 'Thread class', off: 'Planned', expand: true },
+            { t: 'select', key: 'tap', label: 'Tap type', right: true, options: [{ id: 'straight', label: 'Straight tap' }, ...(v.standard === 'inch' ? [{ id: 'tapered', label: 'Tapered pipe tap' }] : [])] },
+            { t: 'select', key: 'bolt', label: 'Size', right: true, options: boltsFor(v) },
+            { t: 'select', key: 'pitch', label: v.standard === 'inch' ? 'Threads/inch' : 'Pitch', right: true, options: pitchesFor(v) },
+            ...(isPipe(v) ? [] : [{ t: 'check', key: 'threadClass', label: 'Thread class', expand: true, kids: [{ t: 'select', key: 'cls', label: 'Class', right: true, options: classesFor(v) }] }]),
           ] as Field[])),
       { t: 'num', key: 'dia', label: v.type === 'tapped' ? 'Tap drill diameter' : 'Hole diameter', unit: 'mm', plusMinus: true, icon: v.type === 'tapped' ? 'holeTap' : 'holeDiameter' },
       ...(v.style === 'counterbore' ? ([{ t: 'num', key: 'cbDia', label: 'Counterbore diameter', unit: 'mm', plusMinus: true, icon: 'cboreDiameter' }, { t: 'num', key: 'cbDepth', label: 'Counterbore depth', unit: 'mm', plusMinus: true, icon: 'cboreDepth' }] as Field[]) : []),
@@ -632,7 +632,9 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         if (!s.to?.length) return null;
         params.to = endOn(s.to[0], c);
       }
-      if (v.type === 'tapped') Object.assign(params, { thread: threadName(v), ...(v.tapAll ? {} : { thread_depth: v.tapDepth }) });
+      if (v.type === 'tapped') Object.assign(params, { thread: threadName(v), ...(v.threadClass && !isPipe(v) ? { thread_class: v.cls } : {}), ...(v.tapAll ? {} : { thread_depth: v.tapDepth }) });
+      // The drill that belongs to an inch thread is the engine's own.
+      if (v.type === 'tapped' && v.standard === 'inch' && Math.abs(approx(v.dia, c, 0) - tapDrill(v)) < 1e-6) delete params.diameter;
       if (v.end === 'blind') Object.assign(params, { depth: v.depth, type: v.style === 'simple' ? 'drilled' : v.style, tip_angle: v.tip });
       else if (v.style !== 'simple') params.type = v.style;
       if (v.style === 'counterbore') Object.assign(params, { cb_diameter: v.cbDia, cb_depth: v.cbDepth });
@@ -1201,15 +1203,74 @@ const METRIC: Record<string, { hole: number[]; pitch: number[]; drill: number[] 
   M24: { hole: [25, 26, 28], pitch: [3, 2], drill: [21, 22] },
 };
 const BOLTS: Option[] = Object.keys(METRIC).map((id) => ({ id, label: id }));
-const threadName = (v: Values, digits = 0) => `${v.bolt}x${digits ? Number(v.pitch).toFixed(digits) : Number(v.pitch)}`;
+/** Inch screws: threads per inch, coarse then fine, and their tap drills. */
+const INCH: Record<string, { tpi: number[]; drill: number[] }> = {
+  '#1': { tpi: [64, 72], drill: [1.5113, 1.5113] }, '#2': { tpi: [56, 64], drill: [1.778, 1.778] }, '#3': { tpi: [48, 56], drill: [1.9939, 2.0828] },
+  '#4': { tpi: [40, 48], drill: [2.2606, 2.3749] }, '#5': { tpi: [40, 44], drill: [2.5781, 2.6416] }, '#6': { tpi: [32, 40], drill: [2.7051, 2.8702] },
+  '#8': { tpi: [32, 36], drill: [3.4544, 3.4544] }, '#10': { tpi: [24, 32], drill: [3.7973, 4.0386] }, '#12': { tpi: [24, 28], drill: [4.4958, 4.6228] },
+  '1/4': { tpi: [20, 28], drill: [5.1054, 5.4102] }, '5/16': { tpi: [18, 24], drill: [6.5278, 6.9088] }, '3/8': { tpi: [16, 24], drill: [7.9375, 8.4328] },
+  '7/16': { tpi: [14, 20], drill: [9.1288, 9.9212] }, '1/2': { tpi: [13, 20], drill: [10.7163, 11.5087] }, '9/16': { tpi: [12, 18], drill: [12.3038, 12.8575] },
+  '5/8': { tpi: [11, 18], drill: [13.4925, 14.445] }, '3/4': { tpi: [10, 16], drill: [16.6675, 17.4625] }, '7/8': { tpi: [9, 14], drill: [19.4462, 20.381] },
+  '1': { tpi: [8, 12], drill: [22.225, 23.4163] }, '1 1/8': { tpi: [7, 12], drill: [25.0038, 26.5913] }, '1 1/4': { tpi: [7, 12], drill: [27.7825, 29.7663] },
+  '1 3/8': { tpi: [6, 12], drill: [30.9575, 32.9413] }, '1 1/2': { tpi: [6, 12], drill: [33.7337, 36.1163] },
+};
+/** Tapered pipe threads (NPT). */
+const PIPE: Record<string, { tpi: number[]; drill: number[] }> = {
+  '1/16': { tpi: [27], drill: [5.975] }, '1/8': { tpi: [27], drill: [8.318] }, '1/4': { tpi: [18], drill: [10.721] }, '3/8': { tpi: [18], drill: [14.15] },
+  '1/2': { tpi: [14], drill: [17.473] }, '3/4': { tpi: [14], drill: [22.8] }, '1': { tpi: [11.5], drill: [28.61] }, '1 1/4': { tpi: [11.5], drill: [37.329] },
+  '1 1/2': { tpi: [11.5], drill: [43.372] }, '2': { tpi: [11.5], drill: [55.357] }, '2 1/2': { tpi: [8], drill: [65.813] }, '3': { tpi: [8], drill: [81.623] }, '4': { tpi: [8], drill: [106.829] },
+};
+/** Clearance holes in inches: close, free, then ASME B18.2.8 close, normal and loose where it lists the size. */
+const CLEAR: Record<string, number[]> = {
+  '#1': [0.076, 0.081, 0.081, 0.089, 0.104], '#2': [0.089, 0.096, 0.094, 0.102, 0.116], '#3': [0.104, 0.11, 0.106, 0.116, 0.128], '#4': [0.116, 0.1285, 0.12, 0.128, 0.144],
+  '#5': [0.1285, 0.136, 0.141, 0.156, 0.172], '#6': [0.144, 0.1495, 0.154, 0.17, 0.185], '#8': [0.1695, 0.177, 0.18, 0.194, 0.213], '#10': [0.196, 0.201, 0.206, 0.221, 0.238],
+  '#12': [0.221, 0.228], '1/4': [0.257, 0.266, 0.266, 0.281, 0.297], '5/16': [0.323, 0.332, 0.328, 0.344, 0.359], '3/8': [0.386, 0.397, 0.391, 0.406, 0.422],
+  '7/16': [0.4531, 0.4687, 0.453, 0.469, 0.484], '1/2': [0.5156, 0.5312, 0.531, 0.562, 0.609], '9/16': [0.5781, 0.5938], '5/8': [0.6406, 0.6562, 0.656, 0.688, 0.734],
+  '11/16': [0.7031, 0.7188], '3/4': [0.7656, 0.7812, 0.781, 0.812, 0.906], '13/16': [0.8281, 0.8438], '7/8': [0.8906, 0.9062, 0.906, 0.938, 1.031], '15/16': [0.9531, 0.9688],
+  '1': [1.0156, 1.0313, 1.031, 1.094, 1.156], '1 1/8': [1.1406, 1.1562, 1.156, 1.219, 1.312], '1 1/4': [1.2656, 1.2812, 1.281, 1.344, 1.438],
+  '1 3/8': [1.3906, 1.4062, 1.438, 1.5, 1.609], '1 1/2': [1.5156, 1.5312, 1.562, 1.625, 1.734],
+};
+const FITS: Option[] = [{ id: 'close', label: 'Close' }, { id: 'free', label: 'Free' }, { id: 'aclose', label: 'Close (ASME)' }, { id: 'anormal', label: 'Normal (ASME)' }, { id: 'aloose', label: 'Loose (ASME)' }];
+const isPipe = (v: Values) => v.standard === 'inch' && v.tap === 'tapered';
+const tapsOf = (v: Values) => (isPipe(v) ? PIPE : INCH);
+const boltsFor = (v: Values): Option[] => (v.standard === 'inch' ? Object.keys(v.type === 'clearance' ? CLEAR : tapsOf(v)).map((id) => ({ id, label: id })) : BOLTS);
+const fitsFor = (v: Values): Option[] => (v.standard === 'inch' ? FITS.slice(0, CLEAR[v.bolt]?.length ?? 2) : [{ id: 'close', label: 'Close' }, { id: 'normal', label: 'Normal' }, { id: 'loose', label: 'Loose' }]);
+const pitchesFor = (v: Values): Option[] =>
+  v.standard === 'inch'
+    ? (tapsOf(v)[v.bolt]?.tpi ?? []).map((n, i) => ({ id: String(n), label: `${n} tpi${isPipe(v) ? '' : i ? ' (UNF)' : ' (UNC)'}` }))
+    : (METRIC[v.bolt] ?? METRIC.M5).pitch.map((p, i) => ({ id: String(p), label: `${p.toFixed(2)} mm (${i ? 'Fine' : 'Coarse'})` }));
+const classesFor = (v: Values): Option[] =>
+  (v.standard === 'inch' ? (/^#/.test(v.bolt) ? ['2B', '3B'] : ['1B', '2B', '3B']) : Number(v.bolt.slice(1)) < 3 ? ['4H', '5G', '5H', '6G', '6H'] : ['4H', '5G', '5H', '6G', '6H', '7G', '7H']).map((id) => ({ id, label: id }));
+const tapDrill = (v: Values) => {
+  const t = tapsOf(v)[v.bolt];
+  return t ? t.drill[Math.max(0, t.tpi.indexOf(Number(v.pitch)))] : 0;
+};
+const threadName = (v: Values, digits = 0) => (v.standard === 'inch' ? inchThread(v) : `${v.bolt}x${digits ? Number(v.pitch).toFixed(digits) : Number(v.pitch)}`);
+const inchThread = (v: Values) => `${String(v.bolt).replace(' ', '-')}-${v.pitch} ${isPipe(v) ? 'NPT' : INCH[v.bolt]?.tpi[0] === Number(v.pitch) ? 'UNC' : 'UNF'}`;
 /** The diameter that follows from the chosen kind and size of hole. */
 export function holeSize(v: Values, changed: string): Values {
-  if (changed === 'standard') return v.standard === 'inch' ? { type: 'drilled', size: '1/4', dia: '6.35 mm' } : { size: '5', dia: '5 mm' };
+  if (changed === 'standard') {
+    const inch = v.standard === 'inch';
+    const fresh = { ...v, size: inch ? '1/4' : '5', bolt: inch ? '1/4' : 'M5', pitch: inch ? '20' : '0.8', fit: 'close', cls: inch ? '2B' : '6H', tap: 'straight' };
+    return { size: fresh.size, bolt: fresh.bolt, pitch: fresh.pitch, fit: fresh.fit, cls: fresh.cls, tap: fresh.tap, ...holeSize(fresh, 'type') };
+  }
   if (v.type === 'drilled') return { dia: drillDiameter(String(v.size)) };
+  if (v.standard === 'inch') {
+    const list = v.type === 'clearance' ? CLEAR : tapsOf(v);
+    const now: Values = { ...v, bolt: list[v.bolt] ? v.bolt : '1/4' };
+    if (v.type === 'clearance') {
+      const at = Math.max(0, fitsFor(now).findIndex((f) => f.id === v.fit));
+      return { bolt: now.bolt, fit: FITS[at].id, dia: `${round(CLEAR[now.bolt][at] * 25.4, 3)} mm` };
+    }
+    const tpi = tapsOf(v)[now.bolt].tpi;
+    now.pitch = String(tpi.includes(Number(v.pitch)) ? v.pitch : tpi[0]);
+    const kinds = classesFor(now).map((k) => k.id);
+    return { bolt: now.bolt, pitch: now.pitch, cls: kinds.includes(v.cls) ? v.cls : '2B', dia: `${tapDrill(now)} mm` };
+  }
   const m = METRIC[v.bolt] ?? METRIC.M5;
   if (v.type === 'clearance') return { dia: `${m.hole[['close', 'normal', 'loose'].indexOf(v.fit)] ?? m.hole[0]} mm` };
   const pitch = m.pitch.includes(Number(v.pitch)) ? Number(v.pitch) : m.pitch[0];
-  return { pitch: String(pitch), dia: `${m.drill[m.pitch.indexOf(pitch)]} mm` };
+  return { pitch: String(pitch), ...(classesFor(v).some((k) => k.id === v.cls) ? {} : { cls: '6H' }), dia: `${m.drill[m.pitch.indexOf(pitch)]} mm` };
 }
 /** A drill size as a diameter expression. */
 function drillDiameter(size: string): string {

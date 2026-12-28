@@ -22,6 +22,7 @@ export interface BodyModel {
   edges: EdgeModel[];
   /** Every visible edge as segment pairs. */
   outline: number[];
+  threads: number[];
   verts: THREE.Vector3[];
   box: THREE.Box3;
 }
@@ -40,6 +41,31 @@ export function splitTopLevel(name: string): string[] {
   }
   parts.push(name.slice(start));
   return parts;
+}
+
+/** The crest of a thread, as a line wound round the face it stands on. */
+function threadLine(t: NonNullable<BodySnapshot['threads']>[number]): number[] {
+  const TURN = 32;
+  const axis = toThree(t.axis).normalize();
+  const x = new THREE.Vector3(Math.abs(axis.x) < 0.9 ? 1 : 0, Math.abs(axis.x) < 0.9 ? 0 : 1, 0).cross(axis).normalize();
+  const y = axis.clone().cross(x).multiplyScalar(t.hand === 'left' ? -1 : 1);
+  const o = toThree(t.axis_point);
+  const [from, long] = [Math.min(t.start, t.end), Math.abs(t.end - t.start)];
+  const n = Math.min(Math.floor((long / t.pitch) * TURN), 400 * TURN);
+  // Clear of the flat facets the face is drawn with.
+  const r = t.radius * (t.internal ? 0.985 : 1.004);
+  const at = (i: number) => {
+    const a = (i / TURN) * Math.PI * 2;
+    return o.clone().addScaledVector(axis, from + (i / TURN) * t.pitch).addScaledVector(x, r * Math.cos(a)).addScaledVector(y, r * Math.sin(a));
+  };
+  const out: number[] = [];
+  let p = at(0);
+  for (let i = 1; i <= n; i++) {
+    const q = at(i);
+    out.push(p.x, p.y, p.z, q.x, q.y, q.z);
+    p = q;
+  }
+  return out;
 }
 
 const cache = new WeakMap<BodySnapshot, BodyModel>();
@@ -127,6 +153,7 @@ export function bodyModel(snap: BodySnapshot): BodyModel {
 
   const model: BodyModel = {
     snap,
+    threads: (snap.threads || []).flatMap(threadLine),
     geometry,
     faceOf,
     faces,

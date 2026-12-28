@@ -275,10 +275,20 @@ async function readPendingMeta(tab) {
   tab.meta = unpackTabMeta(saved?.metadata?.[UI_METADATA_KEY]);
 }
 
+/** A thread that is only noted stands on a face that is still round; a modelled one has replaced it. */
+const isCut = ({ cylinder: c }, t) => {
+  if (!c || Math.abs(c.radius - t.radius) > 1e-3 * t.radius) return false;
+  const off = t.axis_point.map((x, k) => x - c.origin[k]);
+  const along = off.reduce((n, x, k) => n + x * t.axis[k], 0);
+  return Math.hypot(...off.map((x, k) => x - along * t.axis[k])) < 1e-3;
+};
+
 async function snapshotBodiesFrom(targetBridge, includeHidden = false) {
   const design = await targetBridge.inspect(true);
   const bodyEntries = Array.isArray(design?.bodies) ? design.bodies : [];
   const bodies = [];
+  const threaded = bodyEntries.length && design.timeline?.some((t) => /thread|hole/i.test(`${t.kind} ${t.type} ${t.command}`));
+  const threads = threaded ? (await targetBridge.execute('model.threads', {}).catch(() => null))?.threads || [] : [];
   for (const b of bodyEntries) {
     const name = typeof b === 'string' ? b : b.name;
     if (!name) continue;
@@ -307,6 +317,7 @@ async function snapshotBodiesFrom(targetBridge, includeHidden = false) {
         triFaceIds: geo.triFaceIds,
         edgeSegments: geo.edgeSegments,
         edgePolylines: geo.edgePolylines,
+        threads: threads.filter((t) => t.body === name && faces.some((f) => isCut(f, t))),
       });
     } catch {
       bodies.push({

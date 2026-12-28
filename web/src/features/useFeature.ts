@@ -237,7 +237,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         const touched = new Set(s.touched).add(key);
         // A cut goes into the material, so choosing Remove turns the arrow round until the user turns it back.
         if (key === 'op' && s.kind === 'extrude' && !touched.has('flip')) values.flip = value === 'remove' || value === 'intersect';
-        if (s.kind === 'hole' && ['standard', 'type', 'size', 'bolt', 'fit', 'pitch'].includes(key)) Object.assign(values, holeSize(values, key));
+        if (s.kind === 'hole' && ['standard', 'type', 'size', 'bolt', 'fit', 'pitch', 'tap'].includes(key)) Object.assign(values, holeSize(values, key));
         const had = boxFields(FEATURES[s.kind]!.fields(s.values, s.sels, ctx), s.values);
         const fs = boxFields(FEATURES[s.kind]!.fields(values, s.sels, ctx), values);
         // A box that now asks for something else lets go of what it held.

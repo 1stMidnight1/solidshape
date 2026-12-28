@@ -57,6 +57,8 @@ export interface BodySnapshot {
   triFaceIds: number[];
   edgeSegments: [Vec3, Vec3, number, number][];
   edgePolylines: EdgePolyline[];
+  /** Threads that are noted on a round face, not cut into it. */
+  threads?: Array<{ designation: string; radius: number; pitch: number; internal: boolean; hand: string; starts: number; axis_point: Vec3; axis: Vec3; start: number; end: number }>;
 }
 
 export interface TimelineItem {

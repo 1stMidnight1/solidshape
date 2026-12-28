@@ -637,30 +637,45 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes) 
   const marks = twin.marks(br, design);
   const { makers, threads } = await makersOf(br, design, marks);
   // Parts go by the features they come from and their place among those with the same ones, since names change.
-  const count = new Map();
   const keyOf = (made, own, at, marked) => JSON.stringify([metaState.activeTabId, made.map(marked), at, own]);
+  const taken = br === bridge ? twin.taken : null;
   const found = new Map();
-  const open = [];
-  for (const name of names) {
-    const made = makers.get(name);
-    const own = threads.filter((t) => t.body === name).map(({ body, ...t }) => t);
-    if (!made?.length) {
-      open.push({ name, key: null, threads: own });
-      continue;
+  let open = [];
+  const look = () => {
+    const count = new Map();
+    open = [];
+    for (const name of names) {
+      const made = makers.get(name);
+      const own = threads.filter((t) => t.body === name).map(({ body, ...t }) => t);
+      if (!made?.length) {
+        open.push({ name, key: null, threads: own });
+        continue;
+      }
+      const at = count.get(made.join()) ?? 0;
+      count.set(made.join(), at + 1);
+      const key = keyOf(made, own, at, (id) => marks.get(id));
+      let known = findShape(key);
+      // The preview before this change has read it already.
+      const mine = taken && made.includes(taken.first);
+      if (!known && mine) {
+        known = findShape(keyOf(made, own, at, (id) => (id === taken.first ? taken.mark : marks.get(id))));
+        if (known) keepShape(key, known);
+      }
+      if (known) found.set(name, known);
+      else open.push({ name, key, threads: own, mine });
     }
-    const at = count.get(made.join()) ?? 0;
-    count.set(made.join(), at + 1);
-    const key = keyOf(made, own, at, (id) => marks.get(id));
-    let known = findShape(key);
-    // The preview before this change has read it already.
-    if (!known && br === bridge && made.includes(twin.taken?.first)) {
-      known = findShape(keyOf(made, own, at, (id) => (id === twin.taken.first ? twin.taken.mark : marks.get(id))));
-      if (known) keepShape(key, known);
-    }
-    if (known) found.set(name, known);
-    else open.push({ name, key, threads: own });
+  };
+  look();
+  // It is still being read.
+  if (reading && open.some((b) => b.mine)) {
+    await reading.catch(() => {});
+    look();
   }
-  if (open.length) for (const b of await read(br, open)) found.set(b.name, b);
+  // Both engines have the new parts then, so each reads half of them.
+  const half = open.filter((b) => b.mine).slice(0, open.length >> 1);
+  const rest = open.filter((b) => !half.includes(b));
+  const parts = await Promise.all([rest.length ? read(br, rest) : [], half.length ? previewBridge.runSerial(() => read(previewBridge, half)).catch(() => read(br, half)) : []]);
+  for (const b of parts.flat()) found.set(b.name, b);
   return { design, bodies: names.map((name) => ({ ...found.get(name), name, visible: includeHidden || isShown(name, alone), ...lookOf(name) })) };
 }
 
@@ -1539,11 +1554,13 @@ const guess = (of) => (likely.get(of) || []).map((body) => ['model.mesh', { body
 const noteLikely = (of, r) => likely.set(of, [...(r?.created_bodies || []), ...(r?.changed_bodies || [])]);
 
 /** The parts of the preview that is standing, with their real faces and edges. Taking them over is quick then. */
+let reading = null;
 async function finePreview() {
   const mine = previewSeq;
   return twin.use(async () => {
     if (mine !== previewSeq || !twin.standing) return { stale: true };
-    const { bodies } = await snapshotBodiesFrom(previewBridge, true);
+    reading = snapshotBodiesFrom(previewBridge, true);
+    const { bodies } = await reading.finally(() => (reading = null));
     return mine === previewSeq ? { bodies } : { stale: true };
   }, { keep: true, reads: true });
 }
@@ -2404,12 +2421,22 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+/** The script of the page as it is built now. A window that runs another one loads itself again. */
+function builtScript() {
+  try {
+    return fs.readFileSync(path.join(WEB_DIST, 'index.html'), 'utf8').match(/\/assets\/index-[^"]+\.js/)?.[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 const wss = new WebSocketServer({ server, path: '/ws', perMessageDeflate: { threshold: 2048, zlibDeflateOptions: { level: 3 } } });
 wss.on('connection', async (ws, req) => {
   ws.browser = new URL(req.url, 'http://localhost').searchParams.get('browser');
   ws.near = isNear(req);
   wsClients.add(ws);
   ws.on('close', () => (wsClients.delete(ws), forgetBrowser(ws.browser)));
+  ws.send(JSON.stringify({ type: 'build', text: builtScript() }));
   try {
     const state = await bridge.runSerial(() => collectFullState());
     ws.send(encode({ type: 'state', state }, ws.browser), { compress: !ws.near });

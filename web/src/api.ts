@@ -245,6 +245,13 @@ export function onServer(fn: (m: ServerMessage) => void): () => void {
   return () => void listeners.delete(fn);
 }
 
+/** After an update the host may no longer understand an old page, so the page loads itself again, once. */
+function renew(script: string | null) {
+  if (!import.meta.env.PROD || !script || import.meta.url.endsWith(script) || sessionStorage.getItem('solidshape.renewed') === script) return;
+  sessionStorage.setItem('solidshape.renewed', script);
+  window.location.reload();
+}
+
 export function connectWebSocket(
   onState: (state: AppState) => void,
   onStatus: (connected: boolean) => void
@@ -263,6 +270,7 @@ export function connectWebSocket(
       try {
         const msg = await unpack(JSON.parse(ev.data));
         if (msg.type === 'state' && msg.state) onState(msg.state);
+        else if (msg.type === 'build') renew(msg.text);
         else for (const fn of listeners) fn(msg);
       } catch {
         // ignore malformed frame

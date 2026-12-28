@@ -150,7 +150,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
           if (mine !== seq.current || running.current) return;
           const f = await api.finePreview().catch(() => null);
           if (f?.bodies && mine === seq.current) setPreview((p) => (p === shown ? { ...shown, bodies: named(f.bodies) } : p));
-        }, 90);
+        }, 50);
       } catch (e) {
         if (mine === seq.current) setPreview({ ok: false, error: (e as Error).message });
       }

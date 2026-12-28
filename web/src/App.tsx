@@ -359,6 +359,7 @@ export const App: React.FC = () => {
     if (inSketch) return;
     setMoving(false);
     setConstraint(null);
+    setConstruction(false);
     setTool('select');
   }, [inSketch]);
 

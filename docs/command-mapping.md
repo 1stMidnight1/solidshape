@@ -1,7 +1,7 @@
 # Onshape tools and the SolidCraft commands behind them
 
 Every tool of Onshape's Part Studio, what SolidShape runs for it, and what SolidCraft 0.75.0 cannot do.
-Greyed-out entries stay visible in the menus and say why in their tooltip.
+Greyed-out entries stay visible in the menus and say why in their tooltip; [greyed-out-options.md](greyed-out-options.md) lists them all.
 
 ## Part tools
 
@@ -13,7 +13,7 @@ Greyed-out entries stay visible in the menus and say why in their tooltip.
 | Thicken | `surface.thicken` | |
 | Enclose | `surface.stitch`, or `solid.box` cut down with `solid.split_body` | Also with planes and flat faces |
 | Fillet | `solid.fillet` | Edge and full round, asymmetric, variable |
-| Face blend | `solid.fillet` between two faces | |
+| Face blend | `solid.fillet`, `solid.chamfer` between two faces; `surface.fillet`, `surface.chamfer` between surfaces | |
 | Chamfer, Draft, Rib, Shell | `solid.*` | |
 | Body draft | `solid.parting_draft` | |
 | Hole | `solid.hole` | Drilled, clearance and tapped, metric and inch, pipe taps, thread classes |
@@ -32,6 +32,7 @@ Greyed-out entries stay visible in the menus and say why in their tooltip.
 | Variable | `parameters.*` | `#name` works in every number field |
 | Frame, Frame trim, Gusset, End cap | `frame.*` | |
 | Sheet metal model, Flange, Hem, Tab, Bend, Jog | `sheet.*` | |
+| Corner break | `solid.fillet`, `solid.chamfer` on the corners of the sheet | The part still unfolds |
 
 Features that SolidShape works out from picked geometry (curves in space, Transform, Move face, planes and
 others) are worked out again when something earlier in the list changes.
@@ -61,13 +62,11 @@ others) are worked out again when something earlier in the list changes.
 2. DWG files (DXF and SVG work)
 3. The Flow (G3) constraint
 4. Constrained surface and Edit curve
-5. Derived, Query variable, Composite part and Tag
-6. Cut list for frames
-7. Sheet metal: Form, Loft, Make joint, Corner, Bend relief, Corner break, Finish sheet metal model
-8. PEM hardware in the hole dialog
-9. Model-based definition
-10. Cloud collaboration: comments, sharing, branches
+5. PEM hardware in the hole dialog
+6. Model-based definition
+7. Cloud collaboration: comments, sharing, branches
 
 ## Not built yet
 
-SolidCraft supports these, SolidShape does not offer them yet: assemblies, drawings and configurations.
+SolidCraft has these or something close: assemblies, drawings, configurations, Derived, Query variable, Composite part,
+Tag, Cut list, and in sheet metal Form, Loft, Make joint, Corner and Bend relief.

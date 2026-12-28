@@ -66,7 +66,7 @@ function iconOf(t: TimelineItem): string {
 /** What clicking a feature row selects. */
 export function rowItem(t: TimelineItem): SelectionItem {
   if (isPlane(t)) return planeItem(t.name);
-  if (isSketch(t) || isCurve(t)) return { kind: 'sketch', id: String(t.id), label: t.name, sketch: t.id, feature: t.id };
+  if (isSketch(t) || isCurve(t)) return { kind: 'sketch', id: String(t.id), label: t.name, sketch: t.id, feature: t.id, ...(isCurve(t) ? { space: true } : {}) };
   return { kind: 'feature', id: t.name, label: t.name, feature: t.id };
 }
 

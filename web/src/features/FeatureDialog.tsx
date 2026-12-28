@@ -230,7 +230,7 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
             disabled={Boolean(x.off)}
             onChange={(e) => f.setValue(x.key, e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') void f.accept();
+              if (e.key === 'Enter') e.currentTarget.blur();
             }}
           />
         </label>

@@ -103,25 +103,54 @@ export function rayHit(b: BodySnapshot, o: Vec3, d: Vec3): Vec3 | null {
   return near === Infinity ? null : add(o, d, near);
 }
 const WAYS: Vec3[] = [[1, 0.013, 0.007], [-1, 0.011, -0.009], [0.012, 1, 0.008], [0.009, -1, -0.011], [0.007, 0.012, 1], [-0.01, 0.008, -1]];
+export interface Flat {
+  origin: Vec3;
+  normal: Vec3;
+}
+/** The room taken up by surfaces and by the corners where planes meet. */
+export function reachOf(list: BodySnapshot[], flats: Flat[]): { lo: Vec3; hi: Vec3 } {
+  const lo: Vec3 = [Infinity, Infinity, Infinity];
+  const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+  const take = (p: number[]) => p.forEach((v, k) => ((lo[k] = Math.min(lo[k], v)), (hi[k] = Math.max(hi[k], v))));
+  for (const b of list) b.positions.forEach((p) => take(p as unknown as number[]));
+  for (let i = 0; i < flats.length; i++)
+    for (let j = i + 1; j < flats.length; j++)
+      for (let k = j + 1; k < flats.length; k++) {
+        const [a, b, c] = [flats[i], flats[j], flats[k]];
+        const bc = cross(b.normal, c.normal);
+        const det = dot(a.normal, bc);
+        if (Math.abs(det) < 1e-6) continue;
+        const [ca, ab] = [cross(c.normal, a.normal), cross(a.normal, b.normal)];
+        const [da, db, dc] = [a, b, c].map((f) => dot(f.origin, f.normal));
+        take([0, 1, 2].map((n) => (bc[n] * da + ca[n] * db + ab[n] * dc) / det));
+      }
+  return { lo, hi };
+}
 /** The roomiest point that is shut in by surfaces on every side. */
-export function insidePoint(list: BodySnapshot[]): Vec3 | null {
+export function insidePoint(list: BodySnapshot[], flats: Flat[] = []): Vec3 | null {
   const tris = list.flatMap(trisOf);
-  if (!tris.length) return null;
-  const lo = [0, 1, 2].map((k) => Math.min(...tris.flatMap((t) => [t.a[k], t.b[k], t.c[k]])));
-  const hi = [0, 1, 2].map((k) => Math.max(...tris.flatMap((t) => [t.a[k], t.b[k], t.c[k]])));
+  const { lo, hi } = reachOf(list, flats);
+  if (!Number.isFinite(lo[0])) return null;
+  const hitFlat = (p: Vec3, d: Vec3, f: Flat) => {
+    const way = dot(d, f.normal);
+    const t = Math.abs(way) < 1e-9 ? -1 : dot(sub(f.origin, p), f.normal) / way;
+    return t > 1e-9 ? t : null;
+  };
   let best: { r: number; p: Vec3 } | null = null;
   const N = 9;
   for (let i = 0; i < N ** 3; i++) {
     const at = [i % N, Math.floor(i / N) % N, Math.floor(i / N / N)];
-    const p = at.map((v, k) => lo[k] + ((v + 0.5) / N) * (hi[k] - lo[k])) as Vec3;
+    // A little off the middle, so that no point lands on a surface.
+    const p = at.map((v, k) => lo[k] + ((v + 0.4713 + 0.0191 * k) / N) * (hi[k] - lo[k])) as Vec3;
     let r = Infinity;
     for (const d of WAYS) {
       let near = Infinity;
       for (const t of tris) near = Math.min(near, hits(p, d, t) ?? Infinity);
+      for (const f of flats) near = Math.min(near, hitFlat(p, d, f) ?? Infinity);
       r = Math.min(r, near);
       if (r === Infinity || (best && r <= best.r)) break;
     }
-    if (Number.isFinite(r) && (!best || r > best.r) && WAYS.every((d) => tris.some((t) => hits(p, d, t) != null))) best = { r, p };
+    if (Number.isFinite(r) && (!best || r > best.r)) best = { r, p };
   }
   return best?.p ?? null;
 }

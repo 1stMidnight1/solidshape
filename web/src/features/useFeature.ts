@@ -44,7 +44,8 @@ const boxFields = (fields: Field[], v: Values) => allFields(fields, v).filter((f
 
 export function accepts(f: Extract<Field, { t: 'box' }>, s: SelectionItem): boolean {
   const a = f.accept;
-  if (s.kind === 'sketch') return Boolean(f.whole);
+  // A curve in space has no regions and no plane.
+  if (s.kind === 'sketch') return Boolean(f.whole) && !(s.space && (a.flat || !a.kinds.some((k) => k === 'sketchCurve' || k === 'sketchPoint')));
   if (!a.kinds.includes(s.kind)) return false;
   if (s.kind === 'face') {
     if (a.planar && s.surfaceType !== 'plane') return false;
@@ -251,8 +252,18 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         // A cut goes into the material, so choosing Remove turns the arrow round until the user turns it back.
         if (key === 'op' && s.kind === 'extrude' && !touched.has('flip')) values.flip = value === 'remove' || value === 'intersect';
         if (s.kind === 'hole' && ['standard', 'type', 'size', 'bolt', 'fit', 'pitch'].includes(key)) Object.assign(values, holeSize(values, key));
-        const next = { ...s, values, touched };
+        const had = boxFields(FEATURES[s.kind]!.fields(s.values, s.sels, ctx), s.values);
         const fs = boxFields(FEATURES[s.kind]!.fields(values, s.sels, ctx), values);
+        // A box that now asks for something else lets go of what it held.
+        const sels = { ...s.sels };
+        for (const f of fs) {
+          const before = had.find((h) => h.key === f.key);
+          if (before && before.label !== f.label && sels[f.key]?.length) sels[f.key] = sels[f.key].filter((x) => accepts(f, x));
+        }
+        const next = { ...s, values, touched, sels };
+        // What a choice asks for is picked next.
+        const asked = fs.find((f) => f.key !== 'scope' && !f.optional && !sels[f.key]?.length && had.find((h) => h.key === f.key)?.label !== f.label);
+        if (asked && (sels[s.focus!]?.length || !fs.some((f) => f.key === s.focus))) return { ...next, focus: asked.key };
         const keep = fs.some((f) => f.key === s.focus);
         const empty = fs.find((f) => f.key !== 'scope' && !s.sels[f.key]?.length);
         return { ...next, focus: keep && !(empty && !['depth', 'flip'].includes(key) && !s.sels[s.focus!]?.length) ? s.focus : empty?.key ?? fs[0]?.key ?? null };

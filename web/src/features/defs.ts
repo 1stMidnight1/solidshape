@@ -579,7 +579,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     fields: (v) => [
       { t: 'tabs', key: 'standard', options: [{ id: 'inch', label: 'Inch' }, { id: 'metric', label: 'Metric' }] },
       { t: 'tabs', key: 'style', tight: true, options: [{ id: 'simple', label: 'Simple' }, { id: 'counterbore', label: 'Counterbore' }, { id: 'countersink', label: 'Countersink' }] },
-      { t: 'box', key: 'points', label: 'Sketch points to place holes', accept: { kinds: ['sketchPoint'] }, clock: true },
+      { t: 'box', key: 'points', label: 'Sketch points to place holes', accept: { kinds: ['sketchPoint'] }, clock: true, whole: true },
       { t: 'box', key: 'scope', label: 'Merge scope', accept: { kinds: ['body'] } },
       {
         t: 'select', key: 'type', label: 'Hole type', right: true,
@@ -619,7 +619,11 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       if (!pts.length) return null;
       const id = pts[0].sketch!;
       if (pts.some((p) => p.sketch !== id)) return 'All points must come from the same sketch.';
-      const refs = pts[0].kind === 'sketch' ? (detailOf(c, id)?.points || []).filter((p) => /^p\d+$/.test(String(p.id)) && !p.link).map((p) => p.id) : pts.map((p) => p.ref);
+      const d = detailOf(c, id);
+      const ends = new Set((d?.curves || []).flatMap((k) => [k.start, k.end, k.center, ...(k.points || [])]));
+      // Of a whole sketch, only the points drawn as points.
+      const refs = pts[0].kind === 'sketch' ? (d?.points || []).filter((p) => /^p\d+$/.test(String(p.id)) && !p.link && !ends.has(p.id)).map((p) => p.id) : pts.map((p) => p.ref);
+      if (!refs.length) return 'The sketch has no points of its own.';
       const params: Record<string, any> = { sketch: id, points: refs, diameter: v.dia };
       if (s.scope?.length) params.targets = bodyNames(s.scope);
       if (v.flip) params.flip = true;

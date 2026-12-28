@@ -607,7 +607,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       return curve([
         { command: 'sketch.isoparametric_curve', params: { face: f.point, body: f.body, direction: v.way === 'u' ? 'v' : 'u' } },
         ...list.map((t) => ({ command: 'sketch.isoparametric_curve', params: { face: { along: '$0', t: Math.min(0.999, Math.max(0.001, t)) }, body: f.body, direction: v.way } })),
-        { command: 'sketch.delete', params: { entities: ['$0!'] } },
+        { command: 'sketch.delete', params: { entities: ['$0*'] } },
       ]);
     },
   },

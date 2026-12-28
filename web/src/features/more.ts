@@ -29,7 +29,7 @@ import {
   type Step,
   type Values,
 } from './common';
-import { bodyOf, closes, dot, edgesOf, facesBeside, insidePoint, isSurface, pointBeside, rimOf, roundFace, size, sub } from './shape';
+import { bodyOf, closes, dot, edgesOf, facesBeside, insidePoint, isSurface, pointBeside, reachOf, rimOf, roundFace, size, sub } from './shape';
 import { frameNormal, isDrawn } from '../viewer/sketchGeom';
 import { inOrder, tracesOf } from './trace';
 
@@ -150,35 +150,40 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
     title: 'Enclose',
     icon: 'enclose',
     defaults: { op: 'new', keep: false, mergeAll: false },
-    fields: (v) => [OP_TABS, { t: 'box', key: 'seeds', label: 'Entities', accept: BODIES }, { t: 'check', key: 'keep', label: 'Keep tools' }, ...scope(v)],
+    fields: (v) => [OP_TABS, { t: 'box', key: 'seeds', label: 'Entities', accept: { kinds: ['body', 'plane', 'face'], planar: true } }, { t: 'check', key: 'keep', label: 'Keep tools' }, ...scope(v)],
     build: (v, s, c) => {
       const list = (s.seeds || []).map((x) => bodyOf(c, x.body)).filter((b): b is BodySnapshot => Boolean(b));
-      if (!list.length) return null;
-      if (list.some((b) => !isSurface(b))) return 'Pick surfaces: SolidCraft encloses the space between surfaces.';
+      const planes = (s.seeds || []).filter((x) => x.kind !== 'body');
+      const flats = planes.map((x) => flat(c, x)).filter((f): f is { origin: Vec3; normal: Vec3 } => Boolean(f));
+      if (!list.length && !flats.length) return null;
+      if (list.some((b) => !isSurface(b))) return 'Pick surfaces, planes and flat faces. Of a part, pick the faces.';
       const names = list.map((b) => b.name);
       const part = nextPart(c);
       const before: Step[] = [];
       let made: { command: string; params: Record<string, any> };
-      if (closes(list)) {
+      if (!flats.length && closes(list)) {
         // Copies are sewn, so that the surfaces can stay.
         if (v.keep) before.push({ command: 'solid.move', params: { bodies: names, translate: [0, 0, 0], copy: true } });
         made = { command: 'surface.stitch', params: { bodies: v.keep ? names.map((n) => `${n} (2)`) : names, body_name: part } };
         if (v.op === 'new') return { ...made, before, op: 'modify', consumes: [] };
         return { before: [...before, made], command: 'solid.combine', params: combine(v, s, c, part), op: 'modify', consumes: [] };
       }
-      const at = insidePoint(list);
-      if (!at) return 'These surfaces do not shut in a space.';
+      const at = insidePoint(list, flats);
+      if (!at) return 'These do not shut in a space yet.';
       // Otherwise a block around them all is cut down by every face of every surface.
-      const pts = list.flatMap((b) => b.positions);
-      const lo = [0, 1, 2].map((k) => Math.min(...pts.map((p) => p[k])) - 1);
-      const hi = [0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k])) + 1);
+      const reach = reachOf(list, flats);
+      const [lo, hi] = [reach.lo.map((x) => x - 1), reach.hi.map((x) => x + 1)];
       before.push({ command: 'solid.box', params: { length: hi[0] - lo[0], width: hi[1] - lo[1], height: hi[2] - lo[2], corner: lo, body_name: part } });
       const rest: string[] = [];
       for (const b of list) {
         for (const f of b.faces) {
-          rest.push(`${part} (${rest.length + 2})`);
+          rest.push(`${part} (1)${"'".repeat(rest.length)}`);
           before.push({ command: 'solid.split_body', params: { body: part, tool: { body: b.name, point: f.point ?? f.centroid }, keep_name_at: at } });
         }
+      }
+      for (const x of planes) {
+        rest.push(`${part} (1)${"'".repeat(rest.length)}`);
+        before.push({ command: 'solid.split_body', params: { body: part, plane: planeOrFace(c, x), keep_name_at: at } });
       }
       const gone = [...rest, ...(v.keep ? [] : names)];
       const clear = { command: 'solid.remove', params: { bodies: gone } };

@@ -810,7 +810,9 @@ async function changeFeature(id, job) {
   if (steps) {
     const old = await bridge.execute('sketch.inspect', { sketch: id });
     await bridge.execute('sketch.edit', { sketch: id });
-    const ids = [...(old.links || []).map((l) => l.id), ...(old.wires || []).filter((w) => !w.link).map((w) => w.id)];
+    // Curves taken from the model go with their link; deleting the link by its id alone leaves them.
+    if (old.links?.length) await bridge.execute('sketch.remove_link', { links: old.links.map((l) => l.id) });
+    const ids = (old.wires || []).filter((w) => !w.link).map((w) => w.id);
     if (ids.length) await bridge.execute('sketch.delete', { entities: ids });
     try {
       await drawSteps(bridge, steps);

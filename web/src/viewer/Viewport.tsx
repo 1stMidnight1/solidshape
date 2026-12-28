@@ -93,6 +93,24 @@ interface ViewportProps {
 
 const PLANE_HALF = 75;
 
+/** A list stays the same one while the things in it do, so what is drawn from it stays too. */
+function useKept<T>(next: T[]): T[] {
+  const last = useRef(next);
+  if (last.current.length !== next.length || next.some((x, i) => x !== last.current[i])) last.current = next;
+  return last.current;
+}
+
+const drawnBefore = new WeakMap<SketchDetail, SketchDraw>();
+function sketchDraw(detail: SketchDetail, id: number, name: string): SketchDraw[] {
+  const hit = drawnBefore.get(detail);
+  if (hit?.id === id && hit.name === name) return [hit];
+  const frame = sketchFrame(detail);
+  if (!frame) return [];
+  const made = { id, name, detail, basis: new Basis(frame) };
+  drawnBefore.set(detail, made);
+  return [made];
+}
+
 export const Viewport: React.FC<ViewportProps> = (props) => {
   const { rig, sketch, theme, visualStyle, selection, accept, inDialog, cut } = props;
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -104,17 +122,9 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
 
   const models = useMemo(() => props.pickBodies.filter((b) => b.visible && b.triangles.length).map(bodyModel), [props.pickBodies]);
 
-  const finished = useMemo<SketchDraw[]>(
-    () =>
-      props.sketches.flatMap((s) => {
-        const frame = sketchFrame(s.detail);
-        if (!s.detail || !frame || s.id == null) return [];
-        if (props.activeSketch && (props.activeSketch.id ?? props.activeSketch.sketch) === s.id) return [];
-        return [{ id: Number(s.id), name: String(s.name), detail: s.detail, basis: new Basis(frame) }];
-      }),
-    [props.sketches, props.activeSketch]
-  );
-  const sketches = useMemo(() => finished.filter((s) => props.shownSketches.has(s.id)), [finished, props.shownSketches]);
+  const openId = props.activeSketch && (props.activeSketch.id ?? props.activeSketch.sketch);
+  const finished = useKept(useMemo<SketchDraw[]>(() => props.sketches.flatMap((s) => (s.detail && s.id != null && s.id !== openId ? sketchDraw(s.detail, Number(s.id), String(s.name)) : [])), [props.sketches, openId]));
+  const sketches = useKept(useMemo(() => finished.filter((s) => props.shownSketches.has(s.id)), [finished, props.shownSketches]));
   const active = useMemo<SketchDraw | null>(() => {
     const d = props.activeSketch;
     const frame = sketchFrame(d);
@@ -249,7 +259,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   useEffect(() => {
     const scene = new StudioScene(canvasRef.current!, rig);
     // Lets click tests find a model point on the screen.
-    Object.assign(canvasRef.current!, { locate: (p: Vec3) => rig.project(toThree(p)) });
+    Object.assign(canvasRef.current!, { studio: scene, locate: (p: Vec3) => rig.project(toThree(p)) });
     sceneRef.current = scene;
     const size = () => {
       const r = wrapRef.current!.getBoundingClientRect();
@@ -302,10 +312,10 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   }, [active, middle, sketch, ready]);
 
   const allSketches = useMemo(() => (active ? [...finished, active] : finished), [finished, active]);
-  const profiles = useMemo(() => {
+  const profiles = useKept(useMemo(() => {
     const picked = new Set(selection.filter((s) => s.kind === 'region' || s.kind === 'sketch').map((s) => s.sketch));
     return allSketches.filter((s) => picked.has(s.id)).map((s) => s.basis);
-  }, [selection, allSketches]);
+  }, [selection, allSketches]));
   useEffect(() => {
     sceneRef.current?.setGhosts(
       props.ghosts

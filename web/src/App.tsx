@@ -1105,6 +1105,12 @@ export const App: React.FC = () => {
     return { base, bodies, ghosts, names, coming: new Set(names.filter((b) => !before.has(b.name)).map((b) => b.name)) };
   }, [state.bodies, session?.base, session, feature.preview, feature.final, feature.opacity, theme.part, finished]);
 
+  // Answers name their parts anew, also those that did not change.
+  const bodiesDrawn = useRef<BodySnapshot[]>([]);
+  bodiesDrawn.current = keepList(bodiesDrawn.current, shown.bodies, (b) => b.name);
+  const bodiesPicked = useRef<BodySnapshot[]>([]);
+  bodiesPicked.current = keepList(bodiesPicked.current, shown.base, (b) => b.name);
+
   const limit = session?.editing?.featurePos ?? Infinity;
   const posOf = useMemo(() => new Map(state.timeline.map((t) => [t.id, t.pos])), [state.timeline]);
   const picked = useMemo(() => (session ? Object.entries(session.sels).flatMap(([k, v]) => (k === 'scope' ? [] : v)) : selection), [session, selection]);
@@ -1114,11 +1120,11 @@ export const App: React.FC = () => {
     const used = new Set(session ? picked.map((m) => m.sketch) : []);
     return new Set(state.sketches.filter((s) => (posOf.get(Number(s.id)) ?? 0) < limit && (!s.hidden || used.has(Number(s.id)))).map((s) => Number(s.id)));
   }, [state.sketches, session, picked, posOf, limit]);
+  const madePlanes = useMemo(() => state.planes.filter((x) => (posOf.get(x.id) ?? 0) < limit), [state.planes, posOf, limit]);
   const planes = useMemo(() => {
-    const list = state.planes.filter((x) => (posOf.get(x.id) ?? 0) < limit);
-    if (session?.kind !== 'plane' || !feature.build?.arrow) return list;
-    return [...list, { id: -1, name: session.name, hidden: false, frame: frameAt(feature.build.arrow, session.sels.base?.[0], state) }];
-  }, [state, posOf, limit, session, feature.build]);
+    if (session?.kind !== 'plane' || !feature.build?.arrow) return madePlanes;
+    return [...madePlanes, { id: -1, name: session.name, hidden: false, frame: frameAt(feature.build.arrow, session.sels.base?.[0], state) }];
+  }, [madePlanes, session, feature.build, session?.kind === 'plane' ? state : null]);
 
   /** Rows of the feature and part lists that belong to what is lit up in the view. */
   const related = useMemo(() => {
@@ -1391,11 +1397,11 @@ export const App: React.FC = () => {
                 handle={view}
                 rig={rig}
                 sketch={sketch}
-                bodies={shown.bodies}
+                bodies={bodiesDrawn.current}
                 ghosts={shown.ghosts}
                 wires={drawn}
                 isocurves={feature.preview?.iso}
-                pickBodies={shown.base}
+                pickBodies={bodiesPicked.current}
                 timeline={state.timeline}
                 planes={planes}
                 hiddenPlanes={state.hiddenPlanes}

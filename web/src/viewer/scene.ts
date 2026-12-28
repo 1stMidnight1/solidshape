@@ -204,11 +204,18 @@ interface LineOpts {
   covered?: boolean;
   /** Painted onto the background before the parts, so it never tints them. */
   under?: boolean;
+  /** The points belong to a part: they stay on the graphics card as long as its shape does. */
+  kept?: boolean;
 }
+const partLines = new WeakMap<number[], LineSegmentsGeometry>();
 function fatLines(pos: number[], color: string, o: LineOpts = {}): LineSegments2 | null {
   if (!pos.length) return null;
-  const geo = new LineSegmentsGeometry();
-  geo.setPositions(pos);
+  let geo = o.kept ? partLines.get(pos) : undefined;
+  if (!geo) {
+    geo = new LineSegmentsGeometry();
+    geo.setPositions(pos);
+    if (o.kept) partLines.set(pos, geo);
+  }
   const mat = new LineMaterial({
     color: new THREE.Color(color),
     linewidth: o.width ?? 1.3,
@@ -225,6 +232,7 @@ function fatLines(pos: number[], color: string, o: LineOpts = {}): LineSegments2
   if (o.covered) covered(mat);
   const line = new LineSegments2(geo, mat);
   if (o.dashed) line.computeLineDistances();
+  line.userData.shared = Boolean(o.kept);
   line.renderOrder = o.order ?? 5;
   line.frustumCulled = false;
   return line;
@@ -310,7 +318,16 @@ function faceBoundary(m: BodyModel, test: (face: number) => boolean): number[] {
   return out;
 }
 
-function labelTexture(text: string): { tex: THREE.CanvasTexture; w: number; h: number } {
+type Label = { tex: THREE.CanvasTexture; w: number; h: number };
+/** Names are drawn once: the outline of an open sketch is made anew with every line. */
+const labels = new Map<string, Label>();
+function labelTexture(text: string): Label {
+  const hit = labels.get(text);
+  if (hit) return hit;
+  if (labels.size > 100) {
+    for (const l of labels.values()) l.tex.dispose();
+    labels.clear();
+  }
   const k = 4;
   const c = document.createElement('canvas');
   const font = `600 ${18.5 * k}px "Open Sans", "Segoe UI", Arial, sans-serif`;
@@ -327,7 +344,9 @@ function labelTexture(text: string): { tex: THREE.CanvasTexture; w: number; h: n
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
-  return { tex, w, h };
+  const made = { tex, w, h };
+  labels.set(text, made);
+  return made;
 }
 
 let discTexture: THREE.CanvasTexture | null = null;
@@ -381,8 +400,10 @@ export class StudioScene {
   private ghostModels: Array<{ m: BodyModel; edge: string; order?: number }> = [];
   private markOutlines: Array<{ layer: string; m: BodyModel; test: (f: number) => boolean; color: string; width: number }> = [];
   private seen = -1;
+  private viewed = -1;
   private lastQ = new THREE.Quaternion(9, 9, 9, 9);
   private lastPersp = false;
+  private shaders = new WeakSet<object>();
   dirty = true;
   cut: Cut = NO_CUT;
 
@@ -416,7 +437,7 @@ export class StudioScene {
       const mesh = o as THREE.Mesh;
       if (!mesh.userData.shared) mesh.geometry?.dispose();
       const mat = mesh.material as THREE.MeshBasicMaterial | undefined;
-      mat?.map?.dispose();
+      if (!mesh.userData.named) mat?.map?.dispose();
       mat?.dispose?.();
     }
     this.dirty = true;
@@ -458,10 +479,10 @@ export class StudioScene {
       }
       if (style !== 'shaded') {
         const line = style === 'wireframe' ? color : edge;
-        this.add('bodies', lift(fatLines(m.outline, line, { clip: cutsOf(this.cut, m), order: 4, opacity: opacity < 1 ? Math.max(0.35, opacity) : 1 })));
+        this.add('bodies', lift(fatLines(m.outline, line, { kept: true, clip: cutsOf(this.cut, m), order: 4, opacity: opacity < 1 ? Math.max(0.35, opacity) : 1 })));
         this.silhouetteModels.push({ m, edge: line });
       }
-      if (style !== 'wireframe') this.add('bodies', lift(fatLines(m.threads, edge, { clip: cutsOf(this.cut, m), order: 4, width: 1, opacity: 0.5 * opacity })));
+      if (style !== 'wireframe') this.add('bodies', lift(fatLines(m.threads, edge, { kept: true, clip: cutsOf(this.cut, m), order: 4, width: 1, opacity: 0.5 * opacity })));
     }
     if (this.cut.planes.length) this.addCaps(list, style, edge);
     this.tidy();
@@ -482,7 +503,7 @@ export class StudioScene {
         }
         if (this.cut.ghost) {
           const gone = plane.clone().negate();
-          this.add('bodies', fatLines(m.outline, '#e09a3c', { width: 1, order: 4.2, clip: [gone], opacity: 0.75 }));
+          this.add('bodies', fatLines(m.outline, '#e09a3c', { kept: true, width: 1, order: 4.2, clip: [gone], opacity: 0.75 }));
         }
       }
     }
@@ -532,7 +553,7 @@ export class StudioScene {
         mesh.renderOrder = pass === 'depth' ? 6 : pass === 'walls' ? 6.5 : 6.8;
         this.add('ghosts', mesh);
       }
-      this.add('ghosts', lift(fatLines(m.outline, edge, { order: 6.55, clip: cutsOf(this.cut, m), opacity: 0.8 })));
+      this.add('ghosts', lift(fatLines(m.outline, edge, { kept: true, order: 6.55, clip: cutsOf(this.cut, m), opacity: 0.8 })));
       this.ghostModels.push({ m, edge, order: 6.55 });
     }
     this.tidy();
@@ -553,6 +574,7 @@ export class StudioScene {
       new THREE.PlaneGeometry(1, 1),
       new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false })
     );
+    mesh.userData.named = true;
     mesh.renderOrder = 5;
     mesh.frustumCulled = false;
     mesh.quaternion.setFromRotationMatrix(basis.matrix());
@@ -839,7 +861,9 @@ export class StudioScene {
     if (rig.version !== this.seen) {
       this.seen = rig.version;
       this.dirty = true;
-      if (rig.pose.q.angleTo(this.lastQ) > 1e-4 || !isFinite(this.lastQ.x) || this.lastQ.x > 8 || rig.perspective !== this.lastPersp || rig.perspective) {
+      const moved = rig.version !== this.viewed;
+      this.viewed = rig.version;
+      if (this.lastQ.x > 8 || rig.perspective !== this.lastPersp || (moved && (rig.perspective || rig.pose.q.angleTo(this.lastQ) > 1e-4))) {
         this.lastQ.copy(rig.pose.q);
         this.lastPersp = rig.perspective;
         this.updateSilhouettes();
@@ -869,6 +893,12 @@ export class StudioScene {
     if (!this.dirty) return;
     this.dirty = false;
     this.renderer.render(this.scene, rig.camera);
+    // three.js drops a shader with the last material that uses it, and building one again takes longer than all the rest.
+    for (const p of (this.renderer.info.programs ?? []) as Array<{ usedTimes: number }>) {
+      if (this.shaders.has(p)) continue;
+      this.shaders.add(p);
+      p.usedTimes++;
+    }
   }
 }
 

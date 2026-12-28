@@ -1,15 +1,20 @@
+import * as THREE from 'three';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { api, connectWebSocket, shapeOfImage } from './api';
+import { api, chooseFiles, connectWebSocket, download, shapeOfImage } from './api';
 import { TopBar } from './components/TopBar';
 import { LeftRail } from './components/LeftRail';
 import { RightRail } from './components/RightRail';
 import { CONSTRAINTS, FeatureToolbar, SketchToolbar, type ConstraintTool } from './components/Toolbar';
-import { LeftPanel, isSketch } from './components/LeftPanel';
+import { LeftPanel, isCurve, isPlane, isSketch, rowItem } from './components/LeftPanel';
 import { BottomBar } from './components/BottomBar';
 import { ContextMenu } from './components/ContextMenu';
 import { SearchPalette } from './components/SearchPalette';
 import { followAll } from './features/follow';
-import { UtilityPanel, type Section } from './components/UtilityPanels';
+import { UtilityPanel } from './components/UtilityPanels';
+import { Dependencies, MassPanel, MaterialPanel, MeasurePanel, NO_SECTION, SectionPanel, TimesPanel, type Section } from './components/Analysis';
+import { SelectOther, ShortcutBar, ShortcutHelp, TabList } from './components/Popups';
+import { actionsOf, comboOf, keyOf } from './keys';
+import { allPlanes, allSketches, bodyMenu, canvasMenu, featureMenu, folderMenu, planeMenu, type Actions } from './menus';
 import { FEATURES, planeFrame, planeRef } from './features/defs';
 import { tracesOfDetail } from './features/trace';
 import { FeatureDialog } from './features/FeatureDialog';
@@ -31,13 +36,14 @@ import type {
   TimelineItem,
   VisualStyle,
 } from './types';
-import { ownerFeature } from './viewer/bodyModel';
+import { bodyItem, bodyModel, findEdge, findFace, ownerFeature } from './viewer/bodyModel';
+import { LENGTHS, show } from './viewer/measure';
 import { ViewCube } from './viewer/ViewCube';
 import { Viewport, type GhostDraw, type ViewportHandle } from './viewer/Viewport';
-import { CameraRig, VIEWS, uprightView, type StandardView } from './viewer/rig';
+import { CameraRig, VIEWS, toThree, uprightView, type StandardView } from './viewer/rig';
 import { SketchTools, brings } from './viewer/SketchTools';
-import { Basis, DEFAULT_FRAMES, isDrawn, sketchFrame } from './viewer/sketchGeom';
-import type { SceneTheme } from './viewer/scene';
+import { Basis, DEFAULT_FRAMES, frameNormal, isDrawn, setLength, sketchFrame } from './viewer/sketchGeom';
+import { NO_CUT, type Cut, type SceneTheme } from './viewer/scene';
 
 const EMPTY: AppState = {
   engine: { connected: false, version: '', backend: 'solidcraft-cli' },
@@ -51,12 +57,15 @@ const EMPTY: AppState = {
   bodies: [],
   planes: [],
   hiddenPlanes: [],
-  isolatedBody: null,
-  massProperties: null,
+  isolated: null,
+  folders: [],
   params: [],
 };
 
-const UTILITY: DialogKind[] = ['measure', 'massProps', 'export', 'openSave', 'docDetails', 'appearances', 'variables', 'sectionView', 'settings'];
+const UTILITY: DialogKind[] = ['measure', 'massProps', 'export', 'openSave', 'docDetails', 'appearances', 'variables', 'sectionView', 'settings', 'times'];
+/** Panels that let the model be clicked while they are open. */
+const CORNER: DialogKind[] = ['measure', 'massProps'];
+const SHAPE_FILES = '.step,.stp,.stl,.3mf,.obj';
 const PLANE_BOX: Accept = { kinds: ['plane', 'face'], planar: true };
 const same = (a: SelectionItem, b: SelectionItem) => a.kind === b.kind && a.id === b.id;
 
@@ -81,6 +90,8 @@ function mergeState(prev: AppState, next: AppState): AppState {
     planes: keep(prev.planes, next.planes),
     hiddenPlanes: keep(prev.hiddenPlanes, next.hiddenPlanes),
     params: keep(prev.params, next.params),
+    folders: keep(prev.folders, next.folders),
+    isolated: keep(prev.isolated, next.isolated),
   };
 }
 
@@ -101,7 +112,14 @@ export const App: React.FC = () => {
   const [leftClosed, setLeftClosed] = useState(false);
   const [perspective, setPerspective] = useState(false);
   const [visualStyle, setVisualStyle] = useState<VisualStyle>('shadedEdges');
-  const [section, setSection] = useState<Section>({ on: false, axis: 'z', offset: 5 });
+  const [section, setSection] = useState<Section>(NO_SECTION);
+  /** What it was before its panel opened. */
+  const sectionWas = useRef<Section>(NO_SECTION);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [popup, setPopup] = useState<{ kind: 'tools' | 'help' | 'tabs'; x: number; y: number } | null>(null);
+  const [others, setOthers] = useState<SelectionItem[] | null>(null);
+  /** What the material or dependencies panel is about. */
+  const [subject, setSubject] = useState<{ bodies: string[]; feature: number | null }>({ bodies: [], feature: null });
   const [tool, setTool] = useState<SketchTool>('select');
   const [construction, setConstruction] = useState(false);
   const [constraint, setConstraint] = useState<ConstraintTool | null>(null);
@@ -115,6 +133,8 @@ export const App: React.FC = () => {
 
   const latest = useRef(state);
   latest.current = state;
+  const selected = useRef(selection);
+  selected.current = selection;
   const view = useRef<ViewportHandle | null>(null);
   const rig = useMemo(() => new CameraRig(), []);
   const setState = useCallback((next: AppState) => setRawState((prev) => mergeState(prev, next)), []);
@@ -133,7 +153,7 @@ export const App: React.FC = () => {
 
   const run = useCallback(
     async (command: string, params: Record<string, unknown> = {}) => {
-      const at = command === 'sketch.finish' ? (latest.current.timeline.find((t) => t.id === latest.current.activeSketch)?.pos ?? Infinity) : /^timeline\.(delete|suppress)$/.test(command) ? 0 : Infinity;
+      const at = command === 'sketch.finish' ? (latest.current.timeline.find((t) => t.id === latest.current.activeSketch)?.pos ?? Infinity) : /^timeline\.(delete|suppress|move_many)$/.test(command) ? 0 : Infinity;
       const r = await api.execute(command, params);
       setState(r.state);
       return Number.isFinite(at) ? { ...r, state: await followAll(r.state, at, `follow-${Date.now()}`, setState, fail) } : r;
@@ -281,6 +301,7 @@ export const App: React.FC = () => {
 
   /* ------------------------------------------------------------ sketches */
 
+  setLength(state.doc.units);
   const inSketch = state.activeSketch != null;
   const sketchItem = state.timeline.find((t) => t.id === state.activeSketch) ?? null;
 
@@ -319,16 +340,44 @@ export const App: React.FC = () => {
     feature.close();
     setUtility(null);
     setWaiting(null);
+    setMoving(false);
+    setConstraint(null);
     setSelection([]);
+    setOthers(null);
+    setRenaming(null);
     setTool('select');
   }, [feature]);
+  // Another studio came on screen, from here or from another window: nothing that is open fits it.
+  const shownTab = useRef(state.activeTabId);
+  useEffect(() => {
+    if (shownTab.current === state.activeTabId) return;
+    shownTab.current = state.activeTabId;
+    resetDialogs();
+    setSection(NO_SECTION);
+  }, [state.activeTabId, resetDialogs]);
+  // The sketch was closed by something else than its own dialog, like undo.
+  useEffect(() => {
+    if (inSketch) return;
+    setMoving(false);
+    setConstraint(null);
+    setConstruction(false);
+    setTool('select');
+  }, [inSketch]);
 
   const open = useCallback(
-    async (kind: DialogKind) => {
+    async (kind: DialogKind, chosen?: SelectionItem[]) => {
+      setOthers(null);
       if (UTILITY.includes(kind)) {
+        if (kind === 'sectionView' && utility !== kind) {
+          sectionWas.current = section;
+          const on = (chosen ?? selected.current).find((s) => s.kind === 'plane' || (s.kind === 'face' && s.surfaceType === 'plane'));
+          setSection(on ? { ...NO_SECTION, on: true, planes: [{ item: on, offset: 0, flip: false }] } : { ...section, on: true, taking: 'planes' });
+          setSelection([]);
+        }
         setUtility((u) => (u === kind ? null : kind));
         return;
       }
+      const selection = chosen ?? selected.current;
       setUtility(null);
       try {
         if (session) {
@@ -361,7 +410,7 @@ export const App: React.FC = () => {
         fail(e);
       }
     },
-    [session, feature, inSketch, selection, createSketch, state, sketchItem, finishSketch, fail, holdKeys]
+    [session, feature, inSketch, selection, createSketch, state, sketchItem, finishSketch, fail, holdKeys, utility, section]
   );
 
   const edit = useCallback(
@@ -385,6 +434,29 @@ export const App: React.FC = () => {
 
   /* ------------------------------------------------------------ selecting */
 
+  // What is selected may be gone after an undo or a change.
+  useEffect(() => {
+    const there = (s: SelectionItem): boolean => {
+      if (s.body) {
+        const b = state.bodies.find((x) => x.name === s.body);
+        if (!b) return false;
+        if (s.kind === 'face') return Boolean(findFace([bodyModel(b)], s));
+        if (s.kind === 'edge') return Boolean(findEdge([bodyModel(b)], s));
+        return s.kind !== 'vertex' || !s.point || bodyModel(b).verts.some((v) => v.distanceTo(toThree(s.point!)) < 1e-3);
+      }
+      if (s.kind === 'plane') return s.id in DEFAULT_FRAMES || state.planes.some((x) => x.name === s.id);
+      if (s.sketch != null) {
+        const detail = s.sketch === state.activeSketch ? state.activeSketchDetail : state.sketches.find((x) => Number(x.id) === s.sketch)?.detail;
+        if (!detail) return state.timeline.some((t) => t.id === s.sketch) && !s.ref;
+        // Dimensions and signs are selected by their own ids, so only what looks like a curve or point is checked.
+        return s.kind !== 'sketchPoint' || !/^p\d+$/.test(String(s.ref)) || (detail.points || []).some((x) => String(x.id) === s.ref);
+      }
+      return s.feature == null || state.timeline.some((t) => t.id === s.feature);
+    };
+    setSelection((list) => (list.every(there) ? list : list.filter(there)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version]);
+
   const applyConstraint = useCallback(
     (c: ConstraintTool, picks: SelectionItem[]): boolean => {
       if (!sketch.constrain(c.command, picks)) return false;
@@ -405,6 +477,15 @@ export const App: React.FC = () => {
         feature.pick(item);
         return;
       }
+      if (utility === 'sectionView') {
+        setSection((s) => {
+          if (s.taking === 'free') return item.body ? { ...s, free: s.free.includes(item.body) ? s.free.filter((n) => n !== item.body) : [...s.free, item.body] } : s;
+          const at = s.planes.findIndex((p) => same(p.item, item));
+          if (at >= 0) return { ...s, at: 0, planes: s.planes.filter((_, i) => i !== at) };
+          return s.planes.length >= 3 ? s : { ...s, on: true, at: s.planes.length, planes: [...s.planes, { item, offset: 0, flip: false }] };
+        });
+        return;
+      }
       if (inSketch && brings(tool)) {
         sketch.bring(item);
         return;
@@ -413,7 +494,7 @@ export const App: React.FC = () => {
       setSelection(next);
       if (inSketch && tool === 'constraint' && constraint) applyConstraint(constraint, next);
     },
-    [waiting, moving, session, feature, selection, inSketch, tool, constraint, createSketch, applyConstraint, sketch]
+    [waiting, moving, session, feature, selection, inSketch, tool, constraint, createSketch, applyConstraint, sketch, utility]
   );
 
   /** A row in the feature list: while a dialog is open it goes into the box that wants it. */
@@ -454,107 +535,214 @@ export const App: React.FC = () => {
 
   const accept = useMemo<Accept | null>(() => {
     if (waiting || moving) return PLANE_BOX;
+    if (!session && utility === 'sectionView') return section.taking === 'planes' ? PLANE_BOX : { kinds: ['body'] };
     if (!session) return null;
     const box = feature.fields.find((f) => f.t === 'box' && f.key === session.focus);
     if (box?.t === 'box') return box.accept;
     // Boxes inside an open checkbox group.
     for (const f of feature.fields) if (f.t === 'check') for (const k of f.kids || []) if (k.t === 'box' && k.key === session.focus) return k.accept;
     return { kinds: [] };
-  }, [waiting, moving, session, feature.fields]);
+  }, [waiting, moving, session, feature.fields, utility, section.taking]);
 
   /* ------------------------------------------------------------ keyboard */
 
+  /** Turns and moves of the view: which way, and how far for each kind of key. */
+  const steer = (name: string): boolean => {
+    const m = name.match(/^(turn|coarse|fine|pan)(Left|Right|Up|Down)$/);
+    if (!m) return false;
+    const [x, y] = ({ Left: [-1, 0], Right: [1, 0], Up: [0, -1], Down: [0, 1] } as Record<string, [number, number]>)[m[2]];
+    if (m[1] === 'pan') rig.pan(x * 40, y * 40);
+    else {
+      const by = { turn: 15, coarse: 90, fine: 5 }[m[1] as 'turn'];
+      rig.turn(x * by, y * by);
+    }
+    return true;
+  };
+  const pickedBodies = () => [...new Set(selection.map((s) => s.body).filter((b): b is string => Boolean(b)))];
+  /** Does what a shortcut stands for; false when it means nothing right now. */
+  const perform = (id: string): boolean => {
+    if (steer(id)) return true;
+    if (['front', 'back', 'left', 'right', 'top', 'bottom', 'iso'].includes(id)) {
+      view.current?.standard(id as StandardView);
+      return true;
+    }
+    if (id.startsWith('c.')) {
+      const c = CONSTRAINTS.find((x) => `c.${x.command}` === id);
+      if (c && inSketch) chooseConstraint(c);
+      return inSketch;
+    }
+    const bodies = pickedBodies();
+    switch (id) {
+      case 'accept':
+      case 'acceptRepeat': {
+        if (!session) {
+          if (utility !== 'sectionView') return false;
+          setUtility(null);
+          return true;
+        }
+        const { kind, editing } = session;
+        void feature.accept().then((s) => {
+          if (s && id === 'acceptRepeat' && !editing) feature.open(kind, [], s);
+        });
+        return true;
+      }
+      case 'cancel':
+        if (menu) setMenu(null);
+        else if (popup) setPopup(null);
+        else if (searching) setSearching(false);
+        else if (others) setOthers(null);
+        else if (session) feature.close();
+        else if (waiting) setWaiting(null);
+        else if (utility === 'sectionView') {
+          setSection(sectionWas.current);
+          setUtility(null);
+        } else if (utility) setUtility(null);
+        else setSelection([]);
+        return true;
+      case 'clear':
+        setSelection([]);
+        return true;
+      case 'delete':
+        if (session) return false;
+        if (inSketch) act.removeCurves(selection);
+        else if (selection.length && selection.every((s) => s.kind === 'body')) act.removeBodies(bodies);
+        else act.remove(selection.filter((s) => s.kind === 'feature' || s.kind === 'sketch' || s.kind === 'plane').flatMap((s) => s.feature ?? state.timeline.find((t) => isPlane(t) && t.name === s.id)?.id ?? []));
+        return true;
+      case 'undo':
+      case 'redo':
+        // While a dialog is open there is nothing of its own to take back yet.
+        if (!session) run(`edit.${id}`).catch(fail);
+        return true;
+      case 'search':
+        setSearching((v) => !v);
+        return true;
+      case 'save':
+        void save();
+        return true;
+      case 'openFile':
+        void open('openSave');
+        return true;
+      case 'help':
+        setPopup((v) => (v?.kind === 'help' ? null : { kind: 'help', x: 0, y: 0 }));
+        return true;
+      case 'tabs':
+      case 'quickTabs':
+        setPopup((v) => (v?.kind === 'tabs' ? null : { kind: 'tabs', x: 0, y: 0 }));
+        return true;
+      case 'toolbar': {
+        if (session) return false;
+        const at = view.current?.cursor();
+        if (at) setPopup({ kind: 'tools', ...at });
+        return true;
+      }
+      case 'selectOther': {
+        const at = view.current?.cursor();
+        if (at) act.other(at.x, at.y);
+        return true;
+      }
+      case 'measure':
+        void open('measure');
+        return true;
+      case 'rename': {
+        const s = selection[0];
+        const t = state.timeline.find((x) => (s?.kind === 'plane' ? isPlane(x) && x.name === s.id : (s?.kind === 'feature' || s?.kind === 'sketch') && x.id === s.feature));
+        if (t) setRenaming(`f${t.id}`);
+        else if (s?.body) setRenaming(`b${s.body}`);
+        return true;
+      }
+      case 'section':
+        void open('sectionView');
+        return true;
+      case 'togglePlanes': {
+        const all = allPlanes(state);
+        act.show({ planes: all }, all.some((n) => state.hiddenPlanes.includes(n)));
+        return true;
+      }
+      case 'hideConstruction':
+        act.show({ planes: ['Origin', ...allPlanes(state)], sketches: allSketches(state) }, false);
+        return true;
+      case 'toggleSketches': {
+        const all = allSketches(state);
+        if (all.length) act.show({ sketches: all }, all.every((n) => state.timeline.find((t) => t.id === n)?.hidden));
+        return true;
+      }
+      case 'hideParts':
+      case 'showParts':
+        if (bodies.length) act.show({ bodies }, id === 'showParts');
+        return true;
+      case 'isolate':
+        if (state.isolated || bodies.length) act.isolate(state.isolated ? null : bodies);
+        return true;
+      case 'transparent':
+        if (bodies.length) act.opacity(bodies, state.bodies.some((b) => bodies.includes(b.name) && b.opacity >= 1) ? 0.35 : 1);
+        return true;
+      case 'fit':
+        view.current?.fit();
+        return true;
+      case 'zoomWindow':
+        view.current?.zoomWindow();
+        return true;
+      case 'zoomIn':
+      case 'zoomOut':
+        rig.animateTo({ ppm: rig.pose.ppm * (id === 'zoomIn' ? 1.4 : 1 / 1.4) }, 160);
+        return true;
+      case 'normal':
+        view.current?.normalTo();
+        return true;
+      case 'sketch':
+      case 'extrude':
+      case 'revolve':
+      case 'fillet':
+        void open(id);
+        return true;
+      case 'construction':
+        toggleConstruction();
+        return true;
+      case 'tangentArc':
+        return sketch.switchLine();
+      case 'line':
+      case 'rectCorner':
+      case 'rectCenter':
+      case 'circle':
+      case 'arc3pt':
+      case 'point':
+      case 'use':
+      case 'dimension':
+      case 'trim':
+      case 'extend':
+      case 'offset':
+      case 'sketchFillet':
+        chooseTool(id);
+        return true;
+    }
+    return false;
+  };
+
   keys.current = (e) => {
     const el = e.target as HTMLElement | null;
-    const typing = el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) && (el as HTMLInputElement).type !== 'checkbox' && (el as HTMLInputElement).type !== 'range';
-    const k = e.key.toLowerCase();
-    const ctrl = e.ctrlKey || e.metaKey;
-    if ((e.altKey && k === 'c') || (ctrl && k === 'k')) {
+    const input = el?.tagName === 'INPUT' ? (el as HTMLInputElement).type : null;
+    const typing = el && ((input && input !== 'checkbox') || ['TEXTAREA', 'SELECT'].includes(el.tagName));
+    const combo = comboOf(e);
+    // A box that had something to take back did that itself; the next Escape closes its dialog.
+    if (typing && combo === 'esc' && el!.closest('.ss-dlg')) {
+      el!.blur();
+      perform('cancel');
+      return;
+    }
+    if (typing && !/^(ctrl|alt)\+/.test(combo)) return;
+    // The keys of a text box itself: copying, undoing, moving by words.
+    if (typing && !['search', 'save', 'openFile', 'tabs', 'quickTabs'].some((id) => actionsOf(combo, ['General']).includes(id))) return;
+    // A button that has the focus is pressed by these itself.
+    if (el?.tagName === 'BUTTON' && el.closest('.ss-dlg, .ss-menu, .ss-help') && (combo === 'enter' || combo === 'space') && !session) return;
+    if (inSketch && !moving && sketch.key(e)) {
       e.preventDefault();
-      setSearching((v) => !v);
       return;
     }
-    if (ctrl && k === 's') {
-      e.preventDefault();
-      save();
-      return;
-    }
-    if (typing) return;
-    if (inSketch && sketch.key(e)) {
+    for (const id of actionsOf(combo, inSketch ? ['Sketch', 'Part Studio', 'General', '3D view'] : ['Part Studio', 'General', '3D view'])) {
+      if (!perform(id)) continue;
       e.preventDefault();
       return;
     }
-    if (ctrl && (k === 'z' || k === 'y')) {
-      e.preventDefault();
-      run(k === 'y' || e.shiftKey ? 'edit.redo' : 'edit.undo').catch(fail);
-      return;
-    }
-    if (ctrl || e.altKey) return;
-    if (k === 'escape') {
-      if (menu) setMenu(null);
-      else if (searching) setSearching(false);
-      else if (session) feature.close();
-      else if (waiting) setWaiting(null);
-      else if (utility) setUtility(null);
-      else setSelection([]);
-      return;
-    }
-    if (k === 'enter' && session) {
-      e.preventDefault();
-      void feature.accept();
-      return;
-    }
-    if (k === ' ') {
-      e.preventDefault();
-      setSelection([]);
-      return;
-    }
-    if ((k === 'delete' || k === 'backspace') && !session) {
-      e.preventDefault();
-      if (inSketch) {
-        const refs = selection.filter((s) => s.ref && s.kind !== 'origin' && s.sketch === state.activeSketch).map((s) => s.ref!);
-        setSelection([]);
-        const ends = refs.flatMap((r) => [sketch.curve(r)?.start, sketch.curve(r)?.end]).filter(Boolean);
-        // A picture goes with its rectangle.
-        const pictures = (state.images || []).filter((p) => p.sketch === state.activeSketch && p.frame.some((f) => ends.includes(f)));
-        void (async () => {
-          for (const p of pictures) await run('canvas.delete', { canvas: p.id });
-          if (refs.length) await run('sketch.delete', { entities: sketch.whole(refs) });
-        })().catch(fail);
-      } else {
-        const ids = selection.filter((s) => s.kind === 'feature' || s.kind === 'sketch').map((s) => s.feature);
-        setSelection([]);
-        void (async () => {
-          for (const id of ids) await run('timeline.delete', { feature: id });
-        })().catch(fail);
-      }
-      return;
-    }
-    const digit = e.code.match(/^Digit([1-7])$/)?.[1];
-    if (e.shiftKey && digit) {
-      const order: StandardView[] = ['front', 'back', 'left', 'right', 'top', 'bottom', 'iso'];
-      view.current?.standard(order[Number(digit) - 1]);
-      return;
-    }
-    if (e.shiftKey) {
-      const c = inSketch && CONSTRAINTS.find((x) => x.key === `shift+${k}`);
-      if (c) chooseConstraint(c);
-      else if (k === 's') void open('sketch');
-      else if (k === 'e') void open('extrude');
-      else if (k === 'w') void open('revolve');
-      else if (k === 'f' && inSketch) chooseTool('sketchFillet');
-      else if (k === 'f') void open('fillet');
-      return;
-    }
-    if (k === 'f') view.current?.fit();
-    else if (k === 'n') view.current?.normalTo();
-    else if (inSketch) {
-      const t = ({ l: 'line', g: 'rectCorner', r: 'rectCenter', c: 'circle', a: 'arc3pt', d: 'dimension', m: 'trim', x: 'extend', o: 'offset', u: 'use' } as Record<string, SketchTool>)[k];
-      const c = CONSTRAINTS.find((x) => x.key === k);
-      if (t) chooseTool(t);
-      else if (k === 'q') setConstruction((v) => !v);
-      else if (c) chooseConstraint(c);
-    } else if (k === 'p') void meta({ showAllPlanes: state.hiddenPlanes.length > 0 });
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -574,10 +762,125 @@ export const App: React.FC = () => {
     api
       .saveFile()
       .then((r) => {
+        if (!r) return;
         setState(r.state);
         notify(`Saved ${r.path}`);
       })
       .catch(fail);
+
+  const toggleConstruction = () => {
+    const curves = selection.filter((s) => s.kind === 'sketchCurve' && s.ref).map((s) => s.ref);
+    if (curves.length) run('sketch.construction', { curves }).then(() => setSelection([])).catch(fail);
+    else setConstruction((v) => !v);
+  };
+
+  /** Everything the menus and shortcuts do to the model and the view. */
+  const act: Actions = {
+    open: (kind, picked) => void open(kind, picked),
+    sketchOn: (plane) => void open('sketch', [plane]),
+    edit: (t) => void edit(t),
+    rename: setRenaming,
+    suppress: (features, suppressed) => void run('timeline.suppress', { features, suppressed }).catch(fail),
+    remove: (features) => {
+      if (!features.length) return;
+      setSelection([]);
+      const names = new Map(state.timeline.map((t) => [t.id, t.name]));
+      void run('timeline.delete', { features })
+        .then((r) => {
+          // The engine takes along what was built on it.
+          const more = ((r.result as { deleted?: number[] }).deleted || []).filter((id) => !features.includes(id) && !state.timeline.find((t) => t.id === id)?.auto).map((id) => names.get(id));
+          if (more.length) notify(`Deleted with it: ${more.join(', ')}.`);
+        })
+        .catch(fail);
+    },
+    removeBodies: (bodies) => {
+      setSelection([]);
+      void run('solid.remove', { bodies, name: nextName(state.timeline, 'Delete part') }).catch(fail);
+    },
+    removeCurves: (items) => {
+      const refs = items.filter((s) => s.ref && s.kind !== 'origin' && s.sketch === state.activeSketch).map((s) => s.ref!);
+      setSelection([]);
+      const ends = refs.flatMap((r) => [sketch.curve(r)?.start, sketch.curve(r)?.end]).filter(Boolean);
+      // A picture goes with its rectangle.
+      const pictures = (state.images || []).filter((p) => p.sketch === state.activeSketch && p.frame.some((f) => ends.includes(f)));
+      void (async () => {
+        for (const p of pictures) await run('canvas.delete', { canvas: p.id });
+        if (refs.length) await run('sketch.delete', { entities: sketch.whole(refs) });
+      })().catch(fail);
+    },
+    toFolder: (ids) => {
+      const rows = state.timeline.filter((t) => !t.auto);
+      const at = rows.flatMap((t, i) => (ids.includes(t.id) ? [i] : []));
+      const name = `Folder ${state.folders.reduce((n, f) => Math.max(n, Number(f.name.match(/^Folder (\d+)$/)?.[1] ?? 0)), 0) + 1}`;
+      void (async () => {
+        // A folder holds features that follow each other, so scattered ones gather at the last of them.
+        if (at[at.length - 1] - at[0] >= at.length) {
+          const features = at.slice(0, -1).map((i) => rows[i].id);
+          await run('timeline.move_many', { features, after: rows[at[at.length - 1] - 1].id, allow_errors: true });
+        }
+        const r = await run('timeline.group', { name, features: ids, parent: null });
+        setSelection([]);
+        const made = r.state.folders.find((f) => f.name === name);
+        if (made) setRenaming(`g${made.id}`);
+      })().catch(fail);
+    },
+    unpack: (group) => void run('timeline.ungroup', { group }).catch(fail),
+    removeFolder: (f) => {
+      if (window.confirm(`Delete ${f.name} and everything in it?`)) void run('timeline.delete', { groups: [f.id] }).then(() => setSelection([])).catch(fail);
+    },
+    suppressFolder: (group, suppressed) => void run('timeline.suppress', { groups: [group], suppressed }).catch(fail),
+    rollTo: (position) => void run('timeline.roll_to', { position: position === 'end' ? state.timeline.length : position }).catch(fail),
+    show: (what, visible) => void meta({ show: { ...what, visible } }),
+    isolate: (names) => void meta({ isolated: names }),
+    opacity: (name, opacity) => void meta({ setBodyOpacity: { name, opacity } }),
+    appearance: (name) => {
+      setSelection([bodyItem(name)]);
+      setUtility('appearances');
+    },
+    material: (bodies) => {
+      setSubject({ bodies, feature: null });
+      setUtility('material');
+    },
+    exportBodies: (names) => {
+      setSelection(names.map(bodyItem));
+      setUtility('export');
+    },
+    exportSketch: (t) =>
+      void api
+        .ask<string | { dxf: string }>('sketch.export_dxf', { sketch: t.id, units: state.doc.units })
+        .then((r) => download(`${t.name}.dxf`, typeof r === 'string' ? r : r.dxf))
+        .catch(fail),
+    exportFace: (s) =>
+      void api
+        .ask<string | { dxf: string }>('file.export_face_dxf', { body: s.body, point: s.point })
+        .then((r) => download(`${s.label}.dxf`, typeof r === 'string' ? r : r.dxf))
+        .catch(fail),
+    exportFlat: (body) =>
+      void api
+        .ask<string | { dxf: string }>('sheet.export_dxf', { body })
+        .then((r) => download(`${body} flat pattern.dxf`, typeof r === 'string' ? r : r.dxf))
+        .catch(fail),
+    dependencies: (t) => {
+      setSubject({ bodies: [], feature: t.id });
+      setUtility('dependencies');
+    },
+    section: (on) => {
+      setUtility(null);
+      void open('sectionView', [on]);
+    },
+    zoomTo: (items) => view.current?.zoomTo(items),
+    normalTo: (item) => view.current?.normalTo(item ?? undefined),
+    fit: () => view.current?.fit(),
+    iso: () => view.current?.standard('iso'),
+    clear: () => setSelection([]),
+    other: (x, y) => {
+      const kinds = accept?.kinds;
+      const all = view.current?.under(x, y) ?? [];
+      setOthers(kinds ? all.filter((s) => kinds.includes(s.kind)) : all);
+    },
+    finishSketch: () => void finishSketch().catch(fail),
+    construction: (curves) => void run('sketch.construction', { curves }).then(() => setSelection([])).catch(fail),
+  };
 
   /* ------------------------------------------------------------ what is shown */
 
@@ -670,23 +973,73 @@ export const App: React.FC = () => {
   const readout = useMemo(() => {
     let area = 0;
     let length = 0;
+    let across = 0;
     for (const s of marks) {
       const b = shown.base.find((x) => x.name === s.body);
-      if (s.kind === 'face') area += b?.faces.find((f) => f.name === s.ref || f.index === s.index)?.area ?? 0;
-      if (s.kind === 'edge') length += b?.edges.find((x) => x.index === s.index)?.length ?? 0;
+      if (s.kind === 'face') {
+        const f = b?.faces.find((x) => x.name === s.ref || x.index === s.index);
+        area += f?.area ?? 0;
+        if (f?.cylinder) across = f.cylinder.radius * 2;
+      }
+      if (s.kind === 'edge') {
+        length += b?.edges.find((x) => x.index === s.index)?.length ?? 0;
+        if (s.axis && s.rim) across = toThree(s.rim).distanceTo(toThree(s.axis.origin)) * 2;
+      }
     }
-    return area && !length ? `Area: ${area.toFixed(3)} mm²` : length && !area ? `Length: ${length.toFixed(3)} mm` : null;
-  }, [marks, shown.base]);
+    const unit = state.doc.units in LENGTHS ? state.doc.units : 'mm';
+    if (across && marks.length === 1) return `Diameter: ${show({ value: across, power: 1 }, unit)}`;
+    return area && !length ? `Area: ${show({ value: area, power: 2 }, unit)}` : length && !area ? `Length: ${show({ value: length, power: 1 }, unit)}` : null;
+  }, [marks, shown.base, state.doc.units]);
+
+  /** The planes of the section view as they lie now, and what they cut away. */
+  const cuts = useMemo(
+    () =>
+      section.planes.flatMap((p) => {
+        const f = planeFrame({ state, bodies: state.bodies, editing: false }, p.item);
+        const n = f ? frameNormal(f) : p.item.normal;
+        const o = f ? f.origin : p.item.point;
+        if (!n || !o) return [];
+        const normal = toThree(n).multiplyScalar(p.flip ? 1 : -1);
+        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, toThree(o).addScaledVector(toThree(n), p.offset));
+        return [{ plane, normal: n, flip: p.flip }];
+      }),
+    [section.planes, state]
+  );
+  const cut = useMemo<Cut>(() => (section.on && cuts.length ? { planes: cuts.map((c) => c.plane), free: new Set(section.free), ghost: utility === 'sectionView' } : NO_CUT), [section.on, section.free, cuts, utility]);
+  const sectionArrow = useMemo(() => {
+    const c = utility === 'sectionView' && !session ? cuts[section.at] : undefined;
+    if (!c) return null;
+    const box = new THREE.Box3();
+    for (const b of shown.base) if (b.triangles.length) box.union(bodyModel(b).box);
+    const mid = c.plane.projectPoint(box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3()), new THREE.Vector3());
+    const s = c.flip ? -1 : 1;
+    return { origin: [mid.x, -mid.z, mid.y] as [number, number, number], dir: c.normal.map((v) => v * s) as [number, number, number] };
+  }, [utility, session, cuts, section.at, shown.base]);
 
   const dragFrom = useRef<number | null>(null);
   const onArrowDrag = (delta: number, done: boolean) => {
-    const key = feature.build?.drag;
-    if (!key || !session) return;
-    dragFrom.current ??= parseFloat(String(session.values[key])) || 0;
     const px = 1 / rig.pose.ppm;
-    const step = px > 0.25 ? 1 : px > 0.05 ? 0.5 : 0.1;
-    const value = Math.max(step, Math.round((dragFrom.current + delta) / step) * step);
-    feature.setValue(key, `${Number(value.toFixed(3))} mm`);
+    const inch = state.doc.units === 'in';
+    const unit = inch ? 25.4 : 1;
+    const step = inch ? (px > 0.25 ? 0.05 : px > 0.05 ? 0.02 : 0.005) : px > 0.25 ? 1 : px > 0.05 ? 0.5 : 0.1;
+    const round = (mm: number) => Math.round(mm / unit / step) * step;
+    if (!session) {
+      const p = section.planes[section.at];
+      if (!sectionArrow || !p) return;
+      dragFrom.current ??= p.offset;
+      const offset = round(dragFrom.current + delta * (p.flip ? -1 : 1)) * unit;
+      setSection({ ...section, planes: section.planes.map((x) => (x === p ? { ...x, offset } : x)) });
+      if (done) dragFrom.current = null;
+      return;
+    }
+    const key = feature.build?.drag;
+    if (!key) return;
+    if (dragFrom.current == null) {
+      const m = String(session.values[key]).match(/^\s*([-\d.]+)\s*([a-z]*)/i);
+      dragFrom.current = m ? (Number(m[1]) || 0) * (LENGTHS[m[2]] ?? 1) : 0;
+    }
+    const value = Math.max(step, round(dragFrom.current + delta));
+    feature.setValue(key, `${Number(value.toFixed(4))} ${inch ? 'in' : 'mm'}`);
     if (done) dragFrom.current = null;
   };
 
@@ -698,25 +1051,29 @@ export const App: React.FC = () => {
     ? { id: null, name: waiting, icon: 'sketch', invalid: true }
     : null;
 
-  const canvasMenu = (x: number, y: number) => {
-    const face = selection.find((s) => s.kind === 'face');
-    const edge = selection.find((s) => s.kind === 'edge');
-    const entry = (label: string, kind: DialogKind): MenuEntry => ({ label, onClick: () => void open(kind) });
-    const owner = selection[0]?.feature != null ? state.timeline.find((t) => t.id === selection[0].feature) : undefined;
-    setMenu({
-      x,
-      y,
-      entries: [
-        ...(owner && !session && !inSketch ? [{ label: `Edit ${owner.name}…`, onClick: () => void edit(owner) }, { separator: true, label: '' }] : []),
-        ...(face && !inSketch ? [entry('New sketch…', 'sketch'), entry('Extrude…', 'extrude')] : []),
-        ...((face || edge) && !inSketch ? [entry('Fillet…', 'fillet'), entry('Chamfer…', 'chamfer'), { separator: true, label: '' }] : []),
-        { label: 'Zoom to fit', shortcut: 'f', onClick: () => view.current?.fit() },
-        { label: 'Isometric', shortcut: 'shift+7', onClick: () => view.current?.standard('iso') },
-        { label: 'View normal to', shortcut: 'n', onClick: () => view.current?.normalTo() },
-        { separator: true, label: '' },
-        { label: 'Clear selection', shortcut: 'space', onClick: () => setSelection([]) },
-      ],
-    });
+  /** The selection a right click means: all of it when it hits a part of it, else what it hits. */
+  const under = (item: SelectionItem | null): SelectionItem[] => {
+    if (!item) return selection;
+    if (selection.some((s) => same(s, item))) return selection;
+    if (!session && !waiting && !moving && utility !== 'sectionView') setSelection([item]);
+    return [item];
+  };
+  const onCanvasMenu = (x: number, y: number, item: SelectionItem | null) => {
+    if (session || waiting || moving) {
+      openMenu(x, y, [
+        ...(session ? [{ label: `Confirm ${session.name}`, disabled: feature.invalid, onClick: () => void feature.accept() }, { label: 'Cancel', onClick: feature.close }, { separator: true, label: '' }] : []),
+        { label: 'Select other…', shortcut: keyOf('selectOther'), onClick: () => act.other(x, y) },
+        { label: 'Zoom to fit', shortcut: keyOf('fit'), onClick: act.fit },
+        { label: 'Isometric', shortcut: keyOf('iso'), onClick: act.iso },
+      ]);
+      return;
+    }
+    openMenu(x, y, canvasMenu(item, under(item), { x, y }, state, act));
+  };
+  const onFeatureMenu = (t: TimelineItem, x: number, y: number) => {
+    const picked = under(rowItem(t));
+    const ids = new Set(picked.map((s) => (s.kind === 'plane' ? state.timeline.find((k) => isPlane(k) && k.name === s.id)?.id : s.kind === 'feature' || s.kind === 'sketch' ? s.feature : undefined)));
+    openMenu(x, y, featureMenu(t, state.timeline.filter((k) => ids.has(k.id)), state, act));
   };
 
   const showEnd = (i: number) => {
@@ -733,6 +1090,25 @@ export const App: React.FC = () => {
     onOpenMenu: openMenu,
     onSearch: () => setSearching(true),
   };
+  const quick = (icon: string, tip: string, go: () => void) => ({ icon, tip, run: go });
+  const quickTools = inSketch
+    ? [
+        quick('line', 'Line', () => chooseTool('line')),
+        quick('rect', 'Corner rectangle', () => chooseTool('rectCorner')),
+        quick('rectCenter', 'Center point rectangle', () => chooseTool('rectCenter')),
+        quick('circle', 'Center point circle', () => chooseTool('circle')),
+        quick('arc', '3 point arc', () => chooseTool('arc3pt')),
+        quick('spline', 'Spline', () => chooseTool('spline')),
+        quick('point', 'Point', () => chooseTool('point')),
+        quick('project', 'Use', () => chooseTool('use')),
+        quick('trim', 'Trim', () => chooseTool('trim')),
+        quick('dimension', 'Dimension', () => chooseTool('dimension')),
+      ]
+    : [
+        ...(['sketch', 'extrude', 'revolve', 'sweep', 'loft', 'fillet', 'chamfer', 'hole', 'boolean', 'transform'] as DialogKind[]).map((k) =>
+          quick(k, k === 'sketch' ? 'Sketch' : FEATURES[k]?.title ?? k, () => void open(k))
+        ),
+      ];
   const planesShown = ['Top', 'Front', 'Right'].some((n) => !state.hiddenPlanes.includes(n));
 
   return (
@@ -756,10 +1132,11 @@ export const App: React.FC = () => {
         onDocDetails={() => void open('docDetails')}
         onToggleUnits={() => void run('document.units', { units: state.doc.units === 'mm' ? 'in' : 'mm' }).catch(fail)}
         onOpenSettings={() => void open('settings')}
+        onHelp={() => setPopup({ kind: 'help', x: 0, y: 0 })}
       />
 
       <div className="ss-body">
-        <LeftRail onOpenFiles={() => void open('openSave')} onDocDetails={() => void open('docDetails')} onOpenMassProps={() => void open('massProps')} onToast={notify} />
+        <LeftRail onOpenFiles={() => void open('openSave')} onDocDetails={() => void open('docDetails')} onTimes={() => void open('times')} onTabs={() => setPopup({ kind: 'tabs', x: 0, y: 0 })} />
 
         <div className="ss-main-col">
           {inSketch || waiting ? (
@@ -772,11 +1149,7 @@ export const App: React.FC = () => {
               onTool={(t) => {
                 chooseTool(t);
               }}
-              onConstruction={() => {
-                const curves = selection.filter((s) => s.kind === 'sketchCurve' && s.ref).map((s) => s.ref);
-                if (curves.length) run('sketch.construction', { curves }).then(() => setSelection([])).catch(fail);
-                else setConstruction((v) => !v);
-              }}
+              onConstruction={toggleConstruction}
               onExtrude={() => void open('extrude')}
               onRevolve={() => void open('revolve')}
               onInsert={(kind) => chooseFile(kind)}
@@ -795,7 +1168,14 @@ export const App: React.FC = () => {
               timeline={state.timeline}
               bodies={shown.names}
               coming={shown.coming}
-              isolatedBody={state.isolatedBody}
+              folders={state.folders}
+              isolated={state.isolated}
+              renaming={renaming}
+              busy={Boolean(session) || inSketch || Boolean(waiting)}
+              onRenaming={setRenaming}
+              onSelectMany={(items) => {
+                if (!session && !inSketch && !waiting) setSelection(items);
+              }}
               hiddenPlanes={state.hiddenPlanes}
               selection={session ? [] : selection}
               active={activeRow}
@@ -808,21 +1188,23 @@ export const App: React.FC = () => {
               onTogglePlane={(name) => void meta({ toggleHidePlane: name })}
               onToggleSketch={(id) => void meta({ toggleHideSketch: id })}
               onToggleBody={(name) => void meta({ toggleHideBody: name })}
-              onIsolate={(name) => void meta({ isolatedBody: name })}
-              onNewSketch={(plane) => void createSketch(plane)}
+              onLeaveIsolate={() => act.isolate(null)}
               onRenameFeature={(t, name) => void run('timeline.rename', { feature: t.id, name }).catch(fail)}
               onRenameBody={(name, next) => void run('body.rename', { body: name, name: next }).catch(fail)}
-              onSuppress={(t) => void run('timeline.suppress', { feature: t.id, suppressed: !t.suppressed }).catch(fail)}
-              onDeleteFeature={(t) => void run('timeline.delete', { feature: t.id }).then(() => setSelection([])).catch(fail)}
-              onDeleteBody={(name) => void run('solid.remove', { bodies: [name], name: nextName(state.timeline, 'Delete part') }).catch(fail)}
-              onRollTo={(position) => void run('timeline.roll_to', { position }).catch(fail)}
-              onRollToEnd={() => void run('timeline.roll_to', { position: state.timeline.length }).catch(fail)}
-              onAppearance={(name) => {
-                setSelection([{ kind: 'body', id: name, label: name, body: name }]);
-                setUtility('appearances');
+              onRenameFolder={(group, name) => void run('timeline.rename_group', { group, name }).catch(fail)}
+              onRollTo={act.rollTo}
+              onRollToEnd={() => act.rollTo('end')}
+              onMove={(features, after, group) => void run('timeline.move_many', { features, after, ...(group != null ? { group } : {}), allow_errors: true }).catch(fail)}
+              onAddFolder={() => {
+                const ids = selection.flatMap((s) => (s.kind === 'plane' ? state.timeline.find((t) => isPlane(t) && t.name === s.id)?.id : s.kind === 'feature' || s.kind === 'sketch' ? s.feature : undefined) ?? []);
+                if (ids.length) act.toFolder(ids);
+                else notify('Select the features that go into the folder first.');
               }}
-              onExport={() => setUtility('export')}
-              onOpenMenu={openMenu}
+              onTimes={() => void open('times')}
+              onFeatureMenu={onFeatureMenu}
+              onPlaneMenu={(item, x, y) => (under(item), openMenu(x, y, planeMenu(item, state, act)))}
+              onBodyMenu={(name, x, y) => openMenu(x, y, bodyMenu([...new Set(under(bodyItem(name)).flatMap((s) => (s.kind === 'body' ? s.body! : [])))], state, act))}
+              onFolderMenu={(f, x, y) => openMenu(x, y, folderMenu(f, state, act))}
             />
 
             <div className="ss-canvas">
@@ -843,12 +1225,12 @@ export const App: React.FC = () => {
                 activeSketch={inSketch && !moving ? state.activeSketchDetail : null}
                 theme={theme}
                 visualStyle={visualStyle}
-                section={section.on ? section : null}
+                cut={cut}
                 selection={marks}
                 listHover={listHover}
                 inDialog={Boolean(session)}
                 accept={accept}
-                arrow={feature.build?.arrow ?? null}
+                arrow={feature.build?.arrow ?? sectionArrow}
                 callout={feature.build?.callout ?? null}
                 showConstraints={showConstraints}
                 showExpressions={showExpressions}
@@ -856,10 +1238,14 @@ export const App: React.FC = () => {
                 loose={ends ? { ends, at: endAt } : null}
                 onPick={onPick}
                 onEmpty={() => {
-                  if (!session && !waiting && !moving) setSelection([]);
+                  if (!session && !waiting && !moving && utility !== 'sectionView') setSelection([]);
                 }}
-                onContextMenu={canvasMenu}
+                onContextMenu={onCanvasMenu}
                 onFlip={() => {
+                  if (!session) {
+                    setSection((s) => ({ ...s, planes: s.planes.map((x, i) => (i === s.at ? { ...x, flip: !x.flip } : x)) }));
+                    return;
+                  }
                   const f = feature.build?.flip;
                   if (f) feature.setValue(f, !session?.values[f]);
                 }}
@@ -886,10 +1272,11 @@ export const App: React.FC = () => {
                 onTogglePerspective={() => setPerspective((v) => !v)}
                 onSetVisualStyle={setVisualStyle}
                 onToggleSection={() => {
-                  setSection((s) => ({ ...s, on: !s.on }));
-                  setUtility('sectionView');
+                  if (!section.on) return void open('sectionView');
+                  setSection(NO_SECTION);
+                  setUtility((u) => (u === 'sectionView' ? null : u));
                 }}
-                onToggleAllPlanes={() => void meta({ showAllPlanes: !planesShown })}
+                onToggleAllPlanes={() => act.show({ planes: ['Top', 'Front', 'Right'] }, !planesShown)}
                 onOpenMenu={openMenu}
               />
 
@@ -969,15 +1356,44 @@ export const App: React.FC = () => {
                   onClose={() => setInspector(null)}
                 />
               ) : null}
-              {utility ? (
+              {utility === 'measure' ? (
+                <MeasurePanel state={state} selection={selection} onSelection={setSelection} onClose={() => setUtility(null)} />
+              ) : utility === 'massProps' ? (
+                <MassPanel state={state} selection={selection} onSelection={setSelection} onClose={() => setUtility(null)} onMaterial={act.material} />
+              ) : utility === 'sectionView' ? (
+                <SectionPanel
+                  state={state}
+                  section={section}
+                  onSection={setSection}
+                  onClose={() => {
+                    setUtility(null);
+                    if (!section.planes.length) setSection(NO_SECTION);
+                  }}
+                  onCancel={() => {
+                    setUtility(null);
+                    setSection(NO_SECTION);
+                  }}
+                />
+              ) : utility === 'material' ? (
+                <MaterialPanel
+                  names={subject.bodies}
+                  onDone={(material) => {
+                    setUtility(null);
+                    void run('material.assign', { bodies: subject.bodies, material }).then(() => notify(`${subject.bodies.join(', ')}: ${material}`)).catch(fail);
+                  }}
+                  onClose={() => setUtility(null)}
+                />
+              ) : utility === 'times' ? (
+                <TimesPanel timeline={state.timeline} revision={version} onSelect={(t) => setSelection([rowItem(t)])} onClose={() => setUtility(null)} />
+              ) : utility === 'dependencies' && subject.feature != null ? (
+                <Dependencies timeline={state.timeline} id={subject.feature} onSelect={(t) => setSelection([rowItem(t)])} onShow={(t) => act.dependencies(t)} onClose={() => setUtility(null)} />
+              ) : utility ? (
                 <UtilityPanel
                   key={utility}
                   kind={utility}
                   state={state}
                   selection={selection}
-                  section={section}
                   theme={themeConfig}
-                  onSection={setSection}
                   onTheme={setThemeConfig}
                   onState={setState}
                   onNotice={notify}
@@ -1012,8 +1428,23 @@ export const App: React.FC = () => {
                   </button>
                 </div>
               ) : null}
-              {readout ? <div className="ss-readout">{readout}</div> : null}
-              <RightRail active={utility} onOpen={(k) => void open(k)} />
+              {others ? (
+                <SelectOther
+                  items={others}
+                  onHover={setListHover}
+                  onPick={(s) => {
+                    setOthers(null);
+                    setListHover(null);
+                    onPick(s);
+                  }}
+                  onClose={() => {
+                    setOthers(null);
+                    setListHover(null);
+                  }}
+                />
+              ) : null}
+              {readout && !CORNER.includes(utility!) ? <div className="ss-readout">{readout}</div> : null}
+              {CORNER.includes(utility!) ? null : <RightRail active={section.on && utility == null ? 'sectionView' : utility} onOpen={(k) => void open(k)} />}
             </div>
           </div>
 
@@ -1034,6 +1465,22 @@ export const App: React.FC = () => {
               resetDialogs();
               api.closeTab(id).then((r) => setState(r.state)).catch(fail);
             }}
+            onDuplicateTab={(id) => {
+              resetDialogs();
+              api.duplicateTab(id).then((r) => setState(r.state)).catch(fail);
+            }}
+            onImport={() => {
+              void chooseFiles(SHAPE_FILES)
+                .then(async (file) => {
+                  if (!file) return;
+                  resetDialogs();
+                  notify(`Importing ${file.name}…`);
+                  setState((await api.importTab(await api.upload(file), file.name.replace(/\.\w+$/, ''), file.name)).state);
+                  setNotice(null);
+                  view.current?.fit();
+                })
+                .catch(fail);
+            }}
             onOpenMenu={openMenu}
           />
         </div>
@@ -1044,9 +1491,22 @@ export const App: React.FC = () => {
         <SearchPalette
           onClose={() => setSearching(false)}
           onSelect={(kind) => void open(kind)}
-          onAction={(a) => (a === 'fit' ? view.current?.fit() : view.current?.standard('iso'))}
+          onAction={(id) => void perform(id)}
         />
       ) : null}
+      {popup?.kind === 'help' ? <ShortcutHelp onClose={() => setPopup(null)} /> : null}
+      {popup?.kind === 'tabs' ? (
+        <TabList
+          tabs={state.tabs}
+          activeId={state.activeTabId}
+          onOpen={(id) => {
+            resetDialogs();
+            api.switchTab(id).then((r) => setState(r.state)).catch(fail);
+          }}
+          onClose={() => setPopup(null)}
+        />
+      ) : null}
+      {popup?.kind === 'tools' ? <ShortcutBar x={popup.x} y={popup.y} tools={quickTools} onClose={() => setPopup(null)} /> : null}
     </div>
   );
 };

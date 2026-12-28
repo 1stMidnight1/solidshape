@@ -5,6 +5,7 @@ import { bodyModel, ownerFeature } from '../viewer/bodyModel';
 import { asNow, followAll, signature } from './follow';
 import { FEATURES, allFields, holeSize, hostBody, requiredBoxes, type Build, type Ctx, type Field, type Sels, type Values } from './defs';
 import { bodyItem } from '../viewer/bodyModel';
+import { startIn } from './common';
 
 export interface Session {
   kind: DialogKind;
@@ -31,6 +32,10 @@ const lastSizes: Partial<Record<DialogKind, Values>> = (() => {
     return {};
   }
 })();
+
+/** Sizes typed in another unit stay behind. */
+const carried = (kind: DialogKind, unit: string): Values =>
+  Object.fromEntries(Object.entries(lastSizes[kind] ?? {}).filter(([, v]) => !/^[-\d.]+ (mm|in)$/.test(String(v)) || String(v).endsWith(unit)));
 
 export function nextName(timeline: TimelineItem[], title: string): string {
   let n = 0;
@@ -173,7 +178,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     (kind: DialogKind, picked: SelectionItem[], from: AppState = state) => {
       const d = FEATURES[kind];
       if (!d) return;
-      const values = { ...d.defaults, ...lastSizes[kind] };
+      const values = { ...startIn(d.defaults, kind, from.doc.units), ...carried(kind, from.doc.units) };
       const c: Ctx = { state: from, bodies: from.bodies, editing: false };
       const boxes = boxFields(d.fields(values, {}, c), values);
       const sels: Sels = {};
@@ -201,6 +206,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       const ui = r.ui;
       const kind = ui?.kind;
       const d = kind && FEATURES[kind];
+      if (/^Import /.test(item.name) && !ui) throw new Error(`${item.name} holds an imported shape. There is nothing to edit in it, but other features can change it.`);
       if (!ui || !kind || !d) throw new Error(`${item.name} was not made in SolidShape, so its dialog cannot be reopened.`);
       const models = r.baseBodies.map(bodyModel);
       const sels = asNow(ui.sels, models, state);
@@ -288,7 +294,8 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     [update]
   );
 
-  const accept = useCallback(async () => {
+  /** Gives the model as it is then, or nothing when it did not work. */
+  const accept = useCallback(async (): Promise<AppState | undefined> => {
     if (!session || !build || busy) return;
     setBusy(true);
     try {
@@ -316,7 +323,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       });
       onState(r.state);
       close();
-      if (session.editing) await followAll(r.state, r.state.timeline.find((t) => t.id === (r.result.feature ?? session.editing!.id))?.pos ?? 0, gesture, onState, onError);
+      return session.editing ? await followAll(r.state, r.state.timeline.find((t) => t.id === (r.result.feature ?? session.editing!.id))?.pos ?? 0, gesture, onState, onError) : r.state;
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
       setPreview((p) => ({ ...(p || {}), ok: false, error: m }));
@@ -333,6 +340,8 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const hasLater = Boolean(session?.editing && state.timeline.some((t) => t.pos > session.editing!.featurePos));
 
   return {
+    /** What a bare number stands for. */
+    unit: state.doc.units,
     session, hasLater, def, fields, missing, build, preview, error, invalid, busy, opacity, final,
     setOpacity, setFinal, open, edit, close, accept, setValue, pick, removePick, update,
   };

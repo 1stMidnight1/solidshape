@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Icon } from '../icons';
+import { keyOf } from '../keys';
 import type { MenuEntry } from '../types';
 
 interface TopBarProps {
@@ -17,6 +18,7 @@ interface TopBarProps {
   onDocDetails: () => void;
   onToggleUnits: () => void;
   onOpenSettings: () => void;
+  onHelp: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -34,12 +36,16 @@ export const TopBar: React.FC<TopBarProps> = ({
   onDocDetails,
   onToggleUnits,
   onOpenSettings,
+  onHelp,
 }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(docName);
+  /** Escape takes the box away, and the blur that comes with it must keep nothing. */
+  const dropped = useRef(false);
 
   const commit = () => {
     setEditing(false);
+    if (dropped.current) return;
     const trimmed = draft.trim();
     if (trimmed && trimmed !== docName) onRename(trimmed);
   };
@@ -47,19 +53,19 @@ export const TopBar: React.FC<TopBarProps> = ({
   const openHamburger = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     onOpenMenu(r.left, r.bottom + 2, [
-      { label: 'New document', shortcut: 'Ctrl+N', onClick: onNew },
-      { label: 'Open / Save As…', shortcut: 'Ctrl+O', onClick: onOpenSave },
-      { label: 'Save', shortcut: 'Ctrl+S', onClick: onSaveQuick },
+      { label: 'New document', onClick: onNew },
+      { label: 'Open / Save As…', shortcut: keyOf('openFile'), onClick: onOpenSave },
+      { label: 'Save', shortcut: keyOf('save'), onClick: onSaveQuick },
       { separator: true, label: '' },
       { label: 'Rename document', onClick: () => { setDraft(docName); setEditing(true); } },
       { label: 'Document details…', onClick: onDocDetails },
       { label: `Workspace units: ${units.toUpperCase()}`, onClick: onToggleUnits },
       { separator: true, label: '' },
       { label: 'Export STEP / STL / 3MF / OBJ…', onClick: onExport },
-      { label: 'Copy workspace…', disabled: true, tooltip: 'Cloud workspace branching (post-V1 gap)' },
-      { label: 'Switch to view only mode', disabled: true, tooltip: 'Post-V1 feature' },
+      { label: 'Copy workspace…', disabled: true, tooltip: 'Use Open / Save As to make a copy' },
+      { label: 'Switch to view only mode', disabled: true, tooltip: 'Not available' },
       { separator: true, label: '' },
-      { label: 'Print…', onClick: () => window.print() },
+      { label: 'Keyboard shortcuts', shortcut: keyOf('help'), onClick: onHelp },
     ]);
   };
 
@@ -78,13 +84,20 @@ export const TopBar: React.FC<TopBarProps> = ({
           <input
             type="text"
             autoFocus
+            onFocus={(e) => {
+              dropped.current = false;
+              e.target.select();
+            }}
             className="ss-doc-title-input"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commit}
             onKeyDown={(e) => {
               if (e.key === 'Enter') commit();
-              if (e.key === 'Escape') setEditing(false);
+              if (e.key === 'Escape') {
+                dropped.current = true;
+                setEditing(false);
+              }
             }}
           />
         ) : (

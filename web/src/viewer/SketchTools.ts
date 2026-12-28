@@ -10,7 +10,10 @@ import {
   dimTextAt,
   dist2,
   dot2,
+  bare,
   fmt,
+  len,
+  LENGTH,
   hiddenPoints,
   isImprint,
   isRound,
@@ -299,6 +302,22 @@ export class SketchTools {
     this.preset = [];
     this.emit();
   }
+
+  /** Turns a line under way into a tangent arc or back; the arc hands over to a line again when it is done. */
+  switchLine(): boolean {
+    const to = this.tool === 'line' ? 'arcTangent' : this.tool === 'arcTangent' ? 'line' : null;
+    if (!to) return false;
+    const last = this.points[this.points.length - 1];
+    this.tool = to;
+    this.reset();
+    if (last) this.points = [last];
+    this.chained = to === 'arcTangent' && Boolean(last);
+    this.host.setTool(to);
+    this.emit();
+    return true;
+  }
+  /** An arc drawn in the middle of a chain of lines. */
+  private chained = false;
 
   reset() {
     this.points = [];
@@ -722,8 +741,14 @@ export class SketchTools {
             const { result } = await this.run('sketch.arc.tangent', { start: from.ref, end: s.point ?? s.at });
             const id = result.created?.curves?.[0];
             if (!s.point) await this.attach(s, this.freeEndOf(id, s.at));
+            const on = this.chained;
             this.done([id]);
             this.pending = this.pending.map((p) => ({ ...p, middle: true }));
+            if (on) {
+              const end = s.point ?? this.freeEndOf(id, s.at);
+              this.switchLine();
+              this.points = [{ ...s, point: end ?? undefined }];
+            }
             this.emit();
           });
         }
@@ -1146,14 +1171,14 @@ export class SketchTools {
     const cur = this.pending[0];
     if (!cur) return;
     const size = this.pendingDims()[0];
-    const value = this.typed ?? (size ? fmt(size.shape.value) : '');
+    const value = this.typed ?? (size ? bare(size.shape.value, 5) : '');
     this.typed = null;
     this.pending = this.pending.slice(1).map((d) => (d.then ? { curve: d.then } : d));
     this.emit();
     void this.enqueue(async () => {
       const c = this.curve(cur.curve);
       if (!c || !value.trim()) return;
-      const size = Number(value.trim().replace(/ ?mm$/, ''));
+      const size = lengthOf(value) ?? 0;
       const far = this.pendingSize(cur, c.type === 'circle' && size > 0 ? { ...c, radius: size / 2 } : c, true);
       await this.run('sketch.dimension', { entities: [cur.curve], value: withUnit(value), text_at: far?.text });
     });
@@ -1460,7 +1485,7 @@ export class SketchTools {
     const { now, value } = dragged(s.base, grip, s.origin, s.from, to);
     this.shift = { ...s, now };
     if (grip !== 'free') {
-      const text = grip === 'turn' ? `${fmt(value)} deg` : grip === 'scale' ? fmt(value, 8) : `${fmt(value)} mm`;
+      const text = grip === 'turn' ? `${fmt(value)} deg` : grip === 'scale' ? fmt(value, 8) : len(value);
       this.askShift(grip, value, text);
     }
     if (done) this.held = null;
@@ -1551,7 +1576,7 @@ export class SketchTools {
     for (const chain of chainsOf(curves)) {
       await this.run('sketch.offset', {
         curves: chain.map((r) => r.c.id),
-        distance: halved(`${fmt(size)} mm`),
+        distance: halved(len(size)),
         chain: false,
         symmetric: true,
         construction: this.construction || undefined,
@@ -1685,7 +1710,7 @@ export class SketchTools {
     if (!d) return;
     this.tally = {
       id: what + way,
-      value: what === 'count' ? String(d.counts[way]) : `${fmt(Math.abs(d.steps[way]))} mm`,
+      value: what === 'count' ? String(d.counts[way]) : len(Math.abs(d.steps[way])),
       at,
       apply: (text) => {
         const now = this.pattern;
@@ -1738,7 +1763,7 @@ export class SketchTools {
     this.pattern = null;
     this.host.setTool('select');
     if (n * (circular ? 1 : m) < 2) return;
-    const step = (way: 0 | 1) => `${fmt(Math.abs(d.steps[way]))} mm`;
+    const step = (way: 0 | 1) => len(Math.abs(d.steps[way]));
     void this.enqueue(async () => {
       const { result, detail } = circular
         ? await this.run('sketch.pattern.circular', { entities, center: d.center.ref, count: n, angle: d.sweep == null ? 360 : (d.sweep * 180) / Math.PI, reversed: true })
@@ -1791,7 +1816,7 @@ export class SketchTools {
         curves: cuts.map((c) => c.curve),
         arrow: { at: mid, dir },
         dims: [],
-        label: { text: `R${fmt(this.size)}`, at: add2(tip, up, 11 * this.px), tip, dir: up },
+        label: { text: `R${bare(this.size)}`, at: add2(tip, up, 11 * this.px), tip, dir: up },
       };
     }
     if (this.tool !== 'offset' && this.tool !== 'slot') return null;
@@ -1859,13 +1884,13 @@ export class SketchTools {
         tool === 'offset'
           ? await this.run('sketch.offset', {
               curves: picks.map((p) => p.ref),
-              distance: `${fmt(size)} mm`,
+              distance: len(size),
               chain: false,
               side: view.dims[0].text,
               construction: this.construction || undefined,
             })
           : tool === 'sketchFillet'
-          ? await this.run('sketch.fillet', { points: corners, radius: `${fmt(size)} mm` })
+          ? await this.run('sketch.fillet', { points: corners, radius: len(size) })
           : await this.run('sketch.chamfer.two_distance', { points: corners, distance: size, distance2: size });
       const made: string[] = result.created?.dimensions || [];
       if (!made[0] || !detail || this.tool !== tool) return;
@@ -1882,7 +1907,7 @@ export class SketchTools {
     const k = this.detail?.constraints?.find((c) => String(c.id) === id);
     const shape = k && dimShape(this.detail!, k);
     if (!shape) return;
-    this.box = { mode: 'edit', id, param: String(k.param), at: dimTextAt(this.detail!, k, shape, this.px), value: String(k.expression ?? `${fmt(shape.value)} mm`), fresh: true, ...more };
+    this.box = { mode: 'edit', id, param: String(k.param), at: dimTextAt(this.detail!, k, shape, this.px), value: String(k.expression ?? len(shape.value)), fresh: true, ...more };
     this.emit();
   }
 
@@ -2153,12 +2178,12 @@ export class SketchTools {
       return;
     }
     const plan = this.plan(this.picks, at);
-    if (plan && at) this.box = { mode: 'new', plan, at, value: `${fmt(plan.shape.value, 5)} ${plan.shape.kind === 'angle' ? 'deg' : 'mm'}` };
+    if (plan && at) this.box = { mode: 'new', plan, at, value: plan.shape.kind === 'angle' ? `${fmt(plan.shape.value, 5)} deg` : len(plan.shape.value, 5) };
     else if (!e) this.picks = [];
   }
 
   editDimension(k: Record<string, any>, at: Vec2) {
-    const text = String(k.expression ?? `${fmt(k.value, 5)} mm`);
+    const text = String(k.expression ?? len(k.value, 5));
     const half = text.match(/^\((.+)\) ?\/ ?2$/)?.[1];
     const shape = dimShape(this.detail!, k);
     const rest = text.match(/^360 deg ?- ?\((.+)\)$/)?.[1];
@@ -2174,7 +2199,7 @@ export class SketchTools {
     void this.enqueue(async () => {
       if (box.mode === 'rho') return this.setRho(box.curve, value);
       const angle = box.mode === 'new' && box.plan.shape.kind === 'angle';
-      const unit = /deg\)?$/.test(box.value) ? 'deg' : 'mm';
+      const unit = /deg\)?$/.test(box.value) ? 'deg' : LENGTH.name;
       if (box.mode === 'new') {
         const entities = [...box.plan.entities];
         for (const p of picks) {
@@ -2187,7 +2212,7 @@ export class SketchTools {
         }
         await this.run('sketch.dimension', {
           entities,
-          value: box.plan.shape.kind === 'angle' && box.plan.shape.reflex ? rest(withUnit(value, 'deg')) : withUnit(value, angle ? 'deg' : 'mm'),
+          value: box.plan.shape.kind === 'angle' && box.plan.shape.reflex ? rest(withUnit(value, 'deg')) : withUnit(value, angle ? 'deg' : LENGTH.name),
           orientation: box.plan.orientation,
           text_at: box.at,
         });
@@ -2357,7 +2382,7 @@ const UNITS: Record<string, number> = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 30
 function lengthOf(text: string): number | null {
   const m = text.trim().match(/^(.*?)\s*(mm|cm|m|in|ft)?$/)!;
   const v = valueOf(m[1]);
-  return v == null ? null : Math.abs(v) * (UNITS[m[2]] ?? 1);
+  return v == null ? null : Math.abs(v) * (UNITS[m[2]] ?? LENGTH.mm);
 }
 function signedLength(text: string): number | null {
   const v = lengthOf(text);
@@ -2424,7 +2449,7 @@ function arcThrough(a: Vec2, m: Vec2, b: Vec2): SketchCurve | null {
   return am < sweep ? arc : { ...arc, start_at: b, end_at: a };
 }
 
-export function withUnit(text: string, unit = 'mm'): string {
+export function withUnit(text: string, unit = LENGTH.name): string {
   const t = text.trim().replace(/^#/, '');
   return /^[-+]?[\d.]+$/.test(t) ? `${t} ${unit}` : t;
 }

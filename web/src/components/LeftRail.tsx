@@ -1,25 +1,26 @@
 import React from 'react';
 import { Icon } from '../icons';
+import { keyOf } from '../keys';
 
 interface LeftRailProps {
   onOpenFiles: () => void;
   onDocDetails: () => void;
-  onOpenMassProps: () => void;
-  onToast: (msg: string) => void;
+  onTimes: () => void;
+  onTabs: () => void;
 }
 
 export const LeftRail: React.FC<LeftRailProps> = ({
   onOpenFiles,
   onDocDetails,
-  onOpenMassProps,
-  onToast,
+  onTimes,
+  onTabs,
 }) => (
   <aside className="ss-left-rail" aria-label="Workspace tools">
     <div className="ss-rail-group">
       <button
         type="button"
         className="ss-rail-btn"
-        title="Documents & History (.sc files)"
+        title="Open and save"
         onClick={onOpenFiles}
       >
         <Icon name="history" size={17} />
@@ -28,7 +29,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
         type="button"
         className="ss-rail-btn"
         disabled
-        title="Create Version / Branch — cloud SaaS feature (post-V1 gap)"
+        title="Create version"
       >
         <Icon name="plus" size={16} />
       </button>
@@ -36,14 +37,14 @@ export const LeftRail: React.FC<LeftRailProps> = ({
         type="button"
         className="ss-rail-btn"
         disabled
-        title="Comments — cloud collaboration feature (post-V1 gap)"
+        title="Comments (not available in SolidCraft)"
       >
         <Icon name="comment" size={16} />
       </button>
       <button
         type="button"
         className="ss-rail-btn"
-        title="Document Details & Notes"
+        title="Document details"
         onClick={onDocDetails}
       >
         <Icon name="notes" size={16} />
@@ -51,8 +52,8 @@ export const LeftRail: React.FC<LeftRailProps> = ({
       <button
         type="button"
         className="ss-rail-btn"
-        title="Regeneration & Mass Properties"
-        onClick={onOpenMassProps}
+        title="Regeneration times"
+        onClick={onTimes}
       >
         <Icon name="timer" size={16} />
       </button>
@@ -62,8 +63,8 @@ export const LeftRail: React.FC<LeftRailProps> = ({
       <button
         type="button"
         className="ss-rail-btn"
-        title="Tab Manager"
-        onClick={() => onToast('Use the bottom tab bar to switch or create Part Studios')}
+        title={`Tab manager (${keyOf('tabs')})`}
+        onClick={onTabs}
       >
         <Icon name="panelList" size={16} />
       </button>

@@ -225,6 +225,13 @@ export interface PictureItem {
   corners: [Vec3, Vec3, Vec3];
 }
 
+/** A folder of the feature list; what it holds stands together. */
+export interface FolderItem {
+  id: number;
+  name: string;
+  features: number[];
+}
+
 export interface AppState {
   engine: {
     connected: boolean;
@@ -252,8 +259,9 @@ export interface AppState {
   planes: PlaneItem[];
   images?: PictureItem[];
   hiddenPlanes: string[];
-  isolatedBody: string | null;
-  massProperties: Record<string, unknown> | null;
+  /** Parts shown alone. */
+  isolated: string[] | null;
+  folders: FolderItem[];
   params: ParameterItem[];
 }
 
@@ -377,6 +385,9 @@ export type DialogKind =
   | 'jog'
   | 'measure'
   | 'massProps'
+  | 'times'
+  | 'material'
+  | 'dependencies'
   | 'export'
   | 'openSave'
   | 'docDetails'

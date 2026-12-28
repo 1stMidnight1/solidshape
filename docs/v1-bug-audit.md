@@ -51,3 +51,37 @@ Target: Almost identical UI & workflow parity with Onshape Dark Mode Part Studio
 23. **Top bar & Right rail polish:** Streamlined TopBar (removed noisy engine string pill into subtle status dot + clean `Settings` button with theme/accent popover), anchored RightRail vertically like Onshape.
 24. **Keyboard shortcuts:** `Shift+1..7` / `Shift+7` Iso (Windows sends `Shift+7` = `&`), `Ctrl+Z/Y`, `Escape` cancels dialogs/drafts, `Enter` confirms active dialog, `Space` clears selection, `F` fits, `N` normal-to.
 25. **Section view** orientation + plane cap stability, and clean error reporting in dialog banners instead of failing silently.
+
+## C. Second audit, 2026-12-28
+
+Done after all sketch and part tools were in, by clicking through the app. Fixed:
+
+Files
+
+- STEP export failed every time, because the engine refuses a mesh quality for it.
+- A part studio with a large history could not be saved: its dialog data did not fit the engine's document notes. The data now has its own entry in the `.sc` file.
+- Save as replaced an existing file without asking. Renaming a document left its file behind under the old name.
+- STEP, STL, 3MF and OBJ files can be opened, or imported into a new tab. A file that cannot be read leaves the open document as it was.
+- Tabs can be duplicated, and deleting one asks first.
+
+Feature list
+
+- Collapsing the list crashed the page.
+- Folders, dragging features to another place, shift-click ranges, and a rollback bar that follows the arrow keys.
+- Deleting, moving or suppressing a feature left its hidden helper sketches behind.
+- Renaming a feature or part broke the dialogs of later features that referred to it.
+- Escape while renaming kept the new name.
+
+Sketching
+
+- Construction mode stayed on for the next sketch.
+- Undo from outside left the tool of a closed sketch active.
+- In inch documents, typed numbers, starting sizes and dimensions counted as millimetres.
+
+View and panels
+
+- Section view closes the cut parts with a hatched face, takes up to three planes with offset, flip and excluded parts, and what is cut away can no longer be picked.
+- New: Select other, zoom to window, the shortcut toolbar, isolating several parts, materials, moments of inertia, dependencies, regeneration times.
+- Right-click menus follow Onshape's for faces, edges, planes, parts, features, folders, sketches and empty space.
+- Every Onshape shortcut that has a counterpart works, and Shift+/ lists them.
+- Escape inside a text field of a panel did nothing.

@@ -31,6 +31,16 @@ const ORIGIN = {
 };
 const place = (f, [x, y]) => f.origin.map((o, i) => o + f.x_dir[i] * x + f.y_dir[i] * y);
 
+/** Curves in space, which the engine only counts the points of: sketch id -> { curve id -> points }. */
+export function readWires(file) {
+  const doc = JSON.parse(readZip(file).get('document.json')().toString('utf8'));
+  const out = {};
+  for (const f of doc.features || []) {
+    for (const w of f.sketch?.wires || []) (out[f.id] ||= {})[w.id] = w.pts;
+  }
+  return out;
+}
+
 /**
  * The pictures of the design saved in `file`, with three corners each in space: bottom left, bottom right, top left.
  * `sketchOf(id)` gives an inspected sketch. Picture files are copied to `dir`.

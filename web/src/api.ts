@@ -39,6 +39,9 @@ export const api = {
     name: string;
     ui: FeatureUi;
     consumes: number[];
+    before?: PreviewRequest['before'];
+    or?: PreviewRequest['or'];
+    steps?: PreviewRequest['steps'];
     editing: number | null;
   }) =>
     requestJson<{ result: Record<string, any>; state: AppState }>('/api/feature/commit', {
@@ -164,3 +167,13 @@ export function connectWebSocket(
     ws?.close();
   };
 }
+
+/** Height over width of a picture file. */
+export const shapeOfImage = (file: File) =>
+  new Promise<number>((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => resolve(img.naturalHeight / (img.naturalWidth || 1) || 1);
+    img.onerror = () => reject(new Error('This file is not a picture.'));
+    img.src = url;
+  });

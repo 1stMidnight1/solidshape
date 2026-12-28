@@ -11,7 +11,7 @@ interface LeftPanelProps {
   onWidthChange: (w: number) => void;
   onToggleCollapse: () => void;
   timeline: TimelineItem[];
-  bodies: Array<Pick<BodySnapshot, 'name' | 'visible'>>;
+  bodies: Array<Pick<BodySnapshot, 'name' | 'visible' | 'volumeMm3'>>;
   isolatedBody: string | null;
   hiddenPlanes: string[];
   selection: SelectionItem[];
@@ -44,7 +44,9 @@ interface LeftPanelProps {
   onOpenMenu: (x: number, y: number, entries: MenuEntry[]) => void;
 }
 
-export const isSketch = (t: TimelineItem) => t.kind === 'sketch' || /sketch/i.test(String(t.type || t.command || ''));
+/** Curve features are sketches in space for the engine, but have a dialog of their own. */
+export const isCurve = (t: TimelineItem) => t.kind === 'sketch' && Boolean(t.ui) && t.ui!.kind !== 'sketch';
+export const isSketch = (t: TimelineItem) => isCurve(t) ? false : t.kind === 'sketch' || /sketch/i.test(String(t.type || t.command || ''));
 export const isPlane = (t: TimelineItem) => t.kind === 'construction_plane';
 
 function iconOf(t: TimelineItem): string {
@@ -71,7 +73,7 @@ export function rowItem(t: TimelineItem): SelectionItem {
 export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
   const [filter, setFilter] = useState('');
   const [open, setOpen] = useState(true);
-  const [partsOpen, setPartsOpen] = useState(true);
+  const [shut, setShut] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<{ key: string; text: string } | null>(null);
   const [barAt, setBarAt] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -81,6 +83,14 @@ export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
     return p.timeline.filter((t) => !t.auto && (!q || `${t.name} ${t.kind || ''}`.toLowerCase().includes(q)));
   }, [p.timeline, filter]);
   const parts = p.bodies.filter((b) => !filter.trim() || b.name.toLowerCase().includes(filter.trim().toLowerCase()));
+
+  const curves = rows.filter((t) => isCurve(t) && !t.rolled_back);
+  const surfaces = parts.filter((b) => b.volumeMm3 == null);
+  const solids = parts.filter((b) => b.volumeMm3 != null);
+  const open3 = p.bodies.filter((b) => b.volumeMm3 == null).length;
+  const lists: Array<[string, LeftPanelProps['bodies'], number]> = [['Parts', solids, p.bodies.length - open3]];
+  if (open3) lists.push(['Surfaces', surfaces, open3]);
+  if (curves.length) lists.push(['Curves', [], curves.length]);
 
   if (p.collapsed) {
     return (
@@ -182,7 +192,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
       { label: 'Rename', onClick: () => setRenaming({ key: `f${t.id}`, text: t.name }) },
       { label: 'Edit…', onClick: () => p.onEdit(t) },
       { separator: true, label: '' },
-      ...(isSketch(t) || isPlane(t)
+      ...(isSketch(t) || isPlane(t) || isCurve(t)
         ? [{ label: t.hidden ? 'Show' : 'Hide', onClick: () => (isPlane(t) ? p.onTogglePlane(t.name) : p.onToggleSketch(t.id)) }]
         : []),
       { label: t.suppressed ? 'Unsuppress' : 'Suppress', onClick: () => p.onSuppress(t) },
@@ -279,7 +289,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
                   {loose ? <i className="loose" /> : null}
                 </span>
                 {nameCell(`f${t.id}`, active ? p.active!.name : t.name, (n) => p.onRenameFeature(t, n))}
-                {isSketch(t) || isPlane(t) ? eye(!t.hidden, t.name, () => (isPlane(t) ? p.onTogglePlane(t.name) : p.onToggleSketch(t.id))) : null}
+                {isSketch(t) || isPlane(t) || isCurve(t) ? eye(!t.hidden, t.name, () => (isPlane(t) ? p.onTogglePlane(t.name) : p.onToggleSketch(t.id))) : null}
               </div>
               {barAfter === t.pos && !(p.active && p.active.id == null) ? bar : null}
             </React.Fragment>
@@ -300,11 +310,13 @@ export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
         ) : null}
       </div>
 
-      <div className={`parts ${partsOpen ? '' : 'shut'}`} onPointerLeave={() => p.onHover(null)}>
-        <div className="row group" onClick={() => setPartsOpen(!partsOpen)}>
-          <Icon name={partsOpen ? 'chevronDown' : 'chevronRight'} size={15} />
-          <span className="name">Parts ({p.bodies.length})</span>
-          {p.isolatedBody ? (
+      <div className={`parts ${shut.has('Parts') ? 'shut' : ''}`} onPointerLeave={() => p.onHover(null)}>
+        {lists.map(([title, rowsOf, count], at) => (
+        <React.Fragment key={title}>
+        <div className="row group" onClick={() => setShut((o) => new Set(o.has(title) ? [...o].filter((x) => x !== title) : [...o, title]))}>
+          <Icon name={shut.has(title) ? 'chevronRight' : 'chevronDown'} size={15} />
+          <span className="name">{title} ({count})</span>
+          {!at && p.isolatedBody ? (
             <button
               type="button"
               className="leave"
@@ -317,8 +329,13 @@ export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
             </button>
           ) : null}
         </div>
-        {partsOpen
-          ? parts.map((b) => {
+        {shut.has(title) ? null : title === 'Curves' ? curves.map((t) => (
+          <div key={t.id} className={`row sub ${chosen(rowItem(t)) ? 'selected' : p.related.features.has(t.id) ? 'related' : ''} ${t.hidden ? 'hidden' : ''}`} onPointerEnter={() => p.onHover(rowItem(t))} onClick={() => p.onSelect(rowItem(t))} onDoubleClick={() => p.onEdit(t)} onContextMenu={(e) => featureMenu(t, e)}>
+            <Icon name={iconOf(t)} size={15} />
+            <span className="name">{t.name}</span>
+            {eye(!t.hidden, t.name, () => p.onToggleSketch(t.id))}
+          </div>
+        )) : rowsOf.map((b) => {
               const item = bodyItem(b.name);
               return (
                 <div
@@ -340,13 +357,14 @@ export const LeftPanel: React.FC<LeftPanelProps> = (p) => {
                     ]);
                   }}
                 >
-                  <Icon name="part" size={15} />
+                  <Icon name={title === 'Surfaces' ? 'fill' : 'part'} size={15} />
                   {nameCell(`b${b.name}`, b.name, (n) => p.onRenameBody(b.name, n))}
                   {eye(b.visible, b.name, () => p.onToggleBody(b.name))}
                 </div>
               );
-            })
-          : null}
+            })}
+        </React.Fragment>
+        ))}
       </div>
 
       <div className="grip" onPointerDown={resize} />

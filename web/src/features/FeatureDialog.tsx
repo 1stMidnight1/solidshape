@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { api, shapeOfImage } from '../api';
 import { Icon } from '../icons';
 import type { SelectionItem } from '../types';
 import { tidy, type Field } from './defs';
@@ -187,6 +188,7 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
               })
             }
           />
+          {x.flip ? <FlipButton on={Boolean(s.values[x.flip])} onClick={() => f.setValue(x.flip!, !s.values[x.flip!])} /> : null}
           {x.clock ? (
             <span className="ss-dlg-side" title="Uses the geometry as it is at this point in the feature list">
               <Icon name="clock" size={21} />
@@ -217,6 +219,24 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
           {x.flip ? <FlipButton on={Boolean(v[x.flip])} turn={x.turn} onClick={() => f.setValue(x.flip!, !v[x.flip!])} /> : null}
         </div>
       );
+    case 'text':
+      return (
+        <label className={`ss-dlg-row num ${x.off ? 'off' : ''}`} title={x.off}>
+          <span className="lbl">{x.label}</span>
+          <input
+            type="text"
+            className="ss-num"
+            defaultValue={String(v[x.key] ?? '')}
+            disabled={Boolean(x.off)}
+            onChange={(e) => f.setValue(x.key, e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void f.accept();
+            }}
+          />
+        </label>
+      );
+    case 'file':
+      return <FileRow f={f} x={x} />;
     case 'group':
       return <Group f={f} x={x} />;
     case 'check': {
@@ -239,6 +259,35 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
       );
     }
   }
+};
+
+/** A file on this computer that goes into the design. */
+const FileRow: React.FC<{ f: FeatureApi; x: Extract<Field, { t: 'file' }> }> = ({ f, x }) => {
+  const [busy, setBusy] = useState(false);
+  const chosen = f.session!.values[x.key] as { path: string; name: string } | null;
+  return (
+    <div className="ss-dlg-row file">
+      <label className="ss-file-pick">
+        <Icon name="decal" size={16} />
+        <span>{busy ? 'Loading…' : chosen?.name ?? x.label}</span>
+        <input
+          type="file"
+          accept={x.types}
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            setBusy(true);
+            try {
+              const [path, ratio] = await Promise.all([api.upload(file), shapeOfImage(file)]);
+              f.setValue(x.key, { path, name: file.name, ratio });
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      </label>
+    </div>
+  );
 };
 
 const Group: React.FC<{ f: FeatureApi; x: Extract<Field, { t: 'group' }> }> = ({ f, x }) => {

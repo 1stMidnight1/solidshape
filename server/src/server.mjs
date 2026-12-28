@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
-import { readImages } from './images.mjs';
+import { readImages, readWires } from './images.mjs';
 import { classifyBodyGeometry } from './geometry.mjs';
 
 const PORT = Number(process.env.PORT || 4040);
@@ -19,6 +19,7 @@ const TAB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-tabs-'))
 /** Files chosen in the browser, and pictures read back from designs. */
 const UPLOAD_DIR = path.join(TAB_CACHE_DIR, 'uploads');
 const PREVIEW_SYNC_FILE = path.join(TAB_CACHE_DIR, '_preview_sync.sc');
+const PREVIEW_WIRES_FILE = path.join(TAB_CACHE_DIR, '_preview_wires.sc');
 
 fs.mkdirSync(DEFAULT_PROJECTS_DIR, { recursive: true });
 
@@ -61,6 +62,10 @@ function freshTabMeta() {
     bodyOpacity: {},
     /** featureId -> dialog values and selections, so editing reopens the dialog as it was left. */
     featureUi: {},
+    /** featureId -> engine features made along with it, which the feature list leaves out. */
+    parts: {},
+    /** featureId -> what it was made with, to rebuild it when the curves it uses are drawn anew. */
+    built: {},
     /** sketchId -> { constraintId -> [x, y] } dimension text positions. */
     dimText: {},
     /** sketchId -> curves the engine adds to hold a shape together, like a centre rectangle's diagonals. */
@@ -369,6 +374,7 @@ async function annotateTimeline(timeline) {
     const d = f.definition || {};
     if (d.profiles?.type === 'linked_faces' && d.sketch != null) autoSketches.add(d.sketch);
   }
+  for (const [id, list] of Object.entries(tm().parts)) if (defs.has(Number(id))) for (const part of list) autoSketches.add(part);
   return timeline.map((item, i) => {
     const f = defs.get(item.id);
     const d = f?.definition || {};
@@ -570,6 +576,8 @@ async function collectFullState() {
     });
   }
 
+  await addWires(bridge, sketchDetails.map((s) => s.detail), syncPreviewFile, PREVIEW_SYNC_FILE);
+
   let images = [];
   if (tm().pictures) {
     try {
@@ -632,6 +640,124 @@ async function collectFullState() {
   };
 }
 
+/** Gives curves in space their points. */
+async function addWires(br, details, save, file) {
+  if (!details.some((d) => d?.wires?.length)) return;
+  try {
+    await save();
+    const wires = readWires(file);
+    for (const d of details) for (const w of d?.wires || []) w.pts = wires[d.id]?.[w.id] || [w.start, w.end];
+  } catch (e) {
+    console.warn('[wires]', e.message);
+  }
+}
+
+/** Puts in what earlier steps of the same feature made: "$0" is the first curve of the first step. */
+const fillIn = (value, made) =>
+  Array.isArray(value)
+    ? value.flatMap((v) => (typeof v === 'string' && /^\$\d+\*$/.test(v) ? made[Number(v.slice(1, -1))] || [] : [fillIn(v, made)]))
+    : value && typeof value === 'object'
+    ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillIn(v, made)]))
+    : typeof value === 'string'
+    ? value.replace(/^\$(\d+)(?=$|\.)/, (_, n) => made[Number(n)]?.[0] ?? '')
+    : value;
+
+/** Draws the curves of a feature that is a sketch in space. */
+async function drawSteps(br, steps) {
+  const made = [];
+  for (const s of steps) {
+    const r = await br.execute(s.command, fillIn(s.params, made));
+    made.push(r?.created?.wires || r?.wires || r?.created?.points3d || []);
+  }
+}
+
+/** Runs a feature: one command, a sketch in space, or a few commands of which the last one gives it its name. */
+async function runFeature(br, { command, params = {}, before = [], or, steps }, name) {
+  if (steps) {
+    const made = await br.execute('sketch.create3d', name ? { name } : {});
+    try {
+      await drawSteps(br, steps);
+    } catch (e) {
+      await br.execute('sketch.cancel', {}).catch(() => {});
+      throw e;
+    }
+    await br.execute('sketch.finish', {});
+    return { feature: made.sketch, created_bodies: [], parts: [] };
+  }
+  const parts = [];
+  try {
+    for (const s of before) parts.push((await br.execute(s.command, s.params)).feature);
+    const run = (s) => br.execute(s.command, { ...s.params, ...(name ? { name } : {}) });
+    const r = await run({ command, params }).catch((e) => (or ? run(or).catch(() => Promise.reject(e)) : Promise.reject(e)));
+    return { ...r, parts };
+  } catch (e) {
+    if (parts.length) await br.execute('timeline.delete', { features: parts }).catch(() => {});
+    throw e;
+  }
+}
+
+/** Gives features that follow a redrawn sketch in space the new names of its curves. */
+async function followCurves(sketch, from, to) {
+  const names = new Map(from.map((id, i) => [id, to[i]]).filter(([, id]) => id));
+  if (!names.size || [...names].every(([a, b]) => a === b)) return;
+  const rename = (v, inside) => {
+    if (Array.isArray(v)) return v.map((x) => rename(x, inside));
+    if (v && typeof v === 'object') {
+      const mine = [v.sketch, v.path_sketch].some((s) => s != null) ? Number(v.path_sketch ?? v.sketch) === sketch : inside;
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'id' && typeof x === 'string' && mine ? x.replace(/:(.+)$/, (_, id) => `:${names.get(id) ?? id}`) : rename(x, mine)]));
+    }
+    return inside && typeof v === 'string' && names.has(v) ? names.get(v) : v;
+  };
+  const order = ((await bridge.inspect(false))?.timeline || []).map((t) => t.id);
+  for (const id of order.slice(order.indexOf(sketch) + 1)) {
+    const built = tm().built[id];
+    if (!built || built.steps) continue;
+    const next = { ...built, params: rename(built.params, false) };
+    if (JSON.stringify(next) === JSON.stringify(built)) continue;
+    await bridge.execute('timeline.redefine', { feature: id, command: next.command, params: next.params }).catch(() => {});
+    tm().built[id] = next;
+    if (tm().featureUi[id]) tm().featureUi[id] = { ...tm().featureUi[id], sels: rename(tm().featureUi[id].sels, false) };
+  }
+}
+
+/** Changes a feature made with `runFeature`, keeping its place and its id. */
+async function changeFeature(id, { command, params = {}, before = [], or, steps }) {
+  const redefine = () => {
+    const run = (s) => bridge.execute('timeline.redefine', { feature: id, command: s.command, params: s.params });
+    return run({ command, params }).catch((e) => (or ? run(or).catch(() => Promise.reject(e)) : Promise.reject(e)));
+  };
+  if (steps) {
+    const old = await bridge.execute('sketch.inspect', { sketch: id });
+    await bridge.execute('sketch.edit', { sketch: id });
+    const ids = [...(old.links || []).map((l) => l.id), ...(old.wires || []).filter((w) => !w.link).map((w) => w.id)];
+    if (ids.length) await bridge.execute('sketch.delete', { entities: ids });
+    try {
+      await drawSteps(bridge, steps);
+    } catch (e) {
+      await bridge.execute('sketch.cancel', {}).catch(() => {});
+      throw e;
+    }
+    await bridge.execute('sketch.finish', {});
+    const now = await bridge.execute('sketch.inspect', { sketch: id });
+    await followCurves(id, (old.wires || []).map((w) => w.id), (now.wires || []).map((w) => w.id));
+    return { feature: id };
+  }
+  const had = tm().parts[id] || [];
+  if (had.length !== before.length) {
+    const at = ((await bridge.inspect(false))?.timeline || []).findIndex((t) => t.id === (had[0] ?? id));
+    await bridge.execute('timeline.roll_to', { position: at });
+    const parts = [];
+    for (const s of before) parts.push((await bridge.execute(s.command, s.params)).feature);
+    await bridge.execute('timeline.roll_to', { position: 'end' });
+    const r = await redefine();
+    if (had.length) await bridge.execute('timeline.delete', { features: had });
+    tm().parts[id] = parts;
+    return r;
+  }
+  for (const [i, s] of before.entries()) await bridge.execute('timeline.redefine', { feature: had[i], command: s.command, params: s.params });
+  return redefine();
+}
+
 /** Writes the main document to the preview worker's sync file when it changed. */
 async function syncPreviewFile() {
   const d = await bridge.inspect(false);
@@ -660,7 +786,7 @@ async function openPreviewSnapshot(position) {
  * never touched. `ghost` runs the same shape as its own body, for the translucent tool volume that
  * Add, Remove and Intersect show.
  */
-async function computePreview({ command, params = {}, editing = null, finalPreview = false, ghost = null }) {
+async function computePreview({ command, params = {}, before = [], or, steps, editing = null, finalPreview = false, ghost = null }) {
   const mySeq = ++previewSeq;
   await bridge.runSerial(() => syncPreviewFile());
   if (mySeq !== previewSeq) return { stale: true };
@@ -668,15 +794,21 @@ async function computePreview({ command, params = {}, editing = null, finalPrevi
   return previewBridge.runSerial(async () => {
     if (mySeq !== previewSeq) return { stale: true };
     let result;
-    if (editing && finalPreview) {
+    if (editing && finalPreview && !steps && !before.length) {
       await openPreviewSnapshot(null);
       result = await previewBridge.execute('timeline.redefine', { feature: editing.id, command, params });
       result = { ...result, feature: editing.id };
     } else {
       await openPreviewSnapshot(editing ? editing.position - 1 : null);
-      result = await previewBridge.execute(command, params);
+      result = await runFeature(previewBridge, { command, params, before, or, steps });
     }
     const { bodies } = await snapshotBodiesFrom(previewBridge, true);
+    let wires = null;
+    if (steps) {
+      const detail = await previewBridge.execute('sketch.inspect', { sketch: result.feature });
+      await addWires(previewBridge, [detail], () => previewBridge.execute('file.save_as', { path: PREVIEW_WIRES_FILE, overwrite: true }), PREVIEW_WIRES_FILE);
+      wires = (detail.wires || []).map((w) => w.pts);
+    }
     if (mySeq !== previewSeq) return { stale: true };
 
     let ghostBodies = [];
@@ -693,6 +825,7 @@ async function computePreview({ command, params = {}, editing = null, finalPrevi
     return {
       ok: true,
       bodies,
+      wires,
       ghostBodies,
       feature: result?.feature ?? null,
       created: result?.created_bodies || [],
@@ -853,6 +986,7 @@ const server = http.createServer(async (req, res) => {
       });
       // A face-based extrude owns a helper sketch right before it: roll back past that too.
       if (data.position != null && data.info?.definition?.profiles?.type === 'linked_faces') data.position -= 1;
+      data.position -= tm().parts[data.info?.id]?.length || 0;
       data.baseBodies = data.position != null ? await bodiesBefore(data.position) : [];
       return sendJson(res, 200, data);
     }
@@ -864,22 +998,24 @@ const server = http.createServer(async (req, res) => {
         if (d?.active_sketch != null) await bridge.execute('sketch.finish', {});
         let result;
         let id;
+        const depth = (await bridge.inspect(false))?.undo ?? 0;
         if (body.editing != null) {
-          result = await bridge.execute('timeline.redefine', {
-            feature: body.editing,
-            command: body.command,
-            params: body.params || {},
-          });
+          result = await changeFeature(body.editing, body);
           id = body.editing;
           if (body.name) await bridge.execute('timeline.rename', { feature: id, name: body.name }).catch(() => {});
         } else {
-          result = await bridge.execute(body.command, { ...(body.params || {}), ...(body.name ? { name: body.name } : {}) });
+          result = await runFeature(bridge, body, body.name);
           id = result?.feature;
+          if (result.parts?.length) tm().parts[id] = result.parts;
         }
+        if (id != null) tm().built[id] = body.steps ? { steps: body.steps } : { command: body.command, params: body.params || {} };
+        if (body.command === 'canvas.decal') tm().pictures = true;
         if (id != null && body.ui) tm().featureUi[id] = body.ui;
         for (const sid of body.consumes || []) tm().hiddenSketches.add(Number(sid));
         syncedPreviewKey = null;
-        return { result: { ...result, feature: id }, state: await collectFullState() };
+        const state = await collectFullState();
+        noteGesture('feature', `feature-${Date.now()}`, depth, state.doc.undo);
+        return { result: { ...result, feature: id }, state };
       });
       broadcast({ type: 'state', state: outcome.state });
       return sendJson(res, 200, outcome);
@@ -979,6 +1115,12 @@ const server = http.createServer(async (req, res) => {
           const [, sid, ids] = adopted;
           tm().used[sid] = (tm().used[sid] || []).filter((id) => !ids.includes(id));
           return { result: {}, state: await collectFullState() };
+        }
+        // Parts of a feature come and go with it.
+        const parts = /^timeline\.(delete|suppress)$/.test(command) && tm().parts[params.feature];
+        if (parts?.length) {
+          params.features = [...parts, params.feature];
+          delete params.feature;
         }
         const run = tm().gestures.find(([from, to]) => (command === 'edit.undo' ? to === depth : command === 'edit.redo' && from === depth));
         let result = await bridge.execute(command, params);

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { api, connectWebSocket } from './api';
+import { api, connectWebSocket, shapeOfImage } from './api';
 import { TopBar } from './components/TopBar';
 import { LeftRail } from './components/LeftRail';
 import { RightRail } from './components/RightRail';
@@ -793,6 +793,7 @@ export const App: React.FC = () => {
                 sketch={sketch}
                 bodies={shown.bodies}
                 ghosts={shown.ghosts}
+                wires={(session && feature.preview?.wires) || null}
                 pickBodies={shown.base}
                 timeline={state.timeline}
                 planes={planes}
@@ -986,15 +987,6 @@ export const App: React.FC = () => {
 };
 
 /** Height of a picture over its width. */
-const shapeOfImage = (file: File) =>
-  new Promise<number>((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => resolve(img.naturalHeight / (img.naturalWidth || 1) || 1);
-    img.onerror = () => reject(new Error('This file is not a picture.'));
-    img.src = url;
-  });
-
 function frameAt(arrow: { origin: [number, number, number]; dir: [number, number, number] }, base: SelectionItem | undefined, state: AppState): Frame {
   const own = base && planeFrame({ state, bodies: state.bodies, editing: false }, base);
   if (own) return { ...own, origin: arrow.origin };

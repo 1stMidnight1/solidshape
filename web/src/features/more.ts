@@ -1,0 +1,635 @@
+import type { Accept, BodySnapshot, DialogKind, SelectionItem, Vec3 } from '../types';
+import {
+  GAP,
+  OP_TABS,
+  approx,
+  bodyNames,
+  centroidOf,
+  count,
+  detailOf,
+  direction,
+  edgeRefs,
+  nextPart,
+  operation,
+  opOf,
+  planeFrame,
+  planeRef,
+  profile,
+  scope,
+  seedBox,
+  seeds,
+  signed,
+  patternFields,
+  type Build,
+  type Ctx,
+  type FeatureDef,
+  type Field,
+  type Option,
+  type Sels,
+  type Step,
+  type Values,
+} from './common';
+import { bodyOf, closes, dot, edgesOf, facesBeside, insidePoint, isSurface, pointBeside, rimOf, roundFace, size, sub } from './shape';
+import { frameNormal, isDrawn } from '../viewer/sketchGeom';
+
+/* ---------------------------------------------------------------- pieces */
+
+export const CURVES: Accept = { kinds: ['edge', 'sketchCurve'] };
+export const WAY: Accept = { kinds: ['edge', 'sketchCurve', 'face', 'plane'], straight: true };
+const BODIES: Accept = { kinds: ['body'] };
+const FACES: Accept = { kinds: ['face'] };
+const NEW_ADD: Field = { t: 'tabs', key: 'op', tight: true, options: [{ id: 'new', label: 'New' }, { id: 'add', label: 'Add' }] };
+const CORNERS_ONLY = 'SolidCraft works this out by itself';
+
+export const nextSurface = (c: Ctx, skip = 0) => {
+  const used = new Set(c.bodies.map((b) => b.name));
+  let n = 1;
+  for (; used.has(`Surface ${n}`) || skip-- > 0; n++);
+  return `Surface ${n}`;
+};
+/** Ids of what a sketch draws, curves in space included. */
+export function curvesOf(c: Ctx, s: SelectionItem): string[] {
+  if (s.kind !== 'sketch') return [s.ref!];
+  const d = detailOf(c, s.sketch);
+  return [...(d?.curves || []).filter((k) => isDrawn(k) && !k.construction).map((k) => String(k.id)), ...(d?.wires || []).map((w) => w.id)];
+}
+/** One picked edge, sketch curve or whole sketch as the engine takes a chain. */
+export const chainRef = (c: Ctx, s: SelectionItem) => (s.kind === 'edge' ? { body: s.body, edges: [s.point] } : { sketch: s.sketch, curves: curvesOf(c, s) });
+export const sketchesOf = (list: SelectionItem[] = []) => [...new Set(list.filter((s) => s.sketch != null).map((s) => s.sketch!))];
+/** A plane or flat face as an origin and a normal. */
+export function flat(c: Ctx, s: SelectionItem): { origin: Vec3; normal: Vec3 } | null {
+  if (s.kind === 'face') return s.normal ? { origin: centroidOf(s, c) ?? s.point!, normal: s.normal } : null;
+  const f = planeFrame(c, s);
+  return f && { origin: f.origin, normal: frameNormal(f) };
+}
+const planeOrFace = (c: Ctx, s: SelectionItem) => (s.kind === 'face' ? { origin: s.point, normal: s.normal } : planeRef(c, s));
+
+/** A new surface, sewn onto the merge scope when the dialog says Add. */
+function surface(v: Values, s: Sels, c: Ctx, command: string, params: Record<string, any>, more: Partial<Build> = {}): Build {
+  const body_name = nextSurface(c);
+  if (v.op !== 'add') return { command, params: { ...params, ...(c.editing ? {} : { body_name }) }, op: 'new', consumes: [], ...more };
+  const targets = v.mergeAll ? c.bodies.filter(isSurface).map((b) => b.name) : bodyNames(s.scope);
+  return {
+    before: [...(more.before || []), { command, params: { ...params, body_name } }],
+    command: 'surface.stitch',
+    params: { bodies: [...targets, body_name], allow_open: true },
+    op: 'modify',
+    consumes: more.consumes || [],
+    arrow: more.arrow,
+    drag: more.drag,
+    flip: more.flip,
+  };
+}
+
+/* ---------------------------------------------------------------- threads */
+
+const inch = (t: string) => t.split(' ').reduce((n, p) => n + (p.includes('/') ? Number(p.split('/')[0]) / Number(p.split('/')[1]) : Number(p)), 0);
+/** Threads per inch, coarse then fine. */
+const UNIFIED: Record<string, number[]> = {
+  '#2': [56, 64], '#4': [40, 48], '#5': [40, 44], '#6': [32, 40], '#8': [32, 36], '#10': [24, 32], '#12': [24, 28],
+  '1/4': [20, 28], '5/16': [18, 24], '3/8': [16, 24], '7/16': [14, 20], '1/2': [13, 20], '9/16': [12, 18], '5/8': [11, 18], '3/4': [10, 16], '7/8': [9, 14], '1': [8, 12],
+  '1 1/8': [7, 12], '1 1/4': [7, 12], '1 3/8': [6, 12], '1 1/2': [6, 12],
+};
+const ISO: Record<string, number[]> = {
+  'M1.6': [0.35], M2: [0.4], 'M2.5': [0.45], M3: [0.5, 0.35], M4: [0.7, 0.5], M5: [0.8, 0.5], M6: [1, 0.75], M8: [1.25, 1, 0.75], M10: [1.5, 1.25, 1], M12: [1.75, 1.5, 1.25], M14: [2, 1.5],
+  M16: [2, 1.5], M18: [2.5, 2, 1.5], M20: [2.5, 2, 1.5], M22: [2.5, 2, 1.5], M24: [3, 2, 1.5], M27: [3, 2], M30: [3.5, 2], M33: [3.5, 2], M36: [4, 3], M39: [4, 3], M42: [4.5, 3], M45: [4.5, 3], M48: [5, 3],
+  M52: [5, 4], M56: [5.5, 4], M60: [5.5, 4], M64: [6, 4],
+};
+const major = (id: string) => (id[0] === 'M' ? Number(id.slice(1)) : id[0] === '#' ? (0.06 + 0.013 * Number(id.slice(1))) * 25.4 : inch(id) * 25.4);
+const sizesFor = (v: Values) => (v.standard === 'iso' ? ISO : UNIFIED);
+const pitchLabel = (v: Values, p: number) => (v.standard === 'iso' ? `${p} mm` : `${p} tpi`);
+/** Standard sizes follow the shaft. */
+function threadFit(v: Values, s: Sels, c: Ctx, touched: Set<string>): Values {
+  const table = sizesFor(v);
+  const r = s.edges?.[0] && roundFace(c, s.edges[0])?.cylinder?.radius;
+  let out: Values = {};
+  if (r && !touched.has('size')) {
+    const size = Object.keys(table).reduce((a, b) => (Math.abs(major(b) - 2 * r) < Math.abs(major(a) - 2 * r) ? b : a));
+    if (size !== v.size) out = { size };
+  }
+  const now = { ...v, ...out };
+  if (!table[now.size]) out = { ...out, size: v.standard === 'iso' ? 'M5' : '1/4' };
+  const pitches = table[out.size ?? now.size];
+  if (!pitches.map(String).includes(String(v.pitch))) out = { ...out, pitch: String(pitches[0]) };
+  return out;
+}
+
+/* ---------------------------------------------------------------- features */
+
+const CONTINUITY: Option[] = [
+  { id: 'g0', label: 'Match position' },
+  { id: 'g1', label: 'Match tangent' },
+  { id: 'g2', label: 'Match curvature' },
+];
+const extendEnds: Option[] = [
+  { id: 'blind', label: 'Blind' },
+  { id: 'face', label: 'Up to face' },
+  { id: 'part', label: 'Up to part/surface' },
+  { id: 'vertex', label: 'Up to vertex' },
+];
+
+/** The two faces a fillet runs between: they share its longest edges. */
+function besideBlend(b: BodySnapshot, face: SelectionItem): string[] {
+  const name = b.faces.find((f) => f.name === face.ref || f.index === face.index)?.name;
+  if (!name) return [];
+  const sides = new Map<string, number>();
+  for (const e of edgesOf(b, name)) for (const f of facesBeside(b, e)) if (f.name !== name) sides.set(f.name, (sides.get(f.name) ?? 0) + (e.length ?? 0));
+  return [...sides].sort((x, y) => y[1] - x[1]).slice(0, 2).map(([n]) => n);
+}
+
+export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
+  enclose: {
+    title: 'Enclose',
+    icon: 'enclose',
+    defaults: { op: 'new', keep: false, mergeAll: false },
+    fields: (v) => [OP_TABS, { t: 'box', key: 'seeds', label: 'Entities', accept: BODIES }, { t: 'check', key: 'keep', label: 'Keep tools' }, ...scope(v)],
+    build: (v, s, c) => {
+      const list = (s.seeds || []).map((x) => bodyOf(c, x.body)).filter((b): b is BodySnapshot => Boolean(b));
+      if (!list.length) return null;
+      if (list.some((b) => !isSurface(b))) return 'Pick surfaces: SolidCraft encloses the space between surfaces.';
+      const names = list.map((b) => b.name);
+      const part = nextPart(c);
+      const before: Step[] = [];
+      let made: { command: string; params: Record<string, any> };
+      if (closes(list)) {
+        // Copies are sewn, so that the surfaces can stay.
+        if (v.keep) before.push({ command: 'solid.move', params: { bodies: names, translate: [0, 0, 0], copy: true } });
+        made = { command: 'surface.stitch', params: { bodies: names, ...(v.op === 'new' && !v.keep ? { body_name: part } : {}) } };
+        if (v.op === 'new') return { ...made, before, op: 'modify', consumes: [] };
+        return { before: [...before, made], command: 'solid.combine', params: combine(v, s, c, names[0]), op: 'modify', consumes: [] };
+      }
+      const at = insidePoint(list);
+      if (!at) return 'These surfaces do not shut in a space.';
+      // Otherwise a block around them all is cut down by every face of every surface.
+      const pts = list.flatMap((b) => b.positions);
+      const lo = [0, 1, 2].map((k) => Math.min(...pts.map((p) => p[k])) - 1);
+      const hi = [0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k])) + 1);
+      before.push({ command: 'solid.box', params: { length: hi[0] - lo[0], width: hi[1] - lo[1], height: hi[2] - lo[2], corner: lo, body_name: part } });
+      const rest: string[] = [];
+      for (const b of list) {
+        for (const f of b.faces) {
+          rest.push(`${part} (${rest.length + 2})`);
+          before.push({ command: 'solid.split_body', params: { body: part, tool: { body: b.name, point: f.point ?? f.centroid }, keep_name_at: at } });
+        }
+      }
+      const gone = [...rest, ...(v.keep ? [] : names)];
+      const clear = { command: 'solid.remove', params: { bodies: gone } };
+      if (v.op === 'new') return { ...clear, before, op: 'modify', consumes: [] };
+      return { before: [...before, clear], command: 'solid.combine', params: combine(v, s, c, part), op: 'modify', consumes: [] };
+    },
+  },
+
+  faceBlend: {
+    title: 'Face blend',
+    icon: 'faceBlend',
+    defaults: { section: 'rolling', measure: 'radius', radius: '5 mm', control: 'circular', trim: 'walls' },
+    fields: () => [
+      { t: 'box', key: 'side1', label: 'Side 1', accept: FACES, max: 1 },
+      { t: 'box', key: 'side2', label: 'Side 2', accept: FACES, max: 1 },
+      { t: 'check', key: 'propagation', label: 'Propagation', off: 'SolidCraft blends the two picked faces only' },
+      { t: 'select', key: 'section', label: 'Cross section', options: [{ id: 'rolling', label: 'Rolling ball' }, { id: 'swept', label: 'Swept profile', off: GAP }] },
+      { t: 'select', key: 'measure', label: 'Measurement', options: [{ id: 'radius', label: 'Radius' }, { id: 'width', label: 'Width' }] },
+      { t: 'num', key: 'radius', label: 'Radius', unit: 'mm' },
+      { t: 'check', key: 'asym', label: 'Asymmetric', off: GAP },
+      {
+        t: 'select', key: 'control', label: 'Control',
+        options: [{ id: 'circular', label: 'Circular' }, { id: 'conic', label: 'Conic', off: GAP }, { id: 'curvature', label: 'Curvature' }, { id: 'chamfer', label: 'Chamfer', off: GAP }],
+      },
+      { t: 'select', key: 'trim', label: 'Trim type', options: [{ id: 'walls', label: 'Walls' }, { id: 'short', label: 'Short', off: GAP }, { id: 'long', label: 'Long', off: GAP }, { id: 'none', label: 'No trim', off: GAP }] },
+      { t: 'check', key: 'detach', label: 'Detached', off: GAP },
+      { t: 'check', key: 'iso', label: 'Show isocurves', off: GAP },
+    ],
+    build: (v, s) => {
+      const [a, b] = [s.side1?.[0], s.side2?.[0]];
+      if (!a || !b) return null;
+      if (a.body !== b.body) return 'Both sides must be on the same part.';
+      const type = v.measure === 'width' ? 'chord' : v.control === 'curvature' ? 'curvature' : undefined;
+      return { command: 'solid.fillet', params: { between_faces: [a.point, b.point], body: a.body, radius: v.radius, type }, op: 'modify', consumes: [] };
+    },
+  },
+
+  bodyDraft: {
+    title: 'Body draft',
+    icon: 'bodyDraft',
+    defaults: { scope: 'parts', angle: '3 deg', flip: false, both: true, corner: 'extend', keep: true },
+    fields: () => [
+      { t: 'select', key: 'scope', label: 'Draft scope', options: [{ id: 'parts', label: 'Parts to draft' }, { id: 'faces', label: 'Faces to draft', off: GAP }, { id: 'edges', label: 'Edges to hold', off: GAP }] },
+      { t: 'box', key: 'seeds', label: 'Parts', accept: BODIES, max: 1 },
+      { t: 'box', key: 'skip', label: 'Faces to exclude', accept: FACES, optional: true },
+      { t: 'check', key: 'self', label: 'Draft on self', off: GAP },
+      { t: 'box', key: 'pull', label: 'Pull direction', accept: WAY, max: 1, optional: true },
+      { t: 'box', key: 'parting', label: 'Parting entity', accept: { kinds: ['plane', 'face'], planar: true }, max: 1 },
+      { t: 'num', key: 'angle', label: 'Angle', unit: 'deg' },
+      { t: 'check', key: 'both', label: 'Symmetric' },
+      { t: 'select', key: 'corner', label: 'Corner type', options: [{ id: 'extend', label: 'Extend' }, { id: 'plane', label: 'Plane', off: GAP }] },
+      { t: 'check', key: 'keep', label: 'Keep material' },
+    ],
+    build: (v, s, c) => {
+      const p = s.parting?.[0] && flat(c, s.parting[0]);
+      const body = s.seeds?.[0]?.body;
+      if (!p || !body) return null;
+      const pull = s.pull?.[0] ? direction(s.pull[0], c) : null;
+      if (pull && Math.abs(dot(pull, p.normal)) < 0.9999) return 'SolidCraft drafts square to the parting entity: pick a pull direction that points out of it.';
+      return {
+        command: 'solid.parting_draft',
+        params: {
+          plane: { origin: p.origin, normal: pull ?? p.normal }, body, angle: v.angle, ...(v.both ? {} : { angle2: '0.01 deg' }),
+          method: v.keep ? 'enlarge' : 'shrink', ...(s.skip?.length ? { exclude: s.skip.map((f) => f.point) } : {}),
+        },
+        op: 'modify',
+        consumes: [],
+      };
+    },
+  },
+
+  thread: {
+    title: 'External thread',
+    icon: 'thread',
+    defaults: { standard: 'iso', size: 'M5', pitch: '0.8', end: 'blind', length: '10 mm', chamfer: false, chWidth: '1 mm', chAngle: '45 deg', cut: false },
+    adapt: threadFit,
+    fields: (v) => {
+      const table = sizesFor(v);
+      return [
+        { t: 'box', key: 'edges', label: 'Cylinder edges', accept: { kinds: ['edge', 'face'], axial: true, round: true } },
+        { t: 'select', key: 'standard', label: 'Standard', right: true, options: [{ id: 'ansi', label: 'ANSI' }, { id: 'iso', label: 'ISO' }] },
+        { t: 'select', key: 'size', label: 'Size', right: true, options: Object.keys(table).map((id) => ({ id, label: id })) },
+        { t: 'select', key: 'pitch', label: v.standard === 'iso' ? 'Pitch' : 'Threads/inch', right: true, options: (table[v.size] || []).map((p) => ({ id: String(p), label: pitchLabel(v, p) })) },
+        { t: 'select', key: 'end', options: [{ id: 'blind', label: 'Blind' }, { id: 'next', label: 'Up to next' }] },
+        ...(v.end === 'blind' ? [{ t: 'num', key: 'length', label: 'Length', unit: 'mm' } as Field] : []),
+        {
+          t: 'check', key: 'chamfer', label: 'Add chamfer',
+          kids: [{ t: 'num', key: 'chWidth', label: 'Chamfer width', unit: 'mm' }, { t: 'num', key: 'chAngle', label: 'Chamfer angle', unit: 'deg' }],
+        },
+        { t: 'check', key: 'undercut', label: 'Add undercut', off: GAP },
+        { t: 'check', key: 'cut', label: 'Cut the thread into the part' },
+      ];
+    },
+    build: (v, s, c) => {
+      const list = s.edges || [];
+      const faces = list.map((x) => ({ x, f: roundFace(c, x) }));
+      if (!faces.length || faces.some(({ f }) => !f?.cylinder)) return faces.length ? 'Pick round edges at the end of a cylinder.' : null;
+      const first = faces[0];
+      return {
+        command: 'solid.thread',
+        params: {
+          faces: faces.map(({ x, f }) => ({ body: x.body, point: f!.point ?? f!.centroid })),
+          designation: v.standard === 'iso' ? `${v.size}x${v.pitch}` : `${String(v.size).replace(' ', '-')}-${v.pitch} ${UNIFIED[v.size]?.[0] === Number(v.pitch) ? 'UNC' : 'UNF'}`,
+          ...(first.x.kind === 'edge' ? { from: first.x.point } : {}),
+          ...(v.end === 'blind' ? { extent: 'length', length: v.length } : { extent: 'full' }),
+          ...(v.chamfer ? { tip: 'start', chamfer_angle: v.chAngle, chamfer_depth: v.chWidth } : {}),
+          modeled: v.cut,
+        },
+        op: 'modify',
+        consumes: [],
+      };
+    },
+  },
+
+  curvePattern: {
+    title: 'Curve pattern',
+    icon: 'patternCurve',
+    defaults: { type: 'part', op: 'new', spacing: 'equal', dist: '25 mm', n: '2', flip: false, orient: 'path' },
+    fields: (v) => [
+      ...patternFields('pattern').map((f) => (f.t === 'select' ? { ...f, options: f.options.map((o) => (o.id === 'face' ? { ...o, off: GAP } : o)) } : f)),
+      ...seedBox(v, 'pattern'),
+      { t: 'box', key: 'path', label: 'Path to pattern along', accept: CURVES, whole: true },
+      { t: 'select', key: 'spacing', options: [{ id: 'equal', label: 'Equal spacing' }, { id: 'distance', label: 'Distance' }] },
+      ...(v.spacing === 'distance' ? [{ t: 'num', key: 'dist', label: 'Distance', unit: 'mm' } as Field] : []),
+      { t: 'num', key: 'n', label: 'Instance count', unit: '', flip: 'flip' },
+      { t: 'select', key: 'orient', label: 'Orientation', options: [{ id: 'path', label: 'Tangent to curve' }, { id: 'face', label: 'Normal to face', off: GAP }, { id: 'identical', label: 'Locked' }] },
+      skipField(v),
+    ],
+    build: (v, s, c) => {
+      const seed = seeds(v, s);
+      const path = s.path || [];
+      if (!seed || !path.length) return null;
+      const { join, ...rest } = seed;
+      const params: Record<string, any> = { ...rest, count: count(v.n), orientation: v.orient, flip: v.flip, ...skipped(v) };
+      if (path[0].kind === 'edge') Object.assign(params, { path_body: path[0].body, path_edges: path.map((e) => e.point) });
+      else Object.assign(params, { path_sketch: path[0].sketch, path: path.flatMap((e) => curvesOf(c, e)) });
+      Object.assign(params, v.spacing === 'equal' ? { even_spacing: true } : { spacing: v.dist });
+      const b: Build = { command: 'solid.pattern.path', params, op: v.type === 'part' ? 'new' : 'modify', flip: 'flip', consumes: sketchesOf(path) };
+      if (!join) return b;
+      const seedsAt = bodyNames(s.seeds);
+      const copies = seedsAt.flatMap((n) => Array.from({ length: count(v.n) - 1 }, (_, i) => `${n} (${i + 2})`));
+      return { ...b, before: [{ command: b.command, params }], command: 'solid.combine', params: { target: seedsAt[0], tools: [...seedsAt.slice(1), ...copies], operation: 'join' }, op: 'modify' };
+    },
+  },
+
+  wrap: {
+    title: 'Wrap',
+    icon: 'wrap',
+    defaults: { body: 'solid', op: 'add', thick: '2.5 mm', dx: '0 mm', dy: '0 mm', turn: '0 deg', anchor: false },
+    fields: () => [
+      { t: 'tabs', key: 'body', options: [{ id: 'solid', label: 'Solid' }, { id: 'surface', label: 'Surface', off: GAP }, { id: 'split', label: 'Split', off: GAP }] },
+      { t: 'tabs', key: 'op', tight: true, options: [{ id: 'new', label: 'New' }, { id: 'add', label: 'Add' }, { id: 'remove', label: 'Remove' }, { id: 'intersect', label: 'Intersect', off: GAP }] },
+      { t: 'box', key: 'profiles', label: 'Tools', accept: { kinds: ['region'] }, whole: true },
+      { t: 'box', key: 'target', label: 'Target', accept: FACES, max: 1 },
+      { t: 'num', key: 'thick', label: 'Thickness', unit: 'mm' },
+      { t: 'check', key: 'trim', label: 'Trim to target', off: GAP },
+      {
+        t: 'check', key: 'anchor', label: 'Specify anchor points',
+        kids: [{ t: 'num', key: 'dx', label: 'Shift across', unit: 'mm' }, { t: 'num', key: 'dy', label: 'Shift up', unit: 'mm' }, { t: 'num', key: 'turn', label: 'Angle', unit: 'deg' }],
+      },
+    ],
+    build: (v, s, c) => {
+      const p = profile(s.profiles, c);
+      if (!p || typeof p === 'string') return p;
+      const f = s.target?.[0];
+      if (!f) return null;
+      const { exact_regions, ...picks } = p.params;
+      const params = {
+        ...picks, depth: v.thick, mode: v.op === 'remove' ? 'deboss' : 'emboss', face: f.point, targets: [f.body],
+        ...(v.anchor ? { offset_x: v.dx, offset_y: v.dy, angle: v.turn } : {}),
+      };
+      if (v.op !== 'new') return { command: 'solid.emboss', params, op: 'modify', consumes: p.consumes };
+      // On a copy of the target, which is then taken away again.
+      const copy = `${f.body} (2)`;
+      return {
+        before: [
+          { command: 'solid.move', params: { bodies: [f.body], translate: [0, 0, 0], copy: true } },
+          { command: 'solid.emboss', params: { ...params, targets: [copy] } },
+        ],
+        command: 'solid.combine',
+        params: { target: copy, tools: [f.body], operation: 'cut', keep_tools: true },
+        op: 'modify',
+        consumes: p.consumes,
+      };
+    },
+  },
+
+  modifyFillet: {
+    title: 'Modify fillet',
+    icon: 'modifyFillet',
+    defaults: { type: 'radius', radius: '5 mm', refillet: true },
+    fields: (v) => [
+      { t: 'box', key: 'faces', label: 'Fillet faces to modify', accept: FACES },
+      { t: 'select', key: 'type', options: [{ id: 'radius', label: 'Change radius' }, { id: 'remove', label: 'Remove fillet' }] },
+      ...(v.type === 'radius' ? [{ t: 'num', key: 'radius', label: 'Radius', unit: 'mm' } as Field, { t: 'check', key: 'refillet', label: 'Reapply fillet', off: CORNERS_ONLY } as Field] : []),
+    ],
+    build: (v, s, c) => {
+      const list = s.faces || [];
+      const b = bodyOf(c, list[0]?.body);
+      if (!b) return null;
+      if (list.some((f) => f.surfaceType === 'plane')) return 'Pick the round faces of a fillet.';
+      const remove = { command: 'face.delete', params: { faces: list.map((f) => f.point), body: b.name, heal: true } };
+      if (v.type === 'remove') return { ...remove, op: 'modify', consumes: [] };
+      const pairs = list.map((f) => besideBlend(b, f));
+      if (pairs.some((p) => p.length < 2)) return 'The faces next to this fillet could not be found.';
+      const again = pairs.map((p) => ({ command: 'solid.fillet', params: { between_faces: p, body: b.name, radius: v.radius } }));
+      return { before: [remove, ...again.slice(0, -1)], ...again[again.length - 1], op: 'modify', consumes: [] };
+    },
+  },
+
+  replaceFace: {
+    title: 'Replace face',
+    icon: 'replaceFace',
+    defaults: { offset: '0 mm', flip: false },
+    fields: () => [
+      { t: 'box', key: 'faces', label: 'Faces to replace', accept: { kinds: ['face'], planar: true } },
+      { t: 'box', key: 'with', label: 'Faces to replace with', accept: { kinds: ['face', 'plane'], planar: true }, max: 1 },
+      { t: 'check', key: 'align', label: 'Flip alignment', off: CORNERS_ONLY },
+      { t: 'num', key: 'offset', label: 'Offset distance', unit: 'mm', flip: 'flip' },
+    ],
+    build: (v, s, c) => {
+      const p = s.with?.[0] && flat(c, s.with[0]);
+      if (!s.faces?.length || !p) return null;
+      const k = approx(v.offset, c, 0) * (v.flip ? -1 : 1);
+      const origin = p.origin.map((o, i) => o + p.normal[i] * k) as Vec3;
+      return { command: 'solid.replace_face', params: { faces: s.faces.map((f) => f.point), body: s.faces[0].body, target: { origin, normal: p.normal } }, op: 'modify', flip: 'flip', consumes: [] };
+    },
+  },
+
+  offsetSurface: {
+    title: 'Offset surface',
+    icon: 'offsetSurface',
+    defaults: { dist: '0.1 mm', flip: false },
+    fields: () => [
+      { t: 'box', key: 'faces', label: 'Faces, surfaces, and sketch regions to offset', accept: { kinds: ['face', 'body', 'region'] }, whole: true },
+      { t: 'num', key: 'dist', label: 'Offset distance', unit: 'mm', flip: 'flip' },
+    ],
+    build: (v, s, c) => {
+      const list = s.faces || [];
+      if (!list.length) return null;
+      const regions = list.filter((x) => x.kind === 'region' || x.kind === 'sketch');
+      if (regions.length) {
+        if (regions.length !== list.length) return 'Sketch regions and faces need an offset surface each.';
+        const p = profile(regions, c);
+        if (!p || typeof p === 'string') return p;
+        const { exact_regions, ...picks } = p.params;
+        const k = approx(v.dist, c, 0) * (v.flip ? -1 : 1);
+        const body_name = nextSurface(c);
+        return {
+          before: [{ command: 'surface.patch', params: { ...picks, body_name } }],
+          command: 'solid.move',
+          params: { bodies: [body_name], translate: p.normal.map((n) => n * k) },
+          op: 'new',
+          flip: 'flip',
+          consumes: p.consumes,
+        };
+      }
+      const faces = list.flatMap((x) => (x.kind === 'body' ? (bodyOf(c, x.body)?.faces || []).map((f) => f.point ?? f.centroid) : [x.point]));
+      const owners = new Set(list.map((x) => x.body));
+      const f = list[0];
+      return {
+        command: 'surface.offset',
+        params: { faces, ...(owners.size === 1 ? { body: f.body } : {}), distance: signed(v.dist, v.flip), ...(c.editing ? {} : { body_name: nextSurface(c) }) },
+        op: 'new',
+        arrow: f.normal && f.point ? { origin: f.point, dir: v.flip ? (f.normal.map((n) => -n) as Vec3) : f.normal } : null,
+        drag: 'dist',
+        flip: 'flip',
+        consumes: [],
+      };
+    },
+  },
+
+  boundarySurface: {
+    title: 'Boundary surface',
+    icon: 'boundarySurface',
+    defaults: { op: 'new', mergeAll: false, cont: 'g0' },
+    fields: (v) => [
+      NEW_ADD,
+      { t: 'box', key: 'u', label: 'U profiles', accept: CURVES, whole: true, list: 'Edges and curves' },
+      { t: 'box', key: 'w', label: 'V profiles', accept: CURVES, whole: true, optional: true, list: 'Edges and curves' },
+      { t: 'check', key: 'iso', label: 'Show isocurves', off: GAP },
+      ...scope(v),
+    ],
+    build: (v, s, c) => {
+      const [u, w] = [(s.u || []).map((x) => chainRef(c, x)), (s.w || []).map((x) => chainRef(c, x))];
+      const consumes = sketchesOf([...(s.u || []), ...(s.w || [])]);
+      if (u.length + w.length < 2) return null;
+      if (u.length === 1 || (!u.length && w.length < 2)) return 'Pick at least two U profiles.';
+      return surface(v, s, c, 'surface.boundary', { u: u.length ? u : w, ...(u.length && w.length ? { v: w } : {}) }, { consumes });
+    },
+  },
+
+  fill: {
+    title: 'Fill',
+    icon: 'fill',
+    defaults: { op: 'new', mergeAll: false, cont: 'g0', guides: false },
+    fields: (v) => [
+      NEW_ADD,
+      { t: 'box', key: 'edges', label: 'Edges', accept: CURVES, whole: true },
+      { t: 'select', key: 'cont', label: 'Continuity', options: CONTINUITY },
+      { t: 'check', key: 'guides', label: 'Guides', kids: [{ t: 'box', key: 'pts', label: 'Vertices', accept: { kinds: ['vertex', 'sketchPoint', 'origin'] } }] },
+      { t: 'check', key: 'iso', label: 'Show isocurves', off: GAP },
+      ...scope(v),
+    ],
+    build: (v, s, c) => {
+      const list = s.edges || [];
+      if (!list.length) return null;
+      const drawn = list.filter((x) => x.kind !== 'edge');
+      if (drawn.length && drawn.length !== list.length) {
+        if (list.length < 3 || list.length > 4) return 'Edges and sketch curves together fill loops of three or four sides.';
+        // Opposite sides pair up.
+        const at = list.map((x) => chainRef(c, x));
+        return surface(v, s, c, 'surface.boundary', { u: [at[0], at[2]], v: [at[1], ...(at[3] ? [at[3]] : [])] }, { consumes: sketchesOf(drawn) });
+      }
+      if (drawn.length) {
+        const ids = sketchesOf(drawn);
+        if (ids.length > 1) return 'All curves must come from the same sketch.';
+        const curves = drawn.flatMap((x) => curvesOf(c, x));
+        const inSpace = curves.some((k) => /^w/.test(k));
+        if (inSpace) return surface(v, s, c, 'surface.patch', { sketch: ids[0], profiles_3d: [0] }, { consumes: ids });
+        return surface(v, s, c, 'surface.patch', { sketch: ids[0], profiles: [{ curves }] }, { consumes: ids });
+      }
+      const points = v.guides ? (s.pts || []).map((p) => p.point) : [];
+      return surface(v, s, c, 'surface.patch', { body: list[0].body, edges: list.map((e) => e.point), ...(v.cont === 'g0' ? {} : { continuity: v.cont }), ...(points.length ? { points } : {}) });
+    },
+  },
+
+  extendSurface: {
+    title: 'Move boundary',
+    icon: 'extendSurface',
+    defaults: { end: 'blind', dist: '25 mm', curvature: false, tangent: true },
+    fields: (v) => [
+      { t: 'box', key: 'edges', label: 'Surface or boundary edges', accept: { kinds: ['edge', 'body'] } },
+      { t: 'check', key: 'tangent', label: 'Tangent propagation' },
+      { t: 'select', key: 'end', options: extendEnds },
+      ...(v.end === 'blind' ? [{ t: 'num', key: 'dist', label: 'Distance', unit: 'mm' } as Field] : []),
+      ...(v.end === 'face' ? [{ t: 'box', key: 'to', label: 'Up to face', accept: { kinds: ['face', 'plane'] }, max: 1 } as Field] : []),
+      ...(v.end === 'part' ? [{ t: 'box', key: 'to', label: 'Up to surface or part', accept: BODIES, max: 1 } as Field] : []),
+      ...(v.end === 'vertex' ? [{ t: 'box', key: 'to', label: 'Up to vertex', accept: { kinds: ['vertex', 'sketchPoint'] }, max: 1 } as Field] : []),
+      { t: 'check', key: 'curvature', label: 'Maintain curvature' },
+    ],
+    build: (v, s, c) => {
+      const list = s.edges || [];
+      const b = bodyOf(c, list[0]?.body);
+      if (!b) return null;
+      if (!isSurface(b)) return 'Only the boundary of a surface can be moved.';
+      const picked = list.filter((x) => x.body === b.name);
+      const rim = rimOf(b).map((e) => e.info);
+      const edges = picked.some((x) => x.kind === 'body') ? rim.map((e) => e.mid) : picked.map((e) => e.point);
+      const params: Record<string, any> = { body: b.name, edges, mode: v.curvature ? 'natural' : 'tangent' };
+      const e = picked.find((x) => x.kind === 'edge') ?? (rim[0] && ({ point: rim[0].mid } as SelectionItem));
+      const way = e?.point && outOf(b, e.point);
+      if (v.end === 'blind') params.distance = v.dist;
+      else {
+        const to = s.to?.[0];
+        if (!to) return null;
+        if (to.kind === 'face') params.up_to = { body: to.body, point: to.point };
+        else if (to.kind === 'body') params.up_to = { body: to.body };
+        else if (to.kind === 'plane') params.up_to = planeRef(c, to);
+        else {
+          if (!way || !e?.point) return null;
+          const d = dot(sub(to.point!, e.point), way);
+          if (d <= 0) return 'The vertex lies on the other side of the edge.';
+          params.distance = d;
+        }
+      }
+      return { command: 'surface.extend', params, or: { command: 'surface.extend', params: { ...params, mode: 'law' } }, op: 'modify', arrow: way && v.end === 'blind' ? { origin: e!.point!.map((p, i) => p + way[i] * approx(v.dist, c, 25)) as Vec3, dir: way } : null, drag: v.end === 'blind' ? 'dist' : undefined, consumes: [] };
+    },
+  },
+
+  ruledSurface: {
+    title: 'Ruled surface',
+    icon: 'ruledSurface',
+    defaults: { op: 'new', type: 'normal', angle: '0 deg', dist: '25 mm', flip: false, corner: 'round', mergeAll: false },
+    fields: (v) => [
+      NEW_ADD,
+      { t: 'box', key: 'edges', label: 'Edges and curves for ruled surface path', accept: { kinds: ['edge'] } },
+      {
+        t: 'select', key: 'type', label: 'Ruled surface type', stack: true,
+        options: [{ id: 'normal', label: 'Normal' }, { id: 'tangent', label: 'Tangent' }, { id: 'direction', label: 'Aligned with direction' }, { id: 'angle', label: 'Angle from direction' }],
+      },
+      ...(v.type === 'direction' || v.type === 'angle' ? [{ t: 'box', key: 'dir', label: 'Direction', accept: WAY, max: 1 } as Field] : []),
+      ...(v.type === 'direction' ? [] : [{ t: 'num', key: 'angle', label: 'Angle', unit: 'deg' } as Field]),
+      { t: 'num', key: 'dist', label: 'Distance', unit: 'mm', flip: 'flip' },
+      { t: 'box', key: 'faces', label: 'Reference faces', accept: FACES, max: 1, optional: true },
+      { t: 'box', key: 'overrides', label: 'Vertex overrides', accept: { kinds: ['vertex'] }, optional: true, off: GAP },
+      { t: 'check', key: 'cubic', label: 'Use cubic interpolation', off: GAP },
+      { t: 'check', key: 'lines', label: 'Show ruled lines', off: GAP },
+      { t: 'select', key: 'corner', label: 'Corner type', options: [{ id: 'round', label: 'Spun corner' }, { id: 'mitre', label: 'Extended corner' }, { id: 'loft', label: 'Lofted corner', off: GAP }, { id: 'none', label: 'No corner', off: GAP }] },
+      ...scope(v),
+    ],
+    build: (v, s, c) => {
+      const list = s.edges || [];
+      if (!list.length) return null;
+      const params: Record<string, any> = { body: list[0].body, edges: list.map((e) => e.point), distance: v.dist, flip: v.flip, corners: v.corner };
+      const turn = approx(v.angle, c, 0);
+      if (v.type === 'direction' || v.type === 'angle') {
+        const d = s.dir?.[0] && direction(s.dir[0], c);
+        if (!d) return null;
+        Object.assign(params, { mode: v.type, direction: d, ...(v.type === 'angle' ? { angle: v.angle } : {}) });
+      } else if (!turn) params.mode = v.type;
+      else Object.assign(params, { mode: 'angle', angle: v.type === 'normal' ? v.angle : `90 deg + ${v.angle}` });
+      if (s.faces?.length) params.face = s.faces[0].point;
+      return surface(v, s, c, 'surface.ruled', params, { flip: 'flip' });
+    },
+  },
+
+  mutualTrim: {
+    title: 'Mutual trim',
+    icon: 'mutualTrim',
+    defaults: { flip1: false, flip2: false, merge: true },
+    fields: () => [
+      { t: 'box', key: 'a', label: 'First set of surfaces', accept: BODIES, max: 1, flip: 'flip1' },
+      { t: 'box', key: 'b', label: 'Second set of surfaces', accept: BODIES, max: 1, flip: 'flip2' },
+      { t: 'check', key: 'merge', label: 'Merge' },
+    ],
+    build: (v, s, c) => {
+      const [a, b] = [bodyOf(c, s.a?.[0]?.body), bodyOf(c, s.b?.[0]?.body)];
+      if (!a || !b) return null;
+      if (!isSurface(a) || !isSurface(b)) return 'Pick two surfaces.';
+      const [keep, keepWith] = [pointBeside(a, b, !v.flip1), pointBeside(b, a, !v.flip2)];
+      if (!keep || !keepWith) return 'The surfaces do not cross each other.';
+      return { command: 'surface.trim', params: { body: a.name, with: b.name, keep, keep_with: keepWith, stitch: v.merge }, op: 'modify', consumes: [] };
+    },
+  },
+};
+
+function combine(v: Values, s: Sels, c: Ctx, tool: string): Record<string, any> {
+  const targets = v.mergeAll ? c.bodies.filter((b) => !isSurface(b)).map((b) => b.name) : bodyNames(s.scope);
+  return { target: targets[0], tools: [tool, ...targets.slice(1)], operation: { add: 'join', remove: 'cut', intersect: 'intersect' }[v.op as string] };
+}
+
+/** The way out of a surface over its border. */
+function outOf(b: BodySnapshot, at: Vec3): Vec3 | null {
+  const e = rimOf(b).find((x) => x.info.mid && size(sub(x.info.mid, at)) < 1e-3);
+  if (!e) return null;
+  const [p, q] = [e.segs[Math.floor(e.segs.length / 4) * 2], e.segs[Math.floor(e.segs.length / 4) * 2 + 1]];
+  const along = sub(q, p);
+  let best = Infinity;
+  let out: Vec3 | null = null;
+  b.triangles.forEach((t) => {
+    const mid = [0, 1, 2].map((k) => (b.positions[t[0]][k] + b.positions[t[1]][k] + b.positions[t[2]][k]) / 3) as Vec3;
+    const near = Math.min(...t.map((k) => size(sub(b.positions[k], p)) + size(sub(b.positions[k], q))));
+    const d = near + size(sub(mid, p)) * 1e-3;
+    if (d >= best) return;
+    const into = sub(mid, p);
+    const k = dot(into, along) / (dot(along, along) || 1);
+    const w = sub(into, along.map((x) => x * k) as Vec3);
+    if (size(w) < 1e-9) return;
+    best = d;
+    out = w.map((x) => -x / size(w)) as Vec3;
+  });
+  return out;
+}
+
+/** "Skip instances": numbers, as patterns in SolidCraft count them. */
+export const skipField = (v: Values): Field => ({ t: 'check', key: 'skip', label: 'Skip instances', expand: true, kids: v.skip ? [{ t: 'text', key: 'skipped', label: 'Instances to skip' }] : [] });
+export const skipped = (v: Values): Record<string, any> => {
+  const list = v.skip ? [...new Set(String(v.skipped ?? '').match(/\d+/g)?.map(Number))].filter((n) => n > 1) : [];
+  return list.length ? { skip: list } : {};
+};
+export { edgeRefs, operation, opOf };

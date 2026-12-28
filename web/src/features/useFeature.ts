@@ -51,6 +51,8 @@ export function accepts(f: Extract<Field, { t: 'box' }>, s: SelectionItem): bool
     if (a.axial && !s.axis) return false;
   }
   if ((s.kind === 'edge' || s.kind === 'sketchCurve') && a.straight && !s.dir) return false;
+  if (s.kind === 'edge' && a.round && !s.axis) return false;
+  if (a.flat && s.space) return false;
   return true;
 }
 
@@ -87,7 +89,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
 
   // Live preview, rerun whenever what would be sent changes.
   const editing = session?.editing ?? null;
-  const key = build ? JSON.stringify([build.command, build.params, editing, final]) : '';
+  const key = build ? JSON.stringify([build.command, build.params, build.before, build.steps, editing, final]) : '';
   useEffect(() => {
     if (!build) {
       stopPreview();
@@ -112,6 +114,9 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
           {
             command: build.command,
             params: own ? { ...build.params, body_name: own } : build.params,
+            before: build.before,
+            or: build.or,
+            steps: build.steps,
             editing: editing && { id: editing.id, position: editing.position },
             finalPreview: final,
             ghost: tool ? { command: build.command, params: { ...rest, operation: 'new_body' } } : null,
@@ -144,10 +149,10 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     (s: Session, c: Ctx): Session => {
       const d = FEATURES[s.kind]!;
       let values = s.values;
-      if (d.adapt && !s.editing) values = { ...values, ...d.adapt(values, s.sels, c, s.touched) };
+      if (d.adapt && (!s.editing || s.kind === 'thread')) values = { ...values, ...d.adapt(values, s.sels, c, s.touched) };
       let sels = s.sels;
       if (!s.editing && !s.touched.has('scope') && 'op' in values && values.op !== 'new') {
-        const host = hostBody(s.sels.profiles, c) ?? c.bodies.filter((b) => b.visible)[0]?.name;
+        const host = hostBody(s.sels.profiles, c) ?? Object.values(s.sels).flat().find((x) => x.body)?.body ?? c.bodies.filter((b) => b.visible)[0]?.name;
         if (host && sels.scope?.[0]?.body !== host) sels = { ...sels, scope: [bodyItem(host)] };
       }
       if (s.kind === 'hole' && !s.touched.has('scope') && sels.points?.length && !sels.scope?.length) {
@@ -222,7 +227,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         values,
         sels,
         focus: boxes[0]?.key ?? null,
-        touched: new Set(['op', 'scope', 'flip']),
+        touched: new Set(['op', 'scope', 'flip', 'size']),
         started: true,
         editing: { id: item.id, position: r.position ?? item.pos, featurePos: r.featurePos ?? item.pos },
         base: r.baseBodies,
@@ -301,6 +306,9 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         name: session.name,
         ui: { kind: session.kind, values: session.values, sels: session.sels },
         consumes: build.consumes,
+        before: build.before,
+        or: build.or,
+        steps: build.steps,
         editing: session.editing?.id ?? null,
       });
       onState(r.state);

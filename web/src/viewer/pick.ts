@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import type { Accept, SelectionItem, SelectionKind, TimelineItem } from '../types';
 import { bodyItem, edgeItem, faceItem, featureName, vertexItem, type BodyModel } from './bodyModel';
 import type { CameraRig } from './rig';
-import { toCad } from './rig';
+import { toCad, toThree } from './rig';
 import type { PlaneDraw, SketchDraw } from './scene';
-import { planeCorners } from './scene';
+import { planeCorners, wiresOf } from './scene';
 import { Basis, closestOnCurve, hiddenPoints, insideRegion, isDrawn, linePair, norm2, sketchRegions, sub2 } from './sketchGeom';
 
 export interface PickWorld {
@@ -87,7 +87,24 @@ function segDistance(x: number, y: number, a: { x: number; y: number }, b: { x: 
   return { d: Math.hypot(a.x + dx * u - x, a.y + dy * u - y), u };
 }
 
-export function sketchCurveItem(s: SketchDraw, id: string): SelectionItem {
+export function sketchCurveItem(s: SketchDraw, id: string, at?: THREE.Vector3): SelectionItem {
+  const wire = s.detail.wires?.find((w) => w.id === id);
+  if (wire) {
+    const straight = wire.pts?.length === 2;
+    const d = toThree(wire.end).sub(toThree(wire.start));
+    return {
+      kind: 'sketchCurve',
+      id: `${s.id}:${id}`,
+      label: `Edge of ${s.name}`,
+      sketch: s.id,
+      ref: id,
+      point: at ? toCad(at) : wire.start,
+      ends: [wire.start, wire.end],
+      dir: straight && d.length() > 1e-9 ? toCad(d.normalize()) : undefined,
+      space: true,
+      feature: s.id,
+    };
+  }
   const c = (s.detail.curves || []).find((k) => k.id === id);
   const line = c && linePair(c);
   const mid = line ? ([(line[0][0] + line[1][0]) / 2, (line[0][1] + line[1][1]) / 2] as [number, number]) : c?.center_at;
@@ -145,6 +162,15 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
       }
     }
   }
+  if (want('sketchPoint')) {
+    for (const s of w.sketches) {
+      for (const c of s.detail.wires || []) {
+        for (const end of ['start', 'end'] as const) {
+          near(toThree(c[end]), () => ({ kind: 'sketchPoint', id: `${s.id}:${c.id}.${end}`, label: `Vertex of ${s.name}`, sketch: s.id, ref: `${c.id}.${end}`, point: c[end], space: true, feature: s.id }));
+        }
+      }
+    }
+  }
   if (want('vertex')) for (const m of w.models) for (const v of m.verts) near(v, () => vertexItem(m, v));
   if (best) return (best as { item: () => SelectionItem }).item();
 
@@ -155,6 +181,7 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
       for (const e of m.edges) {
         if (accept?.straight && !e.dir) continue;
         if (accept?.axial && !e.dir && !e.axis) continue;
+        if (accept?.round && !e.axis) continue;
         let hit: { d: number; p: THREE.Vector3 } | null = null;
         for (let i = 0; i < e.segs.length; i += 2) {
           const r = segDistance(x, y, rig.project(e.segs[i]), rig.project(e.segs[i + 1]));
@@ -166,6 +193,15 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
   }
   if (want('sketchCurve')) {
     for (const s of w.sketches) {
+      for (const c of accept?.flat ? [] : wiresOf(s)) {
+        if (accept?.straight && c.pts.length !== 2) continue;
+        let hit: { d: number; p: THREE.Vector3 } | null = null;
+        for (let i = 1; i < c.pts.length; i++) {
+          const r = segDistance(x, y, rig.project(c.pts[i - 1]), rig.project(c.pts[i]));
+          if (r.d < CURVE_PX && (!hit || r.d < hit.d)) hit = { d: r.d, p: c.pts[i - 1].clone().lerp(c.pts[i], r.u) };
+        }
+        if (hit) lines.push({ d: hit.d - 0.5, p: hit.p, item: () => sketchCurveItem(s, c.id, hit!.p) });
+      }
       const at = s.basis.hit(rig.ray(x, y).ray);
       if (!at) continue;
       for (const c of s.detail.curves || []) {

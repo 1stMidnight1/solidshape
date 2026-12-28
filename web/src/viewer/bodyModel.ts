@@ -99,14 +99,14 @@ export function bodyModel(snap: BodySnapshot): BodyModel {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
 
+  const rim = openRim(snap);
   const edges: EdgeModel[] = [];
   const vmap = new Map<string, THREE.Vector3>();
   const polyByIndex = new Map(snap.edgePolylines.map((e) => [e.index, e.segments]));
   for (const info of snap.edges) {
     // A name with one face in it is the seam of a closed surface, not an edge anyone drew.
-    if (splitTopLevel(info.name || '').length < 2) continue;
     const segs = (polyByIndex.get(info.index) || []).flatMap(([a, b]) => [toThree(a), toThree(b)]);
-    if (!segs.length) continue;
+    if (!segs.length || (splitTopLevel(info.name || '').length < 2 && !rim(segs))) continue;
     let total = 0;
     for (let i = 0; i < segs.length; i += 2) total += segs[i].distanceTo(segs[i + 1]);
     let dir: Vec3 | null = null;
@@ -137,6 +137,28 @@ export function bodyModel(snap: BodySnapshot): BodyModel {
   };
   cache.set(snap, model);
   return model;
+}
+
+/** Tells the open border of a surface, where the mesh has a triangle on one side only. */
+function openRim(snap: BodySnapshot): (segs: THREE.Vector3[]) => boolean {
+  if (snap.volumeMm3 != null) return () => false;
+  const key = (p: Vec3) => p.map((c) => Math.round(c * 1e3)).join(',');
+  const sides = new Map<string, [THREE.Vector3, THREE.Vector3] | null>();
+  for (const t of snap.triangles) {
+    for (let k = 0; k < 3; k++) {
+      const [a, b] = [snap.positions[t[k]], snap.positions[t[(k + 1) % 3]]];
+      const id = [key(a), key(b)].sort().join('|');
+      sides.set(id, sides.has(id) ? null : [toThree(a), toThree(b)]);
+    }
+  }
+  const open = [...sides.values()].filter((s): s is [THREE.Vector3, THREE.Vector3] => Boolean(s)).map(([a, b]) => new THREE.Line3(a, b));
+  const near = new THREE.Vector3();
+  return (segs) => {
+    const i = Math.floor(segs.length / 4) * 2;
+    const mid = segs[i].clone().lerp(segs[i + 1], 0.5);
+    const slack = segs[i].distanceTo(segs[i + 1]) * 0.1 + 0.02;
+    return open.some((l) => l.closestPointToPoint(mid, true, near).distanceTo(mid) < slack);
+  };
 }
 
 function circleAxis(segs: THREE.Vector3[]): { origin: Vec3; dir: Vec3 } | null {

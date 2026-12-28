@@ -12,13 +12,14 @@ import type {
   SketchSummary,
   TimelineItem,
   Vec2,
+  Vec3,
   VisualStyle,
 } from '../types';
 import { bodyModel, findFace } from './bodyModel';
 import { Overlay } from './Overlay';
 import { hitFace, pickAt, type PickWorld } from './pick';
 import { VIEWS, toThree, uprightView, type CameraRig, type StandardView } from './rig';
-import { StudioScene, type Mark, type PlaneDraw, type SceneTheme, type SketchDraw } from './scene';
+import { StudioScene, wiresOf, type Mark, type PlaneDraw, type SceneTheme, type SketchDraw } from './scene';
 import { brings, draws, type SketchTools } from './SketchTools';
 import { Basis, DEFAULT_FRAMES, curvePoints, frameNormal, isImprint, sketchFrame } from './sketchGeom';
 
@@ -44,6 +45,8 @@ interface ViewportProps {
   sketch: SketchTools;
   bodies: BodySnapshot[];
   ghosts: GhostDraw[];
+  /** Curves in space of the open dialog. */
+  wires: Vec3[][] | null;
   /** What the cursor picks against: the model before the open feature, not its preview. */
   pickBodies: BodySnapshot[];
   timeline: TimelineItem[];
@@ -162,6 +165,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     if (planes.length) box.union(new THREE.Box3(new THREE.Vector3(-half, -half, -half), new THREE.Vector3(half, half, half)));
     for (const s of [...sketches, ...(active ? [active] : [])]) {
       for (const c of s.detail.curves || []) for (const p of curvePoints(c)) box.expandByPoint(s.basis.to3(p));
+      for (const w of wiresOf(s)) for (const p of w.pts) box.expandByPoint(p);
     }
     if (box.isEmpty()) return [];
     const { min, max } = box;
@@ -196,6 +200,8 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
 
   useEffect(() => {
     const scene = new StudioScene(canvasRef.current!, rig);
+    // Lets click tests find a model point on the screen.
+    Object.assign(canvasRef.current!, { locate: (p: Vec3) => rig.project(toThree(p)) });
     sceneRef.current = scene;
     const size = () => {
       const r = wrapRef.current!.getBoundingClientRect();
@@ -235,6 +241,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   }, [props.bodies, visualStyle, theme, clip, ready]);
   useEffect(() => sceneRef.current?.setPlanes(planes, theme.planeBorder), [planes, theme, ready]);
   useEffect(() => sceneRef.current?.setSketches(sketches), [sketches, ready]);
+  useEffect(() => sceneRef.current?.setWires(props.wires || []), [props.wires, ready]);
   // A picture in a sketch is seen as long as the sketch is.
   const images = JSON.stringify((props.images || []).filter((p) => p.sketch == null || p.sketch === active?.id || props.shownSketches.has(p.sketch)));
   useEffect(() => sceneRef.current?.setImages(JSON.parse(images)), [images, ready]);

@@ -175,6 +175,8 @@ export interface SketchDetail {
   dimensions?: Array<{ id?: string; value?: number; expression?: string; [k: string]: unknown }>;
   constraints?: Array<{ id?: string; name?: string; type?: string; [k: string]: unknown }>;
   failing?: unknown[];
+  /** Curves in space. */
+  wires?: Array<{ id: string; start: Vec3; end: Vec3; link?: string | null; points?: number; pts?: Vec3[] }>;
   /** Texts and things brought in from outside. */
   links?: Array<{ id: string; kind: string; source: { text?: string; font?: string; height?: number; style?: { bold?: boolean; italic?: boolean; path?: string } } }>;
   [k: string]: unknown;
@@ -288,6 +290,8 @@ export interface SelectionItem {
   sketch?: number;
   /** Curve or point id inside `sketch`. */
   ref?: string;
+  /** A curve in space or an end of one. */
+  space?: boolean;
   regionKey?: string;
   regionPoint?: Vec2;
   feature?: number;
@@ -301,6 +305,10 @@ export interface Accept {
   straight?: boolean;
   /** Only things with an axis: straight or circular edges, cylindrical faces, sketch lines. */
   axial?: boolean;
+  /** Of those, only round ones. */
+  round?: boolean;
+  /** Sketch curves must lie in the plane of their sketch. */
+  flat?: boolean;
   /** Planes only by their border, so that a click inside them means nothing. */
   borders?: boolean;
 }
@@ -328,6 +336,43 @@ export type DialogKind =
   | 'linearPattern'
   | 'circularPattern'
   | 'plane'
+  | 'enclose'
+  | 'faceBlend'
+  | 'bodyDraft'
+  | 'thread'
+  | 'curvePattern'
+  | 'wrap'
+  | 'decal'
+  | 'modifyFillet'
+  | 'replaceFace'
+  | 'offsetSurface'
+  | 'boundarySurface'
+  | 'fill'
+  | 'extendSurface'
+  | 'ruledSurface'
+  | 'mutualTrim'
+  | 'helix'
+  | 'fitSpline'
+  | 'projectedCurve'
+  | 'bridgingCurve'
+  | 'compositeCurve'
+  | 'intersectionCurve'
+  | 'trimCurve'
+  | 'isocline'
+  | 'offsetCurve'
+  | 'isoparametricCurve'
+  | 'routingCurve'
+  | 'mateConnector'
+  | 'frame'
+  | 'frameTrim'
+  | 'gusset'
+  | 'endCap'
+  | 'sheetMetal'
+  | 'flange'
+  | 'hem'
+  | 'tab'
+  | 'bend'
+  | 'jog'
   | 'measure'
   | 'massProps'
   | 'export'
@@ -397,6 +442,9 @@ export interface MenuEntry {
 export interface PreviewRequest {
   command: string;
   params: Record<string, unknown>;
+  before?: Array<{ command: string; params: Record<string, unknown> }>;
+  or?: { command: string; params: Record<string, unknown> };
+  steps?: Array<{ command: string; params: Record<string, unknown> }>;
   editing?: { id: number; position: number } | null;
   finalPreview?: boolean;
   /** Same shape as its own body: the translucent tool volume of Add, Remove and Intersect. */
@@ -408,6 +456,8 @@ export interface PreviewResponse {
   stale?: boolean;
   bodies?: BodySnapshot[] | null;
   ghostBodies?: BodySnapshot[];
+  /** Curves in space it makes. */
+  wires?: Vec3[][] | null;
   feature?: number | null;
   created?: string[];
   error?: string | null;

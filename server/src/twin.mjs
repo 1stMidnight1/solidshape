@@ -88,7 +88,7 @@ export class Twin {
     const taken = this.standing && !this.busy && steps.length === 1 && this.rolled == null && this.standing.revision === main.revision && this.standing.steps === JSON.stringify(steps[0]) ? this.standing : null;
     let number = null;
     if (taken) {
-      number = taken.first - 1;
+      number = taken.start - 1;
       this.taken = taken;
     } else if (this.taken && steps.some(([, p]) => p?.feature === this.taken.first) && !/rename$/.test(steps[0][0])) this.taken = null;
     if (!taken && this.ahead && !drawing && !NO_NEW.test(steps[0][0])) number = this.top = this.top + 50;
@@ -113,7 +113,8 @@ export class Twin {
       );
     }));
     return {
-      before: number != null ? () => main.renumber(number) : null,
+      // An empty design starts at 1 by itself.
+      before: number ? () => main.renumber(number) : null,
       after: (done) => {
         if (go) setTimeout(go, 3);
         job.then(
@@ -249,6 +250,8 @@ export class Twin {
     const design = await copy.inspect();
     this.seen(design);
     this.standing = { steps: JSON.stringify(step), revision: this.at, first: result?.feature ?? null };
+    // A linked design gets numbers for its component and its place before the one of its feature.
+    this.standing.start = result?.component != null ? Math.min(result.component, this.standing.first) : this.standing.first;
     if (this.standing.first == null) this.standing = null;
     else this.standing.mark = this.marks(copy, design).get(result.feature);
     return result;

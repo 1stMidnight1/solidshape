@@ -1,0 +1,46 @@
+/**
+ * Studios that take parts from other studios of the document.
+ *
+ * SolidCraft links a component to a file. Every studio that others take parts from has such a file, a copy of
+ * its design named after its key, written when it is needed. `rev` tells one state of a studio from another; a
+ * studio notes in `from` which state of its sources it was made with.
+ */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const MONTH = 30 * 24 * 3600e3;
+
+/** The state a studio is in. A Variable Studio is what its variables are. */
+export const stateOf = (tab) =>
+  tab.type === 'variable-studio' ? crypto.createHash('sha1').update(JSON.stringify((tab.vars || []).map((v) => [v.name, v.expression, v.unit, v.comment]))).digest('hex').slice(0, 12) : tab.rev ?? 'first';
+
+export class Links {
+  /** Key -> the state of the studio its file holds. */
+  written = new Map();
+  constructor(dir) {
+    this.dir = dir;
+    fs.mkdirSync(dir, { recursive: true });
+    for (const f of fs.readdirSync(dir)) {
+      const file = path.join(dir, f);
+      if (Date.now() - fs.statSync(file).mtimeMs > MONTH) fs.rmSync(file, { force: true });
+    }
+  }
+  file(key) {
+    return path.join(this.dir, `${path.basename(String(key))}.sc`);
+  }
+  /** The key a linked file belongs to. */
+  keyOf(file) {
+    return path.basename(file, '.sc');
+  }
+  /** Writes the file of a studio, if it is not up to date. */
+  bring(tab) {
+    const file = this.file(tab.key);
+    const state = stateOf(tab);
+    if (this.written.get(tab.key) === state && fs.existsSync(file)) return file;
+    if (!tab.filePath || !fs.existsSync(tab.filePath)) throw new Error(`${tab.name} is empty.`);
+    fs.copyFileSync(tab.filePath, file);
+    this.written.set(tab.key, state);
+    return file;
+  }
+}

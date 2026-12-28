@@ -73,7 +73,7 @@ export const SHORTCUTS: Shortcut[] = [
     fillet: 'shift+f',
   }),
   ...F('Patterns', ['linearPattern', 'circularPattern', 'curvePattern', 'mirror']),
-  ...F('Change parts', ['boolean', 'split', 'transform', 'wrap', 'decal', 'deletePart', 'compositePart']),
+  ...F('Change parts', ['boolean', 'split', 'transform', 'wrap', 'decal', 'deletePart', 'compositePart', 'derived']),
   ...F('Change faces', ['moveFace', 'modifyFillet', 'deleteFace', 'replaceFace']),
   ...F('Surfaces', ['offsetSurface', 'boundarySurface', 'fill', 'extendSurface', 'ruledSurface', 'mutualTrim']),
   ...F('Planes and curves', ['plane', 'mateConnector', 'helix', 'fitSpline', 'projectedCurve', 'bridgingCurve', 'compositeCurve', 'intersectionCurve', 'trimCurve', 'isocline', 'offsetCurve', 'isoparametricCurve', 'routingCurve']),

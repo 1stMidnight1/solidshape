@@ -197,7 +197,7 @@ const FeatureToolbarView: React.FC<Shared & { active: DialogKind | null; onOpen:
           go('Routing curve', 'routingCurve'),
           { separator: true, label: '' },
           go('Mate connector', 'mateConnector'),
-          gap('Derived', LATER),
+          go('Derived', 'derived'),
           go('Variable', 'variables'),
           gap('Query variable', LATER),
           go('Composite part', 'compositePart'),

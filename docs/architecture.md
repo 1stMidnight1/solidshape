@@ -96,6 +96,16 @@ Some Onshape options have no single SolidCraft command. The dialog's `build` the
 
 A feature whose values were measured from other geometry (`follow.ts`, `isWorkedOut`) is built again when something above it changes.
 
+## Studios that use each other
+
+SolidCraft links a component to a file, so a studio that others take parts from gets a file of its own in
+`.history/links`, named after the tab's key and written when it is needed (`server/src/links.mjs`). Each tab notes the
+state it is in (`rev`) and the states of the tabs it takes from (`from`). When a tab is opened and one of these has
+moved on, the linked parts and inserted variables are brought up to date first, going back through every studio in
+between. That is part of opening the tab, so it is no step that undo would take back.
+
+Derived uses `component.insert_design`, and changing it `component.relink`, which keeps the faces that later features use.
+
 ## What is read and sent
 
 After a change only what is new is read from the engine and sent to the browser (`server/src/cache.mjs`):

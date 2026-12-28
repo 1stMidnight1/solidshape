@@ -213,6 +213,10 @@ export interface TabItem {
   key: string;
   name: string;
   type: 'part-studio' | 'assembly' | 'variable-studio' | 'drawing';
+  /** Its variables, as they were when it was last open. */
+  vars: Array<{ name: string; expression: string; unit?: string }>;
+  /** Keys of the tabs it takes parts or variables from. */
+  from: string[];
 }
 
 /** A picture on a plane or a face. */
@@ -420,6 +424,7 @@ export type DialogKind =
   | 'jog'
   | 'cornerBreak'
   | 'compositePart'
+  | 'derived'
   | 'measure'
   | 'massProps'
   | 'times'

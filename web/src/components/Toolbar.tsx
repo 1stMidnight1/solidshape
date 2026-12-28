@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon } from '../icons';
+import { keyOf, tipOf, toolId } from '../keys';
 import type { DialogKind, MenuEntry, SketchTool } from '../types';
 
 export type Tool =
@@ -70,9 +71,11 @@ const Toolbar: React.FC<{ name: string; tools: Tool[]; onOpenMenu: (x: number, y
         </React.Fragment>
       )
     )}
-    <button type="button" className="search" title="Search tools (alt+c)" onClick={onSearch}>
-      Search tools… <kbd>alt</kbd>
-      <kbd>c</kbd>
+    <button type="button" className="search" title={tipOf('Search tools', 'search')} onClick={onSearch}>
+      Search tools…{' '}
+      {keyOf('search')?.split('+').map((k) => (
+        <kbd key={k}>{k}</kbd>
+      ))}
     </button>
   </div>
   );
@@ -101,8 +104,8 @@ interface Shared {
   onSearch: () => void;
 }
 const history = (p: Shared): Tool[] => [
-  { icon: 'undo', tip: 'Undo (ctrl+z)', off: !p.canUndo, run: p.onUndo },
-  { icon: 'redo', tip: 'Redo (ctrl+y)', off: !p.canRedo, run: p.onRedo },
+  { icon: 'undo', tip: tipOf('Undo', 'undo'), off: !p.canUndo, run: p.onUndo },
+  { icon: 'redo', tip: tipOf('Redo', 'redo'), off: !p.canRedo, run: p.onRedo },
   '|',
 ];
 const gap = (label: string): MenuEntry => ({ label, disabled: true, tooltip: 'Not available in SolidCraft' });
@@ -110,7 +113,7 @@ const gap = (label: string): MenuEntry => ({ label, disabled: true, tooltip: 'No
 export const FeatureToolbar: React.FC<Shared & { active: DialogKind | null; onOpen: (k: DialogKind) => void }> = (p) => {
   const tool = (kind: DialogKind, icon: string, tip: string, menu?: MenuEntry[]): Tool => ({
     icon,
-    tip,
+    tip: tipOf(tip, kind),
     menu,
     active: p.active === kind,
     run: () => p.onOpen(kind),
@@ -120,7 +123,7 @@ export const FeatureToolbar: React.FC<Shared & { active: DialogKind | null; onOp
   React.useEffect(() => {
     if (p.active === 'linearPattern' || p.active === 'circularPattern') setPattern(p.active);
   }, [p.active]);
-  const go = (label: string, kind: DialogKind, shortcut?: string): MenuEntry => ({ label, shortcut, onClick: () => p.onOpen(kind) });
+  const go = (label: string, kind: DialogKind): MenuEntry => ({ label, shortcut: keyOf(kind), onClick: () => p.onOpen(kind) });
   return (
     <Toolbar
       name="Part Studio features"
@@ -128,15 +131,15 @@ export const FeatureToolbar: React.FC<Shared & { active: DialogKind | null; onOp
       onSearch={p.onSearch}
       tools={[
         ...history(p),
-        { ...(tool('sketch', 'sketch', 'Sketch (shift+s)') as Exclude<Tool, '|'>), label: 'Sketch' },
+        { ...(tool('sketch', 'sketch', 'Sketch') as Exclude<Tool, '|'>), label: 'Sketch' },
         '|',
-        tool('extrude', 'extrude', 'Extrude (shift+e)'),
-        tool('revolve', 'revolve', 'Revolve (shift+w)'),
+        tool('extrude', 'extrude', 'Extrude'),
+        tool('revolve', 'revolve', 'Revolve'),
         tool('sweep', 'sweep', 'Sweep'),
         tool('loft', 'loft', 'Loft'),
         tool('thicken', 'thicken', 'Thicken', [go('Thicken', 'thicken'), go('Enclose', 'enclose')]),
         '|',
-        tool('fillet', 'fillet', 'Fillet (shift+f)', [go('Fillet', 'fillet', 'shift+f'), go('Face blend', 'faceBlend')]),
+        tool('fillet', 'fillet', 'Fillet', [go('Fillet', 'fillet'), go('Face blend', 'faceBlend')]),
         tool('chamfer', 'chamfer', 'Chamfer'),
         tool('draft', 'draft', 'Draft', [go('Draft', 'draft'), go('Body draft', 'bodyDraft')]),
         tool('rib', 'rib', 'Rib'),
@@ -227,41 +230,41 @@ export interface ConstraintTool {
   command: string;
   label: string;
 }
-export const CONSTRAINTS: Array<ConstraintTool & { key: string }> = [
-  { label: 'Coincident', command: 'coincident', key: 'i' },
-  { label: 'Concentric', command: 'concentric', key: 'shift+o' },
-  { label: 'Parallel', command: 'parallel', key: 'b' },
-  { label: 'Tangent', command: 'tangent', key: 't' },
-  { label: 'Horizontal', command: 'horizontal', key: 'h' },
-  { label: 'Vertical', command: 'vertical', key: 'v' },
-  { label: 'Perpendicular', command: 'perpendicular', key: 'shift+l' },
-  { label: 'Equal', command: 'equal', key: 'e' },
-  { label: 'Midpoint', command: 'midpoint', key: 'shift+m' },
-  { label: 'Normal', command: 'normal', key: 'shift+k' },
-  { label: 'Pierce', command: 'pierce', key: 'shift+g' },
-  { label: 'Symmetric', command: 'symmetry', key: 'shift+q' },
-  { label: 'Fix', command: 'fix', key: 'shift+j' },
-  { label: 'Curvature', command: 'curvature', key: 'shift+u' },
+export const CONSTRAINTS: ConstraintTool[] = [
+  { label: 'Coincident', command: 'coincident' },
+  { label: 'Concentric', command: 'concentric' },
+  { label: 'Parallel', command: 'parallel' },
+  { label: 'Tangent', command: 'tangent' },
+  { label: 'Horizontal', command: 'horizontal' },
+  { label: 'Vertical', command: 'vertical' },
+  { label: 'Perpendicular', command: 'perpendicular' },
+  { label: 'Equal', command: 'equal' },
+  { label: 'Midpoint', command: 'midpoint' },
+  { label: 'Normal', command: 'normal' },
+  { label: 'Pierce', command: 'pierce' },
+  { label: 'Symmetric', command: 'symmetry' },
+  { label: 'Fix', command: 'fix' },
+  { label: 'Curvature', command: 'curvature' },
 ];
 
 /** Tools that share a button, in the order of its menu. */
-const GROUPS: Array<Array<{ tool: SketchTool; label: string; icon: string; key?: string }>> = [
+const GROUPS: Array<Array<{ tool: SketchTool; label: string; icon: string }>> = [
   [
-    { tool: 'line', label: 'Line', icon: 'line', key: 'l' },
+    { tool: 'line', label: 'Line', icon: 'line' },
     { tool: 'lineMid', label: 'Midpoint line', icon: 'lineMid' },
   ],
   [
-    { tool: 'rectCorner', label: 'Corner rectangle', icon: 'rect', key: 'g' },
-    { tool: 'rectCenter', label: 'Center point rectangle', icon: 'rectCenter', key: 'r' },
+    { tool: 'rectCorner', label: 'Corner rectangle', icon: 'rect' },
+    { tool: 'rectCenter', label: 'Center point rectangle', icon: 'rectCenter' },
     { tool: 'rectAligned', label: 'Aligned rectangle', icon: 'rectAligned' },
   ],
   [
-    { tool: 'circle', label: 'Center point circle', icon: 'circle', key: 'c' },
+    { tool: 'circle', label: 'Center point circle', icon: 'circle' },
     { tool: 'circle3', label: '3 point circle', icon: 'circle3' },
     { tool: 'ellipse', label: 'Ellipse', icon: 'ellipse' },
   ],
   [
-    { tool: 'arc3pt', label: '3 point arc', icon: 'arc', key: 'a' },
+    { tool: 'arc3pt', label: '3 point arc', icon: 'arc' },
     { tool: 'arcTangent', label: 'Tangent arc', icon: 'arcTangent' },
     { tool: 'arcCenter', label: 'Center point arc', icon: 'arcCenter' },
     { tool: 'arcElliptical', label: 'Elliptical arc', icon: 'arcElliptical' },
@@ -277,20 +280,20 @@ const GROUPS: Array<Array<{ tool: SketchTool; label: string; icon: string; key?:
     { tool: 'splinePoint', label: 'Spline control point', icon: 'splinePoint' },
   ],
   [
-    { tool: 'sketchFillet', label: 'Fillet', icon: 'sketchFillet', key: 'shift+f' },
+    { tool: 'sketchFillet', label: 'Fillet', icon: 'sketchFillet' },
     { tool: 'sketchChamfer', label: 'Chamfer', icon: 'sketchChamfer' },
   ],
   [
-    { tool: 'trim', label: 'Trim', icon: 'trim', key: 'm' },
-    { tool: 'extend', label: 'Extend', icon: 'extend', key: 'x' },
+    { tool: 'trim', label: 'Trim', icon: 'trim' },
+    { tool: 'extend', label: 'Extend', icon: 'extend' },
     { tool: 'split', label: 'Split', icon: 'sketchSplit' },
   ],
   [
-    { tool: 'offset', label: 'Offset', icon: 'offset', key: 'o' },
+    { tool: 'offset', label: 'Offset', icon: 'offset' },
     { tool: 'slot', label: 'Slot', icon: 'slot' },
   ],
   [
-    { tool: 'use', label: 'Use', icon: 'project', key: 'u' },
+    { tool: 'use', label: 'Use', icon: 'project' },
     { tool: 'intersect', label: 'Intersection', icon: 'intersect' },
   ],
   [
@@ -316,7 +319,7 @@ export const SketchToolbar: React.FC<
   }
 > = (p) => {
   const pick = (t: SketchTool) => () => p.onTool(p.tool === t ? 'select' : t);
-  const tool = (t: SketchTool, icon: string, tip: string, menu?: MenuEntry[]): Tool => ({ icon, tip, menu, active: p.tool === t, off: !p.ready, run: pick(t) });
+  const tool = (t: SketchTool, icon: string, tip: string, menu?: MenuEntry[]): Tool => ({ icon, tip: tipOf(tip, toolId(t)), menu, active: p.tool === t, off: !p.ready, run: pick(t) });
   // A button with a menu becomes the tool last chosen from it.
   const [last, setLast] = React.useState<Record<string, SketchTool>>({});
   React.useEffect(() => {
@@ -326,12 +329,12 @@ export const SketchToolbar: React.FC<
   const group = (first: SketchTool, more: MenuEntry[] = []): Tool => {
     const row = GROUPS.findIndex((g) => g[0].tool === first);
     const now = GROUPS[row].find((x) => x.tool === last[row]) ?? GROUPS[row][0];
-    return tool(now.tool, now.icon, now.key ? `${now.label} (${now.key})` : now.label, [
-      ...GROUPS[row].map((x) => ({ label: x.label, shortcut: x.key, icon: x.icon, onClick: () => p.onTool(x.tool) })),
+    return tool(now.tool, now.icon, now.label, [
+      ...GROUPS[row].map((x) => ({ label: x.label, shortcut: keyOf(toolId(x.tool)), icon: x.icon, onClick: () => p.onTool(x.tool) })),
       ...more,
     ]);
   };
-  const list = CONSTRAINTS.map((c) => ({ label: c.label, shortcut: c.key, checked: p.constraint?.command === c.command, onClick: () => p.onConstraint(c) }));
+  const list = CONSTRAINTS.map((c) => ({ label: c.label, shortcut: keyOf(`c.${c.command}`), checked: p.constraint?.command === c.command, onClick: () => p.onConstraint(c) }));
   return (
     <Toolbar
       name="Sketch tools"
@@ -339,8 +342,8 @@ export const SketchToolbar: React.FC<
       onSearch={p.onSearch}
       tools={[
         ...history(p),
-        { icon: 'extrude', tip: 'Extrude (shift+e)', off: !p.ready, run: p.onExtrude },
-        { icon: 'revolve', tip: 'Revolve (shift+w)', off: !p.ready, run: p.onRevolve },
+        { icon: 'extrude', tip: tipOf('Extrude', 'extrude'), off: !p.ready, run: p.onExtrude },
+        { icon: 'revolve', tip: tipOf('Revolve', 'revolve'), off: !p.ready, run: p.onRevolve },
         '|',
         group('line'),
         group('rectCorner'),
@@ -351,7 +354,7 @@ export const SketchToolbar: React.FC<
         tool('point', 'point', 'Point'),
         tool('text', 'text', 'Text'),
         group('use'),
-        { icon: 'construction', tip: 'Construction (q)', active: p.construction, off: !p.ready, run: p.onConstruction },
+        { icon: 'construction', tip: tipOf('Construction', 'construction'), active: p.construction, off: !p.ready, run: p.onConstruction },
         '|',
         group('sketchFillet'),
         group('trim'),
@@ -365,16 +368,16 @@ export const SketchToolbar: React.FC<
           active: p.tool === 'image',
           run: () => p.onInsert('drawing'),
           menu: [
-            { label: 'Insert DXF or SVG', icon: 'dxf', tooltip: 'SolidCraft does not read DWG', onClick: () => p.onInsert('drawing') },
-            { label: 'Insert image', icon: 'image', onClick: () => p.onInsert('image') },
+            { label: 'Insert DXF or SVG', icon: 'dxf', shortcut: keyOf('insertDrawing'), tooltip: 'SolidCraft does not read DWG', onClick: () => p.onInsert('drawing') },
+            { label: 'Insert image', icon: 'image', shortcut: keyOf('insertImage'), onClick: () => p.onInsert('image') },
           ],
         },
         '|',
-        tool('dimension', 'dimension', 'Dimension (d)'),
+        tool('dimension', 'dimension', 'Dimension'),
         '|',
         {
           icon: 'constraint',
-          tip: p.constraint?.label ?? 'Coincident (i)',
+          tip: tipOf((p.constraint ?? CONSTRAINTS[0]).label, `c.${(p.constraint ?? CONSTRAINTS[0]).command}`),
           active: p.tool === 'constraint',
           off: !p.ready,
           run: () => p.onConstraint(p.constraint ?? CONSTRAINTS[0]),

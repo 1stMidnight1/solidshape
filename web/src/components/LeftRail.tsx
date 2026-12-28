@@ -1,6 +1,6 @@
 import React from 'react';
 import { Icon } from '../icons';
-import { keyOf } from '../keys';
+import { tipOf } from '../keys';
 
 interface LeftRailProps {
   historyOpen: boolean;
@@ -28,7 +28,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
       <button
         type="button"
         className={`ss-rail-btn ${historyOpen ? 'active' : ''}`}
-        title="Versions and history"
+        title={tipOf('Versions and history', 'history')}
         onClick={onHistory}
       >
         <Icon name="history" size={17} />
@@ -37,7 +37,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
         type="button"
         className="ss-rail-btn"
         disabled={viewing}
-        title="Create version"
+        title={tipOf('Create version', 'version')}
         onClick={onVersion}
       >
         <Icon name="plus" size={16} />
@@ -53,7 +53,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
       <button
         type="button"
         className="ss-rail-btn"
-        title="Open and save"
+        title={tipOf('Open and save', 'openFile')}
         onClick={onOpenFiles}
       >
         <Icon name="folder" size={16} />
@@ -61,7 +61,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
       <button
         type="button"
         className="ss-rail-btn"
-        title="Document details"
+        title={tipOf('Document details', 'docDetails')}
         onClick={onDocDetails}
       >
         <Icon name="notes" size={16} />
@@ -69,7 +69,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
       <button
         type="button"
         className="ss-rail-btn"
-        title="Regeneration times"
+        title={tipOf('Regeneration times', 'times')}
         onClick={onTimes}
       >
         <Icon name="timer" size={16} />
@@ -80,7 +80,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
       <button
         type="button"
         className="ss-rail-btn"
-        title={`Tab manager (${keyOf('tabs')})`}
+        title={tipOf('Tab manager', 'tabs')}
         onClick={onTabs}
       >
         <Icon name="panelList" size={16} />

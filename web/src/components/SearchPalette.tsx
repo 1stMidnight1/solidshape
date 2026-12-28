@@ -1,55 +1,27 @@
 import React, { useState } from 'react';
 import { FEATURES } from '../features/defs';
 import { Icon } from '../icons';
-import { keyOf } from '../keys';
+import { SHORTCUTS, keyOf, type Shortcut } from '../keys';
 import type { DialogKind } from '../types';
 
 interface SearchPaletteProps {
+  inSketch: boolean;
   onClose: () => void;
-  onSelect: (kind: DialogKind) => void;
   onAction: (id: string) => void;
 }
 
-interface Entry {
-  label: string;
-  group: string;
-  icon?: string;
-  kind?: DialogKind;
-  action?: string;
-  hint?: string;
-}
-const tools: Entry[] = Object.entries(FEATURES)
-  .filter(([, d]) => d)
-  .map(([kind, d]) => ({ label: d!.title, group: 'Feature', icon: d!.icon, kind: kind as DialogKind, hint: keyOf(kind) }))
-  .sort((a, b) => a.label.localeCompare(b.label));
-const panel = (label: string, kind: DialogKind, id?: string): Entry => ({ label, group: 'Panel', kind, hint: id && keyOf(id) });
-const action = (label: string, id: string): Entry => ({ label, group: 'View', action: id, hint: keyOf(id) });
-const PALETTE_ITEMS: Entry[] = [
-  { label: 'Sketch', group: 'Feature', icon: 'sketch', kind: 'sketch', hint: keyOf('sketch') },
-  ...tools,
-  panel('Variable table', 'variables'),
-  panel('Appearances', 'appearances'),
-  panel('Measure', 'measure', 'measure'),
-  panel('Mass and section properties', 'massProps'),
-  panel('Section view', 'sectionView', 'section'),
-  panel('Regeneration times', 'times'),
-  panel('Export', 'export'),
-  panel('Open and save', 'openSave', 'openFile'),
-  panel('Settings', 'settings'),
-  action('Zoom to fit', 'fit'),
-  action('Zoom to window', 'zoomWindow'),
-  action('View normal to', 'normal'),
-  action('Isometric view', 'iso'),
-  action('Hide/show planes', 'togglePlanes'),
-  action('Hide/show sketches', 'toggleSketches'),
-  action('Keyboard shortcuts', 'help'),
-  action('Tab manager', 'tabs'),
-];
+/** Keys for things that are pointless to look up here. */
+const NOT_HERE = /^(accept|acceptRepeat|cancel|search|toolbar|selectOther|bar(Up|Down)|(turn|coarse|fine|pan)(Left|Right|Up|Down)|clear|tangentArc)$/;
 
-export const SearchPalette: React.FC<SearchPaletteProps> = ({ onClose, onSelect, onAction }) => {
+const iconOf = (s: Shortcut) => (s.id === 'sketch' ? 'sketch' : FEATURES[s.id as DialogKind]?.icon);
+
+export const SearchPalette: React.FC<SearchPaletteProps> = ({ inSketch, onClose, onAction }) => {
   const [query, setQuery] = useState('');
-  const filtered = PALETTE_ITEMS.filter((i) =>
-    `${i.label} ${i.group}`.toLowerCase().includes(query.trim().toLowerCase())
+  const q = query.trim().toLowerCase();
+  // What fits the moment comes first, then what starts with the words typed.
+  const order: Array<Shortcut['section']> = inSketch ? ['Sketch', 'Part Studio', 'General', '3D view'] : ['Part Studio', 'General', '3D view'];
+  const filtered = SHORTCUTS.filter((s) => order.includes(s.section) && !NOT_HERE.test(s.id) && `${s.label} ${s.group}`.toLowerCase().includes(q)).sort(
+    (a, b) => Number(b.label.toLowerCase().startsWith(q)) - Number(a.label.toLowerCase().startsWith(q)) || Number(b.label.toLowerCase().includes(q)) - Number(a.label.toLowerCase().includes(q)) || order.indexOf(a.section) - order.indexOf(b.section)
   );
 
   return (
@@ -64,8 +36,7 @@ export const SearchPalette: React.FC<SearchPaletteProps> = ({ onClose, onSelect,
           onKeyDown={(e) => {
             if (e.key === 'Escape') onClose();
             if (e.key === 'Enter' && filtered[0]) {
-              if (filtered[0].kind) onSelect(filtered[0].kind);
-              else if (filtered[0].action) onAction(filtered[0].action);
+              onAction(filtered[0].id);
               onClose();
             }
           }}
@@ -73,20 +44,19 @@ export const SearchPalette: React.FC<SearchPaletteProps> = ({ onClose, onSelect,
         <div className="ss-palette-list">
           {filtered.map((item) => (
             <button
-              key={`${item.group}-${item.kind ?? item.action}`}
+              key={item.id}
               type="button"
               className="ss-menu-item"
               onClick={() => {
-                if (item.kind) onSelect(item.kind);
-                else if (item.action) onAction(item.action);
+                onAction(item.id);
                 onClose();
               }}
             >
               <span className="ss-menu-label">
-                <span className="mark">{item.icon ? <Icon name={item.icon} size={17} /> : null}</span>
+                <span className="mark">{iconOf(item) ? <Icon name={iconOf(item)!} size={17} /> : null}</span>
                 <span>{item.label}</span>
               </span>
-              <span className="ss-menu-meta">{item.hint || item.group}</span>
+              <span className="ss-menu-meta">{keyOf(item.id) || item.group}</span>
             </button>
           ))}
         </div>

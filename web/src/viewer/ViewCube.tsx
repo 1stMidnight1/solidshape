@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { keyOf } from '../keys';
 import type { MenuEntry, Vec3, VisualStyle } from '../types';
 import { CameraRig, VIEWS, lookFrom, toThree, uprightView, type StandardView } from './rig';
 
@@ -171,20 +172,20 @@ export const ViewCube: React.FC<ViewCubeProps> = (props) => {
     const r = (e.currentTarget as Element).getBoundingClientRect();
     const v = (view: StandardView) => () => props.onStandardView(view);
     onOpenMenu(r.right - 224, r.bottom + 4, [
-      { label: 'Isometric', shortcut: 'Shift+7', onClick: v('iso') },
-      { label: 'Dimetric', onClick: v('dimetric') },
-      { label: 'Trimetric', onClick: v('trimetric') },
+      { label: 'Isometric', shortcut: keyOf('iso'), onClick: v('iso') },
+      { label: 'Dimetric', shortcut: keyOf('dimetric'), onClick: v('dimetric') },
+      { label: 'Trimetric', shortcut: keyOf('trimetric'), onClick: v('trimetric') },
       { separator: true, label: '' },
-      { label: 'Zoom to fit', shortcut: 'F', onClick: props.onFit },
-      { label: 'View normal to', shortcut: 'N', onClick: props.onNormalTo },
-      { label: 'Turn on perspective', checked: props.perspective, onClick: props.onTogglePerspective },
+      { label: 'Zoom to fit', shortcut: keyOf('fit'), onClick: props.onFit },
+      { label: 'View normal to', shortcut: keyOf('normal'), onClick: props.onNormalTo },
+      { label: 'Turn on perspective', shortcut: keyOf('perspective'), checked: props.perspective, onClick: props.onTogglePerspective },
       { separator: true, label: '' },
-      { label: 'Shaded', checked: props.visualStyle === 'shadedEdges', onClick: () => props.onSetVisualStyle('shadedEdges') },
-      { label: 'Shaded without edges', checked: props.visualStyle === 'shaded', onClick: () => props.onSetVisualStyle('shaded') },
-      { label: 'Wireframe', checked: props.visualStyle === 'wireframe', onClick: () => props.onSetVisualStyle('wireframe') },
+      { label: 'Shaded', shortcut: keyOf('shadedEdges'), checked: props.visualStyle === 'shadedEdges', onClick: () => props.onSetVisualStyle('shadedEdges') },
+      { label: 'Shaded without edges', shortcut: keyOf('shaded'), checked: props.visualStyle === 'shaded', onClick: () => props.onSetVisualStyle('shaded') },
+      { label: 'Wireframe', shortcut: keyOf('wireframe'), checked: props.visualStyle === 'wireframe', onClick: () => props.onSetVisualStyle('wireframe') },
       { separator: true, label: '' },
-      { label: 'Show default planes', checked: props.showPlanes, onClick: props.onToggleAllPlanes },
-      { label: 'Section view…', checked: props.sectionEnabled, onClick: props.onToggleSection },
+      { label: 'Show default planes', shortcut: keyOf('togglePlanes'), checked: props.showPlanes, onClick: props.onToggleAllPlanes },
+      { label: 'Section view…', shortcut: keyOf('section'), checked: props.sectionEnabled, onClick: props.onToggleSection },
     ]);
   };
 

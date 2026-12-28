@@ -53,15 +53,15 @@ export const TopBar: React.FC<TopBarProps> = ({
   const openHamburger = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     onOpenMenu(r.left, r.bottom + 2, [
-      { label: 'New document', onClick: onNew },
+      { label: 'New document', shortcut: keyOf('newDoc'), onClick: onNew },
       { label: 'Open / Save As…', shortcut: keyOf('openFile'), onClick: onOpenSave },
       { label: 'Save', shortcut: keyOf('save'), onClick: onSaveQuick },
       { separator: true, label: '' },
       { label: 'Rename document', onClick: () => { setDraft(docName); setEditing(true); } },
-      { label: 'Document details…', onClick: onDocDetails },
-      { label: `Workspace units: ${units.toUpperCase()}`, onClick: onToggleUnits },
+      { label: 'Document details…', shortcut: keyOf('docDetails'), onClick: onDocDetails },
+      { label: `Workspace units: ${units.toUpperCase()}`, shortcut: keyOf('units'), onClick: onToggleUnits },
       { separator: true, label: '' },
-      { label: 'Export STEP / STL / 3MF / OBJ…', onClick: onExport },
+      { label: 'Export STEP / STL / 3MF / OBJ…', shortcut: keyOf('export'), onClick: onExport },
       { label: 'Copy workspace…', disabled: true, tooltip: 'Use Open / Save As to make a copy' },
       { label: 'Switch to view only mode', disabled: true, tooltip: 'Not available' },
       { separator: true, label: '' },

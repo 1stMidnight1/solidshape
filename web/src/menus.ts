@@ -62,11 +62,11 @@ export function featureMenu(t: TimelineItem, picked: TimelineItem[], state: AppS
   const anySketch = allSketches(state);
   return tidy([
     one && item('Rename', () => a.rename(`f${t.id}`), { shortcut: keyOf('rename') }),
-    one && item('Edit…', () => a.edit(t)),
+    one && item('Edit…', () => a.edit(t), { shortcut: keyOf('edit') }),
     one && isPlane(t) && item('New sketch…', () => a.sketchOn(planeItem(t.name))),
     one && isPlane(t) && item('Offset plane…', () => a.open('plane', [planeItem(t.name)])),
     SEP,
-    item('Add selection to folder…', () => a.toFolder(ids)),
+    item('Add selection to folder…', () => a.toFolder(ids), { shortcut: keyOf('toFolder') }),
     Boolean(drawn.length || flat.length) && item(hidden ? 'Show' : 'Hide', () => a.show({ sketches: drawn, planes: flat }, Boolean(hidden))),
     drawn.length > 0 && item('Show all sketches', () => a.show({ sketches: anySketch }, true)),
     drawn.length > 0 && item('Hide all sketches', () => a.show({ sketches: anySketch }, false)),
@@ -75,13 +75,13 @@ export function featureMenu(t: TimelineItem, picked: TimelineItem[], state: AppS
     one && isPlane(t) && item('Section view…', () => a.section(planeItem(t.name))),
     one && isSketch(t) && item('Export as DXF…', () => a.exportSketch(t)),
     SEP,
-    item(picked.every((x) => x.suppressed) ? 'Unsuppress' : 'Suppress', () => a.suppress(ids, !picked.every((x) => x.suppressed))),
+    item(picked.every((x) => x.suppressed) ? 'Unsuppress' : 'Suppress', () => a.suppress(ids, !picked.every((x) => x.suppressed)), { shortcut: keyOf('suppress') }),
     SEP,
-    item('Zoom to selection', () => a.zoomTo(picked.map(rowItem))),
+    item('Zoom to selection', () => a.zoomTo(picked.map(rowItem)), { shortcut: keyOf('zoomTo') }),
     one && (isPlane(t) || isSketch(t)) && item('View normal to', () => a.normalTo(rowItem(t)), { shortcut: keyOf('normal') }),
-    one && item('Show dependencies…', () => a.dependencies(t)),
-    one && item('Roll to here', () => a.rollTo(t.pos)),
-    one && item('Roll to end', () => a.rollTo('end')),
+    one && item('Show dependencies…', () => a.dependencies(t), { shortcut: keyOf('dependencies') }),
+    one && item('Roll to here', () => a.rollTo(t.pos), { shortcut: keyOf('rollHere') }),
+    one && item('Roll to end', () => a.rollTo('end'), { shortcut: keyOf('rollEnd') }),
     SEP,
     item('Delete…', () => a.remove(ids), { danger: true, shortcut: keyOf('delete') }),
   ]);
@@ -100,7 +100,7 @@ export function planeMenu(s: SelectionItem, state: AppState, a: Actions): MenuEn
     state.hiddenPlanes.length > 0 && item('Show all planes', () => a.show({ planes: ['Origin', ...allPlanes(state)] }, true)),
     plane && item('Section view…', () => a.section(s)),
     SEP,
-    item('Zoom to selection', () => a.zoomTo([s])),
+    item('Zoom to selection', () => a.zoomTo([s]), { shortcut: keyOf('zoomTo') }),
     plane && item('View normal to', () => a.normalTo(s), { shortcut: keyOf('normal') }),
   ]);
 }
@@ -123,14 +123,14 @@ export function bodyMenu(names: string[], state: AppState, a: Actions): MenuEntr
   const one = names.length === 1;
   return tidy([
     one && item('Rename', () => a.rename(`b${names[0]}`), { shortcut: keyOf('rename') }),
-    item('Assign material…', () => a.material(names)),
-    one && item('Edit appearance…', () => a.appearance(names[0])),
-    item('Export…', () => a.exportBodies(names)),
+    item('Assign material…', () => a.material(names), { shortcut: keyOf('material') }),
+    one && item('Edit appearance…', () => a.appearance(names[0]), { shortcut: keyOf('appearances') }),
+    item('Export…', () => a.exportBodies(names), { shortcut: keyOf('export') }),
     one && sheetMetal(state) && item('Export flat pattern as DXF…', () => a.exportFlat(names[0])),
     SEP,
     ...looks(names, state, a, ''),
     SEP,
-    item('Zoom to selection', () => a.zoomTo(names.map(bodyItem))),
+    item('Zoom to selection', () => a.zoomTo(names.map(bodyItem)), { shortcut: keyOf('zoomTo') }),
     SEP,
     item('Delete…', () => a.removeBodies(names), { danger: true }),
   ]);
@@ -142,7 +142,7 @@ export function folderMenu(f: FolderItem, state: AppState, a: Actions): MenuEntr
   return tidy([
     item('Rename', () => a.rename(`g${f.id}`)),
     item(off ? 'Unsuppress' : 'Suppress', () => a.suppressFolder(f.id, !off)),
-    item('Zoom to selection', () => a.zoomTo(inside.map(rowItem))),
+    item('Zoom to selection', () => a.zoomTo(inside.map(rowItem)), { shortcut: keyOf('zoomTo') }),
     SEP,
     item('Unpack folder', () => a.unpack(f.id)),
     item('Delete folder and its features…', () => a.removeFolder(f), { danger: true }),
@@ -156,7 +156,7 @@ export function canvasMenu(s: SelectionItem | null, picked: SelectionItem[], at:
     item('Select other…', () => a.other(at.x, at.y), { shortcut: keyOf('selectOther') }),
     SEP,
     item('Zoom to fit', a.fit, { shortcut: keyOf('fit') }),
-    picked.length > 0 && item('Zoom to selection', () => a.zoomTo(picked)),
+    picked.length > 0 && item('Zoom to selection', () => a.zoomTo(picked), { shortcut: keyOf('zoomTo') }),
   ];
   if (state.activeSketch != null) {
     const refs = picked.filter((x) => x.kind === 'sketchCurve' && x.ref && x.sketch === state.activeSketch).map((x) => x.ref!);
@@ -212,13 +212,13 @@ export function canvasMenu(s: SelectionItem | null, picked: SelectionItem[], at:
     s.sketch != null && !solid && item('Hide sketch', () => a.show({ sketches: [s.sketch!] }, false)),
     SEP,
     flat && item('Export as DXF…', () => a.exportFace(s)),
-    solid && item('Export…', () => a.exportBodies(names)),
+    solid && item('Export…', () => a.exportBodies(names), { shortcut: keyOf('export') }),
     SEP,
     ...view,
     (flat || s.kind === 'region') && item('View normal to', () => a.normalTo(s), { shortcut: keyOf('normal') }),
     SEP,
-    solid && names.length === 1 && item(`Assign material for ${names[0]}…`, () => a.material(names)),
-    solid && names.length === 1 && item(`Edit appearance for ${names[0]}…`, () => a.appearance(names[0])),
+    solid && names.length === 1 && item(`Assign material for ${names[0]}…`, () => a.material(names), { shortcut: keyOf('material') }),
+    solid && names.length === 1 && item(`Edit appearance for ${names[0]}…`, () => a.appearance(names[0]), { shortcut: keyOf('appearances') }),
     SEP,
     solid && item(names.length === 1 ? `Delete ${names[0]}…` : 'Delete parts…', () => a.removeBodies(names), { danger: true }),
     owner && item(`Delete ${owner.name}`, () => a.remove([owner.id]), { danger: true }),

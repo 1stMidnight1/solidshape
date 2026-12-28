@@ -13,8 +13,9 @@ import { SearchPalette } from './components/SearchPalette';
 import { followAll } from './features/follow';
 import { UtilityPanel } from './components/UtilityPanels';
 import { Dependencies, MassPanel, MaterialPanel, MeasurePanel, NO_SECTION, SectionPanel, TimesPanel, type Section } from './components/Analysis';
-import { SelectOther, ShortcutBar, ShortcutHelp, TabList } from './components/Popups';
-import { actionsOf, comboOf, keyOf } from './keys';
+import { ShortcutHelp } from './components/ShortcutHelp';
+import { SelectOther, ShortcutBar, TabList } from './components/Popups';
+import { actionsOf, comboOf, keyOf, setOwnKeys, tipOf, toolId, useKeys } from './keys';
 import { allPlanes, allSketches, bodyMenu, canvasMenu, featureMenu, folderMenu, planeMenu, type Actions } from './menus';
 import { FEATURES, planeFrame, planeRef } from './features/defs';
 import { tracesOfDetail } from './features/trace';
@@ -35,6 +36,7 @@ import type {
   SelectionItem,
   SketchTool,
   TimelineItem,
+  TabItem,
   VisualStyle,
 } from './types';
 import { bodyItem, bodyModel, findEdge, findFace, ownerFeature } from './viewer/bodyModel';
@@ -79,6 +81,9 @@ const readable = (e: unknown) => {
 const versionOf = (s: AppState) => `${s.activeTabId}:${s.doc.revision}`;
 
 /** Every reply carries the whole model. Keep what did not change, so nothing is rebuilt or redrawn for it. */
+/** Tools of a sketch that a key or the search can start. */
+const SKETCH_TOOLS = new Set(['line', 'lineMid', 'rectCorner', 'rectCenter', 'rectAligned', 'polygon', 'polygonOuter', 'slot', 'point', 'text', 'circle', 'circle3', 'ellipse', 'arc3pt', 'arcTangent', 'arcCenter', 'arcElliptical', 'conic', 'spline', 'bezier', 'splinePoint', 'dimension', 'trim', 'extend', 'offset', 'sketchFillet', 'sketchChamfer', 'patternLinear', 'patternCircular', 'use', 'intersect']);
+
 const READ_ONLY = 'This is an older state of the document. Restore it to change it.';
 
 function mergeState(prev: AppState, next: AppState): AppState {
@@ -146,6 +151,8 @@ export const App: React.FC = () => {
   const rig = useMemo(() => new CameraRig(), []);
   const setState = useCallback((next: AppState) => setRawState((prev) => mergeState(prev, next)), []);
 
+  // Menus and tooltips name the keys, so they are drawn again when those change.
+  useKeys();
   const timer = useRef(0);
   const notify = useCallback((text: string, error = false) => {
     window.clearTimeout(timer.current);
@@ -286,7 +293,10 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     api.getState().then(setState).catch(fail);
+    const loadPrefs = () => void api.prefs().then((p) => setOwnKeys(p.keys)).catch(() => {});
+    loadPrefs();
     const off = onServer((m) => {
+      if (m.type === 'prefs') loadPrefs();
       if (m.type === 'saved') setRawState((s) => ({ ...s, doc: { ...s.doc, dirty: false } }));
       if (m.type === 'notice' && m.text) notify(m.text, true);
     });
@@ -574,9 +584,36 @@ export const App: React.FC = () => {
   };
   const pickedBodies = () => [...new Set(selection.map((s) => s.body).filter((b): b is string => Boolean(b)))];
   /** Does what a shortcut stands for; false when it means nothing right now. */
+  const toTab = (id: string) => {
+    if (id === state.activeTabId) return;
+    resetDialogs();
+    api.switchTab(id).then((r) => setState(r.state)).catch(fail);
+  };
+  const addTab = (type: TabItem['type']) => {
+    resetDialogs();
+    api.createTab(type).then((r) => setState(r.state)).catch(fail);
+  };
+  const importTab = () => {
+    void chooseFiles(SHAPE_FILES)
+      .then(async (file) => {
+        if (!file) return;
+        resetDialogs();
+        notify(`Importing ${file.name}…`);
+        setState((await api.importTab(await api.upload(file), file.name.replace(/\.\w+$/, ''), file.name)).state);
+        setNotice(null);
+        view.current?.fit();
+      })
+      .catch(fail);
+  };
+  const newDoc = () => {
+    resetDialogs();
+    api.newFile('Untitled document', state.doc.units).then((r) => setState(r.state)).catch(fail);
+    if (state.doc.dirty) notify(`“${state.doc.name}” is kept under Open and save.`);
+  };
+
   const perform = (id: string): boolean => {
     if (steer(id)) return true;
-    if (['front', 'back', 'left', 'right', 'top', 'bottom', 'iso'].includes(id)) {
+    if (['front', 'back', 'left', 'right', 'top', 'bottom', 'iso', 'dimetric', 'trimetric'].includes(id)) {
       view.current?.standard(id as StandardView);
       return true;
     }
@@ -586,6 +623,17 @@ export const App: React.FC = () => {
       return inSketch;
     }
     const bodies = pickedBodies();
+    /** The selected rows of the feature list. */
+    const rows = () => selection.filter((s) => s.kind === 'feature' || s.kind === 'sketch' || s.kind === 'plane').flatMap((s) => state.timeline.find((t) => (s.kind === 'plane' ? isPlane(t) && t.name === s.id : t.id === s.feature)) ?? []);
+    const row = rows()[0];
+    if (FEATURES[id as DialogKind]) {
+      void open(id as DialogKind);
+      return true;
+    }
+    if (id.startsWith('t.') || SKETCH_TOOLS.has(id)) {
+      if (inSketch) chooseTool(id.replace('t.', '') as SketchTool);
+      return inSketch;
+    }
     switch (id) {
       case 'accept':
       case 'acceptRepeat': {
@@ -704,9 +752,6 @@ export const App: React.FC = () => {
         view.current?.normalTo();
         return true;
       case 'sketch':
-      case 'extrude':
-      case 'revolve':
-      case 'fillet':
         void open(id);
         return true;
       case 'construction':
@@ -714,19 +759,95 @@ export const App: React.FC = () => {
         return true;
       case 'tangentArc':
         return sketch.switchLine();
-      case 'line':
-      case 'rectCorner':
-      case 'rectCenter':
-      case 'circle':
-      case 'arc3pt':
-      case 'point':
-      case 'use':
-      case 'dimension':
-      case 'trim':
-      case 'extend':
-      case 'offset':
-      case 'sketchFillet':
-        chooseTool(id);
+      case 'insertDrawing':
+      case 'insertImage':
+        if (inSketch) chooseFile(id === 'insertImage' ? 'image' : 'drawing');
+        return inSketch;
+      case 'showConstraints':
+        setShowConstraints((v) => !v);
+        return true;
+      case 'showExpressions':
+        setShowExpressions((v) => !v);
+        return true;
+      case 'profileInspector':
+        setEndAt(-1);
+        setInspector((v) => (v === 'profile' ? null : 'profile'));
+        return true;
+      case 'constraintManager':
+        setShowConstraints(true);
+        setInspector((v) => (v === 'constraints' ? null : 'constraints'));
+        return true;
+      case 'newDoc':
+        newDoc();
+        return true;
+      case 'history':
+        setPast((v) => !v);
+        return true;
+      case 'version':
+        if (!viewing) setVersionForm({});
+        return true;
+      case 'units':
+        void run('document.units', { units: state.doc.units === 'mm' ? 'in' : 'mm' }).catch(fail);
+        return true;
+      case 'export':
+      case 'docDetails':
+      case 'settings':
+      case 'massProps':
+      case 'variables':
+      case 'appearances':
+      case 'times':
+        void open(id);
+        return true;
+      case 'material': {
+        const all = bodies.length ? bodies : state.bodies.length === 1 ? [state.bodies[0].name] : [];
+        if (all.length) act.material(all);
+        else notify('Select the parts that get the material first.');
+        return true;
+      }
+      case 'nextTab':
+      case 'prevTab': {
+        const at = state.tabs.findIndex((t) => t.id === state.activeTabId);
+        toTab(state.tabs[(at + (id === 'nextTab' ? 1 : -1) + state.tabs.length) % state.tabs.length].id);
+        return true;
+      }
+      case 'newTab':
+        addTab('part-studio');
+        return true;
+      case 'importTab':
+        importTab();
+        return true;
+      case 'list':
+        setLeftClosed((v) => !v);
+        return true;
+      case 'edit':
+        if (row && !session) void edit(row);
+        return true;
+      case 'suppress':
+        if (row && !session && !inSketch) act.suppress(rows().map((t) => t.id), !rows().every((t) => t.suppressed));
+        return true;
+      case 'toFolder':
+        if (row && !session && !inSketch) act.toFolder(rows().map((t) => t.id));
+        else if (!row) notify('Select the features that go into the folder first.');
+        return true;
+      case 'rollHere':
+        if (row && !session && !inSketch) act.rollTo(row.pos);
+        return true;
+      case 'rollEnd':
+        if (!session && !inSketch) act.rollTo('end');
+        return true;
+      case 'dependencies':
+        if (row) act.dependencies(row);
+        return true;
+      case 'zoomTo':
+        if (selection.length) view.current?.zoomTo(selection);
+        return true;
+      case 'shadedEdges':
+      case 'shaded':
+      case 'wireframe':
+        setVisualStyle(id);
+        return true;
+      case 'perspective':
+        setPerspective((v) => !v);
         return true;
     }
     return false;
@@ -743,9 +864,9 @@ export const App: React.FC = () => {
       perform('cancel');
       return;
     }
-    if (typing && !/^(ctrl|alt)\+/.test(combo)) return;
+    if (typing && (!/^(ctrl|alt)\+/.test(combo) || e.getModifierState('AltGraph'))) return;
     // The keys of a text box itself: copying, undoing, moving by words.
-    if (typing && !['search', 'save', 'openFile', 'tabs', 'quickTabs'].some((id) => actionsOf(combo, ['General']).includes(id))) return;
+    if (typing && /^(ctrl\+(shift\+)?([acvxyz]|left|right|up|down|home|end|delete|backspace)|alt\+(left|right|up|down))$/.test(combo)) return;
     // A button that has the focus is pressed by these itself.
     if (el?.tagName === 'BUTTON' && el.closest('.ss-dlg, .ss-menu, .ss-help') && (combo === 'enter' || combo === 'space') && !session) return;
     if (inSketch && !moving && sketch.key(e)) {
@@ -1104,23 +1225,23 @@ export const App: React.FC = () => {
     onOpenMenu: openMenu,
     onSearch: () => setSearching(true),
   };
-  const quick = (icon: string, tip: string, go: () => void) => ({ icon, tip, run: go });
+  const quick = (icon: string, tip: string, go: () => void, id = '') => ({ icon, tip: tipOf(tip, id), run: go });
   const quickTools = inSketch
     ? [
-        quick('line', 'Line', () => chooseTool('line')),
-        quick('rect', 'Corner rectangle', () => chooseTool('rectCorner')),
-        quick('rectCenter', 'Center point rectangle', () => chooseTool('rectCenter')),
-        quick('circle', 'Center point circle', () => chooseTool('circle')),
-        quick('arc', '3 point arc', () => chooseTool('arc3pt')),
-        quick('spline', 'Spline', () => chooseTool('spline')),
-        quick('point', 'Point', () => chooseTool('point')),
-        quick('project', 'Use', () => chooseTool('use')),
-        quick('trim', 'Trim', () => chooseTool('trim')),
-        quick('dimension', 'Dimension', () => chooseTool('dimension')),
+        quick('line', 'Line', () => chooseTool('line'), toolId('line')),
+        quick('rect', 'Corner rectangle', () => chooseTool('rectCorner'), toolId('rectCorner')),
+        quick('rectCenter', 'Center point rectangle', () => chooseTool('rectCenter'), toolId('rectCenter')),
+        quick('circle', 'Center point circle', () => chooseTool('circle'), toolId('circle')),
+        quick('arc', '3 point arc', () => chooseTool('arc3pt'), toolId('arc3pt')),
+        quick('spline', 'Spline', () => chooseTool('spline'), toolId('spline')),
+        quick('point', 'Point', () => chooseTool('point'), toolId('point')),
+        quick('project', 'Use', () => chooseTool('use'), toolId('use')),
+        quick('trim', 'Trim', () => chooseTool('trim'), toolId('trim')),
+        quick('dimension', 'Dimension', () => chooseTool('dimension'), toolId('dimension')),
       ]
     : [
         ...(['sketch', 'extrude', 'revolve', 'sweep', 'loft', 'fillet', 'chamfer', 'hole', 'boolean', 'transform'] as DialogKind[]).map((k) =>
-          quick(k, k === 'sketch' ? 'Sketch' : FEATURES[k]?.title ?? k, () => void open(k))
+          quick(k, k === 'sketch' ? 'Sketch' : FEATURES[k]?.title ?? k, () => void open(k), k)
         ),
       ];
   const planesShown = ['Top', 'Front', 'Right'].some((n) => !state.hiddenPlanes.includes(n));
@@ -1135,16 +1256,12 @@ export const App: React.FC = () => {
         engineVersion={state.engine.version}
         onRename={(name) => void meta({ displayName: name })}
         onOpenMenu={openMenu}
-        onNew={() => {
-          resetDialogs();
-          api.newFile('Untitled document', state.doc.units).then((r) => setState(r.state)).catch(fail);
-          if (state.doc.dirty) notify(`“${state.doc.name}” is kept under Open and save.`);
-        }}
+        onNew={newDoc}
         onOpenSave={() => void open('openSave')}
         onSaveQuick={() => void save()}
         onExport={() => void open('export')}
         onDocDetails={() => void open('docDetails')}
-        onToggleUnits={() => void run('document.units', { units: state.doc.units === 'mm' ? 'in' : 'mm' }).catch(fail)}
+        onToggleUnits={() => void perform('units')}
         onOpenSettings={() => void open('settings')}
         onHelp={() => setPopup({ kind: 'help', x: 0, y: 0 })}
       />
@@ -1422,6 +1539,7 @@ export const App: React.FC = () => {
                   onTheme={setThemeConfig}
                   onState={setState}
                   onNotice={notify}
+                  onKeys={() => setPopup({ kind: 'help', x: 0, y: 0 })}
                   onClose={() => setUtility(null)}
                 />
               ) : null}
@@ -1476,15 +1594,8 @@ export const App: React.FC = () => {
           <BottomBar
             tabs={state.tabs}
             activeTabId={state.activeTabId}
-            onSelectTab={(id) => {
-              if (id === state.activeTabId) return;
-              resetDialogs();
-              api.switchTab(id).then((r) => setState(r.state)).catch(fail);
-            }}
-            onAddTab={(type) => {
-              resetDialogs();
-              api.createTab(type).then((r) => setState(r.state)).catch(fail);
-            }}
+            onSelectTab={toTab}
+            onAddTab={addTab}
             onRenameTab={(id, name) => void api.renameTab(id, name).then((r) => setState(r.state)).catch(fail)}
             onCloseTab={(id) => {
               resetDialogs();
@@ -1494,18 +1605,7 @@ export const App: React.FC = () => {
               resetDialogs();
               api.duplicateTab(id).then((r) => setState(r.state)).catch(fail);
             }}
-            onImport={() => {
-              void chooseFiles(SHAPE_FILES)
-                .then(async (file) => {
-                  if (!file) return;
-                  resetDialogs();
-                  notify(`Importing ${file.name}…`);
-                  setState((await api.importTab(await api.upload(file), file.name.replace(/\.\w+$/, ''), file.name)).state);
-                  setNotice(null);
-                  view.current?.fit();
-                })
-                .catch(fail);
-            }}
+            onImport={importTab}
             onOpenMenu={openMenu}
           />
         </div>
@@ -1526,11 +1626,11 @@ export const App: React.FC = () => {
       {searching ? (
         <SearchPalette
           onClose={() => setSearching(false)}
-          onSelect={(kind) => void open(kind)}
+          inSketch={inSketch}
           onAction={(id) => void perform(id)}
         />
       ) : null}
-      {popup?.kind === 'help' ? <ShortcutHelp onClose={() => setPopup(null)} /> : null}
+      {popup?.kind === 'help' ? <ShortcutHelp onError={fail} onClose={() => setPopup(null)} /> : null}
       {popup?.kind === 'tabs' ? (
         <TabList
           tabs={state.tabs}

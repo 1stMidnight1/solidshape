@@ -109,7 +109,9 @@ export const api = {
   recover: (doc: string) => requestJson<{ state: AppState }>('/api/history/recover', { method: 'POST', body: JSON.stringify({ doc }) }),
   /** Drops such a document for good. */
   forget: (doc: string) => requestJson<Pick<HistoryList, 'loose'>>('/api/history/forget', { method: 'POST', body: JSON.stringify({ doc }) }),
-  setPrefs: (prefs: { autoSave: boolean }) => requestJson<{ autoSave: boolean }>('/api/prefs', { method: 'POST', body: JSON.stringify(prefs) }),
+  /** What holds for every window and computer: saving by itself, and the keys that were changed. */
+  prefs: () => requestJson<Prefs>('/api/prefs'),
+  setPrefs: (prefs: Partial<Prefs>) => requestJson<Prefs>('/api/prefs', { method: 'POST', body: JSON.stringify(prefs) }),
   newFile: (name = 'Untitled document', units = 'mm') =>
     requestJson<{ state: AppState }>('/api/file/new', {
       method: 'POST',
@@ -159,7 +161,11 @@ export const api = {
     requestJson<{ commands: unknown }>(`/api/commands?q=${encodeURIComponent(q)}`),
 };
 
-/** Short messages from the server besides the state: `saved`, `history`, `notice`. */
+interface Prefs {
+  autoSave: boolean;
+  keys: Record<string, string[]>;
+}
+/** Short messages from the server besides the state: `saved`, `history`, `notice`, `prefs`. */
 interface ServerMessage {
   type: string;
   text?: string;

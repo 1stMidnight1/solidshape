@@ -112,7 +112,7 @@ const metaState = {
 
 const history = new History(process.env.SOLIDSHAPE_HISTORY_DIR || path.join(DEFAULT_PROJECTS_DIR, '.history'));
 const PREFS_FILE = path.join(history.dir, 'settings.json');
-const prefs = { autoSave: true };
+const prefs = { autoSave: true, keys: {} };
 try {
   Object.assign(prefs, JSON.parse(fs.readFileSync(PREFS_FILE, 'utf8')));
 } catch {}
@@ -2013,7 +2013,6 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         entries: history.entries.map(({ id, t, what, version }) => ({ id, t, what, version })),
         loose: history.loose(),
-        autoSave: prefs.autoSave,
       });
     }
 
@@ -2076,12 +2075,16 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, outcome);
     }
 
+    if (pathname === '/api/prefs' && req.method === 'GET') return sendJson(res, 200, prefs);
+
     if (pathname === '/api/prefs' && req.method === 'POST') {
       const body = await readJsonBody(req);
       if (typeof body.autoSave === 'boolean') prefs.autoSave = body.autoSave;
+      if (body.keys && typeof body.keys === 'object') prefs.keys = Object.fromEntries(Object.entries(body.keys).filter(([, k]) => Array.isArray(k)).map(([id, k]) => [id, k.map(String).slice(0, 6)]));
       fs.mkdirSync(history.dir, { recursive: true });
       fs.writeFileSync(PREFS_FILE, JSON.stringify(prefs));
       touch();
+      broadcast({ type: 'prefs' });
       return sendJson(res, 200, prefs);
     }
 

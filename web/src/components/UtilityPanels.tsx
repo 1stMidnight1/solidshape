@@ -18,6 +18,8 @@ interface UtilityPanelProps {
   onTheme: (cfg: SavedThemeConfig) => void;
   onState: (s: AppState) => void;
   onNotice: (msg: string, error?: boolean) => void;
+  /** Opens the list of keyboard shortcuts. */
+  onKeys: () => void;
   onClose: () => void;
 }
 
@@ -110,7 +112,7 @@ const AutoSave: React.FC<Pick<UtilityPanelProps, 'onNotice'>> = ({ onNotice }) =
   const [on, setOn] = useState<boolean | null>(null);
   const { run } = useRun(onNotice);
   useEffect(() => {
-    void run(async () => setOn((await api.history()).autoSave));
+    void run(async () => setOn((await api.prefs()).autoSave));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return (
@@ -121,10 +123,17 @@ const AutoSave: React.FC<Pick<UtilityPanelProps, 'onNotice'>> = ({ onNotice }) =
   );
 };
 
-const Settings: React.FC<UtilityPanelProps> = ({ theme, onTheme, onNotice, onClose }) => (
+const Settings: React.FC<UtilityPanelProps> = ({ theme, onTheme, onNotice, onKeys, onClose }) => (
   <DialogFrame title="Settings" wide onCancel={onClose}>
     <div className="ss-panel-head">Files</div>
     <AutoSave onNotice={onNotice} />
+    <div className="ss-panel-head">Keyboard</div>
+    <div className="ss-panel-row">
+      <span className="grow">Keyboard shortcuts</span>
+      <button type="button" className="ss-secondary-btn" onClick={onKeys}>
+        Customize…
+      </button>
+    </div>
     <div className="ss-panel-head">Color theme</div>
     {THEME_PRESETS.map((p) => (
       <button key={p.id} type="button" className={`ss-theme-card ${theme.presetId === p.id ? 'active' : ''}`} onClick={() => onTheme({ presetId: p.id })}>

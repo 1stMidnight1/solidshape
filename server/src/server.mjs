@@ -67,6 +67,11 @@ function freshTabMeta() {
     featureUi: {},
     /** featureId -> engine features made along with it, which the feature list leaves out. */
     parts: {},
+    /** featureId -> which commands those are, and the sets of them that edits have replaced: undo brings one back. */
+    partKinds: {},
+    partsWas: {},
+    /** Part name -> what its Properties dialog holds. */
+    props: {},
     /** featureId -> what it was made with, to rebuild it when the curves it uses are drawn anew. */
     built: {},
     /** featureId -> { name the engine gave a body: name it got instead }. */
@@ -129,7 +134,7 @@ const UI_METADATA_KEY = 'app.solidshape.ui';
 const STUDIOS_METADATA_KEY = 'app.solidshape.studios';
 
 /** What a file keeps of a studio. Undo steps are not part of the file, so neither is how they are grouped. */
-function packTabMeta({ gestures, undoDepth, adopted, renames, ...meta }) {
+function packTabMeta({ partsWas, gestures, undoDepth, adopted, renames, ...meta }) {
   return { ...meta, hiddenBodies: [...meta.hiddenBodies], hiddenSketches: [...meta.hiddenSketches], hiddenPlanes: [...meta.hiddenPlanes] };
 }
 /** The studio's data in a file: { ui, studios }. */
@@ -716,6 +721,15 @@ async function annotateTimeline(timeline) {
     defs = new Map();
   }
   const nameById = new Map(timeline.map((t) => [t.id, t.name]));
+  for (const [id, was] of Object.entries(tm().partsWas)) {
+    // Undo can give a number to another feature, so they must stand right before the one they belong to.
+    const at = timeline.findIndex((t) => t.id === Number(id));
+    const there = (list) => list.every((x, i) => timeline[at - list.length + i]?.id === x);
+    const now = tm().parts[id] || [];
+    if (at < 0 || (now.length && there(now))) continue;
+    const back = was.findLast((list) => list.length && there(list)) ?? [];
+    if (back.length || now.length) (was.push(now), (tm().parts[id] = back), delete tm().partKinds[id]);
+  }
   helpersOf = new Map(Object.entries(tm().parts).map(([id, list]) => [Number(id), [...list]]).filter(([id]) => defs.has(id)));
   for (const f of defs.values()) {
     const d = f.definition || {};
@@ -1050,6 +1064,39 @@ async function drawSteps(br, steps) {
   if (failed && !made.some((m) => m.length)) throw failed;
 }
 
+/** Puts in what the hidden steps before a feature made: "@0" is the first of them, "@0*" the curves drawn in it. */
+const fillParts = (value, parts) =>
+  Array.isArray(value)
+    ? value.flatMap((v) => (typeof v === 'string' && /^@\d+\*$/.test(v) ? parts[Number(v.slice(1, -1))]?.curves || [] : [fillParts(v, parts)]))
+    : value && typeof value === 'object'
+    ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillParts(v, parts)]))
+    : typeof value === 'string' && /^@\d+$/.test(value)
+    ? parts[Number(value.slice(1))]?.feature ?? value
+    : value;
+
+/** What can be used of a helper sketch. */
+async function helperSketch(br, id) {
+  const d = await br.execute('sketch.inspect', { sketch: id });
+  return { feature: id, curves: [...(d.wires || []), ...(d.curves || [])].map((c) => c.id) };
+}
+/** Runs the hidden steps of a feature; one with `draw` is a sketch. Each is noted in `parts` as soon as it is there. */
+async function runParts(br, before, parts) {
+  for (const s of before) {
+    const r = await br.execute(s.command, fillParts(s.params, parts));
+    if (!s.draw) {
+      parts.push({ feature: r.feature });
+      continue;
+    }
+    parts.push({ feature: r.sketch });
+    try {
+      await drawSteps(br, s.draw);
+    } finally {
+      await br.execute('sketch.finish', {});
+    }
+    parts[parts.length - 1] = await helperSketch(br, r.sketch);
+  }
+}
+
 /** Runs a feature: one command, a sketch in space, or a few commands of which the last one gives it its name. */
 async function runFeature(br, { command, params = {}, before = [], or, steps, setup = [] }, name) {
   for (const s of setup) await br.execute(s.command, s.params);
@@ -1077,12 +1124,12 @@ async function runFeature(br, { command, params = {}, before = [], or, steps, se
   }
   const parts = [];
   try {
-    for (const s of before) parts.push((await br.execute(s.command, s.params)).feature);
-    const run = (s) => br.execute(s.command, { ...s.params, ...(name ? { name } : {}) });
+    await runParts(br, before, parts);
+    const run = (s) => br.execute(s.command, { ...fillParts(s.params, parts), ...(name ? { name } : {}) });
     const r = await run({ command, params }).catch((e) => (or ? run(or).catch(() => Promise.reject(e)) : Promise.reject(e)));
-    return { ...r, parts };
+    return { ...r, parts: parts.map((p) => p.feature), filled: fillParts(params, parts) };
   } catch (e) {
-    if (parts.length) await br.execute('timeline.delete', { features: parts }).catch(() => {});
+    if (parts.length) await br.execute('timeline.delete', { features: parts.map((p) => p.feature) }).catch(() => {});
     throw e;
   }
 }
@@ -1138,7 +1185,7 @@ function carryName({ kind, id, from, to }, back) {
   for (const [k, job] of Object.entries(meta.built)) if (job.params) meta.built[k] = { ...job, params: deep(job.params) };
   if (kind === 'body') {
     for (const names of Object.values(meta.renamed)) for (const [k, v] of Object.entries(names)) if (v === from) names[k] = to;
-    for (const look of [meta.bodyColors, meta.bodyOpacity]) if (from in look) {
+    for (const look of [meta.bodyColors, meta.bodyOpacity, meta.props]) if (from in look) {
       look[to] = look[from];
       delete look[from];
     }
@@ -1154,17 +1201,22 @@ function syncRenames(depth) {
 }
 
 /** Calls new bodies "Part 2" or "Surface 1"; the engine names them after the body or the profile they come from. */
-async function nameParts(id, had) {
+async function nameParts(id, had, remade = []) {
   const now = (await bridge.inspect(true))?.bodies || [];
   const used = new Set(now.map((b) => b.name));
   for (const b of now) {
-    if (had.includes(b.name) || /^(Part|Surface) \d+$/.test(b.name)) continue;
     const kind = (b.volume ?? b.volume_mm3) ? 'Part' : 'Surface';
+    const plain = b.name.match(/^(Part|Surface) \d+$/)?.[1];
+    if (remade.includes(b.name) ? !plain || plain === kind : had.includes(b.name) || plain) continue;
     let n = 1;
     while (used.has(`${kind} ${n}`)) n++;
     const name = `${kind} ${n}`;
     await bridge.execute('body.rename', { body: b.name, name });
     used.add(name);
+    if (remade.includes(b.name)) {
+      carryName({ kind: 'body', from: b.name, to: name });
+      continue;
+    }
     (tm().renamed[id] ??= {})[b.name] = name;
   }
 }
@@ -1181,24 +1233,16 @@ function withNames(id, value) {
 async function changeFeature(id, job) {
   const { command, params = {}, before = [], or, steps, setup = [] } = withNames(id, job);
   for (const s of setup) await bridge.execute(s.command, s.params);
-  const redefine = () => {
-    const run = (s) => bridge.execute('timeline.redefine', { feature: id, command: s.command, params: s.params });
-    return run({ command, params }).catch((e) => (or ? run(or).catch(() => Promise.reject(e)) : Promise.reject(e)));
+  const redefine = async (parts = []) => {
+    const run = async (s) => {
+      const job = { command: s.command, params: fillParts(s.params, parts) };
+      return bridge.execute('timeline.redefine', { feature: id, ...job }).catch((e) => (/is not an? \S+ feature/.test(e.message) ? replaceFeature(id, job) : Promise.reject(e)));
+    };
+    const r = await run({ command, params }).catch((e) => (or ? run(or).catch(() => Promise.reject(e)) : Promise.reject(e)));
+    return { ...r, filled: fillParts(params, parts) };
   };
   if (steps) {
-    const old = await bridge.execute('sketch.inspect', { sketch: id });
-    await bridge.execute('sketch.edit', { sketch: id });
-    // Curves taken from the model go with their link; deleting the link by its id alone leaves them.
-    if (old.links?.length) await bridge.execute('sketch.remove_link', { links: old.links.map((l) => l.id) });
-    const ids = (old.wires || []).filter((w) => !w.link).map((w) => w.id);
-    if (ids.length) await bridge.execute('sketch.delete', { entities: ids });
-    try {
-      await drawSteps(bridge, steps);
-    } catch (e) {
-      await bridge.execute('sketch.cancel', {}).catch(() => {});
-      throw e;
-    }
-    await bridge.execute('sketch.finish', {});
+    const old = await redraw(id, steps);
     const now = await bridge.execute('sketch.inspect', { sketch: id });
     await followCurves(id, (old.wires || []).map((w) => w.id), (now.wires || []).map((w) => w.id));
     return { feature: id };
@@ -1210,19 +1254,83 @@ async function changeFeature(id, job) {
     return made;
   }
   const had = tm().parts[id] || [];
-  if (had.length !== before.length) {
+  const kinds = JSON.stringify(before.map((s) => [s.command, Boolean(s.draw)]));
+  const flat = before.some((s) => s.draw && s.command !== 'sketch.create3d');
+  if (had.length !== before.length || flat || (tm().partKinds[id] ?? kinds) !== kinds) {
     const at = ((await bridge.inspect(false))?.timeline || []).findIndex((t) => t.id === (had[0] ?? id));
     await bridge.execute('timeline.roll_to', { position: at });
     const parts = [];
-    for (const s of before) parts.push((await bridge.execute(s.command, s.params)).feature);
-    await bridge.execute('timeline.roll_to', { position: 'end' });
-    const r = await redefine();
+    let r;
+    try {
+      await runParts(bridge, before, parts);
+      await bridge.execute('timeline.roll_to', { position: 'end' });
+      r = await redefine(parts);
+    } catch (e) {
+      await bridge.execute('timeline.roll_to', { position: 'end' }).catch(() => {});
+      if (parts.length) await bridge.execute('timeline.delete', { features: parts.map((p) => p.feature) }).catch(() => {});
+      throw e;
+    }
     if (had.length) await bridge.execute('timeline.delete', { features: had });
-    tm().parts[id] = parts;
+    (tm().partsWas[id] ??= []).push(had);
+    tm().parts[id] = parts.map((p) => p.feature);
+    tm().partKinds[id] = kinds;
     return r;
   }
-  for (const [i, s] of before.entries()) await bridge.execute('timeline.redefine', { feature: had[i], command: s.command, params: s.params });
-  return redefine();
+  const parts = [];
+  for (const [i, s] of before.entries()) {
+    if (s.draw) await redraw(had[i], s.draw);
+    else await bridge.execute('timeline.redefine', { feature: had[i], command: s.command, params: fillParts(s.params, parts) });
+    parts.push(s.draw ? await helperSketch(bridge, had[i]) : { feature: had[i] });
+  }
+  return redefine(parts);
+}
+
+/** Puts a feature of another kind in the place of one, under the same id, so that what comes after still finds its faces. */
+async function replaceFeature(id, { command, params }) {
+  const line = (await bridge.inspect(false))?.timeline || [];
+  const at = line.findIndex((t) => t.id === id);
+  const old = await bridge.execute('timeline.inspect', { feature: id });
+  const worked = new Set(line.slice(at + 1).filter((t) => !t.error).map((t) => t.id));
+  await bridge.execute('timeline.roll_to', { position: at });
+  let made;
+  try {
+    const { feature } = await bridge.execute(command, params);
+    made = await bridge.execute('timeline.inspect', { feature });
+    await bridge.execute('timeline.delete', { features: [feature] });
+  } finally {
+    await bridge.execute('timeline.roll_to', { position: 'end' });
+  }
+  const names = old.definition?.body_names;
+  const def = { ...made.definition, type: made.type, id, name: line[at].name };
+  if (names?.length && def.body_names) for (const k of ['body_names', 'requested_body_names']) def[k] = def.body_names.map((n, i) => names[i] ?? n);
+  await bridge.execute('timeline.delete', { features: [id] });
+  await bridge.execute('timeline.roll_to', { position: at });
+  const r = await bridge.execute('timeline.add', { feature: def });
+  await bridge.execute('timeline.roll_to', { position: 'end' });
+  // What lost its hold on the shape looks for it again where it was picked.
+  for (const t of (await bridge.inspect(false))?.timeline || []) {
+    const built = tm().built[t.id];
+    if (t.error && worked.has(t.id) && built?.command) await bridge.execute('timeline.redefine', { feature: t.id, command: built.command, params: built.params }).catch(() => {});
+  }
+  return { ...r, remade: names || [] };
+}
+
+/** Draws a sketch in space again. Gives it as it was. */
+async function redraw(id, steps) {
+  const old = await bridge.execute('sketch.inspect', { sketch: id });
+  await bridge.execute('sketch.edit', { sketch: id });
+  // Curves taken from the model go with their link; deleting the link by its id alone leaves them.
+  if (old.links?.length) await bridge.execute('sketch.remove_link', { links: old.links.map((l) => l.id) });
+  const ids = (old.wires || []).filter((w) => !w.link).map((w) => w.id);
+  if (ids.length) await bridge.execute('sketch.delete', { entities: ids });
+  try {
+    await drawSteps(bridge, steps);
+  } catch (e) {
+    await bridge.execute('sketch.cancel', {}).catch(() => {});
+    throw e;
+  }
+  await bridge.execute('sketch.finish', {});
+  return old;
 }
 
 /** Writes the main document to the preview worker's sync file when it changed. */
@@ -1291,7 +1399,7 @@ async function computePreview({ command, params = {}, before = [], or, steps, se
     if (ghost) {
       try {
         await openPreviewSnapshot(editing ? editing.position - 1 : null);
-        const g = await previewBridge.execute(ghost.command, ghost.params);
+        const g = await runFeature(previewBridge, { ...ghost, before });
         const made = new Set(g?.created_bodies || []);
         ghostBodies = (await snapshotBodiesFrom(previewBridge, true)).bodies.filter((b) => made.has(b.name));
       } catch {
@@ -1503,9 +1611,12 @@ const server = http.createServer(async (req, res) => {
         } else {
           result = await runFeature(bridge, body, body.name);
           id = result?.feature;
-          if (result.parts?.length) tm().parts[id] = result.parts;
+          if (result.parts?.length) {
+            tm().parts[id] = result.parts;
+            tm().partKinds[id] = JSON.stringify(body.before.map((s) => [s.command, Boolean(s.draw)]));
+          }
         }
-        if (id != null) tm().built[id] = body.steps ? { steps: body.steps } : { command: body.command, params: body.params || {}, ...(result?.canvas != null ? { canvas: result.canvas } : {}) };
+        if (id != null) tm().built[id] = body.steps ? { steps: body.steps } : { command: body.command, params: result?.filled ?? (body.params || {}), ...(result?.canvas != null ? { canvas: result.canvas } : {}) };
         if (body.command === 'canvas.decal') {
           tm().pictures = true;
           fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -1518,7 +1629,7 @@ const server = http.createServer(async (req, res) => {
           if (id != null) (tm().hid[id] ??= []).push(sid);
         }
         const had = (before?.bodies || []).map((b) => b.name);
-        if (id != null) await nameParts(id, had);
+        if (id != null) await nameParts(id, had, result?.remade);
         // A new part may get the name of one that was hidden or coloured and is gone.
         if (body.editing == null) for (const { name } of (await bridge.inspect(false))?.bodies || []) if (!had.includes(name)) forgetLook(name);
         syncedPreviewKey = null;

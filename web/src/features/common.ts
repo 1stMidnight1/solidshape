@@ -49,6 +49,8 @@ export interface Step {
   params: Record<string, any>;
   /** One of several of which some may come to nothing. */
   may?: boolean;
+  /** Makes it a hidden sketch with these curves; later steps know it as "@0" and its curves as "@0*". */
+  draw?: Step[];
 }
 
 export interface Build {
@@ -361,6 +363,7 @@ export function outward(b: BodySnapshot, face: number | undefined, at: Vec3): { 
 /** A direction from an edge, a sketch line, or the normal of something flat. */
 export function direction(s: SelectionItem, c: Ctx): Vec3 | null {
   if (s.dir) return s.dir;
+  if (s.kind === 'face' && s.surfaceType !== 'plane' && s.axis) return s.axis.dir;
   if (s.kind === 'plane') {
     const f = planeFrame(c, s);
     return f && frameNormal(f);

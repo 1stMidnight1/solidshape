@@ -470,7 +470,7 @@ export interface MenuEntry {
 export interface PreviewRequest {
   command: string;
   params: Record<string, unknown>;
-  before?: Array<{ command: string; params: Record<string, unknown> }>;
+  before?: Array<{ command: string; params: Record<string, unknown>; draw?: Array<{ command: string; params: Record<string, unknown> }> }>;
   or?: { command: string; params: Record<string, unknown> };
   steps?: Array<{ command: string; params: Record<string, unknown>; may?: boolean }>;
   setup?: Array<{ command: string; params: Record<string, unknown> }>;

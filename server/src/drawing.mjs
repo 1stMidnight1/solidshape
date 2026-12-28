@@ -41,7 +41,8 @@ export async function drawingOf(br, wanted) {
       views: s.views.map(({ id, kind, label, parent, side, dimensions, balloons, notes }) => ({ id, kind, label, parent, side, holds: [...dimensions, ...balloons, ...notes], why: why.get(id) ?? null })),
     })),
     objects: (scene?.objects || [])
-      .filter((o) => o.kind !== 'drawing_border')
+      // The label of a view goes by the name of the view and belongs to it.
+      .filter((o) => o.kind !== 'drawing_border' && o.kind !== 'view_label')
       .map((o) => {
         const { min, max } = o.boundary_mm ?? o.bounds_mm;
         return { id: o.object, n: numberOf(o.object), kind: o.kind, min, max, why: why.get(o.object) ?? null };
@@ -63,6 +64,10 @@ async function lineAt(br, sheet, at, band) {
 }
 const nameOf = (x) => JSON.stringify([x.view, x.edge ?? x.face]);
 
+/* In a point the way to the part stands beside the edges, not in them. */
+const bare = ({ body, index }) => ({ body, index });
+const wayTo = ({ path }) => (path ? { path } : {});
+
 /** Which way a dimension between two points runs, from where its text is: beside them, over them, or along them. */
 function directionAt([a, b], at) {
   const within = (k) => at[k] >= Math.min(a[k], b[k]) && at[k] <= Math.max(a[k], b[k]);
@@ -82,9 +87,7 @@ export async function measure(br, { sheet, picks, at, band = 1 }) {
     if (p.corner) {
       const [a, b] = [await lineAt(br, sheet, p.corner[0], band), await lineAt(br, sheet, p.corner[1], band)];
       if (a?.edge && b?.edge && a.view === b.view && nameOf(a) !== nameOf(b)) {
-        // The way to the part stands beside the edges, not in them.
-        const { path } = a.edge;
-        found.push({ view: a.view, point: { edges: [a.edge, b.edge].map(({ body, index }) => ({ body, index })), ...(path ? { path } : {}) } });
+        found.push({ view: a.view, point: { edges: [bare(a.edge), bare(b.edge)], ...wayTo(a.edge) } });
         continue;
       }
       if (a || b) found.push(a ?? b);
@@ -138,7 +141,7 @@ export async function measure(br, { sheet, picks, at, band = 1 }) {
     for (const x of found) {
       if (x.face) throw new Error('A distance to the outline of a round face cannot be measured from here. Click on another line.');
       const round = x.edge && (await dry({ radial: { edge: x.edge } }, false));
-      ends.push(x.point ? { point: x.point } : round ? { point: { centre: x.edge } } : { edge: x.edge });
+      ends.push(x.point ? { point: x.point } : round ? { point: { centre: bare(x.edge), ...wayTo(x.edge) } } : { edge: x.edge });
     }
     refusal = null;
     const [p, q] = ends;

@@ -227,7 +227,7 @@ const TOLERANCES: Options = [
   { id: 'fit', label: 'Fit' },
 ];
 const ROLES: Options = [
-  { id: 'normal', label: 'Driven' },
+  { id: 'normal', label: 'Normal' },
   { id: 'auxiliary', label: 'Reference' },
   { id: 'exact', label: 'Basic' },
 ];

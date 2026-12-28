@@ -195,6 +195,8 @@ export const DrawingSpace: React.FC<DrawingSpaceProps> = (p) => {
     []
   );
 
+  /** The one thing that is selected, if something is the matter with it. */
+  const wrong = selection.length === 1 ? d.objects.find((o) => o.id === selection[0] && o.why) : undefined;
   const shared = { run, fail, onClose: () => setDialog(null) };
   const turn = (id: string) => setClosed((o) => new Set(o.has(id) ? [...o].filter((x) => x !== id) : [...o, id]));
   return (
@@ -308,7 +310,7 @@ export const DrawingSpace: React.FC<DrawingSpaceProps> = (p) => {
               setDialog({ kind: 'newNote', place });
             }}
           />
-          {selection.length > 1 ? <div className="ss-readout">{selection.length} selected</div> : null}
+          {selection.length > 1 || wrong ? <div className="ss-readout">{wrong ? `${nameOf(wrong, sheet)}: ${wrong.why}` : `${selection.length} selected`}</div> : null}
           {tool === 'insertView' ? <InsertView value={fresh} onChange={setFresh} onClose={() => setTool(null)} /> : null}
           {dialog?.kind === 'view' ? <ViewDialog key={dialog.id} id={dialog.id} label={nameOf({ id: dialog.id, kind: 'view' } as SheetObject, sheet)} {...shared} /> : null}
           {dialog?.kind === 'dimension' ? <DimensionDialog key={dialog.id} id={dialog.id} {...shared} /> : null}

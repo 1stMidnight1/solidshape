@@ -1,12 +1,11 @@
 import * as THREE from 'three';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { api, chooseFiles, connectWebSocket, download, onServer, setViewOnly, shapeOfImage, viewOnly } from './api';
+import { api, chooseFiles, connectWebSocket, download, onServer, shapeOfImage } from './api';
 import { ExportDialog } from './components/ExportDialog';
 import { Properties } from './components/Properties';
 import { TopBar } from './components/TopBar';
 import type { DeviceMenu } from './components/Devices';
 import { LeftRail } from './components/LeftRail';
-import { CommentsPanel } from './components/CommentsPanel';
 import { HistoryPanel, VersionDialog, when, type VersionForm } from './components/HistoryPanel';
 import { RightRail } from './components/RightRail';
 import { CONSTRAINTS, FeatureToolbar, SketchToolbar, type ConstraintTool } from './components/Toolbar';
@@ -56,9 +55,7 @@ const EMPTY: AppState = {
   seq: 0,
   engine: { connected: false, version: '', backend: 'solidcraft-cli' },
   doc: { name: 'Untitled document', path: null, dirty: false, revision: 0, units: 'mm', undo: 0, redo: 0, marker: 0, defaultProjectsDir: '' },
-  tabs: [{ id: 'ps-1', key: '', name: 'Part Studio 1', type: 'part-studio' }],
-  tabFolders: [],
-  comments: [],
+  tabs: [{ id: 'ps-1', name: 'Part Studio 1', type: 'part-studio' }],
   activeTabId: 'ps-1',
   activeSketch: null,
   activeSketchDetail: null,
@@ -92,7 +89,6 @@ const versionOf = (s: AppState) => `${s.activeTabId}:${s.doc.revision}`;
 /** Tools of a sketch that a key or the search can start. */
 const SKETCH_TOOLS = new Set(['line', 'lineMid', 'rectCorner', 'rectCenter', 'rectAligned', 'polygon', 'polygonOuter', 'slot', 'point', 'text', 'circle', 'circle3', 'ellipse', 'arc3pt', 'arcTangent', 'arcCenter', 'arcElliptical', 'conic', 'spline', 'bezier', 'splinePoint', 'dimension', 'trim', 'extend', 'offset', 'sketchFillet', 'sketchChamfer', 'patternLinear', 'patternCircular', 'use', 'intersect']);
 
-const LOOKING = 'This window is in view only mode.';
 const READ_ONLY = 'This is an older state of the document. Restore it to change it.';
 
 /** Two descriptions of the same thing. What is large comes from the server once and stays the same object. */
@@ -124,8 +120,6 @@ function mergeState(prev: AppState, next: AppState): AppState {
     props: keep(prev.props, next.props),
     composites: keep(prev.composites, next.composites),
     tabs: keep(prev.tabs, next.tabs),
-    tabFolders: keep(prev.tabFolders, next.tabFolders),
-    comments: keep(prev.comments, next.comments),
     activeSketchDetail,
     timeline: keep(prev.timeline, next.timeline),
     planes: keep(prev.planes, next.planes),
@@ -162,13 +156,8 @@ export const App: React.FC = () => {
   /** What it was before its panel opened. */
   const sectionWas = useRef<Section>(NO_SECTION);
   const [renaming, setRenaming] = useState<string | null>(null);
-  /** The panel left of the feature list, and the form that names a version. */
-  const [side, setSide] = useState<'history' | 'comments' | null>(null);
-  const flipSide = (s: 'history' | 'comments') => setSide((v) => (v === s ? null : s));
-  const [looking, setLooking] = useState(viewOnly);
-  const locked = looking ? LOOKING : state.doc.viewing ? READ_ONLY : null;
-  const lock = useRef(locked);
-  lock.current = locked;
+  /** The history is open, and the form that names a version. */
+  const [past, setPast] = useState(false);
   const [versionForm, setVersionForm] = useState<VersionForm | null>(null);
   const viewing = state.doc.viewing;
   const [popup, setPopup] = useState<{ kind: 'tools' | 'help' | 'tabs'; x: number; y: number } | null>(null);
@@ -442,7 +431,7 @@ export const App: React.FC = () => {
         setUtility((u) => (u === kind ? null : kind));
         return;
       }
-      if (lock.current) return notify(lock.current, true);
+      if (latest.current.doc.viewing) return notify(READ_ONLY, true);
       const selection = chosen ?? selected.current;
       setUtility(null);
       try {
@@ -481,7 +470,7 @@ export const App: React.FC = () => {
 
   const edit = useCallback(
     async (t: TimelineItem) => {
-      if (lock.current) return notify(lock.current, true);
+      if (latest.current.doc.viewing) return notify(READ_ONLY, true);
       try {
         if (session) feature.close();
         setWaiting(null);
@@ -637,11 +626,6 @@ export const App: React.FC = () => {
   const addTab = (type: TabItem['type']) => {
     resetDialogs();
     api.createTab(type).then((r) => setState(r.state)).catch(fail);
-  };
-  const lookOnly = (on: boolean) => {
-    if (on) resetDialogs();
-    setViewOnly(on);
-    setLooking(on);
   };
   const importTab = () => {
     void chooseFiles(SHAPE_FILES)
@@ -831,16 +815,10 @@ export const App: React.FC = () => {
         newDoc();
         return true;
       case 'history':
-        flipSide('history');
-        return true;
-      case 'comments':
-        flipSide('comments');
-        return true;
-      case 'viewOnly':
-        lookOnly(!looking);
+        setPast((v) => !v);
         return true;
       case 'version':
-        if (!locked) setVersionForm({});
+        if (!viewing) setVersionForm({});
         return true;
       case 'units':
         void run('document.units', { units: state.doc.units === 'mm' ? 'in' : 'mm' }).catch(fail);
@@ -993,7 +971,7 @@ export const App: React.FC = () => {
       void run('solid.remove', { bodies, name: nextName(state.timeline, 'Delete part') }).catch(fail);
     },
     editComposite: (c) => {
-      if (locked) return notify(locked, true);
+      if (state.doc.viewing) return notify(READ_ONLY, true);
       if (session) feature.close();
       setUtility(null);
       setSelection([]);
@@ -1342,15 +1320,13 @@ export const App: React.FC = () => {
         theme={themeConfig}
         onTheme={setThemeConfig}
         onError={(m) => notify(m, true)}
-        viewOnly={looking}
-        onViewOnly={lookOnly}
         onHelp={() => setPopup({ kind: 'help', x: 0, y: 0 })}
       />
 
       <div className="ss-body">
-        <LeftRail historyOpen={side === 'history'} commentsOpen={side === 'comments'} comments={state.comments.filter((c) => !c.done).length} viewing={Boolean(locked)} onHistory={() => flipSide('history')} onComments={() => flipSide('comments')} onVersion={() => setVersionForm({})} onOpenFiles={() => void open('openSave')} onDocDetails={() => void open('docDetails')} onTimes={() => void open('times')} onTabs={() => setPopup({ kind: 'tabs', x: 0, y: 0 })} />
+        <LeftRail historyOpen={past} viewing={Boolean(viewing)} onHistory={() => setPast((v) => !v)} onVersion={() => setVersionForm({})} onOpenFiles={() => void open('openSave')} onDocDetails={() => void open('docDetails')} onTimes={() => void open('times')} onTabs={() => setPopup({ kind: 'tabs', x: 0, y: 0 })} />
 
-        <div className={`ss-main-col ${locked ? 'viewing' : ''}`}>
+        <div className={`ss-main-col ${viewing ? 'viewing' : ''}`}>
           {inSketch || waiting ? (
             <SketchToolbar
               {...history}
@@ -1372,20 +1348,7 @@ export const App: React.FC = () => {
           )}
 
           <div className="ss-stage">
-            {side === 'comments' ? (
-              <CommentsPanel
-                state={state}
-                selection={session || inSketch ? [] : selection}
-                onMenu={openMenu}
-                onError={fail}
-                onClose={() => setSide(null)}
-                onShow={(c) => {
-                  const tab = state.tabs.find((t) => t.key === c.tab);
-                  if (tab) void toTab(tab.id).then(() => setSelection(c.on));
-                }}
-              />
-            ) : null}
-            {side === 'history' ? <HistoryPanel viewing={viewing} onVersion={setVersionForm} onMenu={openMenu} onState={setState} onNotice={notify} onError={fail} onClose={() => setSide(null)} /> : null}
+            {past ? <HistoryPanel viewing={viewing} onVersion={setVersionForm} onMenu={openMenu} onState={setState} onNotice={notify} onError={fail} onClose={() => setPast(false)} /> : null}
             <LeftPanel
               width={leftWidth}
               collapsed={leftClosed}
@@ -1712,11 +1675,6 @@ export const App: React.FC = () => {
               api.duplicateTab(id).then((r) => setState(r.state)).catch(fail);
             }}
             onImport={importTab}
-            folders={state.tabFolders}
-            onArrange={(ids, to) => void api.arrangeTabs({ ids, ...to }).catch(fail)}
-            onAddFolder={(ids) => api.arrangeTabs({ name: '', ids }).then((r) => r.folder).catch((e) => (fail(e), null))}
-            onRenameFolder={(id, name) => void api.arrangeTabs({ id, name }).catch(fail)}
-            onUnpackFolder={(id) => void api.arrangeTabs({ unpack: id }).catch(fail)}
             onOpenMenu={openMenu}
           />
         </div>

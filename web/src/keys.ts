@@ -52,13 +52,11 @@ export const SHORTCUTS: Shortcut[] = [
     ['openFile', 'Open or save as', 'ctrl+o'],
     ['newDoc', 'New document'],
     ['history', 'Versions and history'],
-    ['comments', 'Comments'],
     ['version', 'Create version'],
     ['export', 'Export'],
     ['docDetails', 'Document details'],
     ['units', 'Switch between mm and inch'],
     ['settings', 'Settings'],
-    ['viewOnly', 'Switch to view only mode and back'],
   ]),
   ...S('General', 'Tabs', [
     ['tabs', 'Tab manager', 'alt+t'],

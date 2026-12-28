@@ -16,11 +16,6 @@ function guess(): string {
   );
 }
 
-/** What this device is called, for others to see. */
-export async function deviceName(): Promise<string> {
-  return localStorage.getItem(NAME_KEY) || (await api.devices().catch(() => null))?.client || guess();
-}
-
 interface DevicesProps {
   connected: boolean;
   engine: string;

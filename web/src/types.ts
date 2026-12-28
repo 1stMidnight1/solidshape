@@ -208,27 +208,9 @@ export interface ParameterItem {
 }
 
 export interface TabItem {
-  /** New every time the document is opened; `key` stays. */
-  id: string;
-  key: string;
-  name: string;
-  type: 'part-studio' | 'assembly' | 'variable-studio' | 'drawing';
-  folder?: string | null;
-}
-export interface TabFolder {
   id: string;
   name: string;
-}
-export interface Comment {
-  id: number;
-  text: string;
-  by: string;
-  t: number;
-  /** Key of the tab it was written in, and what was selected there. */
-  tab: string | null;
-  on: SelectionItem[];
-  done?: boolean;
-  replies: Array<{ text: string; by: string; t: number }>;
+  type: 'part-studio' | 'assembly' | 'variable-studio';
 }
 
 /** A picture on a plane or a face. */
@@ -287,8 +269,6 @@ export interface AppState {
     viewing?: { id: number; name: string; t: number } | null;
   };
   tabs: TabItem[];
-  tabFolders: TabFolder[];
-  comments: Comment[];
   activeTabId: string;
   activeSketch: number | null;
   activeSketchDetail: SketchDetail | null;

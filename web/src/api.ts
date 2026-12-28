@@ -1,16 +1,7 @@
-import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, TabItem } from './types';
+import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse } from './types';
 
 /** Names this window to the server, which then sends only what the window does not have yet. */
 const BROWSER = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-
-/** Whether this window only looks: the server then refuses to change anything for it. Kept until the window is closed. */
-const VIEW_KEY = 'solidshape.viewOnly';
-let looking = new URLSearchParams(location.search).has('view') || sessionStorage.getItem(VIEW_KEY) === '1';
-export const viewOnly = () => looking;
-export function setViewOnly(on: boolean) {
-  looking = on;
-  sessionStorage.setItem(VIEW_KEY, on ? '1' : '0');
-}
 
 /** Large things the server sends once and then calls by number: parts and sketches. Those not named for a while go, except what the last state is made of. */
 const shapes = new Map<number, { data: any; tick: number }>();
@@ -22,7 +13,7 @@ let tick = 0;
 type Packed = { shape?: number; detail?: unknown };
 
 /** Fields of a state that the server sends only when they change. */
-const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites', 'comments'];
+const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites'];
 
 /** Puts the large things back into an answer of the server. */
 async function unpack(msg: any): Promise<any> {
@@ -62,7 +53,6 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     headers: {
       'Content-Type': 'application/json',
       'X-Browser': BROWSER,
-      ...(looking ? { 'X-View-Only': '1' } : {}),
       ...(init?.headers || {}),
     },
   });
@@ -158,7 +148,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  createTab: (type: TabItem['type'] = 'part-studio', name?: string) =>
+  createTab: (type: 'part-studio' | 'assembly' | 'variable-studio' = 'part-studio', name?: string) =>
     requestJson<{ state: AppState }>('/api/tabs/create', {
       method: 'POST',
       body: JSON.stringify({ type, name }),
@@ -173,10 +163,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ id, name }),
     }),
-  /** Order and folders of the tabs; see the server. */
-  arrangeTabs: (job: { ids?: string[]; before?: string | null; folder?: string | null; name?: string; id?: string; unpack?: string }) =>
-    requestJson<{ state: AppState; folder: string | null }>('/api/tabs/arrange', { method: 'POST', body: JSON.stringify(job) }),
-  comment: (job: Record<string, unknown>) => requestJson<{ state: AppState }>('/api/comments', { method: 'POST', body: JSON.stringify(job) }),
   duplicateTab: (id: string) => requestJson<{ state: AppState }>('/api/tabs/duplicate', { method: 'POST', body: JSON.stringify({ id }) }),
   /** A STEP or mesh file, already sent with `upload`, as a new Part Studio. */
   importTab: (path: string, name: string, file: string) => requestJson<{ state: AppState }>('/api/tabs/import', { method: 'POST', body: JSON.stringify({ path, name, file }) }),

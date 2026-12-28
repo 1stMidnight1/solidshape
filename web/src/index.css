@@ -180,7 +180,6 @@ input[type="text"], input[type="number"] {
   outline: none;
 }
 
-.ss-view-only { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; background: var(--ss-accent-select); border: none; border-radius: var(--ss-radius-sm); color: var(--ss-text-primary); font-size: 12px; cursor: pointer; }
 .ss-branch-badge {
   font-size: 16px;
   color: var(--ss-text-muted);
@@ -347,8 +346,6 @@ input[type="text"], input[type="number"] {
   background: var(--ss-accent-select);
   color: var(--ss-text-primary);
 }
-.ss-rail-btn { position: relative; }
-.ss-rail-btn .count { position: absolute; top: 1px; right: 1px; min-width: 14px; padding: 0 3px; border-radius: 7px; background: var(--ss-accent-solid); color: #fff; font: 600 10px/14px inherit; font-style: normal; font-size: 10px; line-height: 14px; }
 .ss-rail-btn:disabled {
   opacity: 0.35;
   cursor: not-allowed;
@@ -1155,12 +1152,6 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
   color: #fff;
   background: #282828;
 }
-.ss-tab.folder { min-width: 0; }
-.ss-tab small { color: var(--ss-text-muted); font-size: 11px; }
-.ss-tab.into { background: var(--ss-accent-select); color: #fff; }
-.ss-tab.before { box-shadow: inset 2px 0 0 var(--ss-accent); }
-.ss-tab.after { box-shadow: inset -2px 0 0 var(--ss-accent); }
-.ss-tab { flex: none; user-select: none; }
 .ss-tab.active {
   background: var(--ss-bg-canvas);
   color: #fff;
@@ -1363,24 +1354,6 @@ button.ss-probe-row.on { background: var(--ss-accent-select); }
 .ss-history footer { padding: 7px 10px; border-top: 1px solid var(--ss-border-subtle); color: var(--ss-text-muted); font-size: 11px; }
 .ss-history .legend { display: flex; align-items: center; gap: 5px; margin-bottom: 4px; }
 .ss-history .legend i:not(:first-child) { margin-left: 8px; }
-
-.ss-comments .write { padding: 2px 10px 6px; }
-.ss-comments .write textarea { width: 100%; height: auto; padding: 5px 7px; resize: vertical; font: inherit; }
-.ss-comments .write span { display: flex; gap: 6px; margin-top: 5px; }
-.ss-comments .tag { display: flex; align-items: center; gap: 7px; margin: 0 10px 8px; color: var(--ss-text-secondary); font-size: 12px; cursor: pointer; }
-.ss-comments footer .tag { margin: 0; }
-.ss-comments .tag input { margin: 0; accent-color: var(--ss-accent); }
-.ss-comments article { padding: 8px 10px; border-top: 1px solid var(--ss-border-subtle); }
-.ss-comments article .write { padding: 4px 0 0; }
-.ss-comments article.done { opacity: 0.6; }
-.ss-comments .by { display: flex; align-items: center; gap: 7px; }
-.ss-comments .by b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ss-comments .by time { flex: 1; color: var(--ss-text-muted); font-size: 11px; white-space: nowrap; }
-.ss-comments .by button { display: flex; padding: 3px; background: none; border: none; border-radius: var(--ss-radius-sm); color: var(--ss-text-muted); cursor: pointer; }
-.ss-comments .by button:hover, .ss-comments .by button.on { color: var(--ss-accent); }
-.ss-comments p { margin: 3px 0 4px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ss-comments .about, .ss-comments .answer { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 0; background: none; border: none; color: var(--ss-accent); font-size: 12px; cursor: pointer; }
-.ss-comments .reply { margin: 6px 0 0 4px; padding-left: 9px; border-left: 2px solid var(--ss-border-strong); }
 
 .ss-modal { width: min(440px, 92vw); padding: 14px 16px; background: var(--ss-bg-panel); border: 1px solid var(--ss-border-strong); border-radius: var(--ss-radius-md); box-shadow: var(--ss-shadow-menu); font-size: 13px; }
 .ss-modal h2 { margin: 0 0 12px; font-size: 15px; }

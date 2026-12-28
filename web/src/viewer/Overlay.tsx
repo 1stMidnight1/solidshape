@@ -24,6 +24,7 @@ interface OverlayProps {
   originVisible: boolean;
   arrow: PreviewArrow | null;
   showConstraints: boolean;
+  showExpressions: boolean;
   onFlip: () => void;
   onArrowDrag: (deltaMm: number, done: boolean) => void;
   onSelectDimension: (id: string) => void;
@@ -218,6 +219,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   selection,
   hover,
   showConstraints,
+  showExpressions,
   onSelectDimension,
   onDimensionText,
 }) => {
@@ -396,6 +398,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
             key={id}
             shape={shape}
             text={text}
+            label={showExpressions ? expressionOf(k) : undefined}
             px={px}
             basis={basis}
             rig={rig}
@@ -750,6 +753,13 @@ const SnapMark: React.FC<{ snap: NonNullable<SketchTools['snap']>; p2: (p: Vec2)
   );
 };
 
+/** What a dimension was typed as, when that is more than a number. */
+function expressionOf(k: Record<string, any>): string | undefined {
+  const typed = String(k.expression ?? '');
+  const text = typed.match(/^\((.+)\) ?\/ ?2$/)?.[1] ?? typed;
+  return /[a-z_#]\w*|[-+*/(]/i.test(text.replace(/\b(mm|cm|m|in|ft|deg|rad)\b/g, '').replace(/^-/, '')) ? text : undefined;
+}
+
 const Dimension: React.FC<{
   shape: DimShape;
   text: Vec2;
@@ -761,11 +771,13 @@ const Dimension: React.FC<{
   bare?: boolean;
   /** Just the number, while the size is still open. */
   valueOnly?: boolean;
+  /** Written instead of the size. */
+  label?: string;
   onDown?: (e: React.PointerEvent) => void;
   onMove?: (e: React.PointerEvent) => void;
   onDouble?: () => void;
-}> = ({ shape, text, px, basis, rig, cls = '', bare, valueOnly, onDown, onMove, onDouble }) => {
-  const g = dimGraphics(shape, text, px);
+}> = ({ shape, text, px, basis, rig, cls = '', bare, valueOnly, label, onDown, onMove, onDouble }) => {
+  const g = dimGraphics(shape, text, px, label);
   const p2 = (p: Vec2) => rig.project(basis.to3(p));
   const arrows = g.arrows.map(({ at, dir }) => {
     const back: Vec2 = [at[0] - dir[0] * 15 * px, at[1] - dir[1] * 15 * px];

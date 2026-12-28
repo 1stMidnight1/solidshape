@@ -9,6 +9,11 @@ interface SketchDialogProps {
   plane: SelectionItem | null;
   showConstraints: boolean;
   onShowConstraints: (on: boolean) => void;
+  showExpressions: boolean;
+  onShowExpressions: (on: boolean) => void;
+  /** The part is shown with every later feature applied. */
+  final: boolean;
+  onFinal: (on: boolean) => void;
   onAccept: () => void;
   onCancel: () => void;
   onRename: (name: string) => void;
@@ -18,16 +23,13 @@ interface SketchDialogProps {
   editing?: boolean;
 }
 
-export const SketchDialog: React.FC<SketchDialogProps> = ({ name, plane, showConstraints, onShowConstraints, onAccept, onCancel, onRename, onClearPlane, editing }) => (
+export const SketchDialog: React.FC<SketchDialogProps> = ({ name, plane, showConstraints, onShowConstraints, showExpressions, onShowExpressions, final, onFinal, onAccept, onCancel, onRename, onClearPlane, editing }) => (
   <DialogFrame title={name} invalid={!plane} canAccept={Boolean(plane)} onAccept={onAccept} onCancel={onCancel} onRename={onRename}
     footer={
       <>
         <span className="spacer" />
-        <span className="ss-dlg-side off" title="Showing the finished part while sketching is planned">
-          <Icon name="sketch" size={16} />
-        </span>
         {editing ? (
-          <button type="button" className="final" disabled title="Showing later features while sketching is planned">
+          <button type="button" className={`final ${final ? 'on' : ''}`} title="Show the part with every later feature applied" onClick={() => onFinal(!final)}>
             Final
           </button>
         ) : null}
@@ -51,8 +53,8 @@ export const SketchDialog: React.FC<SketchDialogProps> = ({ name, plane, showCon
       <input type="checkbox" checked={showConstraints} onChange={(e) => onShowConstraints(e.target.checked)} />
       <span>Show constraints</span>
     </label>
-    <label className="ss-dlg-row check off" title="Planned">
-      <input type="checkbox" disabled checked={false} readOnly />
+    <label className="ss-dlg-row check">
+      <input type="checkbox" checked={showExpressions} onChange={(e) => onShowExpressions(e.target.checked)} />
       <span>Show expressions</span>
     </label>
     <label className="ss-dlg-row check off" title="SolidCraft refuses constraints that conflict, so errors show as they happen">

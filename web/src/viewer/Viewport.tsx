@@ -68,6 +68,7 @@ interface ViewportProps {
   arrow: PreviewArrow | null;
   callout: Callout | null;
   showConstraints: boolean;
+  showExpressions: boolean;
   onPick: (item: SelectionItem) => void;
   onEmpty: () => void;
   onContextMenu: (x: number, y: number) => void;
@@ -508,6 +509,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         originVisible={originVisible || Boolean(active)}
         arrow={props.arrow}
         showConstraints={props.showConstraints}
+        showExpressions={props.showExpressions}
         onFlip={props.onFlip}
         onArrowDrag={props.onArrowDrag}
         onSelectDimension={props.onSelectDimension}

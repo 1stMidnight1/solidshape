@@ -958,6 +958,16 @@ async function bodiesBefore(position) {
   });
 }
 
+/** Bodies as they will be once the open sketch is finished and the later features are back. */
+async function finalBodies() {
+  await bridge.runSerial(() => syncPreviewFile());
+  return previewBridge.runSerial(async () => {
+    await openPreviewSnapshot(null);
+    await previewBridge.execute('timeline.roll_to', { position: 'end' });
+    return (await snapshotBodiesFrom(previewBridge, true)).bodies;
+  });
+}
+
 const PICTURES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
 /** Font families installed on this computer, asked for once. */
@@ -1088,6 +1098,10 @@ const server = http.createServer(async (req, res) => {
       } catch (err) {
         return sendJson(res, 200, { ok: false, error: err?.message || String(err), bodies: null });
       }
+    }
+
+    if (pathname === '/api/final' && req.method === 'POST') {
+      return sendJson(res, 200, { bodies: await finalBodies() });
     }
 
     if (pathname === '/api/feature/inspect' && req.method === 'POST') {

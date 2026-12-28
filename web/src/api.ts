@@ -60,6 +60,8 @@ export const api = {
       body: JSON.stringify(payload),
       signal,
     }),
+  /** The part with the sketch that is open finished and every later feature applied. */
+  finalBodies: () => requestJson<{ bodies: BodySnapshot[] }>('/api/final', { method: 'POST', body: '{}' }),
   manageParameter: (payload: {
     action: 'add' | 'change' | 'delete';
     name: string;

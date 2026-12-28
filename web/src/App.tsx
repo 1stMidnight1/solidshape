@@ -105,6 +105,9 @@ export const App: React.FC = () => {
   const [construction, setConstruction] = useState(false);
   const [constraint, setConstraint] = useState<ConstraintTool | null>(null);
   const [showConstraints, setShowConstraints] = useState(false);
+  const [showExpressions, setShowExpressions] = useState(false);
+  const [final, setFinal] = useState(false);
+  const [finished, setFinished] = useState<BodySnapshot[] | null>(null);
 
   const latest = useRef(state);
   latest.current = state;
@@ -581,12 +584,24 @@ export const App: React.FC = () => {
   }, [state?.images, newPicture, session?.editing]);
   const inSpace = feature.preview?.drawn;
   const drawn = useMemo(() => (inSpace ? tracesOfDetail(inSpace).map((t) => t.pts) : null), [inSpace]);
+  useEffect(() => {
+    if (!inSketch) setFinal(false);
+  }, [inSketch]);
+  // While an earlier sketch is open, the finished part keeps up with it.
+  useEffect(() => {
+    if (!inSketch || !final) return setFinished(null);
+    let on = true;
+    api.finalBodies().then((r) => on && setFinished(r.bodies)).catch((e) => on && fail(e));
+    return () => {
+      on = false;
+    };
+  }, [inSketch, final, state?.doc.revision, fail]);
   const shown = useMemo(() => {
     const hidden = new Set(state.bodies.filter((b) => !b.visible).map((b) => b.name));
     const vis = (list: BodySnapshot[]) => list.filter((b) => !hidden.has(b.name));
     const base = vis(session?.base ?? state.bodies);
     const p = feature.preview;
-    let bodies = base;
+    let bodies = finished ? vis(finished) : base;
     let ghosts: GhostDraw[] = [];
     let names = session?.base ? base : state.bodies;
     // Extrudes are see-through, a revolve nearly solid; the slider moves either from there.
@@ -611,7 +626,7 @@ export const App: React.FC = () => {
     }
     const before = new Set((session?.base ?? state.bodies).map((b) => b.name));
     return { base, bodies, ghosts, names, coming: new Set(names.filter((b) => !before.has(b.name)).map((b) => b.name)) };
-  }, [state.bodies, session?.base, session, feature.preview, feature.final, feature.opacity, theme.part]);
+  }, [state.bodies, session?.base, session, feature.preview, feature.final, feature.opacity, theme.part, finished]);
 
   const limit = session?.editing?.featurePos ?? Infinity;
   const posOf = useMemo(() => new Map(state.timeline.map((t) => [t.id, t.pos])), [state.timeline]);
@@ -824,6 +839,7 @@ export const App: React.FC = () => {
                 arrow={feature.build?.arrow ?? null}
                 callout={feature.build?.callout ?? null}
                 showConstraints={showConstraints}
+                showExpressions={showExpressions}
                 onPick={onPick}
                 onEmpty={() => {
                   if (!session && !waiting && !moving) setSelection([]);
@@ -872,6 +888,10 @@ export const App: React.FC = () => {
                   plane={waiting || moving ? null : sketchItem?.ui?.sels?.plane?.[0] ?? { kind: 'plane', id: '?', label: 'Sketch plane' }}
                   showConstraints={showConstraints}
                   onShowConstraints={setShowConstraints}
+                  showExpressions={showExpressions}
+                  onShowExpressions={setShowExpressions}
+                  final={final}
+                  onFinal={setFinal}
                   onAccept={() => void finishSketch().catch(fail)}
                   onCancel={() => {
                     if (waiting) {

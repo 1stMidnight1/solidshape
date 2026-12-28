@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { legText } from './modify';
 import { middleOfAll, sourceOf } from './pattern';
-import { byControl, splinePoints } from './spline';
+import { splinePoints } from './spline';
 import type { Frame, SketchCurve, SketchDetail, Vec2, Vec3 } from '../types';
 import { toThree } from './rig';
 
@@ -130,7 +130,15 @@ export function curvePoints(c: SketchCurve): Vec2[] {
   if (c.type === 'spline' && c.points_at) return splinePoints(c);
   if (c.type === 'conic' && c.start_at && c.end_at && c.apex_at) {
     const rho = Number(c.rho ?? 0.5);
-    return byControl([c.start_at, c.apex_at, c.end_at], 2, undefined, [1, rho / (1 - rho), 1]);
+    const w = rho / (1 - rho);
+    // Letters are made of many short ones.
+    const n = c.link ? 8 : 48;
+    return Array.from({ length: n + 1 }, (_, i): Vec2 => {
+      const t = i / n;
+      const [p, q, r] = [(1 - t) ** 2, 2 * t * (1 - t) * w, t * t];
+      const k = p + q + r;
+      return [(c.start_at![0] * p + c.apex_at![0] * q + c.end_at![0] * r) / k, (c.start_at![1] * p + c.apex_at![1] * q + c.end_at![1] * r) / k];
+    });
   }
   if (Array.isArray(c.points) && c.points.length >= 2 && Array.isArray(c.points[0])) return c.points as Vec2[];
   if (c.start_at && c.end_at) return [c.start_at, c.end_at];
@@ -336,8 +344,12 @@ export function sketchRegions(detail: SketchDetail | null | undefined): Region[]
 
 /** "Faces of Sketch 2": what was drawn, not what is left over of the face it was drawn on. */
 export function ownRegions(detail: SketchDetail | null | undefined): Region[] {
-  const drawn = new Set((detail?.curves || []).filter(isDrawn).map((c) => String(c.id)));
-  return sketchRegions(detail).filter((r) => r.key.split('#')[0].split('+').some((id) => drawn.has(id)));
+  const drawn = new Map((detail?.curves || []).filter(isDrawn).map((c) => [String(c.id), c]));
+  const all = sketchRegions(detail).filter((r) => r.key.split('#')[0].split('+').some((id) => drawn.has(id)));
+  // The inside of a letter stays open, but not what stands in it again.
+  const letter = (r: Region) => r.key.split('#')[0].split('+').every((id) => drawn.get(id)?.link);
+  const letters = all.filter(letter);
+  return all.filter((r) => !letters.includes(r) || letters.filter((o) => o !== r && o.holes.some((h) => insidePolygon(r.point, h))).length % 2 === 0);
 }
 
 export function triangulate(outer: Vec2[], holes: Vec2[][]): { pts: Vec2[]; tris: number[][] } {
@@ -548,7 +560,7 @@ function chamferLegs(detail: SketchDetail, k: Record<string, unknown>): Vec2 | n
 export function shownDims(detail: SketchDetail) {
   const seen = new Set<unknown>();
   return (detail.constraints || []).filter((k) => {
-    if (!/Dimension$/.test(String(k.name))) return false;
+    if (k.helper || !/Dimension$/.test(String(k.name))) return false;
     if (!isLeg(detail, k) && k.type !== 'offset_distance') return true;
     if (seen.has(k.param)) return false;
     seen.add(k.param);

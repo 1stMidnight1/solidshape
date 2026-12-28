@@ -323,7 +323,7 @@ export const SketchToolbar: React.FC<
         group('polygon'),
         group('spline'),
         tool('point', 'point', 'Point'),
-        { icon: 'text', tip: 'Text (planned)', off: true },
+        tool('text', 'text', 'Text'),
         group('use'),
         { icon: 'construction', tip: 'Construction (q)', active: p.construction, off: !p.ready, run: p.onConstruction },
         '|',

@@ -175,6 +175,8 @@ export interface SketchDetail {
   dimensions?: Array<{ id?: string; value?: number; expression?: string; [k: string]: unknown }>;
   constraints?: Array<{ id?: string; name?: string; type?: string; [k: string]: unknown }>;
   failing?: unknown[];
+  /** Texts and things brought in from outside. */
+  links?: Array<{ id: string; kind: string; source: { text?: string; font?: string; height?: number; style?: { bold?: boolean; italic?: boolean; path?: string } } }>;
   [k: string]: unknown;
 }
 

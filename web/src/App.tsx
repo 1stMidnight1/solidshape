@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { api, connectWebSocket } from './api';
 import { TopBar } from './components/TopBar';
 import { LeftRail } from './components/LeftRail';
@@ -11,6 +11,7 @@ import { SearchPalette } from './components/SearchPalette';
 import { UtilityPanel, type Section } from './components/UtilityPanels';
 import { FEATURES, planeFrame, planeRef } from './features/defs';
 import { FeatureDialog } from './features/FeatureDialog';
+import { TextDialog } from './features/TextDialog';
 import { SketchDialog } from './features/SketchDialog';
 import { accepts, nextName, useFeature } from './features/useFeature';
 import { applyThemeConfig, loadThemeConfig, saveThemeConfig, type SavedThemeConfig } from './themes';
@@ -192,6 +193,7 @@ export const App: React.FC = () => {
   }
   const sketch = sketchRef.current;
   useEffect(() => sketch.setTool(tool), [sketch, tool]);
+  const lettering = useSyncExternalStore(sketch.subscribe, () => sketch.lettering);
   /** What is selected goes to the tool: Offset and Sketch fillet start with it. */
   const chooseTool = (t: SketchTool) => {
     const own = selection.filter((s) => s.sketch === state.activeSketch);
@@ -469,9 +471,9 @@ export const App: React.FC = () => {
     if ((k === 'delete' || k === 'backspace') && !session) {
       e.preventDefault();
       if (inSketch) {
-        const refs = selection.filter((s) => s.ref && s.kind !== 'origin' && s.sketch === state.activeSketch).map((s) => s.ref);
+        const refs = selection.filter((s) => s.ref && s.kind !== 'origin' && s.sketch === state.activeSketch).map((s) => s.ref!);
         setSelection([]);
-        if (refs.length) run('sketch.delete', { entities: refs }).catch(fail);
+        if (refs.length) run('sketch.delete', { entities: sketch.whole(refs) }).catch(fail);
       } else {
         const ids = selection.filter((s) => s.kind === 'feature' || s.kind === 'sketch').map((s) => s.feature);
         setSelection([]);
@@ -812,7 +814,9 @@ export const App: React.FC = () => {
               />
 
               {session ? <FeatureDialog f={feature} /> : null}
-              {inSketch || waiting ? (
+              {lettering ? (
+                <TextDialog key={lettering.link ?? 'new'} start={lettering} onAccept={(v) => sketch.writeText(v)} onCancel={() => sketch.cancelText()} />
+              ) : inSketch || waiting ? (
                 <SketchDialog
                   name={waiting ?? sketchItem?.name ?? 'Sketch'}
                   plane={waiting || moving ? null : sketchItem?.ui?.sels?.plane?.[0] ?? { kind: 'plane', id: '?', label: 'Sketch plane' }}

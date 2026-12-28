@@ -131,6 +131,15 @@ export interface PendingDim {
   then?: string;
 }
 
+/** A text being written, in a rectangle that is drawn or already there. */
+export interface Lettering {
+  link?: string;
+  text: string;
+  font: string;
+  bold: boolean;
+  italic: boolean;
+}
+
 export interface DimPick {
   /** Something outside the sketch; it gets a name in the sketch when the dimension is made. */
   item?: SelectionItem;
@@ -202,6 +211,9 @@ export class SketchTools {
   pattern: PatternDraft | null = null;
   /** The pattern handle being dragged. */
   held: string | null = null;
+  lettering: Lettering | null = null;
+  /** Font and weight stay as last used. */
+  private style = { font: 'Arial', bold: true, italic: false };
   /** The Transform tool: what was picked first anchors its handles. */
   shift: { origin: Vec2; base: Shift; now: Shift; from: Vec2 } | null = null;
   textDrag: { id: string; at: Vec2 } | null = null;
@@ -296,6 +308,7 @@ export class SketchTools {
     this.tally = null;
     this.pattern = null;
     this.shift = null;
+    this.lettering = null;
     this.held = null;
     this.hoverRef = null;
     this.hoverItem = null;
@@ -321,6 +334,7 @@ export class SketchTools {
         this.gesture = gesture ?? `${Date.now()}`;
         return job();
       })
+      .then(() => this.fitTexts())
       .catch((e) => {
         this.points = [];
         this.pending = [];
@@ -441,7 +455,7 @@ export class SketchTools {
   move(x: number, y: number) {
     if (!this.basis) return;
     this.cursor = this.basis.hit(this.rig.ray(x, y).ray);
-    if (this.box || this.tally) return;
+    if (this.box || this.tally || this.lettering) return;
     if (this.rested && Math.hypot(x - this.rested.x, y - this.rested.y) < 3) return;
     this.rested = null;
     if (this.tool === 'dimension') {
@@ -491,7 +505,7 @@ export class SketchTools {
   /* -------------------------------------------------------------- drawing */
 
   click(x: number, y: number) {
-    if (!this.basis || !this.detail) return;
+    if (!this.basis || !this.detail || this.lettering) return;
     if (this.tally) {
       this.tally = null;
       this.emit();
@@ -669,6 +683,9 @@ export class SketchTools {
             this.done();
           });
         }
+        break;
+      case 'text':
+        if (pts.length === 2) this.lettering = { ...this.style, text: 'Default text' };
         break;
       case 'conic':
         if (pts.length === 3) {
@@ -928,6 +945,10 @@ export class SketchTools {
     switch (this.tool) {
       case 'line':
         return [line(a, cur)];
+      case 'text': {
+        const [s, e] = [this.where(p[0]), p.length > 1 ? this.where(p[1]) : cur];
+        return ([[s, [e[0], s[1]]], [[e[0], s[1]], e], [e, [s[0], e[1]]], [[s[0], e[1]], s]] as Array<[Vec2, Vec2]>).map(([a, b]) => ({ ...line(a, b), construction: true }));
+      }
       case 'rectCorner':
       case 'rectCenter': {
         const o = this.tool === 'rectCorner' ? a : ([2 * a[0] - cur[0], 2 * a[1] - cur[1]] as Vec2);
@@ -1258,9 +1279,107 @@ export class SketchTools {
     await this.run('sketch.delete', { entities: [c.id] });
   }
 
+  /* -------------------------------------------------------------- text */
+
+  /** The text a curve belongs to, and the rectangle that carries it. */
+  private textOf(ref: string) {
+    const c = this.curve(ref);
+    const link = c?.link && this.detail?.links?.find((l) => l.id === c.link && l.kind === 'text');
+    return link ? this.textBox(link.id) : null;
+  }
+  private textBox(id: string) {
+    const link = this.detail?.links?.find((l) => l.id === id);
+    const base = link?.source.style?.path && this.curve(link.source.style.path);
+    if (!link || !base) return null;
+    const from = String(base.start);
+    const beside = (this.detail!.curves || []).filter((c) => c !== base && c.type === 'line' && !c.link && [c.start, c.end].includes(from));
+    const side = beside.find((c) => !c.helper);
+    if (!side) return null;
+    const up = side.start === from ? { id: String(side.end), at: side.end_at! } : { id: String(side.start), at: side.start_at! };
+    return { link, base, side, diagonal: beside.find((c) => c.helper), from: base.start_at!, up, height: dist2(base.start_at!, up.at) };
+  }
+  /** How far the letters reach along their line, with the same air behind them as before them. */
+  private textWidth(id: string, base: SketchCurve) {
+    const u = norm2(sub2(base.end_at!, base.start_at!));
+    const x = (this.detail!.curves || []).filter((c) => c.link === id).flatMap((c) => curvePoints(c).map((p) => dot2(sub2(p, base.start_at!), u)));
+    return Math.max(...x) + Math.max(0, Math.min(...x));
+  }
+  /** Letters follow the height of their rectangle, whatever changed it. */
+  private async fitTexts() {
+    for (const l of this.detail?.links || []) {
+      const box = l.kind === 'text' && this.textBox(l.id);
+      if (box && Math.abs(box.height * CAPITALS - Number(l.source.height)) > 1e-4) await this.run('sketch.edit_text', { link: l.id, height: box.height * CAPITALS });
+    }
+  }
+  /** Double-click on a letter. */
+  editText(ref: string) {
+    const box = this.textOf(ref);
+    if (!box) return;
+    const s = box.link.source;
+    this.lettering = { link: box.link.id, text: String(s.text ?? ''), font: String(s.font ?? this.style.font), bold: Boolean(s.style?.bold), italic: Boolean(s.style?.italic) };
+    this.emit();
+  }
+  cancelText() {
+    this.lettering = null;
+    this.points = [];
+    this.emit();
+  }
+  writeText(v: Lettering) {
+    const corners = this.points;
+    this.cancelText();
+    this.style = { font: v.font, bold: v.bold, italic: v.italic };
+    const face = { text: v.text, font: v.font, bold: v.bold, italic: v.italic };
+    void this.enqueue(async () => {
+      if (v.link) {
+        const old = this.textBox(v.link);
+        await this.run('sketch.edit_text', { link: v.link, ...face });
+        const box = this.textBox(v.link);
+        if (!old || !box) return;
+        // The rectangle becomes as long as the new words, and keeps its height.
+        const ratio = (this.detail?.constraints || []).find((k) => k.helper && k.param && [k.a, k.b].some((i) => this.detail?.curves?.[i as number]?.id === box.diagonal?.id));
+        if (ratio) await this.run('parameters.change', { name: ratio.param, expression: slope(box.height, this.textWidth(v.link, box.base)) });
+        const now = this.textBox(v.link);
+        const n = now && norm2(sub2(now.up.at, now.from));
+        if (now && n) await this.run('sketch.drag', { entity: now.up.id, from: now.up.at, to: add2(now.from, n, old.height) }).catch(() => {});
+        return;
+      }
+      const [p, q] = corners.map((s) => this.where(s));
+      const at: Vec2 = [Math.min(p[0], q[0]), Math.min(p[1], q[1])];
+      const height = Math.abs(p[1] - q[1]);
+      const { result } = await this.run('sketch.rectangle.two_point', { p0: at, p1: [Math.max(p[0], q[0]), at[1] + height], construction: true });
+      const { corners: c, sides } = result;
+      try {
+        const link = String((await this.run('sketch.text', { ...face, at, path: sides.bottom, height: height * CAPITALS })).result.link);
+        const width = this.textWidth(link, this.curve(sides.bottom)!);
+        await this.run('sketch.drag', { entity: c.bottom_right, from: this.pointAt(c.bottom_right), to: [at[0] + width, at[1]] });
+        const diagonal = (await this.run('sketch.line', { points: [c.bottom_left, c.top_right], construction: true, $held: true })).result.created.curves[0];
+        await this.run('sketch.dimension', { entities: [sides.bottom, diagonal], value: slope(height, width), text_at: [at[0] + width / 2, at[1] + height / 4], $held: true });
+      } catch (e) {
+        await this.run('sketch.delete', { entities: Object.values(sides) }).catch(() => {});
+        throw e;
+      }
+      await this.attach(corners[0], c[`${p[1] > q[1] ? 'top' : 'bottom'}_${p[0] > q[0] ? 'right' : 'left'}`]);
+    });
+  }
+  /** Letters are deleted with their whole text. */
+  whole(refs: string[]): string[] {
+    const out = new Set(refs);
+    for (const ref of refs) {
+      const box = this.textOf(ref);
+      if (!box) continue;
+      const far = [String(box.base.end), box.up.id];
+      for (const c of this.detail!.curves || []) {
+        if (c.link === box.link.id || c === box.base || c === box.side || c === box.diagonal || (c.type === 'line' && !c.link && far.some((f) => c.start === f || c.end === f) && c.construction)) out.add(String(c.id));
+      }
+    }
+    return [...out];
+  }
+
   /* -------------------------------------------------------------- transform */
 
   private pickShift(c: SketchCurve) {
+    const box = this.textOf(String(c.id));
+    if (box) c = box.base;
     const ref = String(c.id);
     this.picks = this.picks.some((p) => p.ref === ref) ? this.picks.filter((p) => p.ref !== ref) : [...this.picks, { ref, curve: c }];
     const first = this.picks[0] && this.curve(this.picks[0].ref);
@@ -1272,7 +1391,10 @@ export class SketchTools {
   shiftView(): { curves: SketchCurve[]; at: Vec2; angle: number } | null {
     const s = this.shift;
     if (!s) return null;
-    const curves = this.picks.map((p) => this.curve(p.ref)).filter((c): c is SketchCurve => Boolean(c));
+    const lines = new Set(this.picks.map((p) => p.ref));
+    // A text goes where its line goes.
+    const letters = (this.detail?.links || []).filter((l) => lines.has(l.source.style?.path ?? '')).map((l) => l.id);
+    const curves = (this.detail?.curves || []).filter((c) => lines.has(String(c.id)) || (c.link && letters.includes(c.link)));
     return { curves: s.now === STILL ? [] : shifted(curves, s.now, s.origin), at: add2(s.origin, s.now.move), angle: s.now.angle };
   }
   grabShift(grip: ShiftGrip, from: Vec2) {
@@ -1318,7 +1440,11 @@ export class SketchTools {
   }
   private makeShift() {
     const s = this.shift;
-    const entities = this.picks.map((p) => p.ref);
+    const texts = (this.detail?.links || []).filter((l) => this.picks.some((p) => p.ref === l.source.style?.path));
+    const entities = [...new Set([...this.picks.map((p) => p.ref), ...texts.flatMap((l) => {
+      const letter = this.detail!.curves!.find((c) => c.link === l.id);
+      return letter ? this.whole([String(letter.id)]).filter((id) => !this.curve(id)?.link) : [];
+    })])];
     this.picks = [];
     this.shift = null;
     this.tally = null;
@@ -2090,6 +2216,7 @@ export class SketchTools {
   }
 
   drag(entity: string, from: Vec2, to: Vec2, gesture?: string) {
+    entity = String(this.textOf(entity)?.base.id ?? entity);
     return this.enqueue(async () => {
       await this.run('sketch.drag', { entity, from, to });
     }, gesture);
@@ -2149,7 +2276,9 @@ function minorOf(c: Vec2, major: Vec2, p: Vec2): number {
 
 /** Stands for the first point of the spline being drawn, which the engine does not know yet. */
 const FIRST = 'first';
-const HOLD: SketchTool[] = ['polygon', 'polygonOuter', 'circle3', 'ellipse', 'rectAligned', 'arcElliptical', 'conic'];
+const HOLD: SketchTool[] = ['polygon', 'polygonOuter', 'circle3', 'ellipse', 'rectAligned', 'arcElliptical', 'conic', 'text'];
+/** Capitals over the whole height of a text's rectangle. */
+const CAPITALS = 0.96;
 
 /** Part of an ellipse between two points on it, or the points of it nearest to them. */
 function ovalPiece(c: Vec2, major: Vec2, minor: number, from: Vec2, to: Vec2, clockwise: boolean): Vec2[] {
@@ -2222,6 +2351,7 @@ function modelRef(s: SelectionItem): Record<string, unknown> | string | null {
 
 /** What a command takes for a clicked point. */
 const ref = (s: Snap) => (s.kind === 'free' || s.point === 'origin' ? s.at : s.ref);
+const slope = (height: number, width: number) => `${((Math.atan2(height, width) * 180) / Math.PI).toFixed(9)} deg`;
 const halved = (size: string) => `(${size})/2`;
 const rest = (angle: string) => `360 deg - (${angle})`;
 

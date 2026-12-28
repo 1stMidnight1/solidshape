@@ -419,7 +419,12 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         cursor.current = p;
         return;
       }
-      if (was.moved && was.mode === 'drag' && was.entity) sketch.dragged(was.entity, was.id);
+      if (was.moved && was.mode === 'drag' && was.entity) {
+        // Moves that came while the server was busy were skipped.
+        const to = sketch.basis?.hit(rig.ray(p.x, p.y).ray);
+        if (dragFrom && to && Math.hypot(to[0] - dragFrom[0], to[1] - dragFrom[1]) > 1e-9) void sketch.drag(was.entity, dragFrom, to, was.id);
+        sketch.dragged(was.entity, was.id);
+      }
       if (was.moved) return;
       if (was.button === 2) {
         live.current.props.onContextMenu(e.clientX, e.clientY);
@@ -443,10 +448,15 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       if (live.current.hover) setHover(null);
       if (drawing()) sketch.leave();
     };
-    const dbl = () => {
+    const dbl = (e: MouseEvent) => {
       if (live.current.active && sketch.tool === 'line' && sketch.points.length) {
         sketch.points = [];
         sketch.emit();
+      }
+      if (live.current.active && sketch.tool === 'select') {
+        const p = at(e);
+        const item = pick(p.x, p.y);
+        if (item?.kind === 'sketchCurve' && item.sketch === live.current.active.id && item.ref) sketch.editText(item.ref);
       }
     };
     const noMenu = (e: MouseEvent) => e.preventDefault();

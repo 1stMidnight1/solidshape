@@ -1,4 +1,4 @@
-import type { SketchDetail } from '../types';
+import type { SketchCurve, SketchDetail } from '../types';
 
 type Row = Map<number, number>;
 
@@ -11,8 +11,11 @@ type Row = Map<number, number>;
 export function definedCurves(detail: SketchDetail): Set<string> {
   const curves = detail.curves || [];
   const points = detail.points || [];
-  const done = new Set(curves.filter((c) => c.fully_constrained).map((c) => String(c.id)));
-  if (detail.fully_constrained || done.size === curves.length) return done;
+  // Letters are as settled as the line they stand on.
+  const texts = new Map((detail.links || []).filter((l) => l.kind === 'text').map((l) => [l.id, String(l.source.style?.path)]));
+  const letter = (c: SketchCurve) => (c.link ? texts.get(c.link) : undefined);
+  const done = new Set(curves.filter((c) => c.fully_constrained && !letter(c)).map((c) => String(c.id)));
+  if (detail.fully_constrained || done.size === curves.length) return new Set(curves.map((c) => String(c.id)));
 
   const index = new Map(points.map((p, i) => [String(p.id), i]));
   const end = (l: number, which: 'start' | 'end') => index.get(String(curves[l]?.[which] ?? `${curves[l]?.id}.${which}`));
@@ -50,6 +53,7 @@ export function definedCurves(detail: SketchDetail): Set<string> {
     rows.push(r);
   };
   points.forEach((p, i) => {
+    if (p.link && texts.has(p.link)) return;
     if (p.fixed || p.fully_constrained) for (const axis of [0, 1]) row([i, axis, 1]);
   });
   for (const [l, axis] of along) row([end(l, 'start'), 1 - axis, 1], [end(l, 'end'), 1 - axis, -1]);
@@ -76,12 +80,13 @@ export function definedCurves(detail: SketchDetail): Set<string> {
   const known = settled(rows);
   const has = (p: number | undefined, axis: number) => p != null && known.has(2 * p + axis);
   curves.forEach((c, l) => {
-    if (c.type !== 'line' || done.has(String(c.id))) return;
+    if (c.type !== 'line' || letter(c) || done.has(String(c.id))) return;
     const [s, e] = [end(l, 'start'), end(l, 'end')];
     const axis = along.get(l);
     const both = [0, 1].every((a) => has(s, a) && has(e, a));
     if (both || (axis != null && has(s, 1 - axis))) done.add(String(c.id));
   });
+  for (const c of curves) if (done.has(letter(c) ?? '')) done.add(String(c.id));
   return done;
 }
 

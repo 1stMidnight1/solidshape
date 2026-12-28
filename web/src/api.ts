@@ -116,6 +116,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ format, path: filePath, quality }),
     }),
+  /** Font families installed where the model is computed. */
+  fonts: () => requestJson<{ fonts: string[] }>('/api/fonts').then((r) => r.fonts),
   measure: (params: Record<string, unknown> = {}) =>
     requestJson<{ result: unknown }>('/api/measure', {
       method: 'POST',

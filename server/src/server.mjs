@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { execFile } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { classifyBodyGeometry } from './geometry.mjs';
@@ -486,6 +487,16 @@ function markPatterns(detail, sketchId) {
 function markUsed(detail, sketchId) {
   const held = new Set(tm().helpers[sketchId]);
   for (const p of detail.points || []) if (held.has(p.id)) p.helper = true;
+  for (const k of detail.constraints || []) if (held.has(k.id)) k.helper = true;
+  // Letters belong to the drawing, are as free as the line they stand on, and have no points of their own.
+  const texts = new Map((detail.links || []).filter((l) => l.kind === 'text').map((l) => [l.id, detail.curves?.find((c) => c.id === l.source?.style?.path)]));
+  if (texts.size) {
+    for (const c of detail.curves || []) if (texts.has(c.link)) {
+      c.used = true;
+      c.fully_constrained = texts.get(c.link)?.fully_constrained ?? c.fully_constrained;
+    }
+    for (const p of detail.points || []) if (texts.has(p.link)) p.helper = true;
+  }
   if (!tm().used[sketchId]) return;
   const ids = new Set(tm().used[sketchId]);
   // For a curve with many points the engine only says how many it made.
@@ -681,6 +692,20 @@ async function bodiesBefore(position) {
     return (await snapshotBodiesFrom(previewBridge, true)).bodies;
   });
 }
+
+/** Font families installed on this computer, asked for once. */
+let fontList = null;
+const listFonts = () =>
+  new Promise((resolve) => {
+    const [tool, args] =
+      process.platform === 'win32'
+        ? ['powershell', ['-NoProfile', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name']]
+        : ['fc-list', ['--format', '%{family[0]}\n']];
+    execFile(tool, args, { windowsHide: true, maxBuffer: 1 << 24 }, (error, out) => {
+      if (error) fontList = null;
+      resolve([...new Set(String(out || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)));
+    });
+  });
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -890,6 +915,11 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, outcome);
     }
 
+    if (pathname === '/api/fonts' && req.method === 'GET') {
+      fontList ??= listFonts();
+      return sendJson(res, 200, { fonts: await fontList });
+    }
+
     if (pathname === '/api/execute' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const { command } = body || {};
@@ -922,7 +952,7 @@ const server = http.createServer(async (req, res) => {
         const open = openSketch;
         if (open != null) {
           notePattern(command, params, result, open);
-          const made = [...(result?.created?.curves || []), ...(result?.created?.points || [])];
+          const made = [...(result?.created?.curves || []), ...(result?.created?.points || []), ...(result?.created?.dimensions || [])];
           // Undoing gives ids free again.
           if (tm().helpers[open]) tm().helpers[open] = tm().helpers[open].filter((id) => !made.includes(id));
           if (isHeld) (tm().helpers[open] ||= []).push(...made);

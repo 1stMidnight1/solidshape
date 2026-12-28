@@ -70,5 +70,4 @@ others) are worked out again when something earlier in the list changes.
 
 ## Not built yet
 
-SolidCraft supports these, SolidShape does not offer them yet: assemblies, drawings, configurations,
-importing STEP files, and folders in the feature list.
+SolidCraft supports these, SolidShape does not offer them yet: assemblies, drawings and configurations.

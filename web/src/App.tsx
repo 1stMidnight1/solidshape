@@ -605,6 +605,7 @@ export const App: React.FC = () => {
       case 'delete':
         if (session) return false;
         if (inSketch) act.removeCurves(selection);
+        else if (selection.length && selection.every((s) => s.kind === 'body')) act.removeBodies(bodies);
         else act.remove(selection.filter((s) => s.kind === 'feature' || s.kind === 'sketch' || s.kind === 'plane').flatMap((s) => s.feature ?? state.timeline.find((t) => isPlane(t) && t.name === s.id)?.id ?? []));
         return true;
       case 'undo':

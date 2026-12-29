@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+<title>SolidShape</title>
+<style>
+  body { margin: 0; height: 100vh; display: grid; place-content: center; justify-items: center; gap: 18px; background: #1c1c1c; color: #d6d6d6; font: 14px system-ui, sans-serif; user-select: none; cursor: default; }
+  svg { width: 72px; }
+  p { margin: 0; }
+  div { width: 260px; height: 4px; border-radius: 2px; background: #3a3a3a; overflow: hidden; visibility: hidden; }
+  i { display: block; height: 100%; width: 0; background: #4c8bf5; }
+</style>
+<svg viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="6" fill="#1651b0" /><path d="M16 5.5 26 11.2v9.6L16 26.5 6 20.8v-9.6L16 5.5Z" stroke="#fff" stroke-width="2" stroke-linejoin="round" /><path d="M6 11.2 16 17l10-5.8M16 17v9.5" stroke="#90cef1" stroke-width="1.8" stroke-linejoin="round" /></svg>
+<p>Starting…</p>
+<div><i></i></div>
+<script>
+  function tell(text, part) {
+    document.querySelector('p').textContent = part && part < 1 ? `${text} ${Math.round(part * 100)}%` : text;
+    document.querySelector('div').style.visibility = part == null ? 'hidden' : 'visible';
+    document.querySelector('i').style.width = `${(part ?? 0) * 100}%`;
+  }
+</script>

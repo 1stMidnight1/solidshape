@@ -54,6 +54,16 @@ export function stateOf(dir, file, running = false) {
   return stamp == null ? { head: null, now: null } : { head: headOfFile(file, stamp), now: null };
 }
 
+/**
+ * Whether a document is as both hosts had it last. That may have been its file alone: once the document is opened its
+ * state gets a name of its own, though nothing changed.
+ */
+export function isAsBefore({ head, now }, file, common) {
+  if (head === common?.head) return true;
+  const stamp = now && !now.dirty && common?.head?.startsWith('f') ? stampOf(file) : null;
+  return stamp != null && now.fileTime === stamp && headOfFile(file, stamp) === common.head;
+}
+
 /** What this host and the home host had in common last: { head, tabs, last, log }. */
 export const commonOf = (dir) => readJson(at(dir, 'sync.json'));
 /** Whether this host has something the home host does not. */
@@ -87,17 +97,31 @@ async function signOf(dir, s) {
   if (!file || !fs.existsSync(file)) return 'empty';
   // What a mark stands for never changes.
   if (!contents.has(s.mark)) {
-    const { props, composites, bodyColors, bodyOpacity } = readOwn(file)?.ui ?? {};
-    contents.set(s.mark, [await gist(file), JSON.stringify([props, composites, bodyColors, bodyOpacity])].join());
+    contents.set(s.mark, await contentOf(file));
     if (contents.size > 2000) contents.delete(contents.keys().next().value);
   }
-  return sha([contents.get(s.mark), JSON.stringify([s.vars?.length ? s.vars : null, s.configs?.length ? s.configs : null])].join());
+  return signWith(contents.get(s.mark), s);
+}
+async function contentOf(file) {
+  const { props, composites, bodyColors, bodyOpacity } = readOwn(file)?.ui ?? {};
+  return [await gist(file), JSON.stringify([props, composites, bodyColors, bodyOpacity])].join();
+}
+const signWith = (content, s) => sha([content, JSON.stringify([s.vars?.length ? s.vars : null, s.configs?.length ? s.configs : null])].join());
+/** The tabs of a document that is a file only, told apart the same way. */
+async function tabsInFile(file) {
+  const list = (file && readOwn(file)?.studios) || [];
+  return Promise.all(
+    list.filter((s) => s?.key).map(async (s) => {
+      const from = s.file === null ? file : s.file && path.join(studiosFolder(file), path.basename(s.file));
+      return { key: s.key, name: s.name, sign: from && fs.existsSync(from) ? signWith(await contentOf(from), s) : 'empty' };
+    })
+  );
 }
 const marksIn = (list) => [...new Set(list.flatMap((e) => (e?.studios ?? []).map((s) => s.mark)))].filter((m) => MARK.test(m ?? ''));
 
 /** A state as it is remembered for the next time. */
-async function commonWith(dir, { head, now }, last) {
-  const tabs = await Promise.all((now?.studios ?? []).map(async (s) => ({ key: s.key, name: s.name, sign: await signOf(dir, s) })));
+async function commonWith(dir, file, { head, now }, last) {
+  const tabs = now ? await Promise.all(now.studios.map(async (s) => ({ key: s.key, name: s.name, sign: await signOf(dir, s) }))) : await tabsInFile(file);
   return { head, units: now?.units, tabs, last, log: now?.log ?? null };
 }
 /** Notes that both hosts have this state. */
@@ -186,7 +210,7 @@ export async function take(dir, file, data) {
   }
   await dropUnused(dir);
   const state = stateOf(dir, file);
-  await agree(dir, await commonWith(dir, state, readLog(dir).at(-1)?.id ?? 0));
+  await agree(dir, await commonWith(dir, file, state, readLog(dir).at(-1)?.id ?? 0));
   return state.head;
 }
 async function dropUnused(dir) {
@@ -205,7 +229,7 @@ export async function packChanges(dir, file, lacks, { files: wanted = true, runn
   const whole = wanted && stampOf(file) != null && !now?.dirty;
   const marks = await lacks(marksIn([now, ...entries]));
   const list = [...marks.map((m) => [`mark/${m}`, markFile(dir, m)]), ...(whole ? filesOf(file) : []), ['picture', at(dir, 'picture.webp')]];
-  return { common: await commonWith(dir, { head, now }, all.at(-1)?.id ?? common?.last ?? 0), data: bundle({ ...more, head, common, now, entries, versions: all.filter((e) => e.version).map((e) => [e.id, e.version]), whole }, await readAll(list)) };
+  return { common: await commonWith(dir, file, { head, now }, all.at(-1)?.id ?? common?.last ?? 0), data: bundle({ ...more, running, head, common, now, entries, versions: all.filter((e) => e.version).map((e) => [e.id, e.version]), whole }, await readAll(list)) };
 }
 
 const marked = (e) => `${e.t}|${e.what}`;
@@ -283,7 +307,7 @@ export async function receive(dir, file, data, names) {
   const [all, news] = [readLog(dir), withVersions(about.entries, about.versions)];
   const versions = new Map(about.versions);
 
-  if (!here.head || here.head === common?.head) {
+  if (!here.head || isAsBefore(here, file, common)) {
     if (sent.has('file')) await takeFiles(file, sent);
     const go = !all.length || (here.now && (here.now.log ?? null) === (common?.log ?? null) && all.at(-1).id === (common?.last ?? 0));
     if (theirs) {

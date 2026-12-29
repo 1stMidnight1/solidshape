@@ -256,8 +256,12 @@ export class Home {
     out.end();
   }
 
-  /** Takes over what the home host says about accounts and documents. */
-  async mirror() {
+  /** Takes over what the home host says about accounts and documents. One after the other: what an older list lacks would count as deleted. */
+  mirror() {
+    return (this.mirroring = (this.mirroring ?? Promise.resolve()).catch(() => {}).then(() => this.#mirror()));
+  }
+  async #mirror() {
+    if (!this.is) return;
     const { user } = this.is;
     if (this.is.prefs) {
       await this.ask('/api/prefs', this.accounts.own(user));
@@ -296,6 +300,11 @@ export class Home {
     for (const [id, d] of [...library.docs]) {
       if (there.has(id) || d.fresh) continue;
       if (!commonOf(this.dir(id))) {
+        // It was only seen in the list.
+        if (!d.path) {
+          library.docs.delete(id);
+          continue;
+        }
         // Made here, or put into the folder.
         d.fresh = true;
         continue;
@@ -373,6 +382,8 @@ export class Home {
     }
     const running = Boolean(s);
     if (running) {
+      // Nothing of it is written yet.
+      if (d.fresh && !this.ahead(id)) return;
       if (this.ahead(id) && !(await this.#push(id, final))) return;
       if (!s.leased) {
         // It was opened while there was no connection.

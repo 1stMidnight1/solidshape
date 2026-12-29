@@ -2,8 +2,10 @@ export interface ThemePreset {
   id: string;
   label: string;
   light?: boolean;
-  /** Made by the user. */
-  own?: boolean;
+  /** Listed with the user's own themes: those, and the one everyone starts with. */
+  custom?: boolean;
+  /** Its colors were changed and not saved. */
+  edited?: boolean;
   vars: Record<string, string>;
 }
 /** The colors a theme is made from; the rest follows from them. */
@@ -22,6 +24,8 @@ export interface ThemeColors {
 export interface OwnTheme {
   name: string;
   colors: ThemeColors;
+  /** The built-in theme it was made from, for the shades its colors do not say. */
+  base?: string;
 }
 
 /* ---------------------------------------------------------------- colors */
@@ -286,6 +290,7 @@ const THEMES: ThemePreset[] = [
     },
   },
 
+  { ...make('Default', { bars: '#1a1817', panel: '#252220', text: '#f5efe9', accent: '#ffb88a', fill: '#a86c4a', view: '#302c2a', part: '#a9b8c4' }), custom: true },
   make('Nord', { bars: '#272c36', panel: '#2e3440', text: '#eceff4', accent: '#88c0d0', fill: '#5e81ac', view: '#3b4252', part: '#a3be8c' }),
   make('Dracula', { bars: '#191a21', panel: '#282a36', text: '#f8f8f2', accent: '#ff79c6', fill: '#7d5bbe', view: '#2f3142', part: '#bd93f9' }),
   make('Gruvbox', { bars: '#1d2021', panel: '#282828', text: '#ebdbb2', accent: '#fabd2f', fill: '#af3a03', view: '#32302f', part: '#8ec07c' }),
@@ -319,8 +324,8 @@ const THEMES: ThemePreset[] = [
   make('Cherry Blossom', { light: true, bars: '#f6cbd5', panel: '#fff7f7', text: '#46303a', accent: '#c2476d', fill: '#5a8558', view: '#f8eaea', part: '#a8c5a0' }),
   make('Retro Beige', { light: true, bars: '#cdc3ab', panel: '#ece6d6', text: '#35312a', accent: '#a4452f', fill: '#4d6273', view: '#dfd8c5', part: '#a9b3a8' }),
 ];
-/** As the settings list them: the dark ones, then the light ones. The first is what everyone starts with. */
-export const THEME_PRESETS = [...THEMES.filter((t) => !t.light), ...THEMES.filter((t) => t.light)];
+/** The built-in themes as the settings list them. The first is what everyone starts with. */
+export const THEME_PRESETS = [...THEMES.filter((t) => t.custom), ...THEMES.filter((t) => !t.custom && !t.light), ...THEMES.filter((t) => t.light)];
 
 const NAMES = new Set(THEME_PRESETS.flatMap((p) => Object.keys(p.vars)));
 
@@ -329,17 +334,13 @@ const NAMES = new Set(THEME_PRESETS.flatMap((p) => Object.keys(p.vars)));
 /** What the settings say about colors. */
 export interface ThemeChoice {
   theme: string;
-  /** Colors that replace those of the theme; empty for its own. */
-  accent: string;
-  viewColor: string;
-  partColor: string;
-  /** The theme being made; nothing before the first try. */
-  custom: OwnTheme | null;
+  /** Theme id -> its colors, where they were changed and not saved. The themes themselves stay as they are. */
+  edited: Record<string, ThemeColors>;
   saved: OwnTheme[];
 }
 export const savedId = (name: string) => `my:${name}`;
 /** The colors a theme could have been made from. */
-export const colorsOf = (vars: Record<string, string>): ThemeColors => ({
+export const colorsOf = ({ vars }: ThemePreset): ThemeColors => ({
   bars: vars['--ss-bg-topbar'],
   panel: vars['--ss-bg-panel'],
   text: vars['--ss-text-primary'] ?? '#ffffff',
@@ -348,33 +349,40 @@ export const colorsOf = (vars: Record<string, string>): ThemeColors => ({
   view: vars['--ss-viewport-bg'],
   part: vars['--ss-part-default'],
 });
-/** Dark letters on something lighter make a light theme. */
-const own = (id: string, label: string, colors: ThemeColors): ThemePreset => ({ ...make(label, { ...colors, light: glow(colors.panel) > glow(colors.text) }), id, own: true });
-/** Every theme there is to choose: the user's own, the dark ones, the light ones. */
-export const themesOf = ({ custom, saved }: ThemeChoice): ThemePreset[] => [
-  own('custom', custom?.name ? `Unsaved: ${custom.name}` : 'Custom theme', custom?.colors ?? colorsOf(THEME_PRESETS[0].vars)),
-  ...saved.map((t) => own(savedId(t.name), t.name, t.colors)),
-  ...THEME_PRESETS,
-];
-export const themeOf = (s: ThemeChoice): ThemePreset => themesOf(s).find((t) => t.id === s.theme) ?? THEME_PRESETS[0];
-/** What the user chose, with the colors they replaced. */
-export function varsOf(s: ThemeChoice): Record<string, string> {
-  const { vars, light } = themeOf(s);
-  return {
-    ...vars,
-    ...(s.accent ? accentVars(s.accent, vars['--ss-bg-panel'], light) : {}),
-    ...(s.viewColor ? { '--ss-viewport-bg': s.viewColor } : {}),
-    ...(s.partColor ? { '--ss-part-default': s.partColor } : {}),
-  };
+/** A theme from its colors. What they have in common with those of `base` looks exactly as it does there. */
+function build(colors: ThemeColors, base?: ThemePreset): Pick<ThemePreset, 'light' | 'vars'> {
+  // Dark letters on something lighter make a light theme.
+  const light = glow(colors.panel) > glow(colors.text);
+  const { vars } = make('', { ...colors, light });
+  if (!base || Boolean(base.light) !== light) return { light, vars };
+  const was = make('', { ...colorsOf(base), light }).vars;
+  return { light, vars: { ...base.vars, ...Object.fromEntries(Object.entries(vars).filter(([k, v]) => v !== was[k])) } };
 }
+const preset = (id?: string) => THEME_PRESETS.find((t) => t.id === id);
+/** The colors a theme has without the changes that were not saved. */
+export const keptColors = (s: ThemeChoice, id: string): ThemeColors => s.saved.find((t) => savedId(t.name) === id)?.colors ?? colorsOf(preset(id) ?? THEME_PRESETS[0]);
+/** Every theme there is to choose, as it looks with the changes made to it. */
+export function themesOf({ edited, saved }: ThemeChoice): ThemePreset[] {
+  const own = saved.map((t) => ({ id: savedId(t.name), label: t.name, custom: true, ...build(edited[savedId(t.name)] ?? t.colors, preset(t.base)), edited: savedId(t.name) in edited }));
+  const [first, ...rest] = THEME_PRESETS.map((t) => (edited[t.id] ? { ...t, ...build(edited[t.id], t), edited: true } : t));
+  return [first, ...own, ...rest];
+}
+export const themeOf = (s: ThemeChoice): ThemePreset => themesOf(s).find((t) => t.id === s.theme) ?? THEME_PRESETS[0];
+/** `name`, or with a number behind it if there is a theme called that. */
+export function freeName(name: string, saved: OwnTheme[]): string {
+  let free = name;
+  for (let i = 2; builtIn(free) || saved.some((t) => t.name === free); i++) free = `${name} ${i}`;
+  return free;
+}
+export const builtIn = (name: string) => THEME_PRESETS.some((t) => t.label.toLowerCase() === name.toLowerCase());
 export const hardToRead = ({ text, panel, bars }: ThemeColors) => contrast(text, panel) < 3 || contrast(text, bars) < 3;
 
 /** Drawn over the 3D view, so these follow its background and not the panels. */
 const OVER_VIEW = ['--ss-ink', '--ss-ink-paper', '--ss-hot', '--ss-handle', '--ss-handle-edge'];
 /** Colors the page and returns what it used. `light` is about the 3D view. */
 export function applyTheme(s: ThemeChoice): { vars: Record<string, string>; light: boolean } {
-  const vars = varsOf(s);
-  const { light: page } = themeOf(s);
+  const { light: page, vars: own } = themeOf(s);
+  const vars = { ...own };
   const view = vars['--ss-viewport-bg'];
   const light = glow(view) > 0.2;
   if (light !== Boolean(page)) {

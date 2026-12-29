@@ -36,6 +36,9 @@ test('parts in any orientation are laid flat onto sheets as copies', async () =>
   const model = await parts();
   model.slice(0, 3).forEach((b) => near(thicknessOf(b), 6, 1e-6));
   near(layFlat(model[3], 6), 20, 1e-6);
+  // A face picked to lie down does.
+  const [, , up] = layFlat(model[0], 6).turn;
+  layFlat(model[0], 6, { down: up }).turn[2].forEach((x, k) => near(x, -up[k], 1e-9));
   const items = model.slice(0, 3).map((b) => ({ name: b.name, volume: b.volume, flat: layFlat(b, 6), count: 3 })).map((x) => ({ ...x, segs: x.flat.segs }));
   const sheet = { width: 260, length: 300, gap: 5, edge: 10 };
   const places = nest(items, sheet, 4);

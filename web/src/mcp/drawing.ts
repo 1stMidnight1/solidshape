@@ -305,7 +305,7 @@ async function step(o: Edit): Promise<string | void> {
       await run('selection.delete', { items: need(o.ids ?? (o.id ? [o.id] : null), 'the ids of what goes').map((object) => ({ type: 'drawing', drawing: d.id, object })), contents: 'delete' });
       return;
     case 'add_sheet': {
-      const texts = Object.fromEntries(sheet.cells.filter((c) => c.own && c.text).map((c) => [c.name, c.text]));
+      const texts = Object.fromEntries(sheet.cells.filter((c) => c.own).map((c) => [c.name, c.text]));
       const { result } = await run('drawing.sheet.add', { after: d.sheet, orientation: sheet.size[0] >= sheet.size[1] ? 'landscape' : 'portrait', ...(Object.keys(texts).length ? { title_block_overrides: texts } : {}) });
       take((await api.drawingSheet(result.sheet)).state);
       if (o.name || o.size || o.scale || o.title_block || o.landscape != null) await sheetChange(o, result.sheet);

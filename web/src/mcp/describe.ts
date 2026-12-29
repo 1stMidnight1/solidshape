@@ -19,8 +19,8 @@ export function boxOf(b: BodySnapshot): [number[], number[]] | null {
   const { box } = bodyModel(b);
   return box.isEmpty() ? null : [[box.min.x, -box.max.z, box.min.y], [box.max.x, -box.min.z, box.max.y]];
 }
-const sizeOf = (b: BodySnapshot) => {
-  const k = boxOf(b);
+const sizeOf = (b: BodySnapshot | undefined) => {
+  const k = b && boxOf(b);
   return k ? `box ${at(k[0])} to ${at(k[1])}` : '';
 };
 export function partLine(b: BodySnapshot): string {
@@ -86,7 +86,7 @@ export function overview(s: AppState): string {
     section('Parts', s.bodies.filter((b) => b.instance == null).map((b) => `${partLine(b)}${own.some(([k]) => k === b.name) ? `, ${Object.entries(s.props[b.name]).filter(([, v]) => v !== '' && v != null && v !== false).map(([k, v]) => `${k}: ${v}`).join(', ')}` : ''}`)),
     s.isolated ? `\nShown alone: ${s.isolated.join(', ')}` : '',
     section('Composite parts', s.composites.map((c) => `${c.name} — ${c.closed ? 'closed' : 'open'}, of ${c.bodies.join(', ')}`)),
-    s.assembly ? section('Instances', s.assembly.instances.map((i) => `#${i.id} ${i.name} — ${i.grounded ? 'fixed' : i.free ? `moves in ${i.free} ways` : 'held by joints'}${i.source ? `, from ${s.tabs.find((t) => t.key === i.source)?.name ?? '?'}` : ''}, parts: ${i.bodies.join(', ')}`)) : '',
+    s.assembly ? section('Instances', s.assembly.instances.map((i) => `#${i.id} ${i.name} — ${i.grounded ? 'fixed' : i.free ? `moves in ${i.free} way${i.free > 1 ? 's' : ''}` : 'held by joints'}${i.source ? `, from ${s.tabs.find((t) => t.key === i.source)?.name ?? '?'}` : ''}, parts: ${i.bodies.map((n) => `${n} (${sizeOf(s.bodies.find((b) => b.name === n))})`).join(', ')}`)) : '',
     s.assembly ? section('Joints', s.assembly.joints.map((j) => jointLine(j, s))) : '',
     s.assembly?.links.length ? section('Relations', s.assembly.links.map((l) => `#${l.index} ${s.assembly!.joints.find((j) => j.id === l.a)?.name} drives ${s.assembly!.joints.find((j) => j.id === l.b)?.name}, ratio ${round(l.ratio, 5)}`)) : '',
     section('Variables', variablesOf(s).map((p) => variableLine(p, s))),
@@ -130,7 +130,7 @@ export function changes(was: AppState, now: AppState): string {
   for (const v of vars) if (!had.includes(v)) out.push(`Variable ${v}`);
   for (const p of variablesOf(was)) if (!now.params.some((x) => x.name === p.name)) out.push(`Gone: #${p.name}`);
   if (now.assembly || was.assembly) {
-    const lines = (s: AppState) => new Map([...(s.assembly?.instances ?? []).map((i) => [`i${i.id}`, `#${i.id} ${i.name}${i.grounded ? ', fixed' : `, moves in ${i.free} ways`}`] as const), ...(s.assembly?.joints ?? []).map((j) => [`j${j.id}`, jointLine(j, s)] as const)]);
+    const lines = (s: AppState) => new Map([...(s.assembly?.instances ?? []).map((i) => [`i${i.id}`, `#${i.id} ${i.name}${i.grounded ? ', fixed' : i.free ? `, moves in ${i.free} way${i.free > 1 ? 's' : ''}` : ', held by joints'}`] as const), ...(s.assembly?.joints ?? []).map((j) => [`j${j.id}`, jointLine(j, s)] as const)]);
     const [a, b] = [lines(was), lines(now)];
     for (const [k, l] of b) if (a.get(k) !== l) out.push(`${a.has(k) ? 'Now' : 'New'}: ${l}`);
     for (const [k, l] of a) if (!b.has(k)) out.push(`Gone: ${l}`);

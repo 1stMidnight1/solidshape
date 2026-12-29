@@ -101,7 +101,15 @@ export async function gist(file) {
 export async function writeWhole(to, data) {
   const part = `${to}.part`;
   await fs.promises.writeFile(part, data);
-  await fs.promises.rename(part, to);
+  for (let tries = 0; ; tries++) {
+    try {
+      return await fs.promises.rename(part, to);
+    } catch (e) {
+      // Windows does not replace a file that is being read, by us or by a virus scanner.
+      if (tries > 20 || !/^(EPERM|EACCES|EBUSY)$/.test(e.code)) throw e;
+      await new Promise((r) => setTimeout(r, 10 * (tries + 1)));
+    }
+  }
 }
 
 function pack(entries, data) {

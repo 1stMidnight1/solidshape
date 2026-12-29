@@ -4,6 +4,7 @@ import type { SelectionItem } from '../types';
 import { DialogFrame, SelectBox } from './FeatureDialog';
 
 interface SketchDialogProps {
+  note: string | null;
   name: string;
   /** Null while the sketch still waits for a plane. */
   plane: SelectionItem | null;
@@ -25,8 +26,8 @@ interface SketchDialogProps {
   editing?: boolean;
 }
 
-export const SketchDialog: React.FC<SketchDialogProps> = ({ name, plane, showConstraints, onShowConstraints, showExpressions, onShowExpressions, final, onFinal, onAccept, onCancel, onRename, onClearPlane, onInspect, editing }) => (
-  <DialogFrame title={name} invalid={!plane} canAccept={Boolean(plane)} onAccept={onAccept} onCancel={onCancel} onRename={onRename}
+export const SketchDialog: React.FC<SketchDialogProps> = ({ name, plane, showConstraints, onShowConstraints, showExpressions, onShowExpressions, final, onFinal, onAccept, onCancel, onRename, onClearPlane, onInspect, editing, note }) => (
+  <DialogFrame title={name} note={note} invalid={!plane} canAccept={Boolean(plane)} onAccept={onAccept} onCancel={onCancel} onRename={onRename}
     footer={
       <>
         <span className="spacer" />

@@ -18,7 +18,7 @@ export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
-  for (const s of [proc.stdout, proc.stderr]) s.on('data', (d) => (log = (log + d).slice(-20000)));
+  for (const s of [proc.stdout, proc.stderr]) s.on('data', (d) => (log = (log + d).slice(-400000)));
   for (let i = 0; ; i++) {
     if (await fetch(`${base}/api/health`).then((r) => r.ok, () => false)) break;
     if (i > 200 || proc.exitCode != null) throw new Error(`The server did not start:\n${log}`);

@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { steady } from '../steady';
+import { OnFeature } from '../account/Presence';
 import { Icon } from '../icons';
 import { FEATURES } from '../features/defs';
 import type { BodySnapshot, CompositePart, ConfigTable, FolderItem, SelectionItem, TimelineItem } from '../types';
@@ -8,6 +9,8 @@ import { ORIGIN_ITEM, planeItem } from '../viewer/pick';
 
 type Row = Pick<BodySnapshot, 'name' | 'visible' | 'volumeMm3'>;
 interface LeftPanelProps {
+  /** Key of the tab. */
+  tab: string;
   width: number;
   collapsed: boolean;
   onWidthChange: (w: number) => void;
@@ -376,6 +379,7 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
             {loose ? <i className="loose" /> : null}
           </span>
           {nameCell(`f${t.id}`, active ? p.active!.name : t.name, (n) => p.onRenameFeature(t, n))}
+          <OnFeature id={t.id} tab={p.tab} />
           {isSketch(t) || isPlane(t) || isCurve(t) ? eye(!t.hidden, t.name, () => (isPlane(t) ? p.onTogglePlane(t.name) : p.onToggleSketch(t.id))) : null}
         </div>
         {barAfter === t.pos && showBar ? bar : null}

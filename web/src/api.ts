@@ -1,9 +1,10 @@
 import { docId, gate } from './library';
 import { readMesh } from './mesh';
+import { setPresent, type Open, type Present } from './present';
 import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, TabItem, Vec2 } from './types';
 
 /** Names this window to the server, which then sends only what the window does not have yet. */
-const BROWSER = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+export const BROWSER = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 /** Requests about the document go to the process that has it open; a few are for the host. */
 const at = (url: string) => (/^\/api\/prefs\b/.test(url) ? url : `/d/${docId()}${url}`);
@@ -62,12 +63,34 @@ async function unpack(msg: any): Promise<any> {
 /** Shows a state the server sent, set with the connection. */
 let deliver: ((state: AppState) => void) | null = null;
 
+/** The tab this window is at: a change meant for it must not land in another one. After a reload the window goes back there. */
+let tabId = '';
+const PLACE = () => `solidshape.tab.${docId()}`;
+function noteTab({ activeTabId, tabs }: AppState) {
+  tabId = activeTabId;
+  try {
+    sessionStorage.setItem(PLACE(), tabs.find((t) => t.id === tabId)?.key ?? '');
+  } catch {
+    // Private windows keep nothing.
+  }
+}
+const lastTab = () => {
+  try {
+    return sessionStorage.getItem(PLACE()) ?? '';
+  } catch {
+    return '';
+  }
+};
+/** Somebody else draws in the sketch that is open: here it looks like any other, and `watched` tells of it. */
+const seen = (state: AppState): AppState => (state.activeSketch == null || !state.drawers?.length || state.drawers.includes(BROWSER) ? state : { ...state, watched: state.activeSketch, activeSketch: null, activeSketchDetail: null });
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(at(url), {
     ...init,
     headers: {
       'Content-Type': 'application/json',
       'X-Browser': BROWSER,
+      ...(init?.method === 'POST' && !/^\/api\/(tabs|history)/.test(url) ? { 'X-Tab': tabId } : {}),
       ...(init?.headers || {}),
     },
   });
@@ -77,6 +100,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   if (!answer && res.ok) throw new Error('The answer of the server was cut off.');
   const data = await unpack(answer ?? {});
   if (!res.ok) throw Object.assign(new Error(data?.error || `Request failed (${res.status})`), { status: res.status });
+  if (data.state) data.state = seen(data.state);
   // Other windows hear of a change by themselves; the one that made it gets it here.
   if (data.state && init?.method === 'POST') deliver?.(data.state);
   return data as T;
@@ -271,12 +295,31 @@ interface Prefs {
 interface ServerMessage {
   type: string;
   text?: string;
+  /** `doc`: what changed about the document at another tab. */
+  tabs?: TabItem[];
+  name?: string;
+  path?: string | null;
+  outside?: AppState['doc']['outside'];
+  /** `present` */
+  people?: Array<{ window: string; id: string; name: string; picture: number | null; tab: string | null; open: Open | null }>;
 }
 const listeners = new Set<(m: ServerMessage) => void>();
 export function onServer(fn: (m: ServerMessage) => void): () => void {
   listeners.add(fn);
   return () => void listeners.delete(fn);
 }
+
+let line: WebSocket | null = null;
+let opened: Open | null = null;
+const say = (what: object) => line?.readyState === 1 && line.send(JSON.stringify(what));
+/** Tells the others which dialog is open here. */
+export function sayOpen(open: Open | null) {
+  if (JSON.stringify(open) === JSON.stringify(opened)) return;
+  opened = open;
+  say({ type: 'open', open });
+}
+/** Draws along in the sketch somebody else has open. */
+export const joinSketch = () => say({ type: 'join' });
 
 export function connectWebSocket(
   onState: (state: AppState) => void,
@@ -285,18 +328,23 @@ export function connectWebSocket(
   let ws: WebSocket | null = null;
   let closed = false;
   let timer: number | undefined;
-  deliver = onState;
+  deliver = (state) => (noteTab(state), onState(state));
 
   const connect = () => {
     if (closed) return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${window.location.host}${at('/ws')}?browser=${BROWSER}`);
+    ws = new WebSocket(`${proto}//${window.location.host}${at('/ws')}?browser=${BROWSER}&tab=${encodeURIComponent(lastTab())}`);
+    line = ws;
     ws.binaryType = 'arraybuffer';
-    ws.onopen = () => onStatus(true);
+    ws.onopen = () => {
+      onStatus(true);
+      if (opened) say({ type: 'open', open: opened });
+    };
     ws.onmessage = async (ev) => {
       try {
         const msg = await unpack(open(ev.data));
-        if (msg.type === 'state' && msg.state) onState(msg.state);
+        if (msg.type === 'state' && msg.state) deliver?.(seen(msg.state));
+        else if (msg.type === 'present') setPresent((msg.people as NonNullable<ServerMessage['people']>).map(({ name, ...p }): Present => ({ ...p, name, display: name })));
         else if (msg.type === 'signin') gate.out();
         else {
           // It would only be told the same again.

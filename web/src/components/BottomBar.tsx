@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { steady } from '../steady';
 import { Icon } from '../icons';
+import { AtTab } from '../account/Presence';
 import type { MenuEntry, TabItem } from '../types';
 
 export const TAB_ICONS: Record<TabItem['type'], string> = { 'part-studio': 'part', assembly: 'assembly', 'variable-studio': 'variable', drawing: 'drawing' };
@@ -131,6 +132,7 @@ const BottomBarView: React.FC<BottomBarProps> = ({
           ) : (
             <span title={tab.name}>{tab.name}</span>
           )}
+          <AtTab tab={tab.key} />
         </button>
       ))}
     </footer>

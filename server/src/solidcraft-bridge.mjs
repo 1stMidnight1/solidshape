@@ -26,6 +26,9 @@ const DEFAULT_CLI_CANDIDATES = [
   path.resolve(import.meta.dirname, '../../bin/solidcraft-cli'),
 ].filter(Boolean);
 
+/** For whoever still wants something from an engine that was put away with its tab. */
+export const GONE = Object.assign(new Error('This tab was changed in the meantime. Try again.'), { status: 409 });
+
 /** Commands that change nothing. Their answers hold until the next one that does. */
 const READ = /^(document\.(inspect|revision)|parameters\.list|appearance\.(list|library)|timeline\.(inspect|dependents)|model\.(mesh|edges|faces|threads|body_features)|sketch\.inspect|material\.list|assembly\.mass_properties|inspect\.(measure|isocurve)|engine\.\w+|(sketch|sheet)\.export_dxf|file\.(export|export_face_dxf|save_mesh|save_as)|canvas\.list|config\.table|component\.(list|links)|joint\.list|assembly\.bom|inspect\.interference|drawing\.(inspect|list|check|template\.list|view\.inspect|dimension\.inspect|note\.inspect|view\.projection_for|export))$/;
 /** Of those, the ones that are not worth remembering or write a file. */
@@ -62,9 +65,11 @@ export class SolidCraftBridge {
     /** The engine went away by itself; `onLost` brings its document back before anything else runs. */
     this.lost = false;
     this.onLost = null;
+    this.closed = false;
   }
 
   async start() {
+    if (this.closed) throw GONE;
     if (this.proc && !this.proc.killed) return;
     if (!this.cliPath || !fs.existsSync(this.cliPath)) {
       throw new Error(`solidcraft-cli not found at ${this.cliPath}`);
@@ -360,6 +365,9 @@ export class SolidCraftBridge {
   }
 
   async close() {
+    this.closed = true;
+    for (const entry of this.pending.values()) entry.reject(GONE);
+    this.pending.clear();
     if (this.proc) {
       this.proc.closing = true;
       this.proc.kill();

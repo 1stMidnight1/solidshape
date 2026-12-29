@@ -59,7 +59,7 @@ import type {
   TabItem,
   Look,
 } from './types';
-import { bodyItem, bodyModel, findEdge, findFace, ownerFeature } from './viewer/bodyModel';
+import { bodyItem, bodyModel, findEdge, findFace, noteSteps, ownerFeature } from './viewer/bodyModel';
 import { LENGTHS, show } from './viewer/measure';
 import { ViewCube } from './viewer/ViewCube';
 import { Viewport, type GhostDraw, type ViewportHandle } from './viewer/Viewport';
@@ -460,6 +460,7 @@ export const App: React.FC = () => {
 
   setLength(state.doc.units);
   const inSketch = state.activeSketch != null;
+  useMemo(() => noteSteps(state.timeline), [state.timeline]);
   const sketchItem = state.timeline.find((t) => t.id === state.activeSketch) ?? null;
   /** The view a sketch was opened in, to go back to when it is no longer to be turned. */
   const unturned = useRef<CameraRig['pose'] | null>(null);

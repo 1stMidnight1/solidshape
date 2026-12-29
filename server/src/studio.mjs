@@ -425,6 +425,7 @@ async function writeDocument(target, older = false, whole = false) {
   const studios = files.map(({ copy, ...s }) => s);
   const revision = await writeStudio(target, { id: metaState.docId, ui: packTabMeta(tm()), studios }, older, whole);
   activeTab().savedRevision = revision;
+  metaState.fileTab = activeTab();
   // Tabs that were renamed or deleted leave no files behind.
   for (const f of metaState.files) if (!taken.has(f.toLowerCase())) fs.rmSync(path.join(folder, f), { force: true });
   metaState.files = studios.map((s) => s.file).filter(Boolean);
@@ -510,6 +511,7 @@ async function openDocument(filePath) {
   metaState.currentFilePath = filePath;
   metaState.displayName = path.basename(filePath, path.extname(filePath));
   metaState.fileTime = stamp0;
+  metaState.fileTab = activeTab();
   metaState.files = studios.map((s) => s.file && path.basename(s.file)).filter(Boolean);
   metaState.outside = null;
   if (isDrawing()) await openDrawing(desk.bridge);
@@ -1151,8 +1153,11 @@ async function takeLead(d) {
   leading = d;
   // What is not in the file yet gets a file next to it when the document is saved. The rest has to get out of there.
   if (!metaState.tabs.includes(tab) || tab.unsaved || isChanged(tab, { revision: bridge.revision })) return;
+  // The file still holds another tab if nothing was saved while this one was open. This one is where it was then.
+  if (metaState.fileTab !== tab && tab.filePath && fs.existsSync(tab.filePath)) return;
   const file = metaState.currentFilePath;
   try {
+    if (metaState.fileTab !== tab) throw new Error('not in the file');
     if (!file || stampOf(file) !== metaState.fileTime) throw new Error('not the file it was');
     const snap = tabSnapshotPath(tab.id);
     await writeWithOwn(file, snap, { ui: packTabMeta(tab.meta) });

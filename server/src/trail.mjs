@@ -38,12 +38,20 @@ export class Trail {
     let by = whole ? whole.undo - (this.depth ?? NaN) : NaN;
     // The engine keeps 200 steps and drops the first for each new one. That there was one shows in the design.
     if (!travels && by === 0 && whole.undo >= 200) by = before && print(before) !== print(whole) ? 1 : 0;
+    // A change that is no undo step leaves the others as they are.
+    else if (!travels && by === 0 && before && before.undo === whole.undo && before.redo === whole.redo) return void this.steps.delete(this.at);
     if (!(travels ? by : by > 0)) this.forget();
     else {
       this.at += by;
       if (!travels) for (const k of this.steps.keys()) if (k >= this.at) this.steps.delete(k);
     }
     this.depth = whole?.undo ?? null;
+  }
+
+  /** Called instead of it when the engine refused. Steps are counted on, but near the most it keeps that would not be certain. */
+  refused() {
+    if (this.depth == null || this.depth > 190) this.forget();
+    else this.steps.delete(this.at);
   }
 
   /** The answers that hold again. */

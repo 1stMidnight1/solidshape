@@ -50,6 +50,41 @@ test('what is remembered after a change is what the engine says', async () => {
     await run('parameters.change', { name: 'w', value: 9 });
     for (let i = 0; i < 9; i++) await run('edit.undo');
     for (let i = 0; i < 9; i++) await run('edit.redo');
+    // A cut that no longer reaches its part does not count for it, nor does what was cut from it with one.
+    await box('G', [100, 0, 0], [10, 10, 10], 'new_body', { body_name: 'Block' });
+    await box('H', [105, 0, 0], [2, 10, 5], 'cut', { participants: ['Block'] });
+    await box('Tool', [100, 0, 0], [2, 2, 10], 'new_body', { body_name: 'Tool' });
+    const { feature: taken } = await run('solid.combine', { target: 'Block', tools: ['Tool'], operation: 'cut' });
+    /** What the engine is asked for a change. */
+    const asks = async (command, params) => {
+      const asked = [];
+      const { call } = br;
+      br.call = (...a) => (asked.push(a[0]), call.apply(br, a));
+      await br.run([[command, params]], { also: ALL }).finally(() => (br.call = call));
+      for (const q of ALL) assert.deepEqual(plain(q, (await br.ask([q]))[0]), plain(q, await br.call(...q)), q[0]);
+      return asked;
+    };
+    const size = (feature, set) => asks('timeline.edit', { feature, set });
+    assert.ok(!(await size('H', { width: '9' })).includes('model.body_features'));
+    assert.ok(!(await size('Tool', { length: '3' })).includes('model.body_features'));
+    assert.ok((await size('H', { corner: [105, 50, 0] })).includes('model.body_features'));
+    await size('H', { corner: [105, 0, 0] });
+    await size('Tool', { corner: [100, 50, 0] });
+    await size('Tool', { corner: [100, 0, 0] });
+    await size('G', { length: '6' });
+    await size('G', { length: '10' });
+    // Sizes that are mere numbers are known. What others are worked out from is not.
+    await run('timeline.edit', { feature: 'F', set: { 'extent.distance': '5' } });
+    await run('timeline.edit', { feature: 'H', set: { height: 'w' } });
+    await run('parameters.change', { name: 'w', value: 8 });
+    await size('H', { height: '4' });
+    await size('G', { height: '25.4 mm' });
+    await size('G', { height: '1 cm' });
+    await run('timeline.suppress', { features: [taken], suppressed: true });
+    // What the engine refuses is no undo step, and those before it hold.
+    await assert.rejects(size('G', { height: '-1 +' }));
+    await br.ask(ALL);
+    assert.deepEqual(await asks('edit.undo', {}), ['edit.undo', 'document.inspect']);
     // Undo reached what it knew, and only the design itself was asked for.
     let asked = 0;
     const { call } = br;

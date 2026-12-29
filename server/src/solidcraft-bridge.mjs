@@ -11,6 +11,7 @@ const PARTLY = /^((solid|surface|sheet|sketch)\.|timeline\.(add|edit|redefine|re
 /** The question about every feature. */
 const FEATURES = ['timeline.inspect', { features: 'all' }];
 const MAKERS = ['model.body_features', {}];
+const SIZES = ['parameters.list', {}];
 const keyOf = ([command, params = {}]) => command + JSON.stringify(params);
 
 /** Features that are not as they were: id -> whether more than the name is new. */
@@ -19,7 +20,7 @@ function changedIn(before, now) {
   const changed = new Map();
   for (const t of now.timeline) {
     const o = was.get(t.id);
-    const more = !o || o.ms !== t.ms || o.suppressed !== t.suppressed || o.rolled_back !== t.rolled_back || JSON.stringify([o.error, o.warning]) !== JSON.stringify([t.error, t.warning]);
+    const more = !o || o.type !== t.type || o.ms !== t.ms || o.suppressed !== t.suppressed || o.rolled_back !== t.rolled_back || JSON.stringify([o.error, o.warning]) !== JSON.stringify([t.error, t.warning]);
     if (more || o.name !== t.name) changed.set(t.id, more);
   }
   return changed;
@@ -30,19 +31,112 @@ function renamedParts(before, now, changed) {
   const names = new Set(now.bodies.map((b) => b.name));
   return before.bodies.some((b) => !names.has(b.name)) || now.bodies.some((b) => was.get(b.name) !== b.feature && !changed.has(b.feature));
 }
-/** Part -> features after a change, from those before it; null when it takes the engine to tell. `made` is what a new feature says of itself. */
-function makersAfter(old, before, now, changed, made) {
-  if (!old) return null;
+/** A size that is a mere number of millimetres. */
+const plain = (expression) => (/^-?\d+(\.\d+)?( ?mm)?$/.test(expression) ? parseFloat(expression) : null);
+/**
+ * The list of sizes after a change to features, from the one before; null when it takes the engine to tell. It does as soon as
+ * a size is worked out from others, or measured. `defs` are the changed features as they were and as they are.
+ */
+function sizesAfter(old, before, now, changed, defs) {
+  if (!old || now.units !== 'mm' || JSON.stringify(before.params) !== JSON.stringify(now.params) || before.timeline.some((t, i) => now.timeline[i]?.id !== t.id)) return null;
   const line = new Map(now.timeline.map((t) => [t.id, t]));
-  const built = [...changed].filter(([id, more]) => more && line.get(id).type !== 'SketchFeature').map(([id]) => id);
+  if (Object.keys(old).some((k) => !['parameters', 'cycles', 'count'].includes(k) || (k === 'cycles' && old.cycles?.length))) return null;
+  const rows = new Map(old.parameters.map((p) => [p.name, p]));
+  const fresh = [];
+  for (const [id] of changed) {
+    const [was, is] = defs.get(id) ?? [];
+    if (!is || line.get(id).type === 'Sketch' || line.get(id).name !== (was?.name ?? is.name) || !is.inputs) return null;
+    if (was && (was.inputs.length !== is.inputs.length || was.inputs.some((x, i) => x.param !== is.inputs[i].param || x.label !== is.inputs[i].label || x.unit !== is.inputs[i].unit))) return null;
+    for (const [i, x] of is.inputs.entries()) {
+      if (was?.inputs[i].expression === x.expression) continue;
+      const row = was ? rows.get(x.param) : { comment: '', display_value: 0, error: null, expression: '', favorite: false, feature: is.name, input: x.label, name: x.param, source: 'feature', unit: x.unit, used_by: [], uses: [], value: 0 };
+      const value = plain(x.expression);
+      if (!row || value == null || x.unit !== 'mm' || (was && (plain(was.inputs[i].expression) == null || row.used_by?.length || row.uses?.length || row.error)) || (!was && rows.has(x.param))) return null;
+      const next = { ...row, expression: x.expression, value, display_value: value };
+      if (was) rows.set(x.param, next);
+      else fresh.push(next);
+    }
+  }
+  // Measured sizes follow the shape of whatever was built again.
+  if (old.parameters.some((p) => p.source === 'driven')) return null;
+  const parameters = [...rows.values(), ...fresh];
+  return { ...old, count: parameters.length, parameters };
+}
+/** The parts a feature names as those it makes or works on; null when that takes the engine to tell. */
+function namesOf(type, def) {
+  if (/^(Fillet|Chamfer|Shell)Feature$/.test(type)) return def?.body ? [def.body] : null;
+  if (type === 'CombineFeature') return def?.target ? [def.target] : null;
+  if (!/^(Box|Cylinder|Cone|Extrude|Revolve)Feature$/.test(type)) return null;
+  // Of several parts, one that is no longer reached would not show.
+  const names = def?.operation === 'new_body' ? def.body_names : (def?.participants ?? def?.targets);
+  return names?.length && (def.operation === 'new_body' || names.length === 1) ? names : null;
+}
+/** For a design: (feature, parts it names) -> those parts, and the ones that took them in later. */
+function takenIn(design, all) {
+  const place = new Map(design.timeline.map((t, i) => [t.id, i]));
+  const joins = design.timeline.filter((t) => t.type === 'CombineFeature' && !t.suppressed && !t.rolled_back && !t.error).map((t) => [place.get(t.id), all.get(t.id)?.definition]);
+  return (id, names) => {
+    const parts = new Set(names);
+    for (const [at, d] of joins)
+      if (at > place.get(id) && d?.tools?.some((x) => parts.has(x))) {
+        if (!d.keep_tools) for (const x of d.tools) parts.delete(x);
+        parts.add(d.target);
+      }
+    return parts;
+  };
+}
+/**
+ * Whether the features that were built again belong to the same parts as before. They do when they belonged to those they name and
+ * to those that took these in, and name the same ones now. One that takes nothing away no longer counts for its part; the engine warns of that.
+ */
+function sameParts(old, before, now, built, defs, taken) {
+  const is = new Map(now.timeline.map((t) => [t.id, t]));
+  const was = new Map(before.timeline.map((t) => [t.id, t]));
+  return built.every((id) => {
+    const [o, t, [a, b] = []] = [was.get(id), is.get(id), defs.get(id)];
+    if (!o || !a || !b || o.type !== t.type || [o, t].some((x) => x.error || x.warning || x.suppressed || x.rolled_back)) return false;
+    const { operation, tools, keep_tools: keep } = b.definition ?? {};
+    const names = namesOf(t.type, b.definition);
+    if (!names || JSON.stringify([names, operation, tools, keep]) !== JSON.stringify([namesOf(o.type, a.definition), a.definition.operation, a.definition.tools, a.definition.keep_tools])) return false;
+    const parts = taken(id, names);
+    const on = old.bodies.filter((x) => x.features.some((f) => f.id === id)).map((x) => x.body);
+    return on.length === parts.size && on.every((x) => parts.has(x));
+  });
+}
+/**
+ * The engine at times counts a feature for a part it has nothing to do with, until it builds the design from there on again.
+ * Whether there is one from the first change on.
+ */
+function strays(old, before, now, changed, all, taken) {
+  const first = now.timeline.findIndex((t, i) => before.timeline[i]?.id !== t.id || changed.get(t.id));
+  if (first < 0) return false;
+  const later = new Set(now.timeline.slice(first + 1).map((t) => t.id));
+  return old.bodies.some((x) =>
+    x.features.some(({ id }) => {
+      if (!later.has(id)) return false;
+      const d = all.get(id)?.definition;
+      const names = d?.participants ?? d?.targets ?? (d?.target ? [d.target] : d?.body ? [d.body] : null);
+      return names && !names.includes(x.body) && !taken(id, names).has(x.body);
+    })
+  );
+}
+
+/** Part -> features after a change, from those before it; null when it takes the engine to tell. `made` is what a new feature says of itself. */
+function makersAfter(old, before, now, changed, made, defs, all) {
+  if (!old || !all) return null;
+  const line = new Map(now.timeline.map((t) => [t.id, t]));
+  const built = [...changed].filter(([id, more]) => more && line.get(id).type !== 'Sketch').map(([id]) => id);
   let list = old.bodies;
-  if (built.length) {
+  const taken = takenIn(now, all);
+  if (strays(old, before, now, changed, all, taken)) return null;
+  const same = defs && before.bodies.length === now.bodies.length && before.bodies.every((b, i) => b.name === now.bodies[i].name && b.feature === now.bodies[i].feature) && sameParts(old, before, now, built, defs, taken);
+  if (built.length && !same) {
     const { feature, created_bodies: created, changed_bodies: altered, removed_bodies: removed } = made ?? {};
     // A part that comes off another one may have the features of that one too.
     if (!created || !altered || removed?.length || (created.length && altered.length) || built.length !== 1 || built[0] !== feature || before.timeline.some((t) => t.id === feature)) return null;
     list = [...list.map((b) => (altered.includes(b.body) ? { ...b, features: [...b.features, { id: feature }] } : b)), ...created.map((body) => ({ body, features: [{ id: feature }] }))];
   }
-  if (before.timeline.some((t) => !line.has(t.id) && t.type !== 'SketchFeature')) return null;
+  if (before.timeline.some((t) => !line.has(t.id) && t.type !== 'Sketch')) return null;
   const names = new Set(now.bodies.map((b) => b.name));
   if (list.length !== now.bodies.length || !list.every((b) => names.has(b.body) && b.features.every((f) => line.has(f.id)))) return null;
   return { bodies: list.map((b) => ({ ...b, features: b.features.map(({ id }) => ({ id, name: line.get(id).name })) })) };
@@ -348,7 +442,7 @@ export class SolidCraftBridge {
         // What may be known already, or for the most part, is not asked before the design tells.
         const whole = also[0] === WHOLE;
         const partly = whole && !travels && before && this.size > SolidCraftBridge.many && steps.length === 1 && PARTLY.test(steps[0][0]);
-        const later = !whole ? [] : travels ? also.slice(1) : partly ? also.filter((q) => [FEATURES, MAKERS].some((k) => keyOf(k) === keyOf(q) && known.get(keyOf(k)))) : [];
+        const later = !whole ? [] : travels ? also.slice(1) : partly ? also.filter((q) => [FEATURES, MAKERS, SIZES].some((k) => keyOf(k) === keyOf(q) && known.get(keyOf(k)))) : [];
         const first = also.filter((q) => !later.includes(q));
         let looks;
         if (steps.length === 1 && this.single(1 + first.length)) {
@@ -393,7 +487,7 @@ export class SolidCraftBridge {
     } catch (e) {
       // What did not work may still have finished an open sketch.
       this.memo = new Map();
-      this.trail.forget();
+      this.trail.refused();
       if (!told) twin?.after(0);
       throw e;
     } finally {
@@ -404,27 +498,31 @@ export class SolidCraftBridge {
   /** Answers to the questions that waited for the design: from an earlier time it was like this, put together from those before, or asked. */
   async rest(questions, { known, before, now, travels, step, result }) {
     const have = new Map();
-    let some = null;
     if (travels) for (const [k, a] of this.trail.recall(now)) have.set(k, a);
     else {
       const changed = changedIn(before, now);
-      const makers = makersAfter(known.get(keyOf(MAKERS)), before, now, changed, /^(solid|surface|sheet)\./.test(step[0]) ? result : null);
-      if (makers) have.set(keyOf(MAKERS), makers);
       const named = [step[1]?.feature, step[1]?.sketch, before.active_sketch, now.active_sketch, result?.feature, ...(step[1]?.features || [])].map((f) => now.timeline.find((t) => t.id === f || t.name === f)?.id);
       const ids = [...new Set([...changed.keys(), ...named])].filter((id) => id != null);
-      if (ids.length < now.timeline.length / 2 && !renamedParts(before, now, changed)) some = ids;
+      const old = known.get(keyOf(FEATURES))?.features;
+      let defs = null;
+      let all;
+      if (old && ids.length < now.timeline.length / 2 && !renamedParts(before, now, changed)) {
+        const [answer] = await this.read([['timeline.inspect', { features: ids }]]);
+        all = new Map([...old, ...(answer?.features ?? [])].map((f) => [f.id, f]));
+        const features = now.timeline.map((t) => all.get(t.id));
+        if (answer && features.every(Boolean)) {
+          have.set(keyOf(FEATURES), { ...answer, features });
+          const was = new Map(old.map((f) => [f.id, f]));
+          defs = new Map(ids.map((id) => [id, [was.get(id), all.get(id)]]));
+        }
+      }
+      const makers = makersAfter(known.get(keyOf(MAKERS)), before, now, changed, /^(solid|surface|sheet)\./.test(step[0]) ? result : null, defs, all);
+      if (makers) have.set(keyOf(MAKERS), makers);
+      const sizes = defs && sizesAfter(known.get(keyOf(SIZES)), before, now, new Map(ids.map((id) => [id, true])), defs);
+      if (sizes) have.set(keyOf(SIZES), sizes);
     }
     const open = questions.filter((q) => !have.has(keyOf(q)));
-    const asked = await this.read(open.map((q) => (some && keyOf(q) === keyOf(FEATURES) ? ['timeline.inspect', { features: some }] : q)));
-    for (const [i, q] of open.entries()) {
-      let answer = asked[i];
-      if (some && answer && keyOf(q) === keyOf(FEATURES)) {
-        const all = new Map([...known.get(keyOf(FEATURES)).features, ...answer.features].map((f) => [f.id, f]));
-        const features = now.timeline.map((t) => all.get(t.id));
-        answer = features.every(Boolean) ? { ...answer, features } : (await this.read([FEATURES]))[0];
-      }
-      have.set(keyOf(q), answer);
-    }
+    if (open.length) for (const [i, a] of (await this.read(open)).entries()) have.set(keyOf(open[i]), a);
     return questions.map((q) => [q, have.get(keyOf(q)) ?? null]);
   }
 

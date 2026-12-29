@@ -199,6 +199,8 @@ try {
   await until('the port to be free', async () => !(await answers()), 1);
   const fresh = !fs.existsSync(path.join(DATA, 'bin'));
   start();
+  // The first time the system checks the whole app, or translates it.
+  await until('the app to start', async () => (await pages()).length, 300);
   w = await look();
   if (fresh) {
     await until('the download', async () => /Downloading the CAD engine… [1-9]/.test(await page()), 120);

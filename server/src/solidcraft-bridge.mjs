@@ -155,6 +155,12 @@ const READ = /^(document\.(inspect|revision)|parameters\.list|appearance\.(list|
 /** Of those, the ones that are not worth remembering or write a file. */
 const ONCE = /^(file|sketch\.export|sheet|drawing\.(export|view\.projection_for))|isocurve/;
 
+/** Every engine that runs. By itself one would only notice after what it is doing that nobody is there anymore. */
+const engines = new Set();
+process.on('exit', () => {
+  for (const proc of engines) proc.kill('SIGKILL');
+});
+
 /**
  * Persistent stdio JSON-RPC bridge to `solidcraft-cli mcp --headless --structured`.
  * Keeps a single warm SolidCraft B-rep engine session per server instance.
@@ -235,7 +241,9 @@ export class SolidCraftBridge {
     });
 
     const proc = this.proc;
+    engines.add(proc);
     proc.on('exit', (code) => {
+      engines.delete(proc);
       if (proc.closing) return;
       this.ready = false;
       console.warn(`[Engine] exited with code ${code}${this.lastError ? `: ${this.lastError}` : ''}`);

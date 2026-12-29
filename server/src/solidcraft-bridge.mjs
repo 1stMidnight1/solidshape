@@ -366,8 +366,9 @@ export class SolidCraftBridge {
         const now = whole ? await looks[0] : null;
         this.trail.move(before, now, travels);
         const more = later.length && now && !failed ? this.rest(later, { known, before, now, travels, step: steps[0], result }) : [];
-        for (const [i, a] of (await Promise.all(looks)).entries()) answers.set(first[i], a);
-        for (const [q, a] of await more) answers.set(q, a);
+        const [firstly, lastly] = await Promise.all([Promise.all(looks), more]);
+        for (const [i, a] of firstly.entries()) answers.set(first[i], a);
+        for (const [q, a] of lastly) answers.set(q, a);
         // Asked for everything but the parameters: they are the same as before.
         if (whole && also.some(([c]) => c === 'sketch.inspect') && !also.some(([c]) => c === 'parameters.list') && known.get(PARAMETERS)) answers.set(['parameters.list', {}], known.get(PARAMETERS));
       } else {

@@ -11,9 +11,6 @@ const SPACING = [
   [60 * DAY, 60 * MINUTE],
   [Infinity, DAY],
 ];
-/** Documents that were never saved to a file are kept this long. */
-const LOOSE = 30 * DAY;
-
 const readJson = (file) => {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -72,11 +69,6 @@ export class History {
     }
   }
 
-  /** The document that was open last. */
-  last() {
-    return readJson(path.join(this.dir, 'open.json'))?.doc ?? null;
-  }
-
   /** One after the other, so that a line never gets ahead of the files it speaks of. */
   then(work) {
     const next = this.queue.then(work);
@@ -113,12 +105,6 @@ export class History {
   append(line) {
     return fs.promises.appendFile(path.join(this.folder(), 'log.jsonl'), `${JSON.stringify(line)}\n`);
   }
-  /** Marks this document as the one to open next time. */
-  async opened() {
-    await fs.promises.mkdir(this.dir, { recursive: true });
-    await writeWhole(path.join(this.dir, 'open.json'), JSON.stringify({ doc: this.doc }));
-  }
-
   /** A studio as it was in a line. The first documents had no keys yet. */
   studioIn(entry, { key, name }) {
     return entry.studios.find((s) => (s.key ? s.key === key : s.name === name));
@@ -206,21 +192,5 @@ export class History {
       this.have.delete(mark);
       await fs.promises.rm(this.file(mark), { force: true });
     }
-  }
-
-  /** Documents that have unsaved work, or no file at all. */
-  loose() {
-    const out = [];
-    let docs = [];
-    try {
-      docs = fs.readdirSync(this.dir, { withFileTypes: true }).filter((d) => d.isDirectory());
-    } catch {}
-    for (const d of docs) {
-      const now = readJson(path.join(this.dir, d.name, 'now.json'));
-      if (!now || d.name === this.doc || (now.path && !now.dirty)) continue;
-      if (!now.path && Date.now() - now.t > LOOSE) fs.rmSync(path.join(this.dir, d.name), { recursive: true, force: true });
-      else out.push({ doc: d.name, name: now.name, path: now.path, t: now.t });
-    }
-    return out.sort((a, b) => b.t - a.t);
   }
 }

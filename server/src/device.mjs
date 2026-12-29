@@ -7,10 +7,10 @@ const names = new Map();
 const TAILSCALE = process.platform === 'win32' ? 'C:\\Program Files\\Tailscale\\tailscale.exe' : 'tailscale';
 
 const plain = (ip) => String(ip || '').trim().replace(/^::ffff:/, '');
-const own = (ip) => ip === '127.0.0.1' || ip === '::1' || Object.values(os.networkInterfaces()).some((list) => list.some((i) => i.address === ip));
+export const own = (ip) => ip === '127.0.0.1' || ip === '::1' || Object.values(os.networkInterfaces()).some((list) => list.some((i) => i.address === ip));
 
 /** The address a request really comes from; only a proxy on this computer, like `tailscale serve`, is believed. */
-function addressOf(req) {
+export function addressOf(req) {
   const ip = plain(req.socket.remoteAddress);
   const sent = plain(String(req.headers['x-forwarded-for'] || '').split(',')[0]);
   return own(ip) && net.isIP(sent) ? sent : ip;

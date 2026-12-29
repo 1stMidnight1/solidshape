@@ -12,6 +12,8 @@ import { frame, packMesh } from './pack.mjs';
 let last = Date.now();
 /** Numbers that go up, also from one start of the server to the next. */
 export const nextId = () => (last += 1);
+/** For a process that waited: its numbers must lie above those of the one that had the document before. */
+export const renumber = () => (last = Math.max(last, Date.now()));
 
 /** Something large that is written once and sent once. In JSON it is only its number. The triangles of a part come as `mesh` (see pack.mjs). */
 export class Shape {

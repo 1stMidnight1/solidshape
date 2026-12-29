@@ -1,3 +1,7 @@
+/**
+ * One open document. The front server (server.mjs) starts a process of this for each, tells it over the IPC
+ * channel what to open, and passes the requests of its windows on to it.
+ */
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,23 +12,20 @@ import { execFile } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { ENGINE, PARAMETERS, WHOLE, SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
-import { gist, readOwn, readZip, writeWithDrawings, writeWithOwn } from './scfile.mjs';
-import { Shape, Slots, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile, shapesBy } from './cache.mjs';
+import { gist, readOwn, readZip, writeWhole, writeWithDrawings, writeWithOwn } from './scfile.mjs';
+import { Shape, Slots, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, renumber, rememberFile, shapesBy } from './cache.mjs';
 import { classifyBodyGeometry, guessGeometry, readStl, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
 import { drawingOf, holdAt, measure, openDrawing, pickLine } from './drawing.mjs';
 import { modelDimensions } from './model-dimensions.mjs';
 import { Links, stateOf } from './links.mjs';
 import { History } from './history.mjs';
-import { devices } from './device.mjs';
-import { FRAME } from './pack.mjs';
+import { SHAPES, fileName, nameOf, renameFiles, stampOf, studiosFolder, within } from './files.mjs';
+import { FRAME, frame } from './pack.mjs';
 import { exportModel } from './exports.mjs';
 
-const PORT = Number(process.env.PORT || 4040);
-const HOST = process.env.HOST || '127.0.0.1';
-const ROOT_DIR = path.resolve(import.meta.dirname, '../..');
-const WEB_DIST = path.join(ROOT_DIR, 'web', 'dist');
-const DEFAULT_PROJECTS_DIR = process.env.SOLIDSHAPE_PROJECTS_DIR || path.join(ROOT_DIR, 'projects');
+/** What the app keeps about all documents. */
+const DATA_DIR = process.env.SOLIDSHAPE_DATA;
 const TAB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-tabs-'));
 /** Files chosen in the browser, and pictures read back from designs. */
 const UPLOAD_DIR = path.join(TAB_CACHE_DIR, 'uploads');
@@ -32,29 +33,9 @@ const EXPORT_DIR = path.join(TAB_CACHE_DIR, 'exports');
 const PREVIEW_SYNC_FILE = path.join(TAB_CACHE_DIR, '_preview_sync.sc');
 const PREVIEW_WIRES_FILE = path.join(TAB_CACHE_DIR, '_preview_wires.sc');
 
-fs.mkdirSync(DEFAULT_PROJECTS_DIR, { recursive: true });
-
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.mjs': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-};
-
 const cliPath = findSolidCraftCli();
-const extraAllowPaths = (process.env.SOLIDSHAPE_ALLOW_PATHS || '')
-  .split(path.delimiter)
-  .map((s) => s.trim())
-  .filter(Boolean);
-const allowPaths = Array.from(
-  new Set([DEFAULT_PROJECTS_DIR, TAB_CACHE_DIR, process.env.USERPROFILE, ...extraAllowPaths].filter(Boolean))
-);
+// The engines work on copies, so they need no other folders.
+const allowPaths = [TAB_CACHE_DIR, DATA_DIR];
 
 // Primary authoritative session + isolated warm preview worker
 const bridge = new SolidCraftBridge(cliPath, allowPaths);
@@ -133,22 +114,23 @@ const metaState = {
   tabs: [makeTab({ id: 'ps-1' })],
   activeTabId: 'ps-1',
   currentFilePath: null,
-  defaultProjectsDir: DEFAULT_PROJECTS_DIR,
   /** Names the document in the history, whatever it or its file is called. */
   docId: crypto.randomUUID(),
-  /** When this program last wrote or read the document's file. */
+  /** What `stampOf` said when this program last wrote or read the document's files. */
   fileTime: null,
   /** The old state on screen, { id, name }; nothing can be changed then. */
   viewing: null,
+  /** Something else wrote the file (`changed`), or it cannot be read (`damaged`): the user says what counts. */
+  outside: null,
+  /** Names of the files the other tabs have in the document's folder. */
+  files: [],
 };
 
-const history = new History(process.env.SOLIDSHAPE_HISTORY_DIR || path.join(DEFAULT_PROJECTS_DIR, '.history'));
-const links = new Links(path.join(history.dir, 'links'));
-const PREFS_FILE = path.join(history.dir, 'settings.json');
-const prefs = { autoSave: true, keys: {}, /** The user's own materials, { name, density }, for every document. */ materials: [] };
-try {
-  Object.assign(prefs, JSON.parse(fs.readFileSync(PREFS_FILE, 'utf8')));
-} catch {}
+const history = new History(DATA_DIR);
+/** Files of the studios others take parts from; set when the document is opened. */
+let links = null;
+/** What the host allows and holds for every document: the user's own materials, { name, density }, and the folders that can be reached. */
+const prefs = { materials: [], folders: [], folder: '' };
 
 function activeTab() {
   return metaState.tabs.find((t) => t.id === metaState.activeTabId) || metaState.tabs[0];
@@ -216,15 +198,18 @@ const wsClients = new Set();
 
 /** Tells every browser. The one that asked for a change gets the state with its answer. */
 function broadcast(payload, answer = null) {
-  if (payload.type === 'state') touch();
+  if (payload.type === 'state') {
+    touch();
+    keepView(payload.state);
+  }
   for (const ws of wsClients) {
     if (ws.readyState === 1 && !(answer?.browser && answer.browser === ws.browser)) ws.send(encode(payload, ws.browser), { compress: !ws.near });
   }
 }
 
 /** Whether a request comes from this very computer. */
-// `tailscale serve` passes requests on from this computer and names the real sender in a header.
-const isNear = (req) => !req.headers['x-forwarded-for'] && /^(::1|(::ffff:)?127\.)/.test(req.socket.remoteAddress || '');
+// The front server names the sender of what comes from elsewhere.
+const isNear = (req) => !req.headers['x-forwarded-for'];
 
 function tabSnapshotPath(tabId) {
   return path.join(TAB_CACHE_DIR, `${tabId.replace(/[^a-zA-Z0-9_-]/g, '_')}.sc`);
@@ -273,13 +258,13 @@ function touchDocument() {
 }
 
 function isChanged(tab, design) {
-  return (design?.revision ?? 0) !== tab.savedRevision && (design?.timeline?.length ?? 0) > 0;
+  return (design?.revision ?? 0) !== tab.savedRevision;
 }
 
 /** Loads a studio into the engine. Its revision then counts as unchanged. */
 async function loadTab(tab) {
   if (tab.filePath && fs.existsSync(tab.filePath)) {
-    await bridge.execute('doc.open', { path: tab.filePath });
+    await openWarm(tab, tab.filePath);
     if (isDrawing(tab)) await openDrawing(bridge);
   } else {
     await bridge.execute('file.new', {});
@@ -291,11 +276,6 @@ async function loadTab(tab) {
   tab.savedRevision = tab.revAt = design?.revision ?? null;
   tab.loaded = { file: tab.filePath, revision: design?.revision };
   tab.known = known(design);
-}
-
-/** Folder next to a document that holds its other part studios. */
-function studiosFolder(target) {
-  return path.join(path.dirname(target), `${path.basename(target, path.extname(target))} studios`);
 }
 
 /**
@@ -324,50 +304,56 @@ async function saveDocument(target) {
     delete s.copy;
   }
   await writeStudio(target, { id: metaState.docId, ui: packTabMeta(tm()), studios });
-  metaState.fileTime = fs.statSync(target).mtimeMs;
+  // Tabs that were renamed or deleted leave no files behind.
+  for (const f of metaState.files) if (!taken.has(f.toLowerCase())) fs.rmSync(path.join(folder, f), { force: true });
+  metaState.files = studios.map((s) => s.file).filter(Boolean);
+  metaState.fileTime = stampOf(target);
+  metaState.outside = null;
   for (const t of metaState.tabs) t.unsaved = false;
   activeTab().savedRevision = (await bridge.inspect())?.revision ?? null;
 }
 
-/** Names of files that hold a design; anything else is part of the name: "Bracket v1.2". */
-const DESIGN = /\.(sc|scprt|solidcraft)$/i;
-const fileName = (name) => name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'Untitled document';
-
-/** A file for a document that was never saved, next to one of the same name if need be. */
-function unusedFile(name) {
-  const base = path.join(DEFAULT_PROJECTS_DIR, fileName(name));
-  let file = `${base}.sc`;
-  for (let i = 2; fs.existsSync(file); i++) file = `${base} (${i}).sc`;
-  return file;
+function renameDocument(name) {
+  const to = renameFiles(metaState.currentFilePath, name);
+  metaState.currentFilePath = to;
+  metaState.displayName = nameOf(to);
+  metaState.fileTime = stampOf(to);
 }
 
-/** The document is called what its file is called, so a new name moves the file. */
-function renameDocument(name) {
-  const from = metaState.currentFilePath;
-  if (!from) {
-    metaState.displayName = name;
-    return;
+/** Opens in the engine what another build of it saved takes long, as everything is built again. A copy that this one saved opens at once. */
+const WARM_DIR = path.join(DATA_DIR, 'warm');
+async function openWarm(tab, file) {
+  tab.warm = null;
+  // Written by this process, or known to it.
+  if (recallFile(file)) return bridge.execute('doc.open', { path: file });
+  const warm = path.join(WARM_DIR, `${ENGINE}-${crypto.createHash('sha1').update(await fs.promises.readFile(file)).digest('hex')}.sc`);
+  if (fs.existsSync(warm)) {
+    fs.utimesSync(warm, new Date(), new Date());
+    return bridge.execute('doc.open', { path: warm });
   }
-  const next = fileName(name);
-  const to = path.join(path.dirname(from), `${next}${path.extname(from)}`);
-  if (to === from) return;
-  if (fs.existsSync(to) && to.toLowerCase() !== from.toLowerCase()) throw new Error(`There is already a file called ${path.basename(to)} in this folder.`);
-  if (fs.existsSync(from)) fs.renameSync(from, to);
-  if (fs.existsSync(studiosFolder(from))) fs.renameSync(studiosFolder(from), studiosFolder(to));
-  metaState.currentFilePath = to;
-  metaState.displayName = next;
+  const t0 = performance.now();
+  const res = await bridge.execute('doc.open', { path: file });
+  if (performance.now() - t0 > 1500) tab.warm = { file: warm, revision: (await bridge.inspect())?.revision };
+  return res;
 }
 
 /** Replaces the open document, with all of its part studios. */
 async function openDocument(filePath) {
-  const res = await bridge.execute('doc.open', { path: filePath });
+  const stamp0 = stampOf(filePath);
+  const copy = path.join(TAB_CACHE_DIR, `_open-${nextId()}.sc`);
+  await fs.promises.copyFile(filePath, copy);
+  const about = {};
+  try {
+    await openWarm(about, copy);
+  } finally {
+    fs.rmSync(copy, { force: true });
+  }
   const saved = await ownData(filePath);
   // A file from somewhere else has no list.
   let studios = saved.studios;
   if (!Array.isArray(studios) || studios.filter((s) => s?.file === null).length !== 1) {
     studios = [{ name: 'Part Studio 1', file: null }];
   }
-  await turnTo(saved.id ?? `f-${crypto.createHash('sha1').update(filePath.toLowerCase()).digest('hex').slice(0, 20)}`, filePath);
   dropSnapshots();
   links.written.clear();
   const stamp = Date.now();
@@ -396,20 +382,21 @@ async function openDocument(filePath) {
   metaState.tabs = tabs;
   metaState.currentFilePath = filePath;
   metaState.displayName = path.basename(filePath, path.extname(filePath));
-  metaState.fileTime = fs.statSync(filePath).mtimeMs;
+  metaState.fileTime = stamp0;
+  metaState.files = studios.map((s) => s.file && path.basename(s.file)).filter(Boolean);
+  metaState.outside = null;
   if (isDrawing()) await openDrawing(bridge);
   const design = await bridge.inspect();
   if (design?.units) metaState.units = design.units;
   activeTab().savedRevision = activeTab().revAt = design?.revision ?? null;
   activeTab().known = known(design);
-  told.add('Open file');
-  return res;
+  activeTab().warm = about.warm;
 }
 
 /* ---------------------------------------------------------------- autosave and history */
 
 /** What cannot be done to an older state. */
-const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|appearance|parameters|tabs\/(create|import|duplicate|rename|close)|drawing\/(create|model)|file\/save)$/;
+const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|appearance|parameters|tabs\/(create|import|duplicate|rename|close)|drawing\/(create|model))$/;
 
 /** A design knows only the materials that came with the engine; one of the user's own is defined in it before it is used. */
 async function bringMaterial(name) {
@@ -518,7 +505,6 @@ async function noteState() {
   keepTimer = keepSince = null;
   if (metaState.viewing) return null;
   const design = await bridge.inspect();
-  if (!history.now && metaState.tabs.length === 1 && !design?.timeline?.length) return null;
   const tab = activeTab();
   noteRev(tab, design);
   const what = design?.active_sketch == null ? describe(design) : '';
@@ -527,6 +513,8 @@ async function noteState() {
   const { done } = isDrawing() ? { done: bridge.execute('file.save_as', { path: copy, overwrite: true }) } : await twin.start(() => previewBridge.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
   const written = done.catch(() => bridge.runSerial(() => bridge.execute('file.save_as', { path: copy, overwrite: true })));
   const own = { ui: JSON.parse(JSON.stringify(packTabMeta(tab.meta))) };
+  const warm = tab.warm?.revision === design?.revision ? tab.warm.file : null;
+  tab.warm = null;
   const tabs = metaState.tabs.map((t) => ({ t, facts: factsOf(t), mark: t.mark, file: t === tab ? copy : t.filePath }));
   const now = {
     t: Date.now(),
@@ -534,7 +522,7 @@ async function noteState() {
     path: metaState.currentFilePath,
     fileTime: metaState.fileTime,
     units: metaState.units,
-    dirty: !metaState.currentFilePath || isChanged(tab, await bridge.inspect()) || metaState.tabs.some((t) => t.unsaved),
+    dirty: Boolean(metaState.outside) || isChanged(tab, await bridge.inspect()) || metaState.tabs.some((t) => t.unsaved),
     active: metaState.tabs.indexOf(tab),
     undo: { load: tab.load, depth: depthOf(design), ...(tab.to != null ? { to: tab.to } : {}) },
   };
@@ -547,9 +535,13 @@ async function noteState() {
       if (s.t !== tab && s.t.filePath === s.file) s.t.mark = mark;
       now.studios.push({ ...s.facts, mark: mark ?? null });
     }
+    if (warm) await fs.promises.mkdir(WARM_DIR, { recursive: true }).then(() => fs.promises.rename(copy, warm)).catch((e) => console.warn('[Warm]', e.message));
     await fs.promises.rm(copy, { force: true });
     await history.write(now, what);
-    if (what) broadcast({ type: 'history' });
+    if (what) {
+      broadcast({ type: 'history' });
+      report({ edited: now.t });
+    }
     revived = 0;
   };
 }
@@ -563,7 +555,7 @@ function touch() {
   keepSince ??= Date.now();
   keepTimer = setTimeout(() => void keepNow().catch((e) => console.warn('[History]', e.message)), Math.max(0, Math.min(1000, keepSince + 10000 - Date.now())));
   clearTimeout(fileTimer);
-  if (prefs.autoSave && metaState.currentFilePath) fileTimer = setTimeout(() => void saveFileNow().catch((e) => console.warn('[Autosave]', e.message)), 6000);
+  if (metaState.currentFilePath) fileTimer = setTimeout(() => void saveFileNow().catch((e) => broadcast({ type: 'notice', text: `The document could not be saved to its file: ${e.message}` })), 6000);
 }
 async function keepNow() {
   const write = await bridge.runSerial(noteState);
@@ -583,37 +575,33 @@ let fileTimer = null;
 /** Brings the document's own file up to date, inside an engine job. */
 async function autoSave() {
   const file = metaState.currentFilePath;
-  if (!prefs.autoSave || !file || metaState.viewing || openSketch != null) return false;
+  if (!file || metaState.viewing || metaState.outside || openSketch != null) return false;
   if (!isChanged(activeTab(), await bridge.inspect()) && !metaState.tabs.some((t) => t.unsaved)) return false;
-  // A file that someone else changed or moved is not touched without being asked.
-  const time = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
-  if (time == null || Math.abs(time - metaState.fileTime) > 1) {
-    if (metaState.warned !== time) broadcast({ type: 'notice', text: `${path.basename(file)} was ${time == null ? 'moved' : 'changed'} outside of SolidShape, so it is no longer saved automatically. Save it yourself to replace it.` });
-    metaState.warned = time;
-    return false;
-  }
+  if (await lookOutside()) return false;
   await saveDocument(file);
   return true;
 }
 async function saveFileNow() {
-  if (!(await bridge.runSerial(autoSave))) return;
-  broadcast({ type: 'saved' });
-  await keepNow();
+  if (await bridge.runSerial(autoSave)) await keepNow();
 }
 
-/** Goes over to the history of another document. What was open must have been settled before. */
-async function turnTo(doc, file = null) {
-  told.clear();
-  metaState.viewing = null;
-  history.use(doc);
-  // A copy of a file carries the original's mark, but has a history of its own.
-  const other = history.now?.path;
-  if (file && other && other.toLowerCase() !== file.toLowerCase() && fs.existsSync(other)) {
-    doc = `f-${crypto.createHash('sha1').update(file.toLowerCase()).digest('hex').slice(0, 20)}`;
-    history.use(doc);
+/** Whether the file is no longer what was read or written here last. The windows then ask what should count. */
+async function lookOutside() {
+  if (metaState.outside) return true;
+  const stamp = stampOf(metaState.currentFilePath);
+  if (stamp === metaState.fileTime) return false;
+  if (stamp == null) {
+    // Moved by someone; it may be found where it is now, and is written again where it was otherwise.
+    const { path: now } = await ask({ what: 'moved', path: metaState.currentFilePath });
+    if (now) {
+      Object.assign(metaState, { currentFilePath: now, displayName: nameOf(now), fileTime: stampOf(now) });
+      broadcast({ type: 'state', state: await collectFullState() });
+    }
+    return false;
   }
-  metaState.docId = doc;
-  await history.opened();
+  metaState.outside = 'changed';
+  broadcast({ type: 'state', state: await collectFullState() });
+  return true;
 }
 
 /** Puts the studios of a noted state on screen. */
@@ -715,30 +703,52 @@ async function travel(way) {
   }
 }
 
-/** Goes on where the document in `history` was left. */
+/** Shows the last state in the history. */
 async function carryOn() {
-  const now = history.now;
-  if (!now) return;
-  if (now.path && !now.dirty && fs.existsSync(now.path)) return openDocument(now.path);
-  await loadStudios(now);
-  metaState.displayName = now.name;
-  metaState.currentFilePath = now.path;
-  metaState.fileTime = now.fileTime ?? null;
-  for (const t of metaState.tabs) t.unsaved = now.dirty;
+  await loadStudios(history.now);
+  for (const t of metaState.tabs) t.unsaved = true;
 }
-/** At the start: the last document comes back, unless it already failed to twice. */
-async function resume() {
-  const flag = path.join(history.dir, 'starting');
-  const tries = fs.existsSync(flag) ? Number(fs.readFileSync(flag, 'utf8')) || 0 : 0;
-  const doc = tries < 2 ? history.last() : null;
-  if (!doc) {
-    fs.rmSync(flag, { force: true });
-    return turnTo(metaState.docId);
+
+/** Opens the document this process is for. Without a file it is a new one, of the shape in `shape` if there is one. */
+async function begin({ doc, path: file, units, shape, called }) {
+  renumber();
+  metaState.docId = doc;
+  metaState.units = units || 'mm';
+  metaState.currentFilePath = file;
+  metaState.displayName = nameOf(file);
+  history.use(doc);
+  links = new Links(path.join(history.folder(), 'links'));
+  await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
+  const { now } = history;
+  const stamp = stampOf(file);
+  // Notes from before the folder of studios counted have the time of the file alone.
+  const same = now && stamp != null && (typeof now.fileTime === 'number' ? Math.abs(now.fileTime - parseFloat(stamp)) < 1 : now.fileTime === stamp);
+  if (stamp != null && !(same && now.dirty)) {
+    try {
+      return await openDocument(file);
+    } catch (e) {
+      if (!now) throw e;
+      console.warn('[Open]', e.message);
+      await carryOn();
+      metaState.outside = 'damaged';
+      return;
+    }
   }
-  fs.writeFileSync(flag, String(tries + 1));
-  await turnTo(doc);
-  await carryOn();
-  fs.rmSync(flag, { force: true });
+  if (now) {
+    metaState.units = now.units || metaState.units;
+    metaState.fileTime = stamp;
+    await carryOn();
+  } else {
+    await loadTab(metaState.tabs[0]);
+    if (shape) {
+      await insertShape(shape, called);
+      told.add(`Import : ${called}`);
+    }
+  }
+  if (stamp == null) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    await saveDocument(file);
+  }
 }
 
 let revived = 0;
@@ -751,7 +761,7 @@ bridge.onLost = async () => {
   const back = revived++;
   const entry = back === 0 ? history.now : history.entries.at(-1 - back);
   if (entry) {
-    const unsaved = metaState.tabs.some((t) => t.unsaved) || !metaState.currentFilePath || history.now.dirty;
+    const unsaved = metaState.tabs.some((t) => t.unsaved) || history.now.dirty;
     await loadStudios(entry);
     for (const t of metaState.tabs) t.unsaved = unsaved;
   }
@@ -759,19 +769,6 @@ bridge.onLost = async () => {
   broadcast({ type: 'notice', text: 'The CAD engine stopped and was started again. Your document is back; only the very last change may be missing.' });
 };
 previewBridge.onLost = async () => twin.forget();
-
-/** Files that hold shapes without how they were made. */
-const SHAPES = /\.(step|stp|stl|3mf|obj)$/i;
-
-async function freshDocument(name, units = metaState.units) {
-  await turnTo(crypto.randomUUID());
-  metaState.tabs = [makeTab()];
-  metaState.activeTabId = metaState.tabs[0].id;
-  metaState.displayName = name;
-  metaState.currentFilePath = null;
-  metaState.units = units;
-  await loadTab(metaState.tabs[0]);
-}
 
 /** Brings the parts of a STEP or mesh file into the open studio, as one feature. */
 async function insertShape(file, called = path.basename(file)) {
@@ -781,23 +778,6 @@ async function insertShape(file, called = path.basename(file)) {
   });
   const n = ((await bridge.inspect())?.timeline || []).filter((t) => /^Import \d+$/.test(t.name)).length + 1;
   await bridge.execute('timeline.rename', { feature: r.feature, name: `Import ${n}` }).catch(() => {});
-}
-
-/** Runs what replaces the whole document. If that fails, the old document comes back. */
-async function replaceDocument(work) {
-  await settle();
-  await saveActiveTabSnapshot();
-  const was = { ...metaState };
-  try {
-    await work();
-  } catch (e) {
-    Object.assign(metaState, was);
-    history.use(was.docId);
-    await history.opened();
-    await loadTab(activeTab());
-    throw e;
-  }
-  dropSnapshots(was.tabs);
 }
 
 /** Working copies of the studios that are not on screen. */
@@ -1619,9 +1599,6 @@ async function collectFullState(exact = false) {
   if (meta.undoDepth) activeTab().ahead = null;
   // What was undone and has been replaced by a new step can't be redone.
   if (!design?.redo) meta.gestures = meta.gestures.filter(([, to]) => to <= meta.undoDepth);
-  // Asked first: reading the planes below syncs the preview file, which moves the revision on.
-  // That sync saves the document too, so the engine's own dirty flag says nothing here.
-  const dirty = isChanged(activeTab(), design) || metaState.tabs.some((t) => t.unsaved);
   const timeline = await annotateTimeline(Array.isArray(design?.timeline) ? design.timeline : []);
   const autoIds = new Set(timeline.filter((t) => t.auto).map((t) => t.id));
   // Of the model behind a drawing only the drawing is shown.
@@ -1724,7 +1701,7 @@ async function collectFullState(exact = false) {
       // The engine names a design after the last file it wrote, which may be a working copy.
       name: metaState.displayName,
       path: metaState.currentFilePath,
-      dirty,
+      outside: metaState.outside,
       revision: design?.revision ?? 0,
       units: design?.units || metaState.units,
       undo: meta.undoDepth,
@@ -1732,7 +1709,7 @@ async function collectFullState(exact = false) {
       canUndo: Boolean(design?.undo) || canTravel(-1, design),
       canRedo: Boolean(design?.redo) || canTravel(1, design),
       marker: design?.marker ?? 0,
-      defaultProjectsDir: metaState.defaultProjectsDir,
+      defaultProjectsDir: prefs.folder,
       viewing: metaState.viewing,
     },
     tabs: metaState.tabs.map((t) => ({
@@ -2410,14 +2387,6 @@ function readJsonBody(req) {
   });
 }
 
-/** File of the app -> { time, data }, packed once. */
-const packedFiles = new Map();
-async function packedFile(file) {
-  const time = fs.statSync(file).mtimeMs;
-  if (packedFiles.get(file)?.time !== time) packedFiles.set(file, { time, data: zlib.gzipSync(await fs.promises.readFile(file), { level: 9 }) });
-  return packedFiles.get(file).data;
-}
-
 function sendJson(res, status, data) {
   const body = encode(data, res.browser);
   const packed = res.packed && body.length > 2048;
@@ -2430,54 +2399,6 @@ function sendJson(res, status, data) {
   zlib.gzip(body, { level: 3 }, (_, data) => res.end(data));
 }
 
-/** A file name goes into the projects folder, a full path anywhere. Without one of the endings in `known` it gets `ext`. */
-function safeResolveProjectPath(rawPath, ext = '.sc', known = DESIGN) {
-  if (!rawPath || typeof rawPath !== 'string') throw new Error('File path is required');
-  const full = path.isAbsolute(rawPath) ? path.normalize(rawPath) : path.join(DEFAULT_PROJECTS_DIR, rawPath);
-  return !ext || known.test(full) ? full : `${full}${ext}`;
-}
-
-function listFilesRecursive(dir) {
-  if (!fs.existsSync(dir)) return [];
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  return entries
-    .filter((e) => !e.isDirectory() && /\.(sc|solidcraft|json|step|stp|stl|3mf|obj)$/i.test(e.name))
-    .map((e) => {
-      const full = path.join(dir, e.name);
-      const st = fs.statSync(full);
-      return {
-        name: e.name,
-        path: full,
-        size: st.size,
-        modifiedAt: st.mtime.toISOString(),
-        ext: path.extname(e.name).toLowerCase(),
-      };
-    })
-    .sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
-}
-
-async function seedSampleIfEnabled() {
-  await bridge.execute('document.units', { units: 'mm' }).catch(() => {});
-  if (process.env.SOLIDSHAPE_SAMPLE === '1') {
-    await bridge.execute('sketch.create', { plane: 'XY', name: 'Sketch 1' });
-    await bridge.execute('sketch.rectangle.center', { center: [0, 0], corner: [30, 20] });
-    await bridge.execute('sketch.circle.center', { center: [12, 0], radius: 5 });
-    await bridge.execute('sketch.finish');
-    await bridge.execute('solid.extrude', { distance: 12, name: 'Extrude 1', body_name: 'Part 1' });
-    const edgesRes = await bridge.execute('model.edges', { body: 'Part 1' });
-    const edges = edgesRes?.edges || [];
-    const topLeft = edges.find((e) => e.mid && e.mid[0] < -25 && e.mid[2] > 10);
-    if (topLeft) {
-      await bridge.execute('solid.fillet', {
-        edges: [{ body: 'Part 1', index: topLeft.index }],
-        radius: 4,
-        name: 'Fillet 1',
-      }).catch(() => {});
-    }
-    tm().hiddenSketches.add(1);
-  }
-}
-
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
@@ -2487,16 +2408,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (metaState.viewing && req.method === 'POST' && CHANGING.test(pathname)) return sendJson(res, 423, { error: 'This is an older state of the document. Restore it to change it.' });
 
-    if (pathname === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, {
-        ok: true,
-        engineConnected: bridge.ready,
-        previewConnected: previewBridge.ready,
-        cliFound: Boolean(cliPath),
-        defaultProjectsDir: DEFAULT_PROJECTS_DIR,
-      });
-    }
-
+    await opened;
     if (pathname === '/api/state' && req.method === 'GET') {
       const state = await bridge.runSerial(() => collectFullState());
       return sendJson(res, 200, state);
@@ -3147,7 +3059,10 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       if (body.displayName && metaState.viewing) return sendJson(res, 423, { error: 'Go back to the current state to rename the document.' });
       if (body.composite && metaState.viewing) return sendJson(res, 423, { error: 'Go back to the current state to change composite parts.' });
-      if (body.displayName) renameDocument(String(body.displayName).trim().slice(0, 120));
+      if (body.displayName) {
+        renameDocument(String(body.displayName).trim());
+        report({});
+      }
       if (body.toggleHideBody) {
         const name = String(body.toggleHideBody);
         if (tm().hiddenBodies.has(name)) tm().hiddenBodies.delete(name);
@@ -3206,74 +3121,31 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { state });
     }
 
-    if (pathname === '/api/projects' && req.method === 'GET') {
-      const dir = url.searchParams.get('dir') || DEFAULT_PROJECTS_DIR;
-      const resolved = path.resolve(dir);
-      return sendJson(res, 200, {
-        dir: resolved,
-        defaultDir: DEFAULT_PROJECTS_DIR,
-        exists: fs.existsSync(resolved),
-        files: listFilesRecursive(resolved),
-      });
-    }
-
-    if (pathname === '/api/file/new' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      const units = body.units || 'mm';
-      const outcome = await bridge.runSerial(async () => {
-        await settle();
-        const old = metaState.tabs;
-        await freshDocument(body.name || 'Untitled document', units);
-        dropSnapshots(old);
-        return { state: await collectFullState() };
-      });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
-    }
-
-    if (pathname === '/api/file/open' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      const filePath = safeResolveProjectPath(body.path, '');
-      const outcome = await bridge.runSerial(async () => {
-        const name = path.basename(filePath, path.extname(filePath));
-        if (SHAPES.test(filePath)) {
-          // A model without a history starts a new document; saving never touches the file it came from.
-          await replaceDocument(async () => {
-            await freshDocument(name);
-            await insertShape(filePath);
-          });
-        } else {
-          await settle();
-          await openDocument(filePath);
-        }
-        return { state: await collectFullState() };
-      });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
-    }
-
+    // What was not written yet is written now.
     if (pathname === '/api/file/save' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      const target = body.path ? safeResolveProjectPath(body.path) : metaState.currentFilePath || unusedFile(metaState.displayName);
-      if (body.path && !body.overwrite && target !== metaState.currentFilePath && fs.existsSync(target)) {
-        return sendJson(res, 409, { error: `${path.basename(target)} already exists.`, exists: true });
-      }
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      const outcome = await bridge.runSerial(async () => {
-        const from = metaState.currentFilePath;
-        if (from && from.toLowerCase() !== target.toLowerCase()) {
-          // The copy goes its own way from here.
-          await settle();
-          await turnTo(crypto.randomUUID());
-          told.add(`Copy of ${path.basename(from)}`);
+      await saveFileNow();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // Something else wrote the file: `keep` writes over it, otherwise it is read again.
+    if (pathname === '/api/file/outside' && req.method === 'POST') {
+      const { keep } = await readJsonBody(req);
+      const state = await bridge.runSerial(async () => {
+        if (metaState.outside) {
+          if (keep) await saveDocument(metaState.currentFilePath);
+          else {
+            // The history keeps what was here.
+            const write = await noteState();
+            if (write) await history.then(write);
+            await openDocument(metaState.currentFilePath);
+            openSketch = null;
+            told.add('Open the file again');
+          }
         }
-        await saveDocument(target);
-        metaState.currentFilePath = target;
-        metaState.displayName = path.basename(target, path.extname(target));
-        return { path: target, state: await collectFullState() };
+        return collectFullState();
       });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
+      broadcast({ type: 'state', state }, res);
+      return sendJson(res, 200, { state });
     }
 
     // Runs on the preview worker, so the document can be worked on meanwhile. With `folder` the file stays there.
@@ -3285,7 +3157,8 @@ const server = http.createServer(async (req, res) => {
       );
       let file = await onLoan(() => exportModel(previewBridge, EXPORT_DIR, { ...body, looks }));
       if (body.folder) {
-        const folder = safeResolveProjectPath(body.folder, '');
+        const folder = path.resolve(prefs.folder, String(body.folder));
+        if (!within(folder, prefs.folders)) return sendJson(res, 403, { error: 'This folder is not available on the host. Add it to the host’s folders first.' });
         fs.mkdirSync(folder, { recursive: true });
         const target = path.join(folder, path.basename(file));
         if (fs.existsSync(target) && !body.overwrite) return sendJson(res, 409, { error: `${path.basename(target)} already exists in ${folder}.`, exists: true });
@@ -3299,22 +3172,20 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/file/download' && req.method === 'GET') {
       const target = url.searchParams.get('path');
       if (!target || !fs.existsSync(target)) return sendJson(res, 404, { error: 'File not found' });
-      const allowedExt = /\.(sc|solidcraft|json|step|stp|igs|stl|3mf|obj|glb|usdz|3dm|zip|pdf|svg|png|dxf)$/i;
-      if (!allowedExt.test(target)) return sendJson(res, 403, { error: 'Disallowed file extension' });
       const resolved = path.resolve(target);
+      if (!within(resolved, [EXPORT_DIR])) return sendJson(res, 403, { error: 'This file is not available.' });
       res.writeHead(200, {
         'Content-Type': 'application/octet-stream',
         'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(resolved))}`,
       });
       // An export is made for one download.
-      if (resolved.startsWith(EXPORT_DIR + path.sep)) res.on('finish', () => fs.rm(path.dirname(resolved), { recursive: true, force: true }, () => {}));
+      res.on('finish', () => fs.rm(path.dirname(resolved), { recursive: true, force: true }, () => {}));
       return fs.createReadStream(resolved).pipe(res);
     }
 
     if (pathname === '/api/history' && req.method === 'GET') {
       return sendJson(res, 200, {
         entries: history.entries.map(({ id, t, what, version }) => ({ id, t, what, version })),
-        loose: history.loose(),
       });
     }
 
@@ -3357,42 +3228,6 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, outcome);
     }
 
-    if (pathname === '/api/history/forget' && req.method === 'POST') {
-      const { doc } = await readJsonBody(req);
-      if (history.loose().some((d) => d.doc === doc)) fs.rmSync(history.folder(doc), { recursive: true, force: true });
-      return sendJson(res, 200, { loose: history.loose() });
-    }
-
-    // Brings back a document that was closed with unsaved work.
-    if (pathname === '/api/history/recover' && req.method === 'POST') {
-      const { doc } = await readJsonBody(req);
-      if (!history.loose().some((d) => d.doc === doc)) return sendJson(res, 404, { error: 'This document is no longer there.' });
-      const outcome = await bridge.runSerial(async () => {
-        await settle();
-        await turnTo(doc);
-        await carryOn();
-        return { state: await collectFullState() };
-      });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
-    }
-
-    if (pathname === '/api/devices' && req.method === 'GET') return sendJson(res, 200, await devices(req));
-
-    if (pathname === '/api/prefs' && req.method === 'GET') return sendJson(res, 200, prefs);
-
-    if (pathname === '/api/prefs' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      if (typeof body.autoSave === 'boolean') prefs.autoSave = body.autoSave;
-      if (Array.isArray(body.materials)) prefs.materials = body.materials.filter((m) => m?.name?.trim() && m.density > 0 && m.density <= 1000).map((m) => ({ name: String(m.name).trim().slice(0, 80), density: Number(m.density) }));
-      if (body.keys && typeof body.keys === 'object') prefs.keys = Object.fromEntries(Object.entries(body.keys).filter(([, k]) => Array.isArray(k)).map(([id, k]) => [id, k.map(String).slice(0, 6)]));
-      fs.mkdirSync(history.dir, { recursive: true });
-      fs.writeFileSync(PREFS_FILE, JSON.stringify(prefs));
-      touch();
-      broadcast({ type: 'prefs' });
-      return sendJson(res, 200, prefs);
-    }
-
     // Questions about the model. They change nothing, so nobody needs the model again.
     if (pathname === '/api/ask' && req.method === 'POST') {
       const { command, params } = await readJsonBody(req);
@@ -3412,41 +3247,12 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { times: Object.fromEntries(ms) });
     }
 
-    if (fs.existsSync(WEB_DIST)) {
-      let filePath = path.join(WEB_DIST, pathname === '/' ? 'index.html' : pathname);
-      if (!filePath.startsWith(WEB_DIST)) return sendJson(res, 403, { error: 'Forbidden' });
-      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-        filePath = path.join(WEB_DIST, 'index.html');
-      }
-      const ext = path.extname(filePath).toLowerCase();
-      const head = {
-        'Content-Type': MIME[ext] || 'application/octet-stream',
-        // The names of these files change with what is in them.
-        'Cache-Control': pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
-      };
-      if (res.packed && /^\.(js|css|html|svg)$/.test(ext)) {
-        res.writeHead(200, { ...head, 'Content-Encoding': 'gzip' });
-        return res.end(await packedFile(filePath));
-      }
-      res.writeHead(200, head);
-      return fs.createReadStream(filePath).pipe(res);
-    }
-
-    sendJson(res, 404, { error: 'Web build not found. Run npm --prefix web run build.' });
+    sendJson(res, 404, { error: 'Not found' });
   } catch (err) {
     if (process.env.SOLIDSHAPE_DEBUG) console.error(err);
     sendJson(res, 500, { error: withNamesOfTabs(err?.message || String(err)) });
   }
 });
-
-/** The script of the page as it is built now. A window that runs another one loads itself again. */
-function builtScript() {
-  try {
-    return fs.readFileSync(path.join(WEB_DIST, 'index.html'), 'utf8').match(/\/assets\/index-[^"]+\.js/)?.[0] ?? null;
-  } catch {
-    return null;
-  }
-}
 
 const wss = new WebSocketServer({ server, path: '/ws', perMessageDeflate: { threshold: 2048, zlibDeflateOptions: { level: 3 } } });
 wss.on('connection', async (ws, req) => {
@@ -3454,12 +3260,12 @@ wss.on('connection', async (ws, req) => {
   ws.near = isNear(req);
   wsClients.add(ws);
   ws.on('close', () => (wsClients.delete(ws), forgetBrowser(ws.browser)));
-  ws.send(JSON.stringify({ type: 'build', text: builtScript() }));
   try {
+    await opened;
     const state = await bridge.runSerial(() => collectFullState());
     ws.send(encode({ type: 'state', state }, ws.browser), { compress: !ws.near });
   } catch (err) {
-    ws.send(JSON.stringify({ type: 'error', error: err?.message || String(err) }));
+    ws.send(JSON.stringify({ type: 'failed', text: err?.message || String(err) }));
   }
 });
 
@@ -3477,32 +3283,121 @@ async function warmUp(br) {
   fs.rmSync(file, { force: true });
 }
 
-async function main() {
-  if (!cliPath) {
-    console.error('[solidshape-server] ERROR: solidcraft-cli not found in bin/');
-    process.exit(1);
-  }
-  await Promise.all([bridge, previewBridge].map(warmUp));
-  await bridge.runSerial(() => seedSampleIfEnabled());
-  await bridge.runSerial(resume).catch((e) => console.warn('[History] could not carry on:', e.message));
-  // The copy loads the document before the first preview needs it.
-  await bridge.runSerial(() => twin.wait(() => {})).catch(() => {});
-  server.listen(PORT, HOST, () => {
-    console.log(`[solidshape-server] Listening on http://${HOST}:${PORT}`);
-    console.log(`[solidshape-server] Dual SolidCraft workers active (main + isolated preview)`);
+/* ---------------------------------------------------------------- the front server */
+
+/** Tells the front server something. */
+const report = (news) => process.connected && process.send({ news: { name: metaState.displayName, path: metaState.currentFilePath, units: metaState.units, tabs: metaState.tabs.length, ...news } });
+const asked = new Map();
+/** Asks it something. */
+const ask = (question) =>
+  new Promise((done) => {
+    const n = nextId();
+    asked.set(n, done);
+    process.send({ ask: n, ...question });
   });
+
+/** The last state, written so that the next one to open the document sees it while it is being opened. */
+let view = null;
+let viewTimer = null;
+function keepView(state) {
+  if (metaState.viewing) return;
+  view = state;
+  viewTimer ??= setTimeout(() => void writeView().catch((e) => console.warn('[View]', e.message)), 15000);
+}
+async function writeView() {
+  clearTimeout(viewTimer);
+  viewTimer = null;
+  if (!view) return;
+  let data = encode({ state: view });
+  if (typeof data === 'string') data = frame(data, []);
+  view = null;
+  const packed = await new Promise((done, fail) => zlib.gzip(data, { level: 4 }, (e, d) => (e ? fail(e) : done(d))));
+  await writeWhole(path.join(history.folder(), 'view.bin'), packed);
 }
 
-async function shutdown() {
-  await Promise.race([keepNow(), new Promise((r) => setTimeout(r, 3000))]).catch(() => {});
+/** Other programs can write the file too. */
+let watching = null;
+const watchFile = () => {
+  watching = setInterval(() => {
+    if (wsClients.size && !metaState.outside && stampOf(metaState.currentFilePath) !== metaState.fileTime) void bridge.runSerial(lookOutside).catch(() => {});
+  }, 2500);
+  watching.unref();
+};
+
+let hasOpened;
+/** What the windows ask waits for this. */
+const opened = new Promise((ok, no) => (hasOpened = { ok, no }));
+opened.catch(() => {});
+
+const JOBS = {
+  async open(what) {
+    await started;
+    try {
+      const state = await bridge.runSerial(async () => {
+        await begin(what);
+        return collectFullState();
+      });
+      hasOpened.ok();
+      report({});
+      broadcast({ type: 'state', state });
+      watchFile();
+      // The copy loads the document before the first preview needs it.
+      void bridge.runSerial(() => twin.wait(() => {})).catch(() => {});
+    } catch (e) {
+      hasOpened.no(e);
+      throw e;
+    }
+  },
+  /** Everything is in the file afterwards. */
+  settle: () => opened.then(() => bridge.runSerial(settle)),
+  /** A last word before this document closes. */
+  bye: ({ text }) => broadcast({ type: 'bye', text }),
+  async rename({ name }) {
+    await opened;
+    await bridge.runSerial(async () => {
+      if (metaState.viewing) throw new Error('Go back to the current state to rename the document.');
+      await settle();
+      renameDocument(name);
+      broadcast({ type: 'state', state: await collectFullState() });
+    });
+    report({});
+  },
+  prefs: ({ prefs: now }) => void Object.assign(prefs, now),
+  async close() {
+    clearInterval(watching);
+    await opened.then(async () => {
+      await bridge.runSerial(settle);
+      await writeView();
+    }).catch(() => {});
+    await leave();
+  },
+};
+process.on('message', async ({ n, job, answer, ...what }) => {
+  if (answer != null) return asked.get(answer)?.(what), asked.delete(answer);
+  try {
+    await JOBS[job](what);
+    process.connected && process.send({ done: n });
+  } catch (e) {
+    process.connected && process.send({ done: n, error: withNamesOfTabs(e?.message || String(e)) });
+  }
+});
+
+async function leave() {
   await Promise.all([bridge.close(), previewBridge.close()]);
   try { fs.rmSync(TAB_CACHE_DIR, { recursive: true, force: true }); } catch {}
   process.exit(0);
 }
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+// The front server is gone: what is open is kept, and nobody needs this process any more.
+process.on('disconnect', () => void Promise.race([JOBS.close(), new Promise((r) => setTimeout(r, 20000))]).finally(() => process.exit(0)));
+process.on('SIGINT', () => {});
 
-main().catch((err) => {
-  console.error('[solidshape-server] Startup failed:', err);
+if (!cliPath) {
+  console.error('solidcraft-cli was not found in bin/');
+  process.exit(1);
+}
+server.listen(process.env.SOLIDSHAPE_PIPE);
+const started = Promise.all([bridge, previewBridge].map(warmUp));
+started.then(() => process.send({ ready: true }), (e) => {
+  console.error('[Engine]', e.message);
   process.exit(1);
 });

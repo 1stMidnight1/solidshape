@@ -54,8 +54,9 @@ export const HostList: React.FC<{ onError: (e: unknown) => void }> = ({ onError 
       {list?.offline ? <p className="lead">Hosts can be managed when {list.home} is back online.</p> : null}
       {list && !list.offline ? (
         <>
-          <Line label="Run my documents on" note="Applies the next time a document is opened. If the host is offline, documents open on the main host.">
-            <select className="ss-input" aria-label="Run my documents on" value={list.runsOn ?? ''} onChange={(e) => act(hostsApi.use(e.target.value || null))}>
+          {list.hosts.length ? (
+          <Line label="Default host" note={`Where your documents run when you open them from ${list.home}. If it’s offline, they run on ${list.home}.`}>
+            <select className="ss-input" aria-label="Default host" value={list.runsOn ?? ''} onChange={(e) => act(hostsApi.use(e.target.value || null))}>
               <option value="">{list.home}</option>
               {list.hosts.map((h) => (
                 <option key={h.id} value={h.id}>
@@ -65,6 +66,7 @@ export const HostList: React.FC<{ onError: (e: unknown) => void }> = ({ onError 
               ))}
             </select>
           </Line>
+          ) : null}
           <h3>My hosts</h3>
           {mine.length ? mine.map(row) : <p className="lead">No other hosts are connected to your account.</p>}
           {lent.length ? <h3>Shared with me</h3> : null}

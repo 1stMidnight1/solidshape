@@ -48,7 +48,7 @@ npm --prefix server start
 ## Using it
 
 - **Open documents at `http://localhost:4040`** on the computer you're working at. A document runs where it's opened, unless it's already open on another host.
-- **Choose a host:** right-click a document and select **Open on**, or click the host name while the document is open. **Host settings… → Hosts → Run my documents on** sets the default for the main host's page.
+- **Choose a host:** right-click a document and select **Open on**, or click the host name while the document is open. **Host settings… → Hosts → Default host** sets where documents run when you open them from the main host's page.
 - **When the main host is off,** keep working at `http://localhost:4040` on your other host. Changes sync when it's back. Creating, editing, importing and duplicating work offline. Sharing, renaming, folders, the trash and signing in on a new browser need the main host.
 - **When a document was changed in two places,** changes to different tabs are combined. If the same tab was changed twice, both versions are kept side by side and you choose which one to keep.
 - **Share a host:** **Host settings… → Hosts → Share…** lets another account run its documents on your computer. They can't see your documents, and copies of theirs are removed when they're closed.

@@ -13,7 +13,7 @@ npm --prefix web run build
 npm --prefix server start
 ```
 
-By default `solidshape-server` binds strictly to **`http://127.0.0.1:4040`** and spawns the headless SolidCraft `v0.75.0` B-rep engine (`bin/solidcraft-cli-0.75.0-windows-x64/solidcraft-cli.exe`).
+By default `solidshape-server` binds strictly to **`http://127.0.0.1:4040`** and spawns the headless SolidCraft `v0.76.0` B-rep engine (`bin/solidcraft-cli-0.76.0-windows-x64/solidcraft-cli.exe`).
 
 Optional environment variables:
 - `PORT=4040` — HTTP/WebSocket port

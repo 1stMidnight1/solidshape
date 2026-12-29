@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { WebSocketServer } from 'ws';
-import { PARAMETERS, WHOLE, SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
+import { ENGINE, PARAMETERS, WHOLE, SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
 import { gist, readOwn, readZip, writeWithDrawings, writeWithOwn } from './scfile.mjs';
 import { Shape, Slots, allShapes, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile } from './cache.mjs';
@@ -1656,7 +1656,7 @@ async function collectFullState(exact = false) {
     seq: nextId(),
     engine: {
       connected: bridge.ready,
-      version: '0.75.0',
+      version: ENGINE,
       backend: 'solidcraft-cli',
     },
     doc: {

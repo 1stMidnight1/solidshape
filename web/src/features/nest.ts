@@ -304,7 +304,8 @@ function waysToLie(segs: Seg[], turns: number, tall: boolean, seen: Map<string, 
     if (!was) seen.set(key, way);
     out.push(way);
   }
-  return out;
+  // Where it makes no difference a part is turned as little as possible.
+  return out.sort((a, b) => (Math.abs(b.cos - a.cos) > 1e-9 ? b.cos - a.cos : b.sin - a.sin));
 }
 
 /* ---------------------------------------------------------------- placing */

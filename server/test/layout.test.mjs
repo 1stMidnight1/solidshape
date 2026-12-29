@@ -42,10 +42,10 @@ test('parts in any orientation are laid flat onto sheets as copies', async () =>
   assert.equal(places.length, 9);
   const at = (p) => 1000 + p.sheet * 400;
   const moves = places.map((p) => ({ command: 'solid.move', params: { bodies: [items[p.item].name], copy: true, matrix: matrixOf(items[p.item].flat, p, at(p), 0) } }));
-  const outline = { command: 'sketch.create', params: { plane: 'XY', name: 'Sheets' }, draw: [{ command: 'sketch.rectangle.two_point', params: { p0: [1000, 0], p1: [1260, 300] } }] };
+  const outline = { command: 'sketch.create', params: { plane: 'XY' }, draw: [{ command: 'sketch.rectangle.two_point', params: { p0: [1000, 0], p1: [1260, 300] } }] };
   const ui = { kind: 'autoLayout', values: { showSheets: true }, sels: {} };
   const r = await s.feature(moves[8].command, moves[8].params, { name: 'Auto layout 1', before: [outline, ...moves.slice(0, 8)], ui });
-  assert.deepEqual(r.state.sketches.map((x) => x.name), ['Sheets']);
+  assert.equal(r.state.sketches.length, 1, 'the outline of the sheets is shown');
 
   const all = await parts();
   assert.deepEqual(all.slice(0, 4).map((b) => [b.name, boxOf(b)]), model.map((b) => [b.name, boxOf(b)]), 'the originals stay');
@@ -70,6 +70,11 @@ test('parts in any orientation are laid flat onto sheets as copies', async () =>
   assert.equal(pocket.length, 1);
   near(pocket[0].centroid[2], 4);
 
+  // Edited: one copy less, then taken back, each as one step.
+  const less = await s.feature(moves[7].command, moves[7].params, { name: 'Auto layout 1', before: [outline, ...moves.slice(0, 7)], ui, editing: r.result.feature });
+  assert.deepEqual([less.state.bodies.length, less.state.sketches.length], [12, 1]);
+  await s.run('edit.undo');
+  assert.equal((await parts()).length, 13);
   await s.run('edit.undo');
   assert.equal((await parts()).length, 4);
 });

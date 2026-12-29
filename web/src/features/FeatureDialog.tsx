@@ -412,7 +412,7 @@ const PlainBox: React.FC<BoxProps> = ({ label, items, active, state = '', onFocu
     {items.map((s, i) => (
       <div key={`${s.kind}-${s.id}`} className="item">
         <span title={s.label}>{s.label}</span>
-        {onCount ? <label title="Quantity">×<NumberField value={s.count ?? '1'} unit="" onCommit={(t) => onCount(i, t)} onAccept={() => {}} /></label> : null}
+        {onCount ? <label>Qty<NumberField value={s.count ?? '1'} unit="" onCommit={(t) => onCount(i, t)} onAccept={() => {}} /></label> : null}
         {onRemove ? <RemoveButton onClick={() => onRemove(i)} /> : null}
       </div>
     ))}

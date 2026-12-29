@@ -109,7 +109,7 @@ export const autoLayout: FeatureDef = {
     return {
       ...moves[moves.length - 1],
       before: [
-        ...(v.showSheets ? [{ command: 'sketch.create', params: { plane: 'XY', name: 'Sheets' }, draw: sheets.map((x) => ({ command: 'sketch.rectangle.two_point', params: { p0: [x, 0], p1: [x + width, length] } })) }] : []),
+        ...(v.showSheets ? [{ command: 'sketch.create', params: { plane: 'XY' }, draw: sheets.map((x) => ({ command: 'sketch.rectangle.two_point', params: { p0: [x, 0], p1: [x + width, length] } })) }] : []),
         ...moves.slice(0, -1),
       ],
       op: 'modify',

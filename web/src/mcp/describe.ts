@@ -85,7 +85,7 @@ export function overview(s: AppState): string {
     section('Planes besides Top, Front and Right', planes),
     section('Parts', s.bodies.filter((b) => b.instance == null).map((b) => `${partLine(b)}${own.some(([k]) => k === b.name) ? `, ${Object.entries(s.props[b.name]).filter(([, v]) => v !== '' && v != null && v !== false).map(([k, v]) => `${k}: ${v}`).join(', ')}` : ''}`)),
     s.isolated ? `\nShown alone: ${s.isolated.join(', ')}` : '',
-    section('Composite parts', s.composites.map((c) => `${c.name} — ${c.closed ? 'closed' : 'open'}, of ${c.bodies.join(', ')}`)),
+    section('Composite parts', s.composites.map(compositeLine)),
     s.assembly ? section('Instances', s.assembly.instances.map((i) => `#${i.id} ${i.name} — ${i.grounded ? 'fixed' : i.free ? `moves in ${i.free} way${i.free > 1 ? 's' : ''}` : 'held by joints'}${i.source ? `, from ${s.tabs.find((t) => t.key === i.source)?.name ?? '?'}` : ''}, parts: ${i.bodies.map((n) => `${n} (${sizeOf(s.bodies.find((b) => b.name === n))})`).join(', ')}`)) : '',
     s.assembly ? section('Joints', s.assembly.joints.map((j) => jointLine(j, s))) : '',
     s.assembly?.links.length ? section('Relations', s.assembly.links.map((l) => `#${l.index} ${s.assembly!.joints.find((j) => j.id === l.a)?.name} drives ${s.assembly!.joints.find((j) => j.id === l.b)?.name}, ratio ${round(l.ratio, 5)}`)) : '',
@@ -97,6 +97,7 @@ export function overview(s: AppState): string {
 }
 
 export const SAME = 'Nothing changed in the model.';
+const compositeLine = (c: AppState['composites'][number]) => `${c.name} — ${c.closed ? 'closed' : 'open'}, of ${c.bodies.join(', ')}`;
 /** What a call changed, so that nobody has to ask for everything again. */
 export function changes(was: AppState, now: AppState): string {
   const out: string[] = [];
@@ -126,6 +127,11 @@ export function changes(was: AppState, now: AppState): string {
   }
   for (const n of before.keys()) if (!after.has(n) && !called.has(n)) out.push(`Gone: part:${n}`);
   if (same && out.length) out.push(`${same} other part${same === 1 ? ' is' : 's are'} as before.`);
+  for (const c of now.composites) {
+    const o = was.composites.find((x) => x.id === c.id);
+    if (!o || compositeLine(o) !== compositeLine(c)) out.push(`${o ? 'Now' : 'New'}: composite part ${compositeLine(c)}`);
+  }
+  for (const o of was.composites) if (!now.composites.some((x) => x.id === o.id)) out.push(`Gone: composite part ${o.name}`);
   const [vars, had] = [now, was].map((s) => variablesOf(s).map((p) => variableLine(p, s)));
   for (const v of vars) if (!had.includes(v)) out.push(`Variable ${v}`);
   for (const p of variablesOf(was)) if (!now.params.some((x) => x.name === p.name)) out.push(`Gone: #${p.name}`);

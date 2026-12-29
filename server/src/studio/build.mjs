@@ -59,7 +59,7 @@ async function drawSteps(br, steps) {
   if (failed && !made.some((m) => m.length)) throw failed;
 }
 
-/** Puts in what the hidden steps before a feature made: "@0" is the first of them, "@0*" the curves drawn in it. */
+/** Puts in what the hidden steps before a feature made: "@0" is the first of them, "@0*" the curves drawn in it, "@0!" the body it made. */
 const fillParts = (value, parts) =>
   Array.isArray(value)
     ? value.flatMap((v) => (typeof v === 'string' && /^@\d+\*$/.test(v) ? parts[Number(v.slice(1, -1))]?.curves || [] : [fillParts(v, parts)]))
@@ -67,6 +67,8 @@ const fillParts = (value, parts) =>
     ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillParts(v, parts)]))
     : typeof value === 'string' && /^@\d+$/.test(value)
     ? parts[Number(value.slice(1))]?.feature ?? value
+    : typeof value === 'string' && /^@\d+!$/.test(value)
+    ? parts[Number(value.slice(1, -1))]?.body ?? value
     : value;
 
 /** What can be used of a helper sketch. */
@@ -79,7 +81,7 @@ async function runParts(br, before, parts) {
   for (const s of before) {
     const r = await br.execute(s.command, fillParts(s.params, parts));
     if (!s.draw) {
-      parts.push({ feature: r.feature });
+      parts.push({ feature: r.feature, body: r.created_bodies?.[0] });
       continue;
     }
     parts.push({ feature: r.sketch });
@@ -297,21 +299,54 @@ export async function changeFeature(id, job) {
   const had = tm().parts[id] || [];
   const kinds = JSON.stringify(before.map((s) => [s.command, Boolean(s.draw)]));
   const flat = before.some((s) => s.draw && s.command !== 'sketch.create3d');
-  if (had.length !== before.length || flat || (tm().partKinds[id] ?? kinds) !== kinds) {
-    const at = ((await desk.bridge.inspect())?.timeline || []).findIndex((t) => t.id === (had[0] ?? id));
-    await desk.bridge.execute('timeline.roll_to', { position: at });
+  const line = async () => ((await desk.bridge.inspect())?.timeline || []).map((t) => t.id);
+  const order = await line();
+  const same = had.length === before.length && (tm().partKinds[id] ?? kinds) === kinds && had.every((x) => order.includes(x));
+  if (!same || flat) {
+    const depth = depthOf(await desk.bridge.inspect());
+    const roll = (position) => desk.bridge.execute('timeline.roll_to', { position });
     const parts = [];
+    const clear = async () => {
+      const gone = had.filter((x) => !parts.some((p) => p.feature === x));
+      if (gone.length) await desk.bridge.execute('timeline.delete', { features: gone });
+    };
     let r;
     try {
-      await runParts(desk.bridge, before, parts);
-      await desk.bridge.execute('timeline.roll_to', { position: 'end' });
-      r = await redefine(parts);
+      if (!same) {
+        await roll(order.indexOf(had[0] ?? id));
+        await runParts(desk.bridge, before, parts);
+      } else
+        for (const [i, s] of before.entries()) {
+          const at = (await line()).indexOf(had[i]);
+          await roll(s.draw ? at : at + 1);
+          if (s.draw) {
+            await runParts(desk.bridge, [s], parts);
+            continue;
+          }
+          // A step that is no sketch keeps its id, so that what comes after still finds the faces it made.
+          await desk.bridge.execute('timeline.redefine', { feature: had[i], command: s.command, params: fillParts(s.params, parts) });
+          const { definition } = await desk.bridge.execute('timeline.inspect', { feature: had[i] });
+          parts.push({ feature: had[i], body: definition?.body_names?.[0] });
+        }
+      const filled = fillParts(params, parts);
+      // Changed and cleared up while it is rolled back, everything is worked out once instead of three times.
+      if (same && !or && tm().built[id]?.command === command) {
+        await desk.bridge.execute('timeline.redefine', { feature: id, command, params: filled });
+        await clear();
+        await desk.bridge.execute('timeline.roll_to', { position: 'end' }, { also: lookAfter('feature') });
+        const { error } = (await desk.bridge.inspect()).timeline.find((t) => t.id === id);
+        if (error) throw new Error(error);
+        r = { feature: id, filled };
+      } else {
+        await roll('end');
+        r = await redefine(parts);
+        await clear();
+      }
     } catch (e) {
-      await desk.bridge.execute('timeline.roll_to', { position: 'end' }).catch(() => {});
-      if (parts.length) await desk.bridge.execute('timeline.delete', { features: parts.map((p) => p.feature) }).catch(() => {});
+      const more = depthOf(await desk.bridge.inspect()) - depth;
+      if (more > 0) await desk.bridge.run(Array(more).fill(['edit.undo', {}]));
       throw e;
     }
-    if (had.length) await desk.bridge.execute('timeline.delete', { features: had });
     (tm().partsWas[id] ??= []).push(had);
     tm().parts[id] = parts.map((p) => p.feature);
     tm().partKinds[id] = kinds;

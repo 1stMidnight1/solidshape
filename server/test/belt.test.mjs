@@ -60,7 +60,7 @@ test('an idler on the back of the belt', () => {
   const b = beltAround(l, 2);
   check(b, l, 2);
   assert.equal(b.crossings, 0);
-  // The lines to the idler cross the ones between the centers, 21 + 11 = 32 off each other; the centers are 68 apart.
+  // The big pulleys are 68 from the idler, and the lines between them are tangent to circles of 21 and 11 on opposite sides.
   const lean = Math.asin(32 / 68) - Math.atan(32 / 60);
   near(b.length, 120 + 2 * Math.sqrt(68 ** 2 - 32 ** 2) + 2 * 21 * (Math.PI + lean) + 2 * 11 * lean);
 });

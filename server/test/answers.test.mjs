@@ -78,6 +78,7 @@ test('what is remembered after a change is what the engine says', async () => {
     await run('timeline.edit', { feature: 'H', set: { height: 'w' } });
     await run('parameters.change', { name: 'w', value: 8 });
     await size('H', { height: '4' });
+    await size('G', { height: '15.000000000000227' });
     await size('G', { height: '25.4 mm' });
     await size('G', { height: '1 cm' });
     await run('timeline.suppress', { features: [taken], suppressed: true });

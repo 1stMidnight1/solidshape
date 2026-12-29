@@ -31,8 +31,8 @@ function renamedParts(before, now, changed) {
   const names = new Set(now.bodies.map((b) => b.name));
   return before.bodies.some((b) => !names.has(b.name)) || now.bodies.some((b) => was.get(b.name) !== b.feature && !changed.has(b.feature));
 }
-/** A size that is a mere number of millimetres. */
-const plain = (expression) => (/^-?\d+(\.\d+)?( ?mm)?$/.test(expression) ? parseFloat(expression) : null);
+/** A size that is a mere number of millimetres. The engine rounds one with many decimals. */
+const plain = (expression) => (/^-?\d{1,7}(\.\d{1,6})?( ?mm)?$/.test(expression) ? parseFloat(expression) : null);
 /**
  * The list of sizes after a change to features, from the one before; null when it takes the engine to tell. It does as soon as
  * a size is worked out from others, or measured. `defs` are the changed features as they were and as they are.
@@ -182,7 +182,7 @@ export function findSolidCraftCli() {
  */
 export class SolidCraftBridge {
   /** From this many features on it pays to ask only for those that changed, */
-  static many = 300;
+  static many = 50;
   /** and from this many for each message to send messages instead of a row of commands. */
   static each = 150;
 

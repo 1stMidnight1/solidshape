@@ -18,8 +18,10 @@ import type {
 import { bodyModel, findEdge, findFace, ownerFeature } from './bodyModel';
 import { Overlay } from './Overlay';
 import { hitFace, pickAll, pickAt, pickBox, sketchCurveItem, sketchPointItem, type PickWorld } from './pick';
+import { useSettings } from '../settings';
+import { dragOf, wheelOf } from './navigation';
 import { VIEWS, toCad, toThree, uprightView, type CameraRig, type StandardView } from './rig';
-import { StudioScene, planeCorners, wiresOf, type Cut, type Mark, type PlaneDraw, type SceneTheme, type SketchDraw } from './scene';
+import { StudioScene, planeCorners, setInk, wiresOf, type Cut, type Mark, type PlaneDraw, type SceneTheme, type SketchDraw } from './scene';
 import { brings, draws, type SketchTools } from './SketchTools';
 import { Basis, DEFAULT_FRAMES, curvePoints, frameNormal, isImprint, sketchFrame } from './sketchGeom';
 
@@ -122,6 +124,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   const sceneRef = useRef<StudioScene | null>(null);
   const [hover, setHover] = useState<SelectionItem | null>(null);
   const [ready, setReady] = useState(0);
+  const { quality } = useSettings();
   const measured = useSyncExternalStore(sketch.subscribe, () => sketch.picks);
 
   const models = useMemo(() => props.pickBodies.filter((b) => b.visible && b.triangles.length).map(bodyModel), [props.pickBodies]);
@@ -250,7 +253,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
           return;
         }
       }
-      if (!s && active) {
+      if (active && (!s || s.sketch === active.id)) {
         rig.animateTo({ q: uprightView(frameNormal(sketchFrame(active.detail)!)), target: active.basis.to3(middle) });
         return;
       }
@@ -293,8 +296,18 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     };
   }, [rig]);
 
+  // Dots are made for the resolution, so they are drawn anew with it.
+  useEffect(() => {
+    sceneRef.current?.resize(rig.width, rig.height);
+    setReady((n) => n + 1);
+  }, [rig, quality]);
+
   // Layout effects, so that the picture changes in the same frame as the page around it.
-  useLayoutEffect(() => sceneRef.current?.setBackground(theme.background), [theme, ready]);
+  const { light } = theme;
+  useLayoutEffect(() => {
+    setInk(light);
+    sceneRef.current?.setBackground(theme.background);
+  }, [theme, light, ready]);
   useLayoutEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
@@ -306,18 +319,18 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     );
   }, [props.bodies, visualStyle, theme, cut, ready]);
   useLayoutEffect(() => sceneRef.current?.setPlanes(planes, theme.planeBorder), [planes, theme, ready]);
-  useLayoutEffect(() => sceneRef.current?.setSketches(sketches), [sketches, ready]);
-  useLayoutEffect(() => sceneRef.current?.setWires(props.wires || [], props.isocurves), [props.wires, props.isocurves, ready]);
+  useLayoutEffect(() => sceneRef.current?.setSketches(sketches), [sketches, light, ready]);
+  useLayoutEffect(() => sceneRef.current?.setWires(props.wires || [], props.isocurves), [props.wires, props.isocurves, light, ready]);
   // A picture in a sketch is seen as long as the sketch is.
   const images = JSON.stringify((props.images || []).filter((p) => p.sketch == null || p.sketch === active?.id || props.shownSketches.has(p.sketch)));
   useLayoutEffect(() => sceneRef.current?.setImages(JSON.parse(images)), [images, ready]);
   const note = JSON.stringify(props.callout);
-  useLayoutEffect(() => sceneRef.current?.setCallout(JSON.parse(note)), [note, ready]);
+  useLayoutEffect(() => sceneRef.current?.setCallout(JSON.parse(note)), [note, light, ready]);
   useLayoutEffect(() => {
     const [w, h] = outline.current?.half ?? [0, 0];
     sceneRef.current?.setActiveSketch(active, [middle[0] - w, middle[1] - h, middle[0] + w, middle[1] + h]);
     sketch.setContext(active?.detail ?? null, active?.basis ?? null);
-  }, [active, middle, sketch, ready]);
+  }, [active, middle, sketch, light, ready]);
 
   const allSketches = useMemo(() => (active ? [...finished, active] : finished), [finished, active]);
   const profiles = useKept(useMemo(() => {
@@ -342,7 +355,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   useLayoutEffect(() => {
     const on = shownHover && !selection.some((s) => s.kind === shownHover.kind && s.id === shownHover.id);
     sceneRef.current?.setMarks('hover', on ? [{ item: shownHover, style: 'hover' }] : [], known, planes, allSketches);
-  }, [shownHover, selection, known, planes, allSketches, cut, ready]);
+  }, [shownHover, selection, known, planes, allSketches, cut, light, ready]);
 
   /* ------------------------------------------------------------ pointer */
 
@@ -396,7 +409,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   useEffect(() => {
     const el = canvasRef.current!;
     const touches = new Map<number, { x: number; y: number }>();
-    let press: { x: number; y: number; button: number; mode: 'none' | 'orbit' | 'pan' | 'draw' | 'drag' | 'frame' | 'move' | 'box'; moved: boolean; pivot: THREE.Vector3; entity?: string; id: string } | null = null;
+    let press: { x: number; y: number; button: number; mode: 'none' | 'orbit' | 'pan' | 'zoom' | 'draw' | 'drag' | 'frame' | 'move' | 'box'; moved: boolean; pivot: THREE.Vector3; entity?: string; id: string } | null = null;
     let last = { x: 0, y: 0 };
     let dragging = false;
     let dragFrom: Vec2 | null = null;
@@ -424,12 +437,8 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
           ? 'orbit'
           : framing.current && e.button === 0
           ? 'frame'
-          : e.button === 2
-          ? e.ctrlKey || e.shiftKey
-            ? 'pan'
-            : 'orbit'
-          : e.button === 1 || (e.button === 0 && e.shiftKey)
-          ? 'pan'
+          : dragOf(e)
+          ? dragOf(e)!
           : drawing()
           ? 'draw'
           : live.current.active && sketch.tool === 'select'
@@ -483,6 +492,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       else if (press.mode === 'orbit') rig.orbitAbout(press.pivot, p.x - last.x, p.y - last.y);
       else if (press.mode === 'move') carry(press, p, false);
       else if (press.mode === 'pan') rig.pan(p.x - last.x, p.y - last.y);
+      else if (press.mode === 'zoom') rig.zoomAt(press.x, press.y, Math.exp((last.y - p.y) * 0.008));
       else if (press.mode === 'draw') {
         if (sketch.tool === 'trim') {
           if (first) sketch.trimAlong(press.x, press.y);
@@ -563,9 +573,9 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       const p = at(e);
-      const step = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
-      // A trackpad pinch arrives as a wheel event with Ctrl held and small deltas.
-      rig.zoomAt(p.x, p.y, Math.exp(-step * (e.ctrlKey ? 0.01 : 0.0015)));
+      const { pan, zoom } = wheelOf(e);
+      if (pan) rig.pan(...pan);
+      else rig.zoomAt(p.x, p.y, Math.exp(zoom * (e.ctrlKey ? 0.01 : 0.0015)));
       cursor.current = p;
     };
     const leave = () => {

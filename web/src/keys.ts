@@ -1,6 +1,8 @@
 import { FEATURES } from './features/defs';
+import { LAB } from './features/lab';
 import { JOINT_TYPES } from './features/joints';
 import { ownKeys } from './ownkeys';
+import { settings } from './settings';
 import type { DialogKind } from './types';
 
 /**
@@ -68,19 +70,20 @@ export const SHORTCUTS: Shortcut[] = [
     ['newTab', 'Create Part Studio'],
     ['importTab', 'Import into a new tab'],
   ]),
-  ...F('Features', ['sketch', 'extrude', 'revolve', 'sweep', 'loft', 'thicken', 'enclose', 'fillet', 'faceBlend', 'chamfer', 'draft', 'bodyDraft', 'rib', 'shell', 'hole', 'thread'], {
+  ...F('Features', ['sketch', 'extrude', 'revolve', 'sweep', 'loft', 'thicken', 'enclose', 'fillet', 'faceBlend', 'chamfer', 'draft', 'bodyDraft', 'rib', 'shell', 'hole', 'thread', 'advancedThread'], {
     sketch: 'shift+s',
     extrude: 'shift+e',
     revolve: 'shift+w',
     fillet: 'shift+f',
   }),
-  ...F('Patterns', ['linearPattern', 'circularPattern', 'curvePattern', 'mirror']),
+  ...F('Patterns', ['linearPattern', 'circularPattern', 'curvePattern', 'fillPattern', 'mirror']),
   ...F('Change parts', ['boolean', 'split', 'transform', 'wrap', 'decal', 'deletePart', 'compositePart', 'derived']),
   ...F('Change faces', ['moveFace', 'modifyFillet', 'deleteFace', 'replaceFace']),
   ...F('Surfaces', ['offsetSurface', 'boundarySurface', 'fill', 'extendSurface', 'ruledSurface', 'mutualTrim']),
   ...F('Planes and curves', ['plane', 'mateConnector', 'helix', 'fitSpline', 'projectedCurve', 'bridgingCurve', 'compositeCurve', 'intersectionCurve', 'trimCurve', 'isocline', 'offsetCurve', 'isoparametricCurve', 'routingCurve']),
   ...F('Frames', ['frame', 'frameTrim', 'gusset', 'endCap']),
-  ...F('Sheet metal', ['sheetMetal', 'flange', 'hem', 'tab', 'bend', 'jog', 'cornerBreak']),
+  ...S('Part Studio', 'Frames', [['cutList', 'Cut list']]),
+  ...F('Sheet metal', ['sheetMetal', 'flange', 'hem', 'tab', 'bend', 'jog', 'makeJoint', 'cornerBreak']),
   ...S('Part Studio', 'Feature list', [
     ['toggleSketches', 'Hide/show sketches', 'shift+h'],
     ['edit', 'Edit selection'],
@@ -283,7 +286,7 @@ export const tipOf = (label: string, id: string): string => (keyOf(id) ? `${labe
 
 /** What a key press does, given which sections apply; an earlier section wins. */
 export function actionsOf(combo: string, sections: Array<Shortcut['section']>): string[] {
-  return SHORTCUTS.filter((s) => sections.includes(s.section) && now(s).includes(combo))
+  return SHORTCUTS.filter((s) => sections.includes(s.section) && isOffered(s.id) && now(s).includes(combo))
     .sort((a, b) => sections.indexOf(a.section) - sections.indexOf(b.section))
     .map((s) => s.id);
 }
@@ -297,6 +300,9 @@ export function clashes(s: Shortcut, combo: string): Shortcut[] {
     o.section !== s.section && ((kinds.includes(o.section) && kinds.includes(s.section)) || [o, s].some((x) => x.section === 'Drawing') && [o, s].some((x) => x.section === '3D view' && x.group !== 'Zoom'));
   return SHORTCUTS.filter((o) => o !== s && !apart(o) && (!o.fixed || o.section === 'General') && (o.section === 'Sketch') === (s.section === 'Sketch') && now(o).includes(combo));
 }
+
+/** Experimental features are listed once they are switched on. */
+export const isOffered = (id: string, s = settings()) => !(id in LAB) || (s.experimental && (id === 'fillPattern' ? s.fillPattern : s.advancedThreads));
 
 /** What needs a model on the screen and so means nothing in a drawing. */
 export const NO_MODEL = (s: Shortcut) => (s.section === '3D view' && s.group !== 'Zoom') || (s.section === 'General' && s.group === 'Panels') || /^(zoomWindow|zoomTo|selectOther|toolbar)$/.test(s.id);

@@ -143,11 +143,12 @@ export const PlainToolbar = steady<ToolbarProps & { name: string }>((p) => <Tool
 
 export const FeatureToolbar = steady<ToolbarProps & PartProps>((p) => {
   // The pattern tool stays the one used last.
+  const s = useSettings();
   const [pattern, setPattern] = React.useState<DialogKind>('linearPattern');
   React.useEffect(() => {
     if (p.active === 'linearPattern' || p.active === 'circularPattern') setPattern(p.active);
   }, [p.active]);
-  return <Toolbar {...p} name="Part Studio features" bar="part" tools={partTools(p, pattern)} />;
+  return <Toolbar {...p} name="Part Studio features" bar="part" tools={partTools(p, pattern, { fill: s.experimental && s.fillPattern, threads: s.experimental && s.advancedThreads })} />;
 });
 
 export const AssemblyToolbar = steady<ToolbarProps & AssemblyProps>((p) => <Toolbar {...p} name="Assembly tools" bar="assembly" tools={assemblyTools(p)} />);

@@ -48,17 +48,14 @@ export const history = (p: Shared): Row[] => [
   { id: 'redo', name: 'Redo', icon: 'redo', off: !p.canRedo, run: p.onRedo },
   '|',
 ];
-/** For tools with a near equivalent, see docs/greyed-out-options.md. */
-const LATER = 'Not available yet';
-const gap = (label: string, tooltip = 'Not available in SolidCraft'): MenuEntry => ({ label, disabled: true, tooltip });
 
 export interface PartProps extends Shared {
   active: DialogKind | null;
   onOpen: (k: DialogKind) => void;
 }
-export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern'): Row[] {
+export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern', extra: { fill?: boolean; threads?: boolean } = {}): Row[] {
   const tool = (kind: DialogKind, icon: string, name: string, menu?: MenuEntry[]): Tool => ({ id: menu ? `${kind}+` : kind, name, icon, key: kind, menu, active: p.active === kind, run: () => p.onOpen(kind) });
-  const go = (label: string, kind: DialogKind): MenuEntry => ({ id: kind, label, icon: kind === 'variables' ? 'variable' : FEATURES[kind]?.icon, shortcut: keyOf(kind), checked: p.active === kind, onClick: () => p.onOpen(kind) });
+  const go = (label: string, kind: DialogKind): MenuEntry => ({ id: kind, label, icon: kind === 'variables' ? 'variable' : kind === 'cutList' ? 'bom' : FEATURES[kind]?.icon, shortcut: keyOf(kind), checked: p.active === kind, onClick: () => p.onOpen(kind) });
   return [
     ...history(p),
     { ...tool('sketch', 'sketch', 'Sketch'), label: 'Sketch' },
@@ -75,12 +72,13 @@ export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern'): 
     tool('rib', 'rib', 'Rib'),
     tool('shell', 'shell', 'Shell'),
     tool('hole', 'hole', 'Hole'),
-    tool('thread', 'thread', 'External thread'),
+    extra.threads ? { ...tool('thread', 'thread', 'External thread', [go('External thread', 'thread'), go('Advanced thread', 'advancedThread')]), id: 'thread' } : tool('thread', 'thread', 'External thread'),
     '|',
     { ...tool(pattern, pattern === 'circularPattern' ? 'patternCircular' : 'patternLinear', pattern === 'circularPattern' ? 'Circular pattern' : 'Linear pattern', [
       go('Linear pattern', 'linearPattern'),
       go('Circular pattern', 'circularPattern'),
       go('Curve pattern', 'curvePattern'),
+      ...(extra.fill ? [go('Fill pattern', 'fillPattern')] : []),
     ]), id: 'linearPattern+' },
     tool('mirror', 'mirror', 'Mirror'),
     '|',
@@ -105,7 +103,6 @@ export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern'): 
       go('Move boundary', 'extendSurface'),
       go('Ruled surface', 'ruledSurface'),
       go('Mutual trim', 'mutualTrim'),
-      gap('Constrained surface'),
       { separator: true, label: '' },
       go('Helix', 'helix'),
       go('3D fit spline', 'fitSpline'),
@@ -117,15 +114,12 @@ export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern'): 
       go('Isocline', 'isocline'),
       go('Offset curve', 'offsetCurve'),
       go('Isoparametric curve', 'isoparametricCurve'),
-      gap('Edit curve'),
       go('Routing curve', 'routingCurve'),
       { separator: true, label: '' },
       go('Mate connector', 'mateConnector'),
       go('Derived', 'derived'),
       go('Variable', 'variables'),
-      gap('Query variable', LATER),
       go('Composite part', 'compositePart'),
-      gap('Tag', LATER),
     ]),
     '|',
     tool('frame', 'frame', 'Frame', [
@@ -133,7 +127,7 @@ export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern'): 
       go('Frame trim', 'frameTrim'),
       go('Gusset', 'gusset'),
       go('End cap', 'endCap'),
-      gap('Cut list', LATER),
+      go('Cut list', 'cutList'),
     ]),
     tool('sheetMetal', 'sheetMetal', 'Sheet metal model', [
       go('Sheet metal model', 'sheetMetal'),
@@ -142,15 +136,9 @@ export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern'): 
       go('Tab', 'tab'),
       go('Bend', 'bend'),
       go('Jog', 'jog'),
-      gap('Form', LATER),
-      gap('Sheet metal loft', LATER),
-      gap('Make joint', LATER),
-      gap('Corner', 'Set the corner relief in the sheet metal model'),
-      gap('Bend relief', 'Set the bend relief in the sheet metal model'),
+      go('Make joint', 'makeJoint'),
       go('Corner break', 'cornerBreak'),
-      gap('Finish sheet metal model', 'Not needed: the flat pattern updates automatically'),
     ]),
-    { id: 'customFeature', name: 'Custom features', icon: 'customFeature', tip: 'Custom features (FeatureScript does not run in SolidCraft)', off: true },
   ];
 }
 
@@ -190,15 +178,17 @@ export function assemblyTools(p: AssemblyProps): Row[] {
 export interface DrawingProps extends Shared {
   tool: string | null;
   off: boolean;
+  /** Of a Part Studio, or of an assembly. */
   model: boolean;
+  /** Everything, for the settings. */
+  any?: boolean;
   /** Gets the id of a shortcut. */
   onTool: (id: string) => void;
 }
 export function drawingTools(p: DrawingProps): Row[] {
   const tool = (id: string, icon: string, name: string, as = id): Tool => ({ id, name, icon, active: p.tool === as, off: p.off, run: () => p.onTool(id) });
   // What the two ways of drawing cannot do: see server/src/drawing.mjs.
-  const unless = (why: string | false, t: Tool): Tool => (why ? { ...t, tip: why, off: true } : t);
-  const parts = p.model && 'Only available in assembly drawings';
+  const only = (kind: 'part' | 'assembly', t: Tool): Row[] => ((kind === 'part') === p.model || p.any ? [t] : []);
   return [
     ...history(p),
     { ...tool('insertView', 'viewInsert', 'Insert view'), label: 'View' },
@@ -209,7 +199,7 @@ export function drawingTools(p: DrawingProps): Row[] {
     tool('detailView', 'viewDetail', 'Detail view'),
     '|',
     tool('drawDimension', 'dimension', 'Dimension', 'dimension'),
-    unless(!p.model && 'Only available in Part Studio drawings', tool('modelDimensions', 'modelDimension', 'Model dimensions')),
+    ...only('part', tool('modelDimensions', 'modelDimension', 'Model dimensions')),
     tool('tolerance', 'tolerance', 'Dimension tolerance'),
     '|',
     tool('geometricTolerance', 'gdtFrame', 'Geometric tolerance', 'frame'),
@@ -219,8 +209,8 @@ export function drawingTools(p: DrawingProps): Row[] {
     tool('note', 'note', 'Note'),
     tool('centerMark', 'centerMark', 'Center mark'),
     tool('centerLine', 'centerLine', 'Center line'),
-    unless(parts, tool('balloon', 'balloon', 'Balloon')),
-    unless(parts, tool('partsList', 'bom', 'Parts list')),
+    ...only('assembly', tool('balloon', 'balloon', 'Balloon')),
+    ...only('assembly', tool('partsList', 'bom', 'Parts list')),
     '|',
     tool('addSheet', 'sheetAdd', 'Add sheet'),
     tool('sheetProperties', 'notes', 'Sheet properties'),
@@ -373,7 +363,7 @@ export function sketchTools(p: SketchProps, last: Record<string, SketchTool> = {
       active: p.tool === 'constraint',
       off: !p.ready,
       run: () => p.onConstraint(p.constraint ?? CONSTRAINTS[0]),
-      menu: [...list, gap('Flow')],
+      menu: list,
     },
   ];
 }
@@ -386,7 +376,7 @@ const ROWS: Record<BarId, Row[]> = {
   part: partTools(none),
   sketch: sketchTools({ ...none, ready: true, tool: 'select', construction: false, constraint: null, onTool: nothing, onConstruction: nothing, onExtrude: nothing, onRevolve: nothing, onConstraint: nothing, onInsert: nothing }),
   assembly: assemblyTools({ ...none, joint: null, onJoint: nothing, onRigidGroup: nothing, onGround: nothing }),
-  drawing: drawingTools({ ...none, tool: null, off: false, model: true, onTool: nothing }),
+  drawing: drawingTools({ ...none, tool: null, off: false, model: true, any: true, onTool: nothing }),
 };
 export const BARS: Array<{ id: BarId; label: string }> = [
   { id: 'part', label: 'Part Studio' },
@@ -400,11 +390,12 @@ const singles = (rows: Row[]): Tool[] =>
 const toolsOf = (rows: Row[]): Tool[] => rows.filter((t): t is Tool => t !== '|');
 /** Every tool a toolbar can hold: what it comes with, then what is otherwise in a menu. */
 export const catalog = (bar: BarId) => ({ buttons: toolsOf(ROWS[bar]), singles: singles(ROWS[bar]) });
-const byId = (rows: Row[]) => new Map([...toolsOf(rows), ...singles(rows)].map((t) => [t.id, t]));
+// Buttons come last, so one is not taken for the entry of the same name in its own menu.
+const byId = (rows: Row[]) => new Map([...singles(rows), ...toolsOf(rows)].map((t) => [t.id, t]));
 const KNOWN = Object.fromEntries(BARS.map((b) => [b.id, byId(ROWS[b.id])])) as Record<BarId, Map<string, Tool>>;
 export const known = (bar: BarId) => KNOWN[bar];
 /** The icon of a tool, by the id of its shortcut. */
-export const iconOf = (id: string): string | undefined => BARS.map((b) => KNOWN[b.id].get(id) ?? KNOWN[b.id].get(`${id}+`)).find(Boolean)?.icon;
+export const iconOf = (id: string): string | undefined => BARS.map((b) => KNOWN[b.id].get(id) ?? KNOWN[b.id].get(`${id}+`)).find(Boolean)?.icon ?? FEATURES[id as DialogKind]?.icon;
 
 /* ---------------------------------------------------------------- how it is laid out */
 

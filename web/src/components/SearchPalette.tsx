@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Icon } from '../icons';
-import { NO_MODEL, SHORTCUTS, keyOf, type Shortcut } from '../keys';
+import { NO_MODEL, SHORTCUTS, isOffered, keyOf, type Shortcut } from '../keys';
 import { iconOf } from '../toolbars';
 
 interface SearchPaletteProps {
@@ -18,7 +18,7 @@ export const SearchPalette: React.FC<SearchPaletteProps> = ({ place, onClose, on
   const q = query.trim().toLowerCase();
   // What fits the moment comes first, then what starts with the words typed.
   const order: Array<Shortcut['section']> = place === 'Sketch' ? ['Sketch', 'Part Studio', 'General', '3D view'] : [place, 'General', '3D view'];
-  const filtered = SHORTCUTS.filter((s) => order.includes(s.section) && (place !== 'Drawing' || !NO_MODEL(s)) && !NOT_HERE.test(s.id) && `${s.label} ${s.group}`.toLowerCase().includes(q)).sort(
+  const filtered = SHORTCUTS.filter((s) => order.includes(s.section) && isOffered(s.id) && (place !== 'Drawing' || !NO_MODEL(s)) && !NOT_HERE.test(s.id) && `${s.label} ${s.group}`.toLowerCase().includes(q)).sort(
     (a, b) => Number(b.label.toLowerCase().startsWith(q)) - Number(a.label.toLowerCase().startsWith(q)) || Number(b.label.toLowerCase().includes(q)) - Number(a.label.toLowerCase().includes(q)) || order.indexOf(a.section) - order.indexOf(b.section)
   );
 

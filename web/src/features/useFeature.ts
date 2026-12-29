@@ -48,7 +48,7 @@ export function nextName(timeline: Array<{ name: string }>, title: string): stri
   return `${title} ${n + 1}`;
 }
 
-const boxFields = (fields: Field[], v: Values) => allFields(fields, v).filter((f): f is Extract<Field, { t: 'box' }> => f.t === 'box' && !f.off);
+const boxFields = (fields: Field[], v: Values) => allFields(fields, v).filter((f): f is Extract<Field, { t: 'box' }> => f.t === 'box');
 
 export function accepts(f: Extract<Field, { t: 'box' }>, s: SelectionItem): boolean {
   const a = f.accept;
@@ -195,7 +195,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     (s: Session, c: Ctx): Session => {
       const d = FEATURES[s.kind]!;
       let values = s.values;
-      if (d.adapt && (!s.editing || s.kind === 'thread')) values = { ...values, ...d.adapt(values, s.sels, c, s.touched) };
+      if (d.adapt && (!s.editing || s.kind === 'thread' || s.kind === 'advancedThread')) values = { ...values, ...d.adapt(values, s.sels, c, s.touched) };
       let sels = s.sels;
       if (!s.editing && !s.touched.has('scope') && 'op' in values && values.op !== 'new') {
         const host = hostBody(s.sels.profiles, c) ?? Object.values(s.sels).flat().find((x) => x.body)?.body ?? c.bodies.filter((b) => b.visible)[0]?.name;
@@ -292,7 +292,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         values,
         sels,
         focus: boxes[0]?.key ?? null,
-        touched: new Set(['op', 'scope', 'flip', 'size']),
+        touched: new Set(['op', 'scope', 'flip', 'size', 'pitch', 'diameter']),
         started: true,
         editing: { id: item.id, position: r.position ?? item.pos, featurePos: r.featurePos ?? item.pos },
         base: r.baseBodies,

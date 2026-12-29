@@ -123,6 +123,10 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><rect x="6" y="3" width="8" height="14" rx="1" /><path d="m6 6 8 2m-8 2 8 2m-8 2 8 2" stroke="var(--ss-accent)" /></svg>;
     case 'patternLinear':
       return <svg {...s}><rect x="3" y="3" width="5" height="5" /><rect x="12" y="3" width="5" height="5" stroke="var(--ss-accent)" /><rect x="3" y="12" width="5" height="5" stroke="var(--ss-accent)" /><rect x="12" y="12" width="5" height="5" stroke="var(--ss-accent)" /></svg>;
+    case 'patternFill':
+      return <svg {...s}><path d="M2.5 3h15v14h-15Z" strokeOpacity="0.45" /><circle cx="6.5" cy="6.6" r="1.4" /><g stroke="var(--ss-accent)"><circle cx="11" cy="6.6" r="1.4" /><circle cx="8.8" cy="10.4" r="1.4" /><circle cx="13.3" cy="10.4" r="1.4" /><circle cx="6.5" cy="14" r="1.4" /><circle cx="11" cy="14" r="1.4" /></g></svg>;
+    case 'threadPlus':
+      return <svg {...s}><rect x="3" y="3" width="8" height="14" rx="1" /><path d="m3 6 8 2m-8 2 8 2m-8 2 8 2M15.5 4v5M13 6.5h5" stroke="var(--ss-accent)" /></svg>;
     case 'patternCircular':
       return <svg {...s}><circle cx="10" cy="4" r="1.8" /><circle cx="15.2" cy="13" r="1.8" stroke="var(--ss-accent)" /><circle cx="4.8" cy="13" r="1.8" stroke="var(--ss-accent)" /><circle cx="10" cy="10.5" r="5.5" strokeDasharray="2 2" strokeOpacity="0.45" /></svg>;
     case 'mirror':
@@ -177,8 +181,6 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M3 16V4h12v12M7 16V8h8" /></svg>;
     case 'sheetMetal':
       return <svg {...s}><path d="M3 14h6l4-8h4" /><path d="M3 16h7l4-8h3" stroke="var(--ss-accent)" /></svg>;
-    case 'customFeature':
-      return <svg {...s}><rect x="4" y="4" width="12" height="12" rx="2" strokeDasharray="2 2" /><path d="M10 7v6M7 10h6" /></svg>;
     case 'flip':
       return <svg {...s}><path d="M4 7h12m0 0-3-3m3 3-3 3M16 13H4m0 0 3-3m-3 3 3 3" /></svg>;
     case 'measure':
@@ -233,14 +235,10 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M6 15c1.5 0 2.5-1.5 3.5-5S11.5 5 13 5M6 8h5" /></svg>;
     case 'config':
       return <svg {...s}><rect x="3" y="4" width="14" height="12" rx="1" /><path d="M3 8.5h14M8 8.5V16" /></svg>;
-    case 'script':
-      return <svg {...s}><path d="m7 6-4 4 4 4M13 6l4 4-4 4" /></svg>;
     case 'history':
       return <svg {...s}><circle cx="10" cy="10" r="6.5" /><path d="M10 6.5V10l2.5 2" /></svg>;
     case 'notes':
       return <svg {...s}><rect x="4" y="3" width="12" height="14" rx="1" /><path d="M7 7h6M7 10h6M7 13h4" /></svg>;
-    case 'comment':
-      return <svg {...s}><path d="M3 4.5h14v9H9l-4 3v-3H3v-9Z" /></svg>;
     case 'timer':
       return <svg {...s}><circle cx="10" cy="11" r="6" /><path d="M8 2.5h4M10 5V2.5M10 11l3-2.5" /></svg>;
     case 'save':
@@ -438,6 +436,8 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M3 11h14v5H3Z" fill="currentColor" fillOpacity="0.18" /><path d="M7 11V5h6v6" stroke="var(--ss-accent)" strokeWidth={1.7} /></svg>;
     case 'bend':
       return <svg {...s}><path d="M3 14h7l6-8" stroke="var(--ss-accent)" strokeWidth={1.8} /><path d="M10 14h7" strokeDasharray="2 2" /></svg>;
+    case 'makeJoint':
+      return <svg {...s}><path d="M3 16V7l5-3v9Z" fill="currentColor" fillOpacity="0.18" /><path d="M9.500 4 17 7v9l-7.500-3Z" stroke="var(--ss-accent)" /><path d="M3 16l5-3m1.500 0 7.500 3" /></svg>;
     case 'cornerBreak':
       return <svg {...s}><path d="M17 16H3v-5a7 7 0 0 1 7-7h7Z" fill="currentColor" fillOpacity="0.18" /><path d="M3 11a7 7 0 0 1 7-7" stroke="var(--ss-accent)" strokeWidth={1.8} /></svg>;
     case 'jog':

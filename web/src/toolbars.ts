@@ -411,15 +411,14 @@ export const iconOf = (id: string): string | undefined => BARS.map((b) => KNOWN[
 export const standard = (bar: BarId): string[] => ROWS[bar].map((t) => (t === '|' ? t : t.id));
 type Laid = Pick<Settings, 'bars' | 'layout' | 'layouts'>;
 export const barOf = (s: Laid, bar: BarId): string[] => s.bars[bar]?.filter((id) => id === '|' || KNOWN[bar].has(id)) ?? standard(bar);
-/** The rows as the user wants them, without dividers at the ends or side by side. */
+/** The rows as the user wants them. Dividers side by side, as hidden tools leave them, count as one. */
 export function arranged(rows: Row[], ids: string[]): Row[] {
   const all = byId(rows);
   const out: Row[] = [];
   for (const id of ids) {
     const t = id === '|' ? '|' : all.get(id);
-    if (t && (t !== '|' || (out.length && out[out.length - 1] !== '|'))) out.push(t);
+    if (t && (t !== '|' || out[out.length - 1] !== '|')) out.push(t);
   }
-  if (out[out.length - 1] === '|') out.pop();
   return out;
 }
 /** With a tool that was hidden: back where it comes from, or at the end if it comes from a menu. */

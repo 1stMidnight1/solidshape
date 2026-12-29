@@ -52,6 +52,8 @@ export class Twin {
     this.alias = new Map();
     /** The revision of the document the copy was compared with. */
     this.at = null;
+    /** What the copy answered about the document at that revision: { at, memo, looks }. Undo brings back a design whose answers are known. */
+    this.known = null;
   }
 
   /** Jobs under way in the copy that change it. */
@@ -62,6 +64,9 @@ export class Twin {
     job.then(end, end);
     return job;
   }
+
+  /** Milliseconds it last took to take away what a preview left, for a job that puts it back. */
+  shift = 0;
 
   /** Both have just opened the same file. */
   opened = false;
@@ -157,11 +162,22 @@ export class Twin {
     this.ok = false;
   }
 
+  /** The answers of the copy as it is now, for when it is like this again. Shapes are remembered elsewhere. */
+  remember() {
+    return { at: this.at, memo: new Map([...this.copy.memo].filter(([k]) => !/^(model\.(mesh|faces|edges)|inspect)/.test(k))), looks: this.copy.looks };
+  }
+  recall({ memo, looks }) {
+    this.copy.memo = new Map(memo);
+    this.copy.looks = looks;
+  }
+
   /** Takes back what previews left. With `rolled` only as far as the dialog's place in the feature list. */
   async back(toRolled = false) {
     const steps = this.left + (toRolled ? 0 : this.rolled?.steps ?? 0);
+    const known = !this.shut && !(toRolled && this.rolled) && this.known?.at === this.at ? this.known : null;
     try {
-      if (steps) await this.copy.run(Array(steps).fill(UNDO), { also: LOOK, all: true });
+      if (steps) await this.copy.run(Array(steps).fill(UNDO), { also: known ? [] : LOOK, all: true });
+      if (steps && known) this.recall(known);
     } catch (e) {
       this.drop(`${steps} steps could not be taken back: ${e.message}`);
       throw OUT_OF_STEP;
@@ -205,6 +221,8 @@ export class Twin {
       }
       const { left, rolled, standing, shut } = this;
       const steps = aside && shut == null && !load && this.at === design.revision ? left + (rolled?.steps ?? 0) : 0;
+      const shown = steps ? this.remember() : null;
+      const t0 = performance.now();
       if (!keep || load || this.at !== design.revision) {
         if (!load) await this.back();
         const own = await this.copy.inspect();
@@ -221,11 +239,17 @@ export class Twin {
         this.at = design.revision;
         const mine = marksOf(this.copy, own);
         for (const [id, mark] of marksOf(this.main, design)) this.alias.set(mine.get(id), mark);
+        this.known = this.remember();
       }
+      this.shift = steps ? performance.now() - t0 : 0;
       const result = await fn(design);
+      if (this.ok && !this.left && !this.rolled && !this.shut) this.known = this.remember();
       if (steps && this.ok) {
-        await this.copy.run(Array(steps).fill(REDO), { also: LOOK });
-        if (this.copy.done === steps) Object.assign(this, { left, rolled, standing });
+        await this.copy.run(Array(steps).fill(REDO));
+        if (this.copy.done === steps) {
+          Object.assign(this, { left, rolled, standing });
+          this.recall(shown);
+        }
         else this.drop('a preview could not be put back');
       }
       return result;
@@ -236,10 +260,10 @@ export class Twin {
   }
 
   /** The same from inside a job of the main engine, which waits for it. */
-  async wait(fn) {
+  async wait(fn, options) {
     for (let again = 0; ; again++) {
       try {
-        return await (await this.start(fn)).done;
+        return await (await this.start(fn, options)).done;
       } catch (e) {
         if (e !== OUT_OF_STEP || again > 1) throw e;
       }

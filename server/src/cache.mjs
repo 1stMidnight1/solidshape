@@ -107,29 +107,38 @@ export function marksOf(bridge, design) {
 
 /* ------------------------------------------------------------------ shapes of parts */
 
-/** Key -> something with a shape in `shape`, the one used longest ago first. */
-const shapes = new Map();
-let weight = 0;
-/** Characters and bytes to keep. */
-const ROOM = 150e6;
-
-export function findShape(key) {
-  const hit = shapes.get(key);
-  if (!hit) return null;
-  shapes.delete(key);
-  shapes.set(key, hit);
-  return hit;
-}
-
-export function keepShape(key, item) {
-  shapes.set(key, item);
-  weight += item.shape.size;
-  for (const [k, s] of shapes) {
-    if (weight <= ROOM || s === item) break;
-    shapes.delete(k);
-    weight -= s.shape.size;
+/** Key -> something with a shape in `shape`, up to `room` characters and bytes. The one used longest ago goes first. */
+class Kept {
+  items = new Map();
+  weight = 0;
+  constructor(room) {
+    this.room = room;
+  }
+  find(key) {
+    const hit = this.items.get(key);
+    if (!hit) return null;
+    this.items.delete(key);
+    this.items.set(key, hit);
+    return hit;
+  }
+  keep(key, item) {
+    this.weight += item.shape.size - (this.items.get(key)?.shape.size ?? 0);
+    this.items.delete(key);
+    this.items.set(key, item);
+    for (const [k, s] of this.items) {
+      if (this.weight <= this.room || s === item) break;
+      this.items.delete(k);
+      this.weight -= s.shape.size;
+    }
   }
 }
+const shapes = new Kept(200e6);
+export const findShape = (key) => shapes.find(key);
+export const keepShape = (key, item) => shapes.keep(key, item);
+/** Parts by their triangles only, until they are read in full. */
+const roughs = new Kept(80e6);
+export const findRough = (key) => roughs.find(key);
+export const keepRough = (key, item) => roughs.keep(key, item);
 
 /** A shape for `data` that stays the same one for as long as the content does. */
 export class Slots {
@@ -158,7 +167,7 @@ export function shapesBy(ids, more = []) {
   const out = new Map();
   const look = (s) => want.has(s.id) && out.set(s.id, s);
   for (const b of browsers.values()) b.sent.flat().forEach(look);
-  for (const s of shapes.values()) look(s.shape);
+  for (const s of shapes.items.values()) look(s.shape);
   for (const s of more) look(s);
   return [...out.values()];
 }

@@ -36,10 +36,10 @@ export class Desk {
     this.lightFile = path.join(this.folder, 'light.sc');
     this.light = null;
     this.synced = null;
-    /** Where it is written while everybody goes on, and what is in there: { tab, load, revision, facts, list, marks }. */
+    /** Where it is written while everybody goes on, and what is in there: { tab, load, revision, facts, list, marks, bare }. */
     this.aheadFile = path.join(this.folder, 'ahead.sc');
     this.ahead = null;
-    /** Milliseconds the design took to be written with its shapes. */
+    /** Milliseconds the design takes to be written with its shapes. */
     this.saveTook = 0;
     /** The tab in the engines. */
     this.tab = null;

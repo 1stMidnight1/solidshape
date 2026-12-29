@@ -39,6 +39,14 @@ export function readOwn(file) {
   }
 }
 
+/** Which engine solved the shapes that are in a file, as "0.76.0 x86_64-windows"; null if there are none. */
+export function solvedBy(buf) {
+  const e = directory(buf).find((e) => e.name === 'cache/model.json');
+  if (!e) return null;
+  const start = (e.head.readUInt16LE(10) === 8 ? zlib.inflateRawSync(e.raw.subarray(0, 1 << 17), { finishFlush: zlib.constants.Z_SYNC_FLUSH }) : e.raw).toString('latin1', 0, 1 << 19);
+  return `${start.match(/"app":"([^"]*)"/)?.[1]} ${start.match(/"build":"[^"]*\/([^"]*)"/)?.[1]}`;
+}
+
 const ownEntry = (data) => entryOf(OWN, Buffer.from(JSON.stringify(data)));
 function entryOf(name, text) {
   const raw = zlib.deflateRawSync(text);

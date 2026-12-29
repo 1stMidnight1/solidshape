@@ -31,9 +31,9 @@ import { Library } from './library.mjs';
 import { FRAME } from './pack.mjs';
 import { Pool } from './pool.mjs';
 import { readOwn, readZip, writeWithOwn, zip } from './scfile.mjs';
-import { folders, isKeptAwake, keepAwake, load, makeFolder, memoryOf, startAnew, startItself, startsItself } from './system.mjs';
+import { AGAIN, APP, folders, isKeptAwake, keepAwake, load, makeFolder, memoryOf, startAnew, startItself, startsItself } from './system.mjs';
 import { addressFor, remote, setRemote } from './tailscale.mjs';
-import { ENGINE } from './solidcraft-bridge.mjs';
+import { ENGINE } from './engine.mjs';
 import { builtScript, readBody, readJson, sendFile, sendJson, sendPage } from './web.mjs';
 
 const PORT = Number(process.env.PORT || 4040);
@@ -858,6 +858,7 @@ const number = (v, least, most) => {
 const SETTERS = {
   async autostart(on) {
     await startItself(Boolean(on));
+    if (APP && process.connected) process.send({ autostart: Boolean(on) });
     return 'start with the computer';
   },
   awake({ on = host.awake.on, minutes = host.awake.minutes }) {
@@ -926,6 +927,7 @@ const hostState = async (req) => ({
   engine: ENGINE,
   atHost: isAtHost(req),
   autostart: await startsItself(),
+  app: Boolean(APP),
   awake: { ...host.awake, now: isKeptAwake() },
   limit: host.limit,
   idle: host.idle,
@@ -1349,11 +1351,15 @@ const stop = () =>
     if (host.home) await home.stop();
     await Promise.all([library.save(), accounts.save()]);
     keepAwake(false);
-    if (restarting) startAnew();
-    process.exit(0);
+    if (restarting && !APP) startAnew();
+    process.exit(restarting && APP ? AGAIN : 0);
   })());
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
+if (APP) {
+  process.on('disconnect', stop);
+  process.send({ autostart: await startsItself() });
+}
 
 let watchers = [];
 /** Files that come and go show up by themselves. */

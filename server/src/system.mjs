@@ -15,6 +15,13 @@ const run = (file, args) =>
 
 /* ---------------------------------------------------------------- starting and stopping */
 
+/**
+ * What starts the desktop app, if that is what runs this (desktop/main.mjs). It looks after this process then: it starts
+ * it again when it ends with AGAIN, and this process ends with the app.
+ */
+export const APP = process.env.SOLIDSHAPE_APP || null;
+export const AGAIN = 75;
+
 /** Settings of this process that the next one needs too. */
 const PASSED = ['PORT', 'HOST', 'SOLIDSHAPE_HISTORY_DIR', 'SOLIDSHAPE_PROJECTS_DIR', 'SOLIDSHAPE_DIST'];
 const LOG = path.join(DATA, 'server.log');
@@ -30,15 +37,21 @@ const RUN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const NAME = `SolidShape${Number(process.env.PORT || 4040) === 4040 ? '' : ` ${process.env.PORT}`}`;
 const SCRIPT = path.join(DATA, 'start.vbs');
 const AGENT = path.join(os.homedir(), 'Library', 'LaunchAgents', 'app.solidshape.host.plist');
+const ENTRY = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'autostart', 'solidshape.desktop');
+/** What runs then. The app opens no window. */
+const COMMAND = APP ? [APP, '--hidden'] : [process.execPath, SERVER];
 
 /** Whether the program starts when somebody signs in to this computer; null where that cannot be set up. */
 export async function startsItself() {
   if (WINDOWS) return run('reg', ['query', RUN, '/v', NAME]).then(() => true, () => false);
-  return MAC ? fs.existsSync(AGENT) : null;
+  if (MAC) return fs.existsSync(AGENT);
+  // Without a desktop nothing reads it.
+  return process.platform === 'linux' && (process.env.XDG_CURRENT_DESKTOP || fs.existsSync(ENTRY)) ? fs.existsSync(ENTRY) : null;
 }
 export async function startItself(on) {
   if (WINDOWS) {
     if (!on) return void (await run('reg', ['delete', RUN, '/v', NAME, '/f']).catch(() => {}));
+    if (APP) return void (await run('reg', ['add', RUN, '/v', NAME, '/t', 'REG_SZ', '/d', `"${APP}" --hidden`, '/f']));
     const quoted = (s) => `"${String(s).replace(/"/g, '""')}"`;
     const vars = PASSED.filter((k) => process.env[k]).map((k) => `shell.Environment("PROCESS")(${quoted(k)}) = ${quoted(process.env[k])}`);
     // Through a script, because a program of this kind would open a window. Windows reads it as UTF-16.
@@ -46,14 +59,21 @@ export async function startItself(on) {
     fs.writeFileSync(SCRIPT, `\ufeff${text}`, 'utf16le');
     return void (await run('reg', ['add', RUN, '/v', NAME, '/t', 'REG_SZ', '/d', `wscript.exe "${SCRIPT}"`, '/f']));
   }
+  if (process.platform === 'linux') {
+    if (!on) return fs.rmSync(ENTRY, { force: true });
+    const quoted = (s) => `"${String(s).replace(/(["`$\\])/g, '\\\\$1').replace(/%/g, '%%')}"`;
+    const vars = APP ? [] : PASSED.filter((k) => process.env[k]).map((k) => quoted(`${k}=${process.env[k]}`));
+    fs.mkdirSync(path.dirname(ENTRY), { recursive: true });
+    return fs.writeFileSync(ENTRY, `[Desktop Entry]\nType=Application\nName=SolidShape\nExec=${[...(vars.length ? ['env', ...vars] : []), ...COMMAND.map(quoted)].join(' ')}\nTerminal=false\n`);
+  }
   if (!MAC) throw new Error('This isn’t available on this system.');
   if (!on) return fs.rmSync(AGENT, { force: true });
   const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  const env = PASSED.filter((k) => process.env[k]).map((k) => `<key>${k}</key><string>${xml(process.env[k])}</string>`);
+  const env = (APP ? [] : PASSED.filter((k) => process.env[k])).map((k) => `<key>${k}</key><string>${xml(process.env[k])}</string>`);
   fs.mkdirSync(path.dirname(AGENT), { recursive: true });
   fs.writeFileSync(
     AGENT,
-    `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>Label</key><string>app.solidshape.host</string><key>ProgramArguments</key><array><string>${xml(process.execPath)}</string><string>${xml(SERVER)}</string></array><key>EnvironmentVariables</key><dict>${env.join('')}</dict><key>RunAtLoad</key><true/><key>StandardOutPath</key><string>${xml(LOG)}</string><key>StandardErrorPath</key><string>${xml(LOG)}</string></dict></plist>\n`
+    `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>Label</key><string>app.solidshape.host</string><key>ProgramArguments</key><array>${COMMAND.map((c) => `<string>${xml(c)}</string>`).join('')}</array><key>EnvironmentVariables</key><dict>${env.join('')}</dict><key>RunAtLoad</key><true/><key>StandardOutPath</key><string>${xml(LOG)}</string><key>StandardErrorPath</key><string>${xml(LOG)}</string></dict></plist>\n`
   );
 }
 
@@ -73,6 +93,7 @@ export function keepAwake(on) {
     // It ends by itself when this process is gone, because its input is then closed.
     keeper = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', ask], { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
   } else if (MAC) keeper = spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' });
+  else if (process.platform === 'linux') keeper = spawn('systemd-inhibit', ['--what=idle:sleep', '--who=SolidShape', '--why=A document is open', 'tail', `--pid=${process.pid}`, '-f', '/dev/null'], { stdio: 'ignore' });
   else return;
   const mine = keeper;
   mine.on('error', () => {});

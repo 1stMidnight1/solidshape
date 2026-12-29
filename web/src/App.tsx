@@ -67,6 +67,7 @@ import { CameraRig, VIEWS, toThree, uprightView, type StandardView } from './vie
 import { SketchTools, brings } from './viewer/SketchTools';
 import { Basis, DEFAULT_FRAMES, frameNormal, isDrawn, setLength, sketchFrame } from './viewer/sketchGeom';
 import { NO_CUT, type Cut, type SceneTheme } from './viewer/scene';
+import { readable } from './wording';
 
 const EMPTY: AppState = {
   seq: 0,
@@ -107,12 +108,6 @@ const SHAPE_FILES = '.step,.stp,.stl,.3mf,.obj';
 const PLANE_BOX: Accept = { kinds: ['plane', 'face'], planar: true };
 const same = (a: SelectionItem, b: SelectionItem) => a.kind === b.kind && a.id === b.id;
 
-/** Engine messages, without its internal constraint names. */
-const readable = (e: unknown) => {
-  const text = (e instanceof Error ? e.message : String(e)).replace(/\s*\(conflicts with [^)]*\)/, '').trim();
-  const full = text.charAt(0).toUpperCase() + text.slice(1);
-  return /[.!?]$/.test(full) ? full : `${full}.`;
-};
 const versionOf = (s: AppState) => `${s.activeTabId}:${s.doc.revision}`;
 
 /** Tools of a sketch that a key or the search can start. */

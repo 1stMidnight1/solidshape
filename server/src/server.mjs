@@ -313,7 +313,9 @@ const server = http.createServer(async (req, res) => {
       // The last look of the document, to show while it is being opened.
       if (call === '/api/view') {
         const file = path.join(DATA, doc, 'view.bin');
-        if (library.get(doc).trashed || pool.get(doc)?.isOpen || !fs.existsSync(file)) return void res.writeHead(204).end();
+        const { name, trashed } = library.get(doc);
+        res.setHeader('X-Name', encodeURIComponent(name));
+        if (trashed || pool.get(doc)?.isOpen || !fs.existsSync(file)) return void res.writeHead(204).end();
         res.writeHead(200, { 'Content-Type': FRAME, 'Content-Encoding': 'gzip', 'Cache-Control': 'no-store' });
         return void fs.createReadStream(file).pipe(res);
       }

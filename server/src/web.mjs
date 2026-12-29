@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-const DIST = path.resolve(import.meta.dirname, '../../web/dist');
+const DIST = path.resolve(import.meta.dirname, '../../web', process.env.SOLIDSHAPE_DIST || 'dist');
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',

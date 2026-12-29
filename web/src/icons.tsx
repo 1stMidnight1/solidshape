@@ -325,6 +325,17 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="m8 6 4 4-4 4" /></svg>;
     case 'trash':
       return <svg {...s}><path d="M4 6h12M7 6V4h6v2M6 6l1 11h6l1-11" /></svg>;
+    case 'recent':
+      return <svg {...s}><circle cx="10" cy="10" r="6.8" /><path d="M10 6v4.300l2.800 1.700" /></svg>;
+    case 'people':
+      return <svg {...s}><circle cx="7.500" cy="7" r="2.700" /><path d="M2.500 16c0-3 2.200-4.500 5-4.500s5 1.500 5 4.500M12.800 4.600a2.500 2.500 0 0 1 0 4.800M14.500 11.900c1.900.5 3 1.900 3 4.100" /></svg>;
+    case 'star':
+    case 'starOn':
+      return <svg {...s}><path d="m10 3 2.100 4.500 4.900.6-3.600 3.400.9 4.900L10 14l-4.300 2.400.9-4.900L3 8.100l4.900-.6Z" fill={name === 'starOn' ? 'currentColor' : 'none'} /></svg>;
+    case 'more':
+      return <svg {...s} fill="currentColor" stroke="none"><circle cx="4.500" cy="10" r="1.500" /><circle cx="10" cy="10" r="1.500" /><circle cx="15.500" cy="10" r="1.500" /></svg>;
+    case 'grid':
+      return <svg {...s}><path d="M3.500 3.500h5v5h-5ZM11.500 3.500h5v5h-5ZM3.500 11.500h5v5h-5ZM11.500 11.500h5v5h-5Z" /></svg>;
     case 'pause':
       return <svg {...s}><path d="M7.5 5v10M12.5 5v10" /></svg>;
     case 'pin':

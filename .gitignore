@@ -13,3 +13,4 @@ docs/screenshots/
 
 # Local CAD project saves (default during development)
 projects/
+dist-dev/

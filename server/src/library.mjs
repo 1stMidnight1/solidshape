@@ -96,6 +96,8 @@ export class Library {
         if (e.name.startsWith('.')) continue;
         const at = path.join(dir, e.name);
         if (e.isDirectory()) {
+          // The app's own files.
+          if (same(at, this.dir)) continue;
           // The other tabs of a document.
           const of = / studios$/i.test(e.name) && e.name.slice(0, -8).toLowerCase();
           if (of && ['.sc', '.solidcraft', '.scprt'].some((x) => names.has(of + x))) continue;
@@ -146,7 +148,7 @@ export class Library {
       // A copy of a file carries the original's id.
       const id = own && !known && /^[\w-]{4,64}$/.test(own) ? own : hashOf(file);
       if (this.docs.has(id) && !same(this.docs.get(id).path, file)) Object.assign(this.docs.get(id), { path: file, name: nameOf(file), there: true });
-      else this.docs.set(id, { path: file, name: nameOf(file), owner: null, created: stat.birthtimeMs || stat.mtimeMs, edited: stat.mtimeMs, editor: null, folder: null, shared: [], stars: [], opened: {}, trashed: null, there: true, time: stat.mtimeMs });
+      else this.docs.set(id, { path: file, name: nameOf(file), owner: null, created: Math.round(stat.birthtimeMs || stat.mtimeMs), edited: Math.round(stat.mtimeMs), editor: null, folder: null, shared: [], stars: [], opened: {}, trashed: null, there: true, time: stat.mtimeMs });
     }
     if (news) this.changed();
   }

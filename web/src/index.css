@@ -162,6 +162,7 @@ input[type="text"], input[type="number"] {
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--ss-text-primary);
+  text-decoration: none;
   white-space: nowrap;
 }
 
@@ -1478,7 +1479,7 @@ button.ss-probe-row.on { background: var(--ss-accent-select); }
 .ss-viewing { position: absolute; z-index: 20; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: calc(100% - 220px); padding: 6px 8px 6px 12px; background: var(--ss-bg-panel); border: 1px solid var(--ss-accent); border-radius: var(--ss-radius-md); box-shadow: var(--ss-shadow-menu); font-size: 13px; }
 .ss-viewing button { flex: none; }
 .ss-main-col.viewing .ss-tools { opacity: 0.4; pointer-events: none; }
-.viewing .ss-bubble { top: 58px; }
+.ss-viewing + .ss-bubble { top: 68px; }
 .ss-file-list > div { display: flex; }
 .ss-file-list > div > button:first-child { flex: 1; min-width: 0; }
 .ss-file-list > div > .drop { flex: none; width: 26px; padding: 0; justify-content: center; opacity: 0.6; }
@@ -1627,3 +1628,14 @@ button.ss-probe-row.on { background: var(--ss-accent-select); }
   .ss-settings nav b { display: none; }
   .ss-settings .body .line { flex-wrap: wrap; }
 }
+
+/* A document that is being opened, or cannot be */
+.ss-app.opening .ss-tools, .ss-app.opening .ss-tabbar, .ss-app.opening .ss-right-rail { opacity: 0.55; pointer-events: none; }
+.ss-app.opening .ss-tree { pointer-events: none; }
+.ss-opening { display: flex; align-items: center; gap: 9px; }
+.ss-spin { width: 14px; height: 14px; border: 2px solid var(--ss-border-strong); border-top-color: var(--ss-accent); border-radius: 50%; animation: ss-spin 0.8s linear infinite; }
+@keyframes ss-spin { to { transform: rotate(360deg); } }
+.ss-closed { display: grid; place-content: center; justify-items: center; gap: 14px; width: 100vw; height: 100vh; padding: 24px; background: var(--ss-bg-canvas); text-align: center; }
+.ss-closed h1 { margin: 0; font-size: 20px; font-weight: 500; }
+.ss-closed p { max-width: 520px; margin: 0; color: var(--ss-text-secondary); line-height: 1.5; user-select: text; }
+.ss-closed div { display: flex; gap: 8px; margin-top: 4px; }

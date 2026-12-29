@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { hostDevices } from '../library';
 import { api } from '../api';
 import { Icon } from '../icons';
 import { comboOf, keysOf, ownKeys, setOwnKeys } from '../keys';
@@ -117,7 +118,7 @@ export const Settings: React.FC<SettingsProps> = ({ tab: first, bar, onHost, onE
 const General: React.FC<{ s: All } & Pick<SettingsProps, 'onHost' | 'onError' | 'onNotice'>> = ({ s, onHost, onError, onNotice }) => {
   const [known, setKnown] = useState(guess);
   useEffect(() => {
-    api.devices().then((d) => d.client && setKnown(d.client), () => {});
+    hostDevices().then((d) => d.client && setKnown(d.client), () => {});
   }, []);
   /** Everything but the name, which is of this device alone. */
   const save = () => {
@@ -145,7 +146,7 @@ const General: React.FC<{ s: All } & Pick<SettingsProps, 'onHost' | 'onError' | 
         <input type="text" className="ss-input" aria-label="Device name" placeholder={known} value={s.deviceName} maxLength={40} onChange={(e) => setSettings({ deviceName: e.target.value })} onBlur={() => setSettings({ deviceName: s.deviceName.trim() })} />
       </Line>
       <Line label="Default units" note="Used for new documents. To change the units of the open document, use the document menu.">
-        <Choice label="Default units" value={s.newUnits} list={[['same', 'Same as open document'], ['mm', 'Millimeters'], ['in', 'Inches']]} onPick={(newUnits) => setSettings({ newUnits })} />
+        <Choice label="Default units" value={s.newUnits} list={[['mm', 'Millimeters'], ['in', 'Inches']]} onPick={(newUnits) => setSettings({ newUnits })} />
       </Line>
       <h3>Backup</h3>
       <Line label="Settings file" note="Transfer your settings and keyboard shortcuts to another device.">

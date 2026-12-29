@@ -8,7 +8,7 @@ export interface Settings extends ThemeChoice, Look {
   /** Shown in the top bar; empty for what the network calls it. */
   deviceName: string;
   /** Units of a new document. */
-  newUnits: 'same' | 'mm' | 'in';
+  newUnits: 'mm' | 'in';
 
   /** What a window opens with. The view menu changes it for the moment only. */
   perspective: boolean;
@@ -37,7 +37,7 @@ export interface Settings extends ThemeChoice, Look {
 
 export const DEFAULTS: Settings = {
   deviceName: '',
-  newUnits: 'same',
+  newUnits: 'mm',
   theme: THEME_PRESETS[0].id,
   draft: null,
   saved: [],
@@ -78,7 +78,7 @@ export function ownTheme(raw: unknown): OwnTheme | null {
 const bars = (v: unknown) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((ids) => Array.isArray(ids) && ids.every((id) => typeof id === 'string'));
 const speed = (v: unknown) => Number(v) >= 0.25 && Number(v) <= 3;
 const FITS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
-  newUnits: oneOf('same', 'mm', 'in'),
+  newUnits: oneOf('mm', 'in'),
   theme: (v) => String(v).startsWith('my:') || THEME_PRESETS.some((p) => p.id === v),
   // Never kept.
   draft: () => false,

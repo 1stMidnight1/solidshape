@@ -273,7 +273,7 @@ async function loadTab(tab) {
   const design = await bridge.inspect();
   tab.load = crypto.randomUUID().slice(0, 8);
   tab.to = null;
-  tab.savedRevision = tab.revAt = design?.revision ?? null;
+  tab.savedRevision = tab.revAt = tab.warmAt = design?.revision ?? null;
   tab.loaded = { file: tab.filePath, revision: design?.revision };
   tab.known = known(design);
 }
@@ -311,6 +311,7 @@ async function saveDocument(target) {
   metaState.outside = null;
   for (const t of metaState.tabs) t.unsaved = false;
   activeTab().savedRevision = (await bridge.inspect())?.revision ?? null;
+  keptAll = false;
 }
 
 function renameDocument(name) {
@@ -333,7 +334,7 @@ async function openWarm(tab, file) {
   }
   const t0 = performance.now();
   const res = await bridge.execute('doc.open', { path: file });
-  if (performance.now() - t0 > 1500) tab.warm = { file: warm, revision: (await bridge.inspect())?.revision };
+  if (performance.now() - t0 > 1500) tab.warm = warm;
   return res;
 }
 
@@ -391,6 +392,7 @@ async function openDocument(filePath) {
   activeTab().savedRevision = activeTab().revAt = design?.revision ?? null;
   activeTab().known = known(design);
   activeTab().warm = about.warm;
+  activeTab().warmAt = design?.revision;
 }
 
 /* ---------------------------------------------------------------- autosave and history */
@@ -503,7 +505,7 @@ function describe(design) {
 async function noteState() {
   clearTimeout(keepTimer);
   keepTimer = keepSince = null;
-  if (metaState.viewing) return null;
+  if (metaState.viewing || keptAll) return null;
   const design = await bridge.inspect();
   const tab = activeTab();
   noteRev(tab, design);
@@ -513,7 +515,7 @@ async function noteState() {
   const { done } = isDrawing() ? { done: bridge.execute('file.save_as', { path: copy, overwrite: true }) } : await twin.start(() => previewBridge.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
   const written = done.catch(() => bridge.runSerial(() => bridge.execute('file.save_as', { path: copy, overwrite: true })));
   const own = { ui: JSON.parse(JSON.stringify(packTabMeta(tab.meta))) };
-  const warm = tab.warm?.revision === design?.revision ? tab.warm.file : null;
+  const warm = tab.warmAt === design?.revision ? tab.warm : null;
   tab.warm = null;
   const tabs = metaState.tabs.map((t) => ({ t, facts: factsOf(t), mark: t.mark, file: t === tab ? copy : t.filePath }));
   const now = {
@@ -527,6 +529,8 @@ async function noteState() {
     undo: { load: tab.load, depth: depthOf(design), ...(tab.to != null ? { to: tab.to } : {}) },
   };
   return async () => {
+    // If this fails, the next time does it all again.
+    keptAll = false;
     await written;
     now.studios = [];
     for (const s of tabs) {
@@ -538,6 +542,7 @@ async function noteState() {
     if (warm) await fs.promises.mkdir(WARM_DIR, { recursive: true }).then(() => fs.promises.rename(copy, warm)).catch((e) => console.warn('[Warm]', e.message));
     await fs.promises.rm(copy, { force: true });
     await history.write(now, what);
+    if (!keepTimer) keptAll = true;
     if (what) {
       broadcast({ type: 'history' });
       report({ edited: now.t });
@@ -546,10 +551,13 @@ async function noteState() {
   };
 }
 let keepTimer = null;
+/** Nothing happened since the state was noted. */
+let keptAll = false;
 let keepSince = null;
 let keepSeq = 0;
 /** Something may have changed: note it once things have been quiet for a moment, at the latest after ten seconds. */
 function touch() {
+  keptAll = false;
   if (metaState.viewing) return;
   clearTimeout(keepTimer);
   keepSince ??= Date.now();

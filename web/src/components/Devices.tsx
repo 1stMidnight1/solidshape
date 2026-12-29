@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { hostDevices } from '../library';
 import { Icon } from '../icons';
-import { tipOf } from '../keys';
 import { useSettings } from '../settings';
 
 /** What the browser gives away about the device, for when nothing better is known. */
@@ -14,21 +13,21 @@ export function guess(): string {
 
 interface DevicesProps {
   connected: boolean;
-  engine: string;
-  projectsDir: string;
+  engine?: string;
   /** The popup of the host is open. */
   open: boolean;
   onOpen: (open: boolean) => void;
+  /** The key that opens the settings, where there is one. */
+  settingsKey?: string;
   onSettings: () => void;
-  onError: (m: string) => void;
 }
 
 /** The computer that does the work and the one in front of the user, each a way to its settings. */
-export const Devices: React.FC<DevicesProps> = ({ connected, engine, projectsDir, open, onOpen, onSettings, onError }) => {
+export const Devices: React.FC<DevicesProps> = ({ connected, engine = 'SolidCraft', open, onOpen, settingsKey, onSettings }) => {
   const [found, setFound] = useState<{ host: string; client: string | null; same: boolean } | null>(null);
   const own = useSettings().deviceName.trim();
   useEffect(() => {
-    if (connected) api.devices().then(setFound, () => {});
+    if (connected) hostDevices().then(setFound, () => {});
   }, [connected]);
   const host = found?.host ?? 'Host';
   const known = found?.client ?? guess();
@@ -44,7 +43,7 @@ export const Devices: React.FC<DevicesProps> = ({ connected, engine, projectsDir
       <span className="to" aria-hidden="true">
         <Icon name="arrowRight" size={16} />
       </span>
-      <button type="button" className="ss-device client" title={tipOf(`Settings of this device: ${own || known}`, 'settings')} onClick={onSettings}>
+      <button type="button" className="ss-device client" title={`Settings of this device: ${own || known}${settingsKey ? ` (${settingsKey})` : ''}`} onClick={onSettings}>
         <span className="badge">
           <Icon name="client" size={15} />
         </span>
@@ -58,10 +57,6 @@ export const Devices: React.FC<DevicesProps> = ({ connected, engine, projectsDir
             <small>Host: opens the files and runs SolidCraft</small>
           </header>
           <Row label="Engine">{connected ? engine : 'Reconnecting…'}</Row>
-          <Row label="Default folder">
-            <span title={projectsDir}>{projectsDir}</span>
-          </Row>
-          <AutoSave onError={onError} />
           <p className="ss-panel-note">More host settings are coming soon.</p>
         </Popover>
       ) : null}
@@ -76,22 +71,6 @@ const Row: React.FC<React.PropsWithChildren<{ label: string }>> = ({ label, chil
     <span className="value">{children}</span>
   </div>
 );
-
-/** Saving by itself is a setting of the host: it holds for every window. */
-const AutoSave: React.FC<{ onError: (m: string) => void }> = ({ onError }) => {
-  const [on, setOn] = useState<boolean | null>(null);
-  const fail = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
-  useEffect(() => {
-    api.prefs().then((p) => setOn(p.autoSave), fail);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return (
-    <label className="ss-panel-row" title="Automatically saves changes to the document's file. Version history is always kept.">
-      <span className="grow">Save files automatically</span>
-      <input type="checkbox" checked={on ?? false} disabled={on == null} onChange={(e) => void api.setPrefs({ autoSave: e.target.checked }).then((p) => setOn(p.autoSave), fail)} />
-    </label>
-  );
-};
 
 /** A panel under the button that opened it. A click elsewhere or Escape closes it. */
 const Popover: React.FC<React.PropsWithChildren<{ onClose: () => void }>> = ({ onClose, children }) => {

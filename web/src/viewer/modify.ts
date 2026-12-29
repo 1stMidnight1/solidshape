@@ -153,6 +153,26 @@ export function cornerCut(k: Corner, size: number): CornerCut {
   return { curve, dir, mid: add2(k.at, dir, size * rate), rate, tip, up: norm2(sub2(tip, center)) };
 }
 
+/** The size to start with: the usual one, or a smaller round one where the curves have no room for it. */
+export function startSize(corners: Corner[], curve: (ref: string) => SketchCurve | undefined, round: boolean, usual: number): number {
+  const need = new Map<string, { rate: number; room: number }>();
+  for (const k of corners) {
+    const cos = Math.max(-1, Math.min(1, dot2(k.dirs[0], k.dirs[1])));
+    const rate = round ? 1 / Math.tan(Math.acos(cos) / 2) : 1;
+    for (const ref of [k.pair.a, k.pair.b]) {
+      const c = curve(ref);
+      if (!c?.start_at || !c.end_at) continue;
+      const room = c.type === 'line' ? Math.max(dist2(k.at, c.start_at), dist2(k.at, c.end_at)) : c.type === 'arc' ? c.radius! * arcSweep(c).sweep : Infinity;
+      const n = need.get(ref);
+      need.set(ref, { rate: rate + (n?.rate ?? 0), room: Math.min(room, n?.room ?? Infinity) });
+    }
+  }
+  const most = 0.95 * Math.min(...[...need.values()].map((n) => n.room / n.rate));
+  if (!(most < usual) || most <= 0) return usual;
+  const ten = 10 ** Math.floor(Math.log10(most));
+  return Number(((most >= 5 * ten ? 5 : most >= 2 * ten ? 2 : 1) * ten).toPrecision(1));
+}
+
 /* ---------------------------------------------------------------- offset */
 
 interface Run {

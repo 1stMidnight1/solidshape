@@ -34,6 +34,7 @@ import {
   cornerAt,
   cornerOf,
   cornerCut,
+  startSize,
   editable,
   crossingOf,
   extension,
@@ -246,6 +247,8 @@ export class SketchTools {
   preset: string[] = [];
   /** Fillet radius, chamfer distance or offset before it is made. */
   size = START_SIZE;
+  /** The size was set by dragging the arrow. */
+  private sized = false;
   side: 1 | -1 = 1;
   /** How many sides the last polygon of each kind had. */
   private sides: Partial<Record<SketchTool, number>> = {};
@@ -360,6 +363,7 @@ export class SketchTools {
     this.extending = null;
     this.trail = [];
     this.size = this.tool === 'slot' ? SLOT_SIZE : START_SIZE;
+    this.sized = false;
     this.grabbed = null;
     this.axis = null;
     this.woken = [];
@@ -597,6 +601,7 @@ export class SketchTools {
     }
     if (modifies(this.tool)) {
       this.clickModify(x, y);
+      if (!this.sized && (this.tool === 'sketchFillet' || this.tool === 'sketchChamfer')) this.size = startSize(this.corners(), (ref) => this.curve(ref) ?? undefined, this.tool === 'sketchFillet', START_SIZE);
       // A pick shows as picked, not as hovered, until the cursor moves on.
       if (this.tool !== 'extend' || !this.extending) this.hoverAt = this.hoverRef = null;
       this.rested = { x, y };
@@ -2118,6 +2123,7 @@ export class SketchTools {
     const step = this.px > 0.5 ? 1 : this.px > 0.05 ? 0.1 : 0.01;
     const v = Math.round((this.grabbed.size + delta / rate) / step) * step;
     this.size = Math.max(step, k ? v : Math.abs(v));
+    this.sized = true;
     if (!k) this.side = (v < 0 ? -this.grabbed.side : this.grabbed.side) as 1 | -1;
     if (done) this.grabbed = null;
     this.emit();
@@ -2138,6 +2144,7 @@ export class SketchTools {
     this.hoverAt = null;
     this.hoverRef = null;
     this.size = tool === 'slot' ? SLOT_SIZE : START_SIZE;
+    this.sized = false;
     if (tool === 'slot') {
       void this.enqueue(() => this.makeSlot(curves, size));
       this.emit();

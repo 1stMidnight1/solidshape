@@ -195,7 +195,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     (s: Session, c: Ctx): Session => {
       const d = FEATURES[s.kind]!;
       let values = s.values;
-      if (d.adapt && (!s.editing || s.kind === 'thread' || s.kind === 'advancedThread')) values = { ...values, ...d.adapt(values, s.sels, c, s.touched) };
+      if (d.adapt && (!s.editing || s.kind === 'thread' || s.kind === 'advancedThread' || s.kind === 'spurGear')) values = { ...values, ...d.adapt(values, s.sels, c, s.touched) };
       let sels = s.sels;
       if (!s.editing && !s.touched.has('scope') && 'op' in values && values.op !== 'new') {
         const host = hostBody(s.sels.profiles, c) ?? Object.values(s.sels).flat().find((x) => x.body)?.body ?? c.bodies.filter((b) => b.visible)[0]?.name;

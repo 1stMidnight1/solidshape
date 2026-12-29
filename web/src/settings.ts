@@ -33,6 +33,7 @@ export interface Settings extends ThemeChoice, Look {
   experimental: boolean;
   fillPattern: boolean;
   advancedThreads: boolean;
+  spurGear: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -59,6 +60,7 @@ export const DEFAULTS: Settings = {
   experimental: false,
   fillPattern: false,
   advancedThreads: false,
+  spurGear: false,
 };
 
 /** What depends on the device and stays on it. */

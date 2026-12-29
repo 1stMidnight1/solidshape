@@ -127,6 +127,8 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M2.5 3h15v14h-15Z" strokeOpacity="0.45" /><circle cx="6.5" cy="6.6" r="1.4" /><g stroke="var(--ss-accent)"><circle cx="11" cy="6.6" r="1.4" /><circle cx="8.8" cy="10.4" r="1.4" /><circle cx="13.3" cy="10.4" r="1.4" /><circle cx="6.5" cy="14" r="1.4" /><circle cx="11" cy="14" r="1.4" /></g></svg>;
     case 'threadPlus':
       return <svg {...s}><rect x="3" y="3" width="8" height="14" rx="1" /><path d="m3 6 8 2m-8 2 8 2m-8 2 8 2M15.5 4v5M13 6.5h5" stroke="var(--ss-accent)" /></svg>;
+    case 'spurGear':
+      return <svg {...s}><path d="M8.6 4.6L8.9 2.3L11.1 2.3L11.4 4.6L12.8 5.2L14.7 3.8L16.2 5.3L14.8 7.2L15.4 8.6L17.7 8.9L17.7 11.1L15.4 11.4L14.8 12.8L16.2 14.7L14.7 16.2L12.8 14.8L11.4 15.4L11.1 17.7L8.9 17.7L8.6 15.4L7.2 14.8L5.3 16.2L3.8 14.7L5.2 12.8L4.6 11.4L2.3 11.1L2.3 8.9L4.6 8.6L5.2 7.2L3.8 5.3L5.3 3.8L7.2 5.2Z" fill="currentColor" fillOpacity="0.14" /><circle cx="10" cy="10" r="2.4" stroke="var(--ss-accent)" /></svg>;
     case 'patternCircular':
       return <svg {...s}><circle cx="10" cy="4" r="1.8" /><circle cx="15.2" cy="13" r="1.8" stroke="var(--ss-accent)" /><circle cx="4.8" cy="13" r="1.8" stroke="var(--ss-accent)" /><circle cx="10" cy="10.5" r="5.5" strokeDasharray="2 2" strokeOpacity="0.45" /></svg>;
     case 'mirror':

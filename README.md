@@ -56,7 +56,7 @@ This downloads everything it needs (about 250 MB) into `solidshape` in your home
 - **Files:** STEP, IGES, Rhino, STL, 3MF, OBJ, GLB and USD out; STEP and meshes in.
 - **Autosave and version history**, sharing, and several people in one document at the same time.
 - **37 themes**, your own colors, toolbars and keyboard shortcuts, mouse schemes, and a layout that fits laptops and trackpads.
-- **Experimental features**, off until you turn them on in the settings: Fill pattern and Advanced thread.
+- **Experimental features**, off until you turn them on in the settings: Fill pattern, Advanced thread and Spur gear.
 
 What Onshape has and SolidShape leaves out is listed in [`docs/left-out.md`](docs/left-out.md).
 

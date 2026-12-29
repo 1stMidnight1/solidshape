@@ -498,6 +498,7 @@ export type DialogKind =
   | 'curvePattern'
   | 'fillPattern'
   | 'advancedThread'
+  | 'spurGear'
   | 'wrap'
   | 'decal'
   | 'modifyFillet'

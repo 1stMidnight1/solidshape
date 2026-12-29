@@ -10,3 +10,10 @@ export const Line: React.FC<React.PropsWithChildren<{ label: string; note?: stri
     <span className="set">{children}</span>
   </div>
 );
+
+export const Switch: React.FC<{ label: string; on: boolean; off?: boolean; onChange: (on: boolean) => void }> = ({ label, on, off, onChange }) => (
+  <label className="ss-probe-switch">
+    <input type="checkbox" role="switch" aria-label={label} checked={on} disabled={off} onChange={(e) => onChange(e.target.checked)} />
+    <i />
+  </label>
+);

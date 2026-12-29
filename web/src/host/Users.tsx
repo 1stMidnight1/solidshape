@@ -1,68 +1,15 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Avatar } from '../account/Avatar';
 import { LinkBox } from '../account/LinkBox';
 import { when } from '../account/when';
-import { Icon } from '../icons';
+import { Line } from '../components/Line';
 import { onHost } from '../library';
 import { useSession, users, type Invite, type Role, type User } from '../session';
-import { Line } from './Line';
-
-type HostTab = 'users';
-const TABS: Array<{ id: HostTab; label: string; icon: string }> = [{ id: 'users', label: 'Users', icon: 'people' }];
-
-/** What the owner and the admins set up for everybody. */
-export const HostSettings: React.FC<{ host: string; onClose: () => void }> = ({ host, onClose }) => {
-  const [tab, setTab] = useState<HostTab>('users');
-  const [error, setError] = useState('');
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.focus(), []);
-  const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
-  useEffect(() => setError(''), [tab]);
-  return createPortal(
-    <div className="ss-modal-backdrop settings" onMouseDown={onClose}>
-      <div
-        ref={box}
-        className="ss-settings"
-        role="dialog"
-        aria-label="Host settings"
-        tabIndex={-1}
-        onMouseDown={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.key === 'Escape') onClose();
-        }}
-      >
-        <nav role="tablist" aria-orientation="vertical">
-          <b>{host}</b>
-          {TABS.map((t) => (
-            <button key={t.id} type="button" role="tab" aria-selected={t.id === tab} className={t.id === tab ? 'on' : ''} onClick={() => setTab(t.id)}>
-              <Icon name={t.icon} size={17} />
-              <span>{t.label}</span>
-            </button>
-          ))}
-        </nav>
-        <div className="pane">
-          <header>
-            <h2>{TABS.find((t) => t.id === tab)!.label}</h2>
-            <button type="button" className="ss-icon-btn" title="Close" onClick={onClose}>
-              <Icon name="x" size={18} />
-            </button>
-          </header>
-          <div className="body" key={tab}>
-            {error ? <p className="lead warn">{error}</p> : null}
-            <Users onError={fail} />
-          </div>
-        </div>
-      </div>
-    </div>,
-    document.body
-  );
-};
 
 const ROLES: Record<Role, string> = { owner: 'Owner', admin: 'Admin', member: 'Member' };
 
-const Users: React.FC<{ onError: (e: unknown) => void }> = ({ onError }) => {
+/** Who has an account, and links for new ones. */
+export const Users: React.FC<{ onError: (e: unknown) => void }> = ({ onError }) => {
   const { me } = useSession();
   const [list, setList] = useState<{ users: User[]; invites: Invite[] } | null>(null);
   const [role, setRole] = useState<Role>('member');

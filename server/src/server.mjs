@@ -479,11 +479,12 @@ const backUpNow = () =>
       backingUp = null;
     }
   })());
+const saved = (b) => `Backed up ${b.docs} document${b.docs === 1 ? '' : 's'}`;
 /** Once a day, best while nobody is working. */
 function backUpDaily() {
   if (!host.backup.folder || backingUp || (backupError && Date.now() - backupError.t < 3600e3)) return;
   const age = Date.now() - (backups(host.backup.folder)[0]?.t ?? 0);
-  if (age > 36 * 3600e3 || (age > DAY && Date.now() - busy > 5 * 60e3)) backUpNow().then((b) => note(null, `Backed up ${b.docs} documents`), (e) => (note(null, `Backup failed: ${e.message}`), console.warn('[Backup]', e.message)));
+  if (age > 36 * 3600e3 || (age > DAY && Date.now() - busy > 5 * 60e3)) backUpNow().then((b) => note(null, saved(b)), (e) => (note(null, `Backup failed: ${e.message}`), console.warn('[Backup]', e.message)));
 }
 const stayAwake = () => {
   const { on, minutes } = host.awake;
@@ -756,7 +757,7 @@ const server = http.createServer(async (req, res) => {
       } else if (what === 'backup') {
         if (!host.backup.folder) throw wrong('Choose a backup folder first.');
         const b = await backUpNow();
-        note(me, `Backed up ${b.docs} documents`);
+        note(me, saved(b));
         return sendJson(res, 200, await hostState(req));
       } else if (what === 'restart' || what === 'stop') {
         if (what === 'stop' && !isAtHost(req)) throw Object.assign(new Error('SolidShape can only be stopped on the host computer.'), { status: 403 });

@@ -1,10 +1,12 @@
 import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { hostDevices } from '../library';
+import { size } from '../host/host';
+import { usePulse } from '../host/usePulse';
 import { Icon } from '../icons';
 import { useSession } from '../session';
 import { useSettings } from '../settings';
 
-const HostSettings = lazy(() => import('./HostSettings').then((m) => ({ default: m.HostSettings })));
+const HostSettings = lazy(() => import('../host/HostSettings').then((m) => ({ default: m.HostSettings })));
 
 /** What the browser gives away about the device, for when nothing better is known. */
 export function guess(): string {
@@ -30,6 +32,7 @@ export const Devices: React.FC<DevicesProps> = ({ connected, engine = 'SolidCraf
   const [found, setFound] = useState<{ host: string; client: string | null; same: boolean } | null>(null);
   const [setup, setSetup] = useState(false);
   const { me, host: named } = useSession();
+  const pulse = usePulse(open);
   const own = useSettings().deviceName.trim();
   useEffect(() => {
     if (connected) hostDevices().then(setFound, () => {});
@@ -62,13 +65,14 @@ export const Devices: React.FC<DevicesProps> = ({ connected, engine = 'SolidCraf
             <small>Host: opens the files and runs SolidCraft</small>
           </header>
           <Row label="Engine">{connected ? engine : 'Reconnecting…'}</Row>
-          {me && me.role !== 'member' ? (
-            <div className="ss-panel-row">
-              <button type="button" className="ss-secondary-btn" onClick={() => (onOpen(false), setSetup(true))}>
-                Host settings…
-              </button>
-            </div>
-          ) : null}
+          <Row label="Latency">{pulse.ping == null ? '–' : `${Math.round(pulse.ping)} ms`}</Row>
+          <Row label="CPU">{pulse.stats?.cpu == null ? '–' : `${pulse.stats.cpu}%`}</Row>
+          <Row label="Memory">{pulse.stats ? `${size(pulse.stats.used)} of ${size(pulse.stats.total)}` : '–'}</Row>
+          <div className="ss-panel-row">
+            <button type="button" className="ss-secondary-btn" onClick={() => (onOpen(false), setSetup(true))}>
+              {me?.role === 'member' ? 'Performance…' : 'Host settings…'}
+            </button>
+          </div>
         </Popover>
       ) : null}
       {setup ? (

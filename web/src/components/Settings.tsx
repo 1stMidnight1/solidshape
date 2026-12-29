@@ -11,7 +11,7 @@ import { builtIn, colorsOf, freeName, hardToRead, keptColors, savedId, themeOf, 
 import type { BarId } from '../toolbars';
 import { SCHEMES, gesturesOf } from '../viewer/navigation';
 import { guess } from './Devices';
-import { Line } from './Line';
+import { Line, Switch } from './Line';
 import { ShortcutList } from './ShortcutList';
 import { ToolbarSettings } from './ToolbarSettings';
 
@@ -347,13 +347,6 @@ const Experimental: React.FC<{ s: All }> = ({ s }) => (
 );
 
 /* ---------------------------------------------------------------- parts of the tabs */
-
-const Switch: React.FC<{ label: string; on: boolean; onChange: (on: boolean) => void }> = ({ label, on, onChange }) => (
-  <label className="ss-probe-switch">
-    <input type="checkbox" role="switch" aria-label={label} checked={on} onChange={(e) => onChange(e.target.checked)} />
-    <i />
-  </label>
-);
 
 const Tick: React.FC<{ label: string; on: boolean; onChange: (on: boolean) => void }> = ({ label, on, onChange }) => <input type="checkbox" aria-label={label} checked={on} onChange={(e) => onChange(e.target.checked)} />;
 

@@ -5,7 +5,7 @@ import { copyText } from '../copy';
 import { library, onHost, type Doc } from '../library';
 import { documentLink, people, useSession, type Person } from '../session';
 
-const HostSettings = lazy(() => import('../components/HostSettings').then((m) => ({ default: m.HostSettings })));
+const HostSettings = lazy(() => import('../host/HostSettings').then((m) => ({ default: m.HostSettings })));
 
 /** Who has access to a document. Everybody who has can edit it. */
 export const Share: React.FC<{ id: string; onError: (e: unknown) => void; onNotice: (text: string) => void; onClose: () => void }> = ({ id, onError, onNotice, onClose }) => {
@@ -29,7 +29,7 @@ export const Share: React.FC<{ id: string; onError: (e: unknown) => void; onNoti
   if (inviting)
     return (
       <Suspense fallback={null}>
-        <HostSettings host={host ?? 'Host'} onClose={() => setInviting(false)} />
+        <HostSettings host={host ?? 'Host'} tab="users" onClose={() => setInviting(false)} />
       </Suspense>
     );
   if (!doc) return null;

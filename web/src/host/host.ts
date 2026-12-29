@@ -1,5 +1,6 @@
 /** What the host tells of itself and what can be set up on it. */
-import { call } from '../library';
+import { useCallback, useEffect, useState } from 'react';
+import { call, onHost } from '../library';
 import type { Person } from '../session';
 
 export interface Host {
@@ -36,7 +37,11 @@ export type HostChange = Partial<{ autostart: boolean; awake: Partial<{ on: bool
 export const hostApi = {
   state: () => call<Host>('/api/host'),
   set: (what: HostChange) => call<Host>('/api/host/set', what),
-  stats: () => call<Stats>('/api/host/stats'),
+  /** Those of the host a document runs on, if one is given. */
+  stats: (doc?: string | null) => call<Stats>(`/api/host/stats${doc ? `?doc=${doc}` : ''}`),
+  /** Makes this host one of an account on another. */
+  join: (who: Record<string, string>) => call<Host>('/api/host/home', who),
+  leave: () => call<Host>('/api/host/home', { off: true }),
   activity: () => call<{ lines: Array<{ t: number; who: string | null; what: string }> }>('/api/host/activity').then((r) => r.lines),
   remote: (on: boolean) => call<Host>('/api/host/remote', { on }),
   backUp: () => call<Host>('/api/host/backup', {}),
@@ -48,6 +53,49 @@ export const hostApi = {
   backup: (name: string) => call<{ docs: Array<{ id: string; name: string }>; list: Array<{ name: string; t: number }> }>(`/api/host/backup?name=${encodeURIComponent(name)}`),
   fetch: (name: string, id: string) => call<{ id: string }>('/api/host/fetch', { name, id }),
 };
+
+/** Another computer that documents can run on. */
+export interface LinkedHost {
+  id: string;
+  name: string;
+  system: string;
+  online: boolean;
+  seen: number;
+  mine: boolean;
+  owner: Person | null;
+  shared: Person[];
+  /** How many documents run there now. */
+  open: number;
+}
+export interface HostList {
+  /** The host with the accounts. */
+  home: string;
+  offline?: boolean;
+  /** Where one's documents are opened; null for the host with the accounts. */
+  runsOn?: string | null;
+  hosts: LinkedHost[];
+}
+export const hostsApi = {
+  list: () => call<HostList>('/api/hosts'),
+  share: (id: string, users: string[], on: boolean) => call<HostList>('/api/hosts/share', { id, users, on }),
+  rename: (id: string, name: string) => call<HostList>('/api/hosts/rename', { id, name }),
+  drop: (id: string) => call<HostList>('/api/hosts/drop', { id }),
+  use: (id: string | null) => call<HostList>('/api/hosts/use', { id }),
+  /** Moves a document to a host; null for the one with the accounts. */
+  open: (doc: string, id: string | null) => call<HostList>('/api/hosts/open', { doc, id }),
+};
+/** The hosts as they are now, and a way to show what a change made of them. */
+export function useHosts(onError: (e: unknown) => void, on = true): [HostList | null, (job: Promise<HostList>) => void] {
+  const [list, setList] = useState<HostList | null>(null);
+  const act = useCallback((job: Promise<HostList>) => void job.then(setList, onError), [onError]);
+  useEffect(() => {
+    if (!on) return;
+    const load = () => void hostsApi.list().then(setList, () => {});
+    load();
+    return onHost((m) => (m.type === 'hosts' || m.type === 'online') && load());
+  }, [on]);
+  return [list, act];
+}
 
 /** Milliseconds until the host answers. */
 export async function latency() {

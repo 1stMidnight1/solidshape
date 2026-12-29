@@ -25,6 +25,10 @@ export interface Doc {
   place: string | null;
   /** The file is gone; the history still has the document. */
   missing: boolean;
+  /** Another host it is open on. */
+  at: string | null;
+  /** There is no copy on this host yet. */
+  away: boolean;
   /** How many windows show it now. */
   windows: number;
 }
@@ -70,8 +74,8 @@ export const library = {
   dropFolder: (id: string) => call('/api/library/dropfolder', { id }),
 };
 
-/** Names of the computer the host runs on and of the one asking. */
-export const hostDevices = () => call<{ host: string; client: string | null; same: boolean }>('/api/devices');
+/** Names of the computer the host runs on, of the one asking, and of another host if the document runs there. */
+export const hostDevices = (doc?: string | null) => call<{ host: string; client: string | null; same: boolean; at: string | null }>(`/api/devices${doc ? `?doc=${doc}` : ''}`);
 
 /** Files a document can be made of. */
 export const OPENS = '.sc,.solidcraft,.zip,.step,.stp,.stl,.3mf,.obj';

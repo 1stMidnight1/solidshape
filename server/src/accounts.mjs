@@ -233,6 +233,8 @@ export class Accounts {
 
   /** Account -> the time of its picture that is here. */
   pictures = new Map();
+  /** A password as it is kept, for when this host is on its own again. */
+  noted = (password) => hashOf(password);
   /** The host belongs to an account of the home host from now on, which keeps the password. */
   takeOver(old, user, { name, display, picture }) {
     this.users = new Map([[user, { name, display, role: 'owner', password: null, created: Date.now(), seen: null, picture }]]);

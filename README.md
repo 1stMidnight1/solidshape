@@ -24,6 +24,12 @@ Click the host name at the top right, then **Host settings…** (owner and admin
 
 A backup is a folder `SolidShape backup <date>` with `Documents` (every file as it is) and `Data` (version histories, accounts and settings). Everybody can restore their own documents from the Trash page. To restore a whole host, stop SolidShape and copy both folders back.
 
+## More than one host
+
+Other computers can work for the same accounts: on their first page, select **Connect to an existing host**, or use Host settings, Hosts. The main host keeps the accounts and says who may open what. A linked host belongs to one account and keeps synced copies of its documents, with their history. A document runs on one host at a time; whoever opens it elsewhere is passed on to that one. If the main host is off, a linked host goes on with its copies and sends the changes later: different tabs are combined, and of a tab that was changed twice both versions stay until one is chosen. A host can also be lent to other accounts, whose documents then run there without leaving anything behind. See [`docs/add-a-host.md`](docs/add-a-host.md).
+
+Only the main host has to be reachable; linked hosts open all connections themselves. All hosts need the same version of SolidShape and SolidCraft.
+
 ## Files
 
 Documents are ordinary `.sc` files that SolidCraft opens too. New ones go to `Documents\SolidShape`, those of other accounts to a folder of theirs in it; the history, settings and the list itself are in the data folder (`%LOCALAPPDATA%\SolidShape`, or `projects/.history` where that exists).
@@ -42,12 +48,10 @@ Documents are ordinary `.sc` files that SolidCraft opens too. New ones go to `Do
 
 ## Quick Start
 
-1. Place `solidcraft-cli.exe` (`v0.76.0`) in `bin/solidcraft-cli-0.76.0-windows-x64/` (already downloaded locally; git-ignored).
-2. Install & build:
-   ```powershell
-   npm --prefix server install
-   npm --prefix web install
-   npm --prefix web run build
+1. Install [Node.js](https://nodejs.org) 22 or newer.
+2. Download the engine, install and build (Windows, macOS or Linux):
+   ```sh
+   node setup.mjs
    ```
 3. Run the server:
    ```powershell
@@ -62,4 +66,5 @@ Documents are ordinary `.sc` files that SolidCraft opens too. New ones go to `Do
 - [`docs/onshape-part-studio-audit.md`](docs/onshape-part-studio-audit.md) — full Part Studio UI, toolbar, sketch, menu, and 18-dialog audit
 - [`docs/command-mapping.md`](docs/command-mapping.md) — complete Onshape → SolidCraft command matrix and post-V1 gap list
 - [`docs/five-parts-comparison.md`](docs/five-parts-comparison.md) — five parts built by hand in Onshape and SolidShape, step by step, and what still differs
+- [`docs/add-a-host.md`](docs/add-a-host.md) — another computer (Mac or PC) as a host with synced copies
 - [`docs/tailscale-setup.md`](docs/tailscale-setup.md) — localhost, Tailscale HTTPS, PWA, and laptop control guide

@@ -244,10 +244,11 @@ const shown = (id, d, me) => ({
   units: d.units ?? null,
   picture: d.pic ?? d.time ?? 0,
   place: d.owner === me ? d.path : null,
-  missing: !d.there && !d.loose,
+  // A copy may have the history only; its file is written when it is opened or closed elsewhere.
+  missing: !d.there && !d.loose && !host.home,
   windows: pool.get(id)?.windows.size ?? 0,
   /** Where it is open, if not here, and whether this computer has no copy yet. */
-  at: (pool.get(id)?.remote && pool.get(id).name) || d.at || null,
+  at: (pool.get(id)?.remote && pool.get(id).name) || (pool.get(id) ? null : d.at) || null,
   away: Boolean(d.away),
 });
 const list = (me) => ({
@@ -499,6 +500,10 @@ async function innerAnswer(req, res) {
     }
     const asked = await readJson(req);
     if (what === 'open') return sendJson(res, 200, (await home.openFor(asked.id, asked), {}));
+    if (what === 'stats') {
+      const { studios, ...m } = await measure();
+      return sendJson(res, 200, m);
+    }
     const s = pool.get(id);
     const here = s && !s.remote;
     if (what === 'close') {
@@ -696,6 +701,8 @@ const ENTER = {
     if (!home.online) throw home.off();
     const { user } = await home.ask('/api/sync/check', { name, password });
     if (user !== host.home.user) throw Object.assign(new Error(`Only ${accounts.card(host.home.user)?.display} can sign in here. Open ${host.home.url} instead.`), { status: 403 });
+    host.home.password = await accounts.noted(password);
+    await saveHost();
     const token = accounts.begin(user, await signOf(req));
     await accounts.changed();
     return { token, user };
@@ -744,6 +751,10 @@ async function atHome(to, what) {
   // Documents it does not know yet.
   for (const id of [what.id, ...(what.ids ?? [])]) if (library.docs.get(id)?.fresh) await home.sync(id);
   const done = await home.ask(to, what);
+  if (to === '/api/account/password') {
+    host.home.password = await accounts.noted(what.password);
+    await saveHost();
+  }
   await home.mirror();
   return done;
 }
@@ -949,6 +960,11 @@ function measure() {
   measured = { t: Date.now(), is };
   return is;
 }
+/** The other host a document runs on, for somebody who can open it. */
+const placeOf = (id, me) => {
+  const s = id && library.docs.has(id) && library.may(id, me) ? pool.get(id) : null;
+  return s?.remote && (host.home || hosts.live.has(s.host)) ? s : null;
+};
 /** Names only of documents the one who asks can open. */
 const stats = async (me) => {
   const { studios, ...m } = await measure();
@@ -1087,7 +1103,12 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, ...done });
     }
 
-    if (pathname === '/api/host/stats') return sendJson(res, 200, await stats(me));
+    if (pathname === '/api/host/stats') {
+      const at = placeOf(url.searchParams.get('doc'), me);
+      if (!at) return sendJson(res, 200, await stats(me));
+      const there = await (host.home ? home.ask(`${pathname}${url.search}`, {}, { method: 'GET' }) : hosts.live.get(at.host).ask('/stats'));
+      return sendJson(res, 200, { ...there, documents: there.documents ?? [] });
+    }
     if (pathname === '/api/host/backup' && req.method === 'GET') {
       // Everybody can get their own documents back.
       const name = url.searchParams.get('name');
@@ -1190,7 +1211,10 @@ const server = http.createServer(async (req, res) => {
       return pass(req, res, await studioOf(doc, {}, me), call + url.search, me);
     }
 
-    if (pathname === '/api/devices') return sendJson(res, 200, await devices(req));
+    if (pathname === '/api/devices') {
+      const at = placeOf(url.searchParams.get('doc'), me);
+      return sendJson(res, 200, { ...(await devices(req)), at: at?.name ?? null });
+    }
 
     if (pathname === '/api/prefs') {
       if (req.method === 'POST') {

@@ -149,7 +149,7 @@ const TopBarView: React.FC<TopBarProps> = ({
           <Icon name="people" size={15} />
           <span>Share</span>
         </button>
-        <Devices connected={connected} engine={`SolidCraft ${engineVersion}`} open={host} onOpen={onHost} settingsKey={keyOf('settings')} onSettings={onSettings} />
+        <Devices connected={connected} engine={`SolidCraft ${engineVersion}`} open={host} onOpen={onHost} settingsKey={keyOf('settings')} onSettings={onSettings} onError={onError} />
         <AccountButton onMenu={onOpenMenu} onAccount={onAccount} onSettings={onSettings} onError={onError} />
       </div>
     </header>

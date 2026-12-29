@@ -24,3 +24,7 @@
 .ss-folder-list .new { display: flex; align-items: center; gap: 8px; padding: 2px 8px 6px; }
 .ss-folder-list p { margin: 10px 8px; }
 .ss-modal p.error { color: var(--ss-error-text); }
+.ss-join > p { margin: 0; color: var(--ss-text-secondary); line-height: 1.5; }
+.ss-join form { display: grid; gap: 12px; margin-top: 14px; }
+.ss-join label { display: grid; gap: 5px; }
+.ss-join form > :is(.ss-primary-btn, .ss-secondary-btn) { justify-content: center; }

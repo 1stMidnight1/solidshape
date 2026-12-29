@@ -158,7 +158,7 @@ export class Home {
       this.agent = null;
       throw e.status === 503 ? fail(503, 'There is no answer from this address. Check it, and that remote access is on there.') : e;
     }
-    host.home = { url, id: made.id, token: made.token, user: made.user, name: made.name };
+    host.home = { url, id: made.id, token: made.token, user: made.user, name: made.name, password: await this.accounts.noted(password) };
     await saveHost();
     const old = this.accounts.owner;
     this.accounts.takeOver(old, made.user, made.card);
@@ -169,7 +169,7 @@ export class Home {
   }
   /** Goes on by itself. The copies stay, but for those of other people's documents. */
   async leave() {
-    const { user } = this.is;
+    const { user, password } = this.is;
     await this.ask('/api/hosts/drop', { id: this.is.id }).catch(() => {});
     for (const [id, d] of [...this.library.docs]) {
       if (d.owner === user) continue;
@@ -182,6 +182,8 @@ export class Home {
     this.#ws?.terminate();
     this.online = false;
     for (const u of [...this.accounts.users.keys()]) if (u !== user) this.accounts.users.delete(u);
+    // The one used here last goes on to work.
+    this.accounts.get(user).password ??= password ?? null;
     await this.accounts.save();
     this.onChange();
   }
@@ -354,7 +356,7 @@ export class Home {
     if (!this.is || this.#timers.has(id)) return;
     this.#timers.set(id, setTimeout(() => {
       this.#timers.delete(id);
-      if (this.online) this.sync(id).then(() => (this.last = Date.now()), (e) => (console.warn('[Sync]', this.doc(id)?.name, e.message), this.soon(id, 15000)));
+      if (this.online) this.sync(id).then(() => ((this.last = Date.now()), this.onChange()), (e) => (console.warn('[Sync]', this.doc(id)?.name, e.message), this.soon(id, 15000)));
     }, ms).unref());
   }
   sync(id, final = false) {
@@ -457,7 +459,7 @@ export class Home {
     this.#heads.set(id, await take(dir, d.path, data));
     if (this.lent.has(id)) return this.#saveLent();
     const time = fs.statSync(d.path, { throwIfNoEntry: false })?.mtimeMs ?? null;
-    Object.assign(d, { away: undefined, there: time != null, time });
+    Object.assign(d, { away: time == null && !fs.existsSync(path.join(dir, 'now.json')) ? true : undefined, there: time != null, time });
     // Two of one name lie beside each other under different ones, but are called the same.
     this.library.changed();
   }

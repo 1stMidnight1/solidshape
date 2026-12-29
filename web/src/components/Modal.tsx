@@ -12,7 +12,8 @@ interface ModalProps {
   /** Buttons between the main one and Cancel, or at the far left. */
   more?: React.ReactNode;
   left?: React.ReactNode;
-  cancel?: string;
+  /** What the other button says; without it there is only the main one. */
+  cancel?: string | null;
   children: React.ReactNode;
 }
 
@@ -49,9 +50,11 @@ export const Modal: React.FC<ModalProps> = ({ title, action, off, wide, onAction
           {action}
         </button>
         {more}
-        <button type="button" className="ss-secondary-btn" onClick={onClose}>
-          {cancel}
-        </button>
+        {cancel ? (
+          <button type="button" className="ss-secondary-btn" onClick={onClose}>
+            {cancel}
+          </button>
+        ) : null}
       </footer>
     </form>
   </div>

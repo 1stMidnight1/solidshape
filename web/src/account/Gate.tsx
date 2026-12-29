@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from '../icons';
-import { account, useSession } from '../session';
+import { account, useSession, type Linked } from '../session';
 import { settings } from '../settings';
 import { applyTheme } from '../themes';
 import './account.css';
@@ -22,7 +22,7 @@ export const Gate: React.FC<React.PropsWithChildren> = ({ children }) => {
   if (kind) return <UseLink kind={kind} code={code} />;
   if (s.setup === 'here') return <SetUp host={s.host} />;
   if (s.setup) return <Page title="Set up SolidShape" lead={`Open SolidShape on ${s.host} to create the first account.`} />;
-  return <SignIn host={s.host} atHost={Boolean(s.atHost)} />;
+  return <SignIn host={s.host} atHost={Boolean(s.atHost)} linked={s.linked ?? null} />;
 };
 
 const Page: React.FC<React.PropsWithChildren<{ title: string; lead?: string }>> = ({ title, lead, children }) => {
@@ -110,7 +110,7 @@ export const Form: React.FC<React.PropsWithChildren<{ fields: Field[]; action: s
   );
 };
 
-const SignIn: React.FC<{ host?: string; atHost: boolean }> = ({ host, atHost }) => {
+const SignIn: React.FC<{ host?: string; atHost: boolean; linked: Linked | null }> = ({ host, atHost, linked }) => {
   const [forgot, setForgot] = useState(false);
   if (forgot && atHost)
     return (
@@ -123,7 +123,7 @@ const SignIn: React.FC<{ host?: string; atHost: boolean }> = ({ host, atHost }) 
       </Page>
     );
   return (
-    <Page title="Sign in" lead={host}>
+    <Page title="Sign in" lead={!linked ? host : linked.online ? `Use your account on ${linked.name}.` : `${linked.name} is offline. You can sign in when it’s back.`}>
       <Form
         key="signin"
         fields={[
@@ -133,7 +133,9 @@ const SignIn: React.FC<{ host?: string; atHost: boolean }> = ({ host, atHost }) 
         action="Sign in"
         onDone={(v) => account.signIn(v.name, v.password)}
       >
-        {forgot ? (
+        {forgot && linked ? (
+          <p>Passwords are managed on {linked.name}.</p>
+        ) : forgot ? (
           <p>Ask an admin of this host for a password reset link. The owner's password can be reset on {host}.</p>
         ) : (
           <button type="button" className="link" onClick={() => setForgot(true)}>
@@ -145,11 +147,37 @@ const SignIn: React.FC<{ host?: string; atHost: boolean }> = ({ host, atHost }) 
   );
 };
 
-const SetUp: React.FC<{ host?: string }> = ({ host }) => (
-  <Page title="Set up SolidShape" lead={`Create the owner account for ${host}. Existing documents will belong to this account.`}>
-    <Form fields={[...WHO, ...NEW]} action="Create account" onDone={(v) => account.setUp({ name: v.name, display: v.display, password: v.password })} />
-  </Page>
+const JOIN: Field[] = [
+  { id: 'address', label: 'Address' },
+  { id: 'name', label: 'Username', complete: 'username', max: 60 },
+  { id: 'password', label: 'Password', type: 'password', complete: 'current-password' },
+];
+/** Signs in to an account on another host, for this one to work for. */
+export const Join: React.FC<React.PropsWithChildren<{ onDone: (values: Record<string, string>) => Promise<unknown> }>> = ({ onDone, children }) => (
+  <Form key="join" fields={JOIN} action="Connect" onDone={onDone}>
+    {children}
+  </Form>
 );
+
+const SetUp: React.FC<{ host?: string }> = ({ host }) => {
+  const [join, setJoin] = useState(false);
+  const other = (text: string, to: boolean) => (
+    <button type="button" className="link" onClick={() => setJoin(to)}>
+      {text}
+    </button>
+  );
+  return join ? (
+    <Page title="Connect to an existing host" lead={`Enter the address of the other host and sign in with your account there. ${host} will keep synced copies of your documents.`}>
+      <Join onDone={account.join}>{other('Create a new account instead', false)}</Join>
+    </Page>
+  ) : (
+    <Page title="Set up SolidShape" lead={`Create the owner account for ${host}. Existing documents will belong to this account.`}>
+      <Form key="setup" fields={[...WHO, ...NEW]} action="Create account" onDone={(v) => account.setUp({ name: v.name, display: v.display, password: v.password })}>
+        {other('Connect to an existing host', true)}
+      </Form>
+    </Page>
+  );
+};
 
 const UseLink: React.FC<{ kind: string; code: string }> = ({ kind, code }) => {
   const [link, setLink] = useState<{ name?: string; by: string | null } | null>(null);

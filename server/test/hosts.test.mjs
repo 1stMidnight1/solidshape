@@ -209,3 +209,34 @@ test('what is deleted at home goes from the copies', async () => {
   await until(async () => !(await row(mac)));
   await until(() => !fs.existsSync(fileOf(mac, 'Bracket')));
 });
+
+test('a host goes on alone and can be linked again', async () => {
+  home.as('owner');
+  const mine = await home.create('Stays');
+  const ben = (home.as('ben'), await home.create('Shared by Ben'));
+  const me = (await home.get('/api/people')).people.find((p) => p.name === 'owner').id;
+  await home.post('/api/library/share', { id: ben, users: [me], on: true });
+  await until(async () => (await row(mac, mine)) && (await row(mac, ben)) && !(await row(mac, mine)).away && !(await row(mac, ben)).away);
+  mac.as('owner');
+  await mac.post('/api/host/home', { off: true });
+  assert.equal((await mac.get('/api/me')).linked, null);
+  assert.ok(await row(mac, mine));
+  assert.ok(!(await row(mac, ben)));
+  await until(async () => (home.as('owner'), !(await home.get('/api/hosts')).hosts.length));
+  // The password from there still works.
+  await mac.enter('signin', { name: 'owner', password: 'correct horse' });
+  const w = await openWindow(mac, mine, 'owner');
+  await w.box('Alone', 4);
+  await wait(1500);
+  w.close();
+  mac.as('owner');
+  await mac.post('/api/library/close', { ids: [mine] });
+  await mac.create('Made alone');
+
+  await mac.post('/api/host/home', { address: `127.0.0.1:${home.port}`, name: 'owner', password: 'correct horse' });
+  await until(async () => (home.as('owner'), (await home.list()).docs.some((d) => d.name === 'Made alone')), 30000);
+  await inStep();
+  const h = await openWindow(home, mine, 'owner');
+  assert.equal(volume(h.state), 64);
+  h.close();
+});

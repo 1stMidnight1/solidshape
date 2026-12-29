@@ -221,6 +221,8 @@ export interface TabItem {
   configs: Array<{ id: number; name: string }>;
   /** Names of its solid parts; null while nobody has looked. */
   parts: string[] | null;
+  /** It was changed on two hosts: where and when this version was, and the key of the tab with the other one. */
+  twin?: { on: string; t: number; of: string };
 }
 
 /** A picture on a plane or a face. */

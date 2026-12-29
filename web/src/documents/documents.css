@@ -84,3 +84,5 @@
   .ss-docs .bar { flex-wrap: wrap; padding: 8px 12px; }
   .ss-docs .scroll { padding: 4px 12px 24px; }
 }
+.ss-docs .sync { margin-top: auto; }
+.ss-docs .sync.off { color: var(--ss-text-muted); }

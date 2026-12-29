@@ -1974,7 +1974,7 @@ const listTabs = (tabs) =>
     from: Object.keys(t.from || {}),
     configs: t.configs ?? [],
     parts: t.type === 'part-studio' ? t.parts ?? null : [],
-    ...(tabs.some((o) => o.key === t.twin?.of) && { twin: { on: t.twin.on, t: t.twin.t } }),
+    ...(tabs.some((o) => o.key === t.twin?.of) && { twin: { on: t.twin.on, t: t.twin.t, of: t.twin.of } }),
   }));
 
 async function collectFullState(exact = false) {

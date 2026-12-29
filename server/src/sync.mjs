@@ -138,8 +138,8 @@ export async function packFor(dir, file, { have = [], last = 0, log = null } = {
   const part = Boolean(now) && log === (now.log ?? null) && last > 0;
   const entries = part ? all.filter((e) => e.id > last) : all;
   const known = new Set(have);
-  // While somebody works on it the file is behind the history.
-  const whole = !running && !now?.dirty && stampOf(file) != null;
+  // While somebody works on it the file is behind the history, if there is one yet.
+  const whole = (!now || (!running && !now.dirty)) && stampOf(file) != null;
   const list = [...marksIn([now, ...all]).filter((m) => !known.has(m)).map((m) => [`mark/${m}`, markFile(dir, m)]), ...(whole ? filesOf(file) : []), ['picture', at(dir, 'picture.webp')]];
   return bundle({ head, now, part, entries, versions: all.filter((e) => e.version).map((e) => [e.id, e.version]), whole }, await readAll(list));
 }

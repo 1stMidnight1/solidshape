@@ -1246,6 +1246,7 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
   color: var(--ss-text-primary);
   background: var(--ss-bg-rail);
 }
+.ss-tab.twin > span:first-of-type::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--ss-warning, #e8b23a); vertical-align: 2px; }
 .ss-tab.active {
   background: var(--ss-bg-canvas);
   color: var(--ss-text-primary);

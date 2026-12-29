@@ -19,9 +19,11 @@ export const WHOLE = ['document.inspect', { measure: false }];
 /** The engine every host runs. Shapes one version saved are worked out again by another. */
 export const ENGINE = '0.76.0';
 
+/** As `setup.mjs` puts it there. */
+const SYSTEM = { win32: `windows-${process.arch}`, darwin: `macos-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}` }[process.platform] ?? `${process.platform}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`;
 const DEFAULT_CLI_CANDIDATES = [
   process.env.SOLIDCRAFT_CLI,
-  path.resolve(import.meta.dirname, `../../bin/solidcraft-cli-${ENGINE}-windows-x64/solidcraft-cli.exe`),
+  path.resolve(import.meta.dirname, `../../bin/solidcraft-cli-${ENGINE}-${SYSTEM}/solidcraft-cli${process.platform === 'win32' ? '.exe' : ''}`),
   path.resolve(import.meta.dirname, '../../bin/solidcraft-cli.exe'),
   path.resolve(import.meta.dirname, '../../bin/solidcraft-cli'),
 ].filter(Boolean);

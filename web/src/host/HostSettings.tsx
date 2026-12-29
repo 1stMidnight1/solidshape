@@ -11,15 +11,18 @@ import { onHost } from '../library';
 import { useSession } from '../session';
 import { FolderPicker } from './FolderPicker';
 import './host.css';
+import { HostList } from './Hosts';
+import { Sure } from './Sure';
 import { hostApi, size, span, type Host, type HostChange } from './host';
 import { usePulse } from './usePulse';
 import { Users } from './Users';
 
-export type HostTab = 'general' | 'storage' | 'remote' | 'users' | 'performance' | 'backups' | 'activity';
+export type HostTab = 'general' | 'storage' | 'remote' | 'hosts' | 'users' | 'performance' | 'backups' | 'activity';
 const TABS: Array<{ id: HostTab; label: string; icon: string }> = [
   { id: 'general', label: 'General', icon: 'settings' },
   { id: 'storage', label: 'Storage', icon: 'folder' },
   { id: 'remote', label: 'Remote access', icon: 'client' },
+  { id: 'hosts', label: 'Hosts', icon: 'host' },
   { id: 'users', label: 'Users', icon: 'people' },
   { id: 'performance', label: 'Performance', icon: 'gauge' },
   { id: 'backups', label: 'Backups', icon: 'backup' },
@@ -38,8 +41,12 @@ interface PartProps {
 
 /** What the owner and the admins set up for everybody. Members see how the host is doing. */
 export const HostSettings: React.FC<{ host: string; tab?: HostTab; onClose: () => void }> = ({ host: name, tab: first, onClose }) => {
-  const member = useSession().me?.role === 'member';
-  const [tab, setTab] = useState<HostTab>(member ? 'performance' : (first ?? lastTab));
+  const { me, linked } = useSession();
+  const member = me?.role === 'member';
+  // Accounts are managed where they are kept.
+  const tabs = TABS.filter((t) => (member ? t.id === 'hosts' || t.id === 'performance' : t.id !== 'users' || !linked));
+  const [picked, setTab] = useState<HostTab>(first ?? (member ? 'performance' : lastTab));
+  const tab = tabs.some((t) => t.id === picked) ? picked : 'performance';
   const [error, setError] = useState('');
   const [host, setHost] = useState<Host | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -72,7 +79,7 @@ export const HostSettings: React.FC<{ host: string; tab?: HostTab; onClose: () =
       >
         <nav role="tablist" aria-orientation="vertical">
           <b>{name}</b>
-          {TABS.filter((t) => !member || t.id === 'performance').map((t) => (
+          {tabs.map((t) => (
             <button key={t.id} type="button" role="tab" aria-selected={t.id === tab} className={t.id === tab ? 'on' : ''} onClick={() => setTab(t.id)}>
               <Icon name={t.icon} size={17} />
               <span>{t.label}</span>
@@ -92,6 +99,7 @@ export const HostSettings: React.FC<{ host: string; tab?: HostTab; onClose: () =
                 {error}
               </p>
             ) : null}
+            {tab === 'hosts' ? <HostList onError={fail} /> : null}
             {tab === 'users' ? <Users onError={fail} /> : null}
             {tab === 'performance' ? <Performance /> : null}
             {tab === 'activity' ? <Activity onError={fail} /> : null}
@@ -109,15 +117,6 @@ export const HostSettings: React.FC<{ host: string; tab?: HostTab; onClose: () =
 
 const docs = (n: number) => (n === 1 ? '1 document' : `${n} documents`);
 
-/** A button that asks once more before it does something. */
-const Sure: React.FC<{ label: string; sure: string; onDone: () => void; off?: boolean }> = ({ label, sure, onDone, off }) => {
-  const [asked, setAsked] = useState(false);
-  return (
-    <button type="button" className="ss-secondary-btn" disabled={off} onBlur={() => setAsked(false)} onClick={() => (asked ? (setAsked(false), onDone()) : setAsked(true))}>
-      {asked ? sure : label}
-    </button>
-  );
-};
 /** A number that counts once it was typed in full. */
 const Amount: React.FC<{ label: string; value: number; min: number; max: number; unit?: string; onPick: (n: number) => void }> = ({ label, value, min, max, unit, onPick }) => {
   const [text, setText] = useState(String(value));

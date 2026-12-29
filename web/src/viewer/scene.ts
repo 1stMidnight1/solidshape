@@ -404,9 +404,8 @@ function faceGeometry(m: BodyModel, test: (face: number) => boolean): THREE.Buff
 /** Boundary of a set of faces: the edges with exactly one of them on a side. */
 function faceBoundary(m: BodyModel, test: (face: number) => boolean): number[] {
   const out: number[] = [];
-  m.snap.edgeSegments.forEach(([, , fa, fb], i) => {
-    if (test(fa) !== test(fb)) out.push(...m.outline.slice(i * 6, i * 6 + 6));
-  });
+  const { sides } = m.snap.mesh;
+  for (let i = 0; i < sides.length / 4; i++) if (test(sides[i * 4 + 2]) !== test(sides[i * 4 + 3])) out.push(...m.outline.subarray(i * 6, i * 6 + 6));
   return out;
 }
 

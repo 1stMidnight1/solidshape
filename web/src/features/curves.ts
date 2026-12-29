@@ -1,9 +1,10 @@
 import type { Accept, BodySnapshot, DialogKind, SelectionItem, Vec3 } from '../types';
+import { corners } from '../mesh';
 import { bodyModel } from '../viewer/bodyModel';
 import { toCad } from '../viewer/rig';
 import { frameNormal, sketchFrame } from '../viewer/sketchGeom';
 import { AXIS, GAP, approx, centroidOf, count, detailOf, direction, planeFrame, type Build, type Ctx, type FeatureDef, type Field, type Option, type Step, type Values } from './common';
-import { across, add, bodyOf, cross, dot, isSurface, size, sub, unit } from './shape';
+import { across, add, bodyOf, cross, dot, isSurface, size, sub, unit, reachOf } from './shape';
 import { at, bezier, circleOf, classify, drawn, endOf, far, inOrder, lengthOf, part, smooth, tracesOf, type Trace } from './trace';
 
 /** Features that draw curves in space. Each is a sketch in space for the engine. */
@@ -25,7 +26,7 @@ const turn = (v: Vec3, axis: Vec3, a: number): Vec3 => add(add(v.map((x) => x * 
 function roundExtent(b: BodySnapshot | undefined, f: SelectionItem): { base: Vec3; dir: Vec3; height: number; r0: number; r1: number } | null {
   const face = b?.faces.find((x) => x.name === f.ref) ?? b?.faces.find((x) => x.index === f.index);
   if (!b || !face) return null;
-  const pts = b.triangles.filter((_, i) => b.triFaceIds[i] === face.index).flatMap((t) => t.map((k) => b.positions[k]));
+  const pts = corners(b, face.index).flat();
   if (!pts.length) return null;
   let axis = f.axis ?? null;
   if (!axis) {
@@ -753,8 +754,8 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       let y = cross(z, x);
       if (v.move) ({ origin, x, y, z } = shifted(c, { origin, x, y, z }, v as Shift));
       // Large enough to see and pick next to the parts.
-      const pts = c.bodies.filter((b) => b.visible && !isSurface(b)).flatMap((b) => b.positions);
-      const span = pts.length ? Math.max(...[0, 1, 2].map((k) => pts.reduce((m, p) => Math.max(m, p[k]), -Infinity) - pts.reduce((m, p) => Math.min(m, p[k]), Infinity))) : 50;
+      const { lo, hi } = reachOf(c.bodies.filter((b) => b.visible && !isSurface(b)), []);
+      const span = hi[0] >= lo[0] ? Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) : 50;
       const l = Math.max(2, span * 0.08);
       return { ...curve([line(origin, add(origin, x, l)), line(origin, add(origin, y, l)), line(origin, add(origin, z, l * 1.4))]), flip: 'flip' };
     },

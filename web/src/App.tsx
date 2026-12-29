@@ -26,6 +26,7 @@ import { Settings, type SettingsTab } from './components/Settings';
 import { SelectOther, ShortcutBar, TabList } from './components/Popups';
 import { NO_MODEL, SHORTCUTS, actionsOf, comboOf, keyOf, setOwnKeys, tipOf, toolId, useKeys } from './keys';
 import { allPlanes, allSketches, bodyMenu, compositeMenu, canvasMenu, featureMenu, folderMenu, planeMenu, instanceMenu, jointMenu, type Actions } from './menus';
+import { isEmpty } from './mesh';
 import { FEATURES, planeFrame, planeRef } from './features/defs';
 import { tracesOfDetail } from './features/trace';
 import { FeatureDialog } from './features/FeatureDialog';
@@ -1434,7 +1435,7 @@ export const App: React.FC = () => {
     const c = utility === 'sectionView' && !session ? cuts[section.at] : undefined;
     if (!c) return null;
     const box = new THREE.Box3();
-    for (const b of shown.base) if (b.triangles.length) box.union(bodyModel(b).box);
+    for (const b of shown.base) if (!isEmpty(b)) box.union(bodyModel(b).box);
     const mid = c.plane.projectPoint(box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3()), new THREE.Vector3());
     const s = c.flip ? -1 : 1;
     return { origin: [mid.x, -mid.z, mid.y] as [number, number, number], dir: c.normal.map((v) => v * s) as [number, number, number] };

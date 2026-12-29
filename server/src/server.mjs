@@ -9,7 +9,7 @@ import { WebSocketServer } from 'ws';
 import { ENGINE, PARAMETERS, WHOLE, SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
 import { gist, readOwn, readZip, writeWithDrawings, writeWithOwn } from './scfile.mjs';
-import { Shape, Slots, allShapes, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile } from './cache.mjs';
+import { Shape, Slots, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile, shapesBy } from './cache.mjs';
 import { classifyBodyGeometry, guessGeometry, readStl, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
 import { drawingOf, holdAt, measure, openDrawing, pickLine } from './drawing.mjs';
@@ -17,6 +17,7 @@ import { modelDimensions } from './model-dimensions.mjs';
 import { Links, stateOf } from './links.mjs';
 import { History } from './history.mjs';
 import { devices } from './device.mjs';
+import { FRAME } from './pack.mjs';
 import { exportModel } from './exports.mjs';
 
 const PORT = Number(process.env.PORT || 4040);
@@ -1134,7 +1135,7 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
 const isShown = (name, alone) => !tm().hiddenBodies.has(name) && (!alone || alone.includes(name));
 const lookOf = (name) => ({ color: tm().bodyColors[name] || null, opacity: tm().bodyOpacity[name] ?? 1 });
 
-const NO_SHAPE = new Shape({ positions: [], triangles: [], faces: [], edges: [], triFaceIds: [], edgeSegments: [], edgePolylines: [], threads: [] });
+const NO_SHAPE = new Shape({ faces: [], edges: [], threads: [] }, { positions: [], triangles: [], triFaceIds: [], sides: [], lines: [] });
 
 /** The engine hands over 16,384 triangles at most. Larger parts go through a file. */
 async function largeMesh(br, name) {
@@ -1249,8 +1250,8 @@ async function readShapes(br, list) {
     }
     if (mesh) {
       const { positions = [], triangles = [] } = mesh;
-      const { triFaceIds, edgeSegments, edgePolylines } = classifyBodyGeometry(positions, triangles, faces, edges);
-      shape = new Shape({ positions, triangles, faces, edges, triFaceIds, edgeSegments, edgePolylines, threads: list[i].threads.filter((t) => faces.some((f) => isCut(f, t))) });
+      const parted = classifyBodyGeometry(positions, triangles, faces, edges);
+      shape = new Shape({ faces, edges, threads: list[i].threads.filter((t) => faces.some((f) => isCut(f, t))) }, { positions, triangles, ...parted });
     }
     const body = { name, volumeMm3: size.volume_mm3 ?? null, areaMm2: size.area_mm2 ?? null, bounds: home && mesh ? boundsOf(mesh.positions) : size.bbox ?? null, shape };
     if (list[i].key && mesh) keepShape(list[i].key, body);
@@ -1272,10 +1273,10 @@ async function readQuickly(br, list) {
     list.map(async ({ name, threads, home }, i) => {
       let { positions = [], triangles = [] } = meshes[i] ?? {};
       if (home && tooLarge.has(name)) positions = positions.map((p) => unplace(home, p));
-      const { faces, triFaceIds, edgeSegments, volume, closed } = guessGeometry(positions, triangles);
+      const { faces, triFaceIds, sides, volume, closed } = guessGeometry(positions, triangles);
       // A large mesh may have tiny gaps, which make no surface of a part.
       const solid = closed || (volumes.has(name) ? volumes.get(name) != null : tooLarge.has(name) && !/^Surface/.test(name));
-      return { name, volumeMm3: solid ? volume : null, areaMm2: null, bounds: null, shape: new Shape({ positions, triangles, faces, edges: [], triFaceIds, edgeSegments, edgePolylines: [], threads }) };
+      return { name, volumeMm3: solid ? volume : null, areaMm2: null, bounds: null, shape: new Shape({ faces, edges: [], threads }, { positions, triangles, triFaceIds, sides, lines: [] }) };
     })
   );
 }
@@ -2350,7 +2351,7 @@ function sendJson(res, status, data) {
   const body = encode(data, res.browser);
   const packed = res.packed && body.length > 2048;
   res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Type': typeof body === 'string' ? 'application/json; charset=utf-8' : FRAME,
     'Cache-Control': 'no-store',
     ...(packed && { 'Content-Encoding': 'gzip' }),
   });
@@ -2434,8 +2435,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/shapes' && req.method === 'POST') {
       const { ids } = await readJsonBody(req);
       res.browser = null;
-      const all = [...slots.slots.values(), ...allShapes()].filter((s) => ids?.includes(s.id));
-      return sendJson(res, 200, { bodies: all.map((shape) => ({ shape })) });
+      return sendJson(res, 200, { bodies: shapesBy(ids || [], slots.slots.values()).map((shape) => ({ shape })) });
     }
 
     if (pathname === '/api/commands' && req.method === 'GET') {

@@ -1,3 +1,4 @@
+import { readMesh } from './mesh';
 import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, TabItem, Vec2 } from './types';
 
 /** Names this window to the server, which then sends only what the window does not have yet. */
@@ -15,6 +16,16 @@ type Packed = { shape?: number; detail?: unknown };
 /** Fields of a state that the server sends only when they change. */
 const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites', 'configs', 'assembly', 'drawing'];
 
+/** An answer is JSON, or a frame: the length of its JSON, the JSON, and the bytes of the parts it tells of. */
+function open(data: string | ArrayBuffer): any {
+  if (typeof data === 'string') return JSON.parse(data);
+  const n = new DataView(data).getUint32(0, true);
+  const msg = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, n)));
+  for (const s of Object.values(msg.shapes || {}) as any[]) if (s?.mesh) s.mesh = readMesh(new Uint8Array(data, 4 + n + s.mesh[0], s.mesh[1]));
+  return msg;
+}
+const read = async (res: Response) => open(res.headers.get('Content-Type') === 'application/x-solidshape' ? await res.arrayBuffer() : await res.text());
+
 /** Puts the large things back into an answer of the server. */
 async function unpack(msg: any): Promise<any> {
   if (!msg?.shapes) return msg;
@@ -28,7 +39,7 @@ async function unpack(msg: any): Promise<any> {
   if (state) held = new Set(ids);
   const missing = ids.filter((id) => !shapes.has(id));
   if (missing.length) {
-    const more = await fetch('/api/shapes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: missing }) }).then((r) => r.json());
+    const more = await fetch('/api/shapes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: missing }) }).then(read);
     for (const [id, data] of Object.entries(more.shapes || {})) shapes.set(Number(id), { data, tick });
   }
   const take = (id: number) => {
@@ -56,7 +67,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       ...(init?.headers || {}),
     },
   });
-  const answer = await res.json().catch(() => null);
+  const answer = await read(res).catch(() => null);
   // Half an answer must not take the place of the model on the screen.
   if (!answer && res.ok) throw new Error('The answer of the server was cut off.');
   const data = await unpack(answer ?? {});
@@ -302,10 +313,11 @@ export function connectWebSocket(
     if (closed) return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${proto}//${window.location.host}/ws?browser=${BROWSER}`);
+    ws.binaryType = 'arraybuffer';
     ws.onopen = () => onStatus(true);
     ws.onmessage = async (ev) => {
       try {
-        const msg = await unpack(JSON.parse(ev.data));
+        const msg = await unpack(open(ev.data));
         if (msg.type === 'state' && msg.state) onState(msg.state);
         else if (msg.type === 'build') renew(msg.text);
         else for (const fn of listeners) fn(msg);

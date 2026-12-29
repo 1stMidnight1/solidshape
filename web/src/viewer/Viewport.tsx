@@ -1,4 +1,5 @@
 import React, { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { isEmpty } from '../mesh';
 import * as THREE from 'three';
 import type {
   Accept,
@@ -127,7 +128,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   const { quality } = useSettings();
   const measured = useSyncExternalStore(sketch.subscribe, () => sketch.picks);
 
-  const models = useMemo(() => props.pickBodies.filter((b) => b.visible && b.triangles.length).map(bodyModel), [props.pickBodies]);
+  const models = useMemo(() => props.pickBodies.filter((b) => b.visible && !isEmpty(b)).map(bodyModel), [props.pickBodies]);
 
   const openId = props.activeSketch && (props.activeSketch.id ?? props.activeSketch.sketch);
   const finished = useKept(useMemo<SketchDraw[]>(() => props.sketches.flatMap((s) => (s.detail && s.id != null && s.id !== openId ? sketchDraw(s.detail, Number(s.id), String(s.name)) : [])), [props.sketches, openId]));
@@ -205,7 +206,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       if (s.kind === 'body') return models.filter((m) => m.snap.name === s.body).flatMap((m) => m.verts.length > 3 ? m.verts : [m.box.min, m.box.max]);
       const faces = (m: (typeof models)[number], test: (f: number) => boolean) => {
         const pos = m.geometry.getAttribute('position');
-        return m.faceOf.flatMap((f, i) => (test(f) ? [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(pos, i * 3 + k)) : []));
+        return Array.from(m.faceOf).flatMap((f, i) => (test(f) ? [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(pos, i * 3 + k)) : []));
       };
       if (s.kind === 'face') {
         const f = findFace(models, s);
@@ -313,7 +314,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     if (!scene) return;
     scene.cut = cut;
     scene.setBodies(
-      props.bodies.filter((b) => b.triangles.length).map((b) => ({ m: bodyModel(b), color: b.color || theme.part, opacity: b.opacity ?? 1 })),
+      props.bodies.filter((b) => !isEmpty(b)).map((b) => ({ m: bodyModel(b), color: b.color || theme.part, opacity: b.opacity ?? 1 })),
       look,
       theme.edge
     );
@@ -340,7 +341,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   useLayoutEffect(() => {
     sceneRef.current?.setGhosts(
       props.ghosts
-        .filter((g) => g.snap.triangles.length)
+        .filter((g) => !isEmpty(g.snap))
         .map((g) => ({ m: bodyModel(g.snap), color: g.color || g.snap.color || theme.part, opacity: g.opacity, edge: theme.edge, cut: g.cut })),
       profiles
     );

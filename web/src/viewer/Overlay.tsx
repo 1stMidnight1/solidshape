@@ -503,7 +503,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         const from = basis.hit(rig.ray(e.clientX - r.left, e.clientY - r.top).ray);
         if (e.button !== 0 || !from) return;
         sketch.grabShift(grip, from);
-        dragOver((at, done) => sketch.dragShift(grip, at, done), () => sketch.letGo())(e);
+        dragOver((at, done) => sketch.dragShift(grip, at, done), () => sketch.letGo(e.clientX - r.left, e.clientY - r.top))(e);
       }} /> : null}
 
       {preview?.curves.map((c, i) => {

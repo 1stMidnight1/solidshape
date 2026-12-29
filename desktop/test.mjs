@@ -18,9 +18,11 @@ const TALK = 9555;
 const VIEW = !process.env.WITHOUT_VIEW;
 fs.mkdirSync(pictures, { recursive: true });
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** How many times longer than usual things may take. */
+const PATIENCE = Number(process.env.PATIENCE || 1);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms < 400 ? ms : ms * PATIENCE));
 const until = async (what, ask, seconds = 60) => {
-  for (const t0 = Date.now(); Date.now() - t0 < seconds * 1000; await wait(100)) {
+  for (const t0 = Date.now(); Date.now() - t0 < seconds * 1000 * PATIENCE; await wait(100)) {
     const v = await Promise.resolve(ask()).catch(() => null);
     if (v) return v;
   }
@@ -87,7 +89,7 @@ async function look(which = () => true) {
   const ask = (method, params = {}, seconds = 120) =>
     new Promise((done, no) => {
       const id = ++n;
-      const late = setTimeout(() => no(new Error(`No answer to ${method}.`)), seconds * 1000);
+      const late = setTimeout(() => no(new Error(`No answer to ${method}.`)), seconds * 1000 * PATIENCE);
       waiting.set(id, (m) => (clearTimeout(late), waiting.delete(id), m.error ? no(new Error(m.error.message)) : done(m.result)));
       ws.send(JSON.stringify({ id, method, params }));
     });

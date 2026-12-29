@@ -59,14 +59,14 @@ jobs:
           - { on: macos-latest, file: SolidShape-mac-arm64.dmg }
           # An Intel Mac without its 3D view, which GitHub's have no graphics for, and the same app in full on Apple silicon.
           - { on: macos-15-intel, file: SolidShape-mac-x64.dmg, without: '1' }
-          - { on: macos-latest, file: SolidShape-mac-x64.dmg, how: rosetta }
+          - { on: macos-latest, file: SolidShape-mac-x64.dmg, how: rosetta, patience: 8 }
           - { on: ubuntu-latest, file: SolidShape-linux-amd64.deb }
           - { on: ubuntu-24.04-arm, file: SolidShape-linux-arm64.deb }
           - { on: ubuntu-latest, file: SolidShape-linux-x86_64.rpm, container: 'fedora:latest' }
     name: use ${{ matrix.file }} ${{ matrix.how }}
     runs-on: ${{ matrix.on }}
     container: ${{ matrix.container && fromJSON(format('{{"image":"{0}","options":"--privileged --shm-size=1g"}}', matrix.container)) || null }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -97,6 +97,7 @@ jobs:
         if: runner.os == 'macOS'
         env:
           WITHOUT_VIEW: ${{ matrix.without }}
+          PATIENCE: ${{ matrix.patience || 2 }}
         run: |
           if [ '${{ matrix.how }}' = rosetta ]; then sudo softwareupdate --install-rosetta --agree-to-license; fi
           hdiutil attach "installers/${{ matrix.file }}" -mountpoint /tmp/solidshape -nobrowse -quiet

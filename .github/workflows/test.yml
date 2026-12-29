@@ -31,6 +31,7 @@ jobs:
           restore-keys: engine-${{ runner.os }}-${{ runner.arch }}-
       # The virus scanner looks at every file the engine writes, which makes it many times slower.
       - if: runner.os == 'Windows'
+        continue-on-error: true
         shell: powershell
         run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, ([IO.Path]::GetTempPath()), $env:RUNNER_TEMP
       # The same as on a new computer: gets the engine, installs, checks types, builds and starts it.

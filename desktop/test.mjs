@@ -84,10 +84,10 @@ async function look(which = () => true) {
     if (m.id) waiting.get(m.id)?.(m);
     else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   };
-  const ask = (method, params = {}) =>
+  const ask = (method, params = {}, seconds = 120) =>
     new Promise((done, no) => {
       const id = ++n;
-      const late = setTimeout(() => no(new Error(`No answer to ${method}.`)), 30000);
+      const late = setTimeout(() => no(new Error(`No answer to ${method}.`)), seconds * 1000);
       waiting.set(id, (m) => (clearTimeout(late), waiting.delete(id), m.error ? no(new Error(m.error.message)) : done(m.result)));
       ws.send(JSON.stringify({ id, method, params }));
     });
@@ -147,7 +147,9 @@ async function look(which = () => true) {
       return { bodies: s.bodies.map(({ name, volumeMm3, bounds }) => ({ name, volumeMm3, bounds })), sketch: s.activeSketch ?? null };`);
   w.picture = async (name) => {
     await wait(400);
-    const { data } = await ask('Page.captureScreenshot', { format: 'png' });
+    // One that is asked for just as the page changes is never answered.
+    const shoot = () => ask('Page.captureScreenshot', { format: 'png' }, 15);
+    const { data } = await shoot().catch(shoot).catch(shoot);
     fs.writeFileSync(path.join(pictures, `${name}.png`), Buffer.from(data, 'base64'));
   };
   return w;

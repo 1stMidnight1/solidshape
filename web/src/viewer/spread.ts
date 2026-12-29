@@ -27,12 +27,27 @@ function dotsOf(detail: SketchDetail, px: number): Box[] {
   const hidden = hiddenPoints(detail);
   return (detail.points || []).flatMap((p) => (p.at && !hidden.has(String(p.id)) && (!p.link || p.used) ? [{ x: p.at[0], y: p.at[1], w: 4 * px, h: 4 * px }] : []));
 }
-const free = (s: DimShape, at: Vec2, px: number, taken: Box[], driven?: boolean): Vec2 => {
+/** The line of a dimension along what it measures: which way it runs, how far to the side it lies, from where to where. */
+type Rail = { u: Vec2; off: number; from: number; to: number };
+function railOf(s: DimShape, at: Vec2): Rail | null {
+  if (s.kind !== 'linear') return null;
+  const u: Vec2 = s.u[0] < -1e-9 || (Math.abs(s.u[0]) < 1e-9 && s.u[1] < 0) ? [-s.u[0], -s.u[1]] : s.u;
+  const along = [s.a, s.b].map((p) => p[0] * u[0] + p[1] * u[1]);
+  return { u, off: at[1] * u[0] - at[0] * u[1], from: Math.min(...along), to: Math.max(...along) };
+}
+const cross = (a: Rail, b: Rail, px: number) =>
+  Math.abs(a.u[0] * b.u[1] - a.u[1] * b.u[0]) < 1e-3 && Math.abs(a.off - b.off) < 12 * px && Math.min(a.to, b.to) - Math.max(a.from, b.from) > px;
+
+const free = (s: DimShape, at: Vec2, px: number, taken: Box[], rails: Rail[], driven?: boolean): Vec2 => {
+  let near: Vec2 | null = null;
   for (const p of places(s, at, px)) {
     const b = boxOf(s, p, px, driven);
-    if (!taken.some((t) => meet(t, b))) return p;
+    if (taken.some((t) => meet(t, b))) continue;
+    const r = railOf(s, p);
+    if (!r || !rails.some((x) => cross(x, r, px))) return p;
+    near ??= p;
   }
-  return at;
+  return near ?? at;
 };
 
 let last: { detail: SketchDetail; px: number; texts: Map<string, Vec2> } | null = null;
@@ -41,22 +56,24 @@ export function dimTexts(detail: SketchDetail, px: number): Map<string, Vec2> {
   if (last && last.detail === detail && last.px === px) return last.texts;
   const texts = new Map<string, Vec2>();
   const taken: Box[] = [];
+  const rails: Rail[] = [];
+  const put = (d: { id: string; s: DimShape; driven: boolean }, at: Vec2) => {
+    texts.set(d.id, at);
+    taken.push(boxOf(d.s, at, px, d.driven));
+    const r = railOf(d.s, at);
+    if (r) rails.push(r);
+  };
   const all = shownDims(detail).flatMap((k) => {
     const s = dimShape(detail, k);
     return s ? [{ id: String(k.id), s, driven: isDriven(k), at: dimTextAt(detail, k, s, px), fixed: Boolean(detail.dimText?.[String(k.id)]) }] : [];
   });
   for (const d of all) {
-    if (!d.fixed) continue;
-    texts.set(d.id, d.at);
-    taken.push(boxOf(d.s, d.at, px, d.driven));
+    if (d.fixed) put(d, d.at);
   }
   if (all.length > taken.length) taken.push(...dotsOf(detail, px));
-  for (const d of all) {
-    if (d.fixed) continue;
-    const at = free(d.s, d.at, px, taken, d.driven);
-    texts.set(d.id, at);
-    taken.push(boxOf(d.s, at, px, d.driven));
-  }
+  // Short ones go first and stay close, long ones go around them.
+  const size = (s: DimShape) => (s.kind === 'linear' ? s.value : 0);
+  for (const d of all.filter((d) => !d.fixed).sort((a, b) => size(a.s) - size(b.s))) put(d, free(d.s, d.at, px, taken, rails, d.driven));
   last = { detail, px, texts };
   return texts;
 }
@@ -68,5 +85,5 @@ export function clearPlace(detail: SketchDetail, s: DimShape, at: Vec2, px: numb
     const [o, p] = [dimShape(detail, k), texts.get(String(k.id))];
     return o && p ? [boxOf(o, p, px, isDriven(k))] : [];
   });
-  return free(s, at, px, [...others, ...dotsOf(detail, px)]);
+  return free(s, at, px, [...others, ...dotsOf(detail, px)], []);
 }

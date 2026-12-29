@@ -226,6 +226,9 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
       case 'construction':
         toggleConstruction();
         return true;
+      case 'autoConstrain':
+        if (inSketch) constrainRest();
+        return inSketch;
       case 'tangentArc':
         return sketch.switchLine();
       case 'insertDrawing':
@@ -382,6 +385,16 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
     const curves = selection.filter((s) => s.kind === 'sketchCurve' && s.ref).map((s) => s.ref);
     if (curves.length) run('sketch.construction', { curves }).then(() => setSelection([])).catch(fail);
     else setConstruction((v) => !v);
+  };
+
+  /** Dimensions start at the selected point, if there is one. */
+  const constrainRest = () => {
+    const points = selection.filter((s) => s.kind === 'sketchPoint' && s.ref);
+    void sketch.autoConstrain({ datum: points.length === 1 ? points[0].ref : undefined }).then((text) => {
+      if (!text) return;
+      setSelection([]);
+      notify(text, false, 4000);
+    });
   };
 
   /** Everything the menus and shortcuts do to the model and the view. */

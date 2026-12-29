@@ -57,7 +57,7 @@ This downloads everything it needs (about 250 MB) into `solidshape` in your home
 - **Autosave and version history**, sharing, and several people in one document at the same time.
 - **37 themes**, your own colors, toolbars and keyboard shortcuts, mouse schemes, and a layout that fits laptops and trackpads.
 - **AI assistants** can design with you through a built-in MCP server.
-- **Experimental features**, off until you turn them on in the settings: Fill pattern, Advanced thread, Belt, Spur gear and Auto layout, which nests flat parts onto sheets for cutting.
+- **Experimental features**, off until you turn them on in the settings: Fill pattern, Advanced thread, Belt, Spur gear, Auto layout, which nests flat parts onto sheets for cutting, and Auto constrain, which finishes the constraints and dimensions of a sketch.
 
 What Onshape has and SolidShape leaves out is listed in [`docs/left-out.md`](docs/left-out.md).
 

@@ -9,7 +9,12 @@ export const editable = (c: SketchCurve) => !c.helper && !isImprint(c);
 /** Unit direction leaving `end` into the curve. */
 function inward(c: SketchCurve, atStart: boolean): Vec2 {
   const p = curvePoints(c);
-  return atStart ? norm2(sub2(p[1], p[0])) : norm2(sub2(p[p.length - 2], p[p.length - 1]));
+  const [at, next] = atStart ? [p[0], p[1]] : [p[p.length - 1], p[p.length - 2]];
+  const u = norm2(sub2(next, at));
+  if (c.type !== 'arc' || !c.center_at) return u;
+  // An arc is drawn in short straight pieces; the way it really leaves is square to its radius.
+  const r = norm2(sub2(at, c.center_at));
+  return r[0] * u[1] - r[1] * u[0] > 0 ? [-r[1], r[0]] : [r[1], -r[0]];
 }
 
 /* ---------------------------------------------------------------- corners */

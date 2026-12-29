@@ -44,12 +44,12 @@ Drawing:
 - construction: true on any of these makes construction geometry.
 From the model: use: items (edges, faces or curves to project). intersect: items (faces the sketch plane cuts).
 Changing: offset: curves, distance, side "in", "out" or a point. fillet: corners, radius. chamfer: corners, distance, distance2. mirror: curves, line. linear_pattern: curves, count, spacing, direction, count2, spacing2, direction2. circular_pattern: curves, center, count, angle. transform: curves, move [x, y], angle, scale, center, copy. trim: curve, at (a point on the piece that goes). extend: point, to. split: curve, at. construction: curves, on. move_point: point, to. delete: items.
-Constraints and dimensions: constrain: type, items (for symmetric: two alike and then the line). dimension: items (one curve, or two things), value; orientation "horizontal" or "vertical", type "angle", "radius" or "diameter" where it is not clear; without value it is only shown. set_dimension: dimension, value.`;
+Constraints and dimensions: constrain: type, items (for symmetric: two alike and then the line). dimension: items (one curve, or two things), value; orientation "horizontal" or "vertical", type "angle", "radius" or "diameter" where it is not clear; without value it is only shown. set_dimension: dimension, value. auto_constrain: adds the constraints and dimensions still missing for the whole sketch, in the sizes it is drawn in; point (where dimensions start, default the origin), dimensions: false for constraints only. Set the sizes that matter yourself first.`;
 const point = (description?: string) => either(description ?? '[x, y] or the name of a point', list({}), { type: 'string' });
 const STEPS = list(
   object(
     {
-      op: one(['line', 'rectangle', 'circle', 'arc', 'ellipse', 'polygon', 'slot', 'spline', 'bezier', 'conic', 'point', 'text', 'image', 'insert', 'use', 'intersect', 'offset', 'fillet', 'chamfer', 'mirror', 'linear_pattern', 'circular_pattern', 'transform', 'trim', 'extend', 'split', 'construction', 'delete', 'move_point', 'constrain', 'dimension', 'set_dimension']),
+      op: one(['line', 'rectangle', 'circle', 'arc', 'ellipse', 'polygon', 'slot', 'spline', 'bezier', 'conic', 'point', 'text', 'image', 'insert', 'use', 'intersect', 'offset', 'fillet', 'chamfer', 'mirror', 'linear_pattern', 'circular_pattern', 'transform', 'trim', 'extend', 'split', 'construction', 'delete', 'move_point', 'constrain', 'dimension', 'set_dimension', 'auto_constrain']),
       id: text('A name for what the step makes'),
       from: point(), to: point(), points: list(point()), closed: yes(), corner: point(), opposite: point(), center: point(), through: point(), start: point(), end: point(), at: point(), major: point(), apex: point(), point: point(),
       width: size(''), height: size(''), diameter: size(''), radius: size(''), minor: size(''), distance: size(''), distance2: size(''), spacing: size(''), spacing2: size(''), value: size(''),
@@ -58,7 +58,7 @@ const STEPS = list(
       type: text('For constrain: coincident, concentric, parallel, tangent, horizontal, vertical, perpendicular, equal, midpoint, normal, pierce, symmetric, fix, curvature'),
       orientation: one(['horizontal', 'vertical']), across: one(['flats', 'corners']), side: point('"in", "out" or a point'), direction: either('[x, y] or a line', list(num()), { type: 'string' }), direction2: either('[x, y] or a line', list(num()), { type: 'string' }), move: numbers(2),
       text: text(), font: text(), bold: yes(), italic: yes(), file: text('From send_file'),
-      construction: yes(), clockwise: yes(), tangent: yes(), copy: yes(), on: yes(), infer: yes('false: a line that is nearly horizontal or vertical is not made so'),
+      dimensions: yes(), construction: yes(), clockwise: yes(), tangent: yes(), copy: yes(), on: yes(), infer: yes('false: a line that is nearly horizontal or vertical is not made so'),
     },
     ['op']
   ),

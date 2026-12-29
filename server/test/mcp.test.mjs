@@ -137,6 +137,29 @@ test('reaches no files of the host', async () => {
   assert.ok(!fs.existsSync(outside));
 });
 
+test('finishes the constraints of a sketch', async () => {
+  await use('create_document', { name: 'Constraints' });
+  const draw = async (name, ...steps) => String(await use('create_sketch', { on: 'Top', name, steps: [...steps, { op: 'auto_constrain' }] }));
+  const plate = await draw('Plate', { op: 'line', points: [[5, 5], [45, 5.2], [45, 30], [5, 30]], closed: true, infer: false }, { op: 'circle', center: [15, 15], radius: 4 });
+  assert.match(plate, /^Plate — fully defined/);
+  assert.match(plate, /auto_constrain: Added 4 constraints and 6 dimensions\./);
+  assert.match(plate, /horizontal: l1/);
+  assert.match(String(await use('edit_sketch', { sketch: 'Plate', steps: [{ op: 'auto_constrain' }] })), /already fully defined/);
+  // The ends of a slot stay free to move with it: it gets a length and can take another.
+  const slot = await draw('Slot', { op: 'slot', from: [0, 0], to: [40, 0], width: 10 });
+  assert.match(slot, /length = 40 mm/);
+  assert.doesNotMatch(slot, /tangent/);
+  const size = /(k\d+) length = 40 mm/.exec(slot)[1];
+  assert.match(String(await use('edit_sketch', { sketch: 'Slot', steps: [{ op: 'set_dimension', dimension: size, value: 25 }] })), /l1 line .*\(0, 0\) to \(25, 0\)/);
+  const open = String(await use('create_sketch', { on: 'Top', name: 'Loose', steps: [{ op: 'rectangle', corner: [5, 5], opposite: [20, 20] }, { op: 'auto_constrain', dimensions: false }] }));
+  assert.match(open, /^Loose — 4 degrees of freedom left/);
+});
+
+test('rounds off a slot along an arc', async () => {
+  const text = String(await use('create_sketch', { on: 'Top', name: 'Bent', steps: [{ op: 'arc', start: [0, 20], end: [40, 20], through: [20, 30], id: 'm' }, { op: 'slot', along: ['m'], width: 6 }] }));
+  assert.equal(text.match(/arc .* radius 3 /g)?.length, 2);
+});
+
 test('ends with the connection', async () => {
   const { devices } = await s.post('/api/account/devices');
   const app = devices.find((d) => d.app);

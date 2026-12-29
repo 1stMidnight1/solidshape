@@ -109,15 +109,27 @@ async function look(which = () => true) {
     await mouse('mouseReleased', x, y, { button: 'left', clickCount: 1 });
     await wait(150);
   };
+  /** Where something is, once it stands still: names and pictures that arrive push things around. */
+  const spotOf = async (what, find) => {
+    let was = null;
+    return until(what, async () => {
+      const now = await w.run(find);
+      const same = now && String(now) === String(was);
+      was = now;
+      if (!same) await wait(300);
+      return same && now;
+    });
+  };
   /** Clicks what says or is called `text`, once it can be seen and used. */
   w.click = async (text, among = 'button, [role=switch], [role=menuitem], a, .name') => {
-    const spot = await until(`“${text}”`, () =>
-      w.run(`const e = [...document.querySelectorAll(${JSON.stringify(among)})].find((e) => [e.textContent, e.title, e.ariaLabel, e.dataset.tip].some((t) => (t ?? '').trim().replace(/ \\(.*\\)$/, '') === ${JSON.stringify(text)}) && !e.disabled && e.checkVisibility());
+    const spot = await spotOf(
+      `“${text}”`,
+      `const e = [...document.querySelectorAll(${JSON.stringify(among)})].find((e) => [e.textContent, e.title, e.ariaLabel, e.dataset.tip].some((t) => (t ?? '').trim().replace(/ \\(.*\\)$/, '') === ${JSON.stringify(text)}) && !e.disabled && e.checkVisibility());
         if (!e) return null;
         e.scrollIntoView({ block: 'nearest' });
         const b = e.getBoundingClientRect();
         const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
-        return e.contains(document.elementFromPoint(x, y)) ? [x, y] : null;`)
+        return e.contains(document.elementFromPoint(x, y)) ? [x, y] : null;`
     );
     await w.at(...spot);
   };
@@ -135,7 +147,7 @@ async function look(which = () => true) {
     await wait(80);
   };
   /** Clicks what CSS finds. */
-  w.on = async (css) => w.at(...(await until(css, () => w.run(`const b = document.querySelector(${JSON.stringify(css)})?.getBoundingClientRect(); return b && [b.x + b.width / 2, b.y + b.height / 2];`))));
+  w.on = async (css) => w.at(...(await spotOf(css, `const b = document.querySelector(${JSON.stringify(css)})?.getBoundingClientRect(); return b && [b.x + b.width / 2, b.y + b.height / 2];`)));
   w.field = async (css, text) => {
     await w.on(css);
     await w.type(text);

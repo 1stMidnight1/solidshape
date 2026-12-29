@@ -1,7 +1,8 @@
 import type { Accept, BodySnapshot, DialogKind, EdgeInfo, SelectionItem, Vec3 } from '../types';
 import { corners } from '../mesh';
+import { splitTopLevel } from '../viewer/bodyModel';
 import { sketchFrame, frameNormal } from '../viewer/sketchGeom';
-import { GAP, approx, centroidOf, detailOf, direction, nextPart, profile, signed, type Build, type Ctx, type Sels, type FeatureDef, type Field, type Step, type Values } from './common';
+import { approx, centroidOf, detailOf, direction, nextPart, profile, signed, type Build, type Ctx, type Sels, type FeatureDef, type Field, type Step, type Values } from './common';
 import { SIZES } from './frameSizes';
 import { curvesOf, flat, nextSurface, sketchesOf, WAY } from './more';
 import { add, bodyOf, cross, dot, edgesOf, facesBeside, normalAt, rayHit, size, sub, unit } from './shape';
@@ -37,6 +38,12 @@ const DIMS: Record<string, [string, string, string][]> = {
 };
 const dimKey = (family: string, k: string) => `${family}.${k}`;
 const DIM_DEFAULTS = Object.fromEntries(Object.entries(DIMS).flatMap(([f, list]) => list.map(([k, , v]) => [dimKey(f, k), v])));
+
+/** What a frame is made of, in words. */
+export function profileName(v: Values): string {
+  const label = FAMILIES.find((f) => f.id === v.family)?.label.replace(', own size', '') ?? v.family;
+  return `${label} ${SIZES[v.family] ? String(v.size).replace(/x/g, ' x ') : (DIMS[v.family] ?? []).map(([k]) => v[dimKey(v.family, k)]).join(' x ')}`;
+}
 
 /* ---------------------------------------------------------------- sheet metal */
 
@@ -223,6 +230,21 @@ function loopsOf(edges: EdgeInfo[]): EdgeInfo[][] {
   return loops;
 }
 
+/** The name the engine knows a flange by: the edge between its bend and its wall. */
+function wallName(c: Ctx, s: SelectionItem): string | null {
+  const b = bodyOf(c, s.body);
+  const names = s.kind === 'edge' ? splitTopLevel(b?.edges.find((e) => e.index === s.index)?.name ?? '') : [s.ref ?? ''];
+  for (const n of names) {
+    const [, id, rim] = n.match(/^F(\d+):(?:bottom|top|far|end\d|past\d|bend\.\w+):(.+?)(?:~\d+)?$/) ?? [];
+    const at = rim && b?.edges.find((e) => {
+      const two = splitTopLevel(e.name);
+      return two.length === 2 && two.includes(`F${id}:bend.inner:${rim}`) && two.some((x) => x === `F${id}:top:${rim}` || x === `F${id}:bottom:${rim}`);
+    });
+    if (at) return at.name;
+  }
+  return null;
+}
+
 export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   decal: {
     title: 'Decal',
@@ -269,7 +291,6 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         ? [{ t: 'select', key: 'size', label: 'Size', options: SIZES[v.family].map((id) => ({ id, label: id.replace(/x/g, ' x ') })) } as Field]
         : (DIMS[v.family] || []).map(([k, label]) => ({ t: 'num', key: dimKey(v.family, k), label, unit: 'mm' } as Field))),
       { t: 'box', key: 'lines', label: 'Selections', accept: LINES, whole: true },
-      { t: 'check', key: 'lock', label: 'Lock profile faces', off: 'SolidCraft turns the profile along the lines by itself' },
       { t: 'check', key: 'tangent', label: 'Merge tangent segments' },
       { t: 'num', key: 'angle', label: 'Angle', unit: 'deg' },
       {
@@ -482,7 +503,6 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       ...(v.end === 'blind' ? [{ t: 'num', key: 'dist', label: 'Distance', unit: 'mm', flip: 'flip' } as Field] : [{ t: 'box', key: 'to', label: 'Up to entity', accept: UP_TO, max: 1 } as Field]),
       ...(v.end === 'offset' ? [{ t: 'num', key: 'gap', label: 'Offset distance', unit: 'mm', flip: 'gapFlip' } as Field] : []),
       ...angleFields(v),
-      { t: 'check', key: 'miter', label: 'Automatic miter', off: 'SolidCraft always closes the corners between flanges' },
       ...radiusFields(v),
       { t: 'check', key: 'partial', label: 'Partial flange', kids: [{ t: 'num', key: 'from', label: 'Start offset', unit: 'mm' }, { t: 'num', key: 'to', label: 'End offset', unit: 'mm' }] },
     ],
@@ -527,15 +547,12 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   hem: {
     title: 'Hem',
     icon: 'hem',
-    defaults: { shape: 'straight', align: 'place', corner: 'simple', flat: true, length: '12.5 mm', gap: '1 mm', flip: false },
+    defaults: { flat: true, length: '12.5 mm', gap: '1 mm', flip: false },
     fields: (v) => [
       { t: 'box', key: 'edges', label: 'Edges to hem', accept: { kinds: ['edge'] } },
-      { t: 'select', key: 'shape', options: [{ id: 'straight', label: 'Straight' }, { id: 'rolled', label: 'Rolled', off: GAP }, { id: 'tear', label: 'Tear drop', off: GAP }], flip: 'flip' },
       { t: 'check', key: 'flat', label: 'Flattened' },
       ...(v.flat ? [] : [{ t: 'num', key: 'gap', label: 'Gap', unit: 'mm' } as Field]),
-      { t: 'num', key: 'length', label: 'Total length', unit: 'mm' },
-      { t: 'select', key: 'align', label: 'Hem alignment', options: [{ id: 'outer', label: 'Outer', off: 'SolidCraft hems start at the edge' }, { id: 'place', label: 'In place' }] },
-      { t: 'select', key: 'corner', label: 'Corner type', options: [{ id: 'simple', label: 'Simple' }, { id: 'closed', label: 'Closed', off: GAP }] },
+      { t: 'num', key: 'length', label: 'Total length', unit: 'mm', flip: 'flip' },
     ],
     build: (v, s) => (s.edges?.length ? modify('sheet.hem', { edges: s.edges.map((e) => e.point), body: s.edges[0].body, length: v.length, flip: v.flip, ...(v.flat ? {} : { gap: v.gap }) }, { flip: 'flip' }) : null),
   },
@@ -543,11 +560,10 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   tab: {
     title: 'Tab',
     icon: 'tab',
-    defaults: { offset: '0 mm' },
+    defaults: {},
     fields: () => [
       { t: 'box', key: 'profiles', label: 'Tab profile', accept: { kinds: ['region'] }, whole: true },
       { t: 'box', key: 'merge', label: 'Flange to merge', accept: { kinds: ['face', 'body'] }, max: 1, optional: true },
-      { t: 'num', key: 'offset', label: 'Subtraction offset', unit: 'mm', off: GAP },
     ],
     build: (_v, s, c) => {
       const p = profile(s.profiles, c);
@@ -560,14 +576,13 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   bend: {
     title: 'Bend',
     icon: 'bend',
-    defaults: { align: 'centerline', angleType: 'angle', angle: '90 deg', flip: false, other: false, modelRadius: true, radius: '2.75 mm', modelK: true },
+    defaults: { align: 'centerline', angleType: 'angle', angle: '90 deg', flip: false, other: false, modelRadius: true, radius: '2.75 mm' },
     fields: (v) => [
       LINE_BOX,
       { t: 'box', key: 'face', label: 'Sheet metal face', accept: { kinds: ['face'], planar: true }, max: 1, flip: 'other' },
       { t: 'select', key: 'align', label: 'Bend alignment', stack: true, options: BEND_AT },
       ...angleFields(v, 'flip'),
       ...radiusFields(v),
-      { t: 'check', key: 'modelK', label: 'Use model K Factor', off: 'Bends take the K Factor of the sheet metal model' },
     ],
     build: (v, s, c) => {
       if (!s.line?.[0] || !s.face?.[0]) return null;
@@ -608,6 +623,34 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     },
   },
 
+  makeJoint: {
+    title: 'Make joint',
+    icon: 'makeJoint',
+    defaults: { style: 'edge', overlap: '1 mm', modelGap: true, gap: '0.5 mm' },
+    fields: (v) => [
+      { t: 'box', key: 'walls', label: 'Faces or edges of two walls', accept: { kinds: ['face', 'edge'] }, max: 2 },
+      {
+        t: 'select', key: 'style', label: 'Joint style', stack: true,
+        options: [{ id: 'edge', label: 'Edge joint' }, { id: 'one', label: 'Butt joint - Direction 1' }, { id: 'two', label: 'Butt joint - Direction 2' }, { id: 'part', label: 'Partial overlap' }],
+      },
+      ...(v.style === 'part' ? [{ t: 'num', key: 'overlap', label: 'Overlap', unit: 'mm' } as Field] : []),
+      { t: 'check', key: 'modelGap', label: 'Use model gap' },
+      ...(v.modelGap ? [] : [{ t: 'num', key: 'gap', label: 'Gap', unit: 'mm' } as Field]),
+    ],
+    build: (v, s, c) => {
+      const list = s.walls || [];
+      if (list.length < 2) return null;
+      const walls = list.map((x) => wallName(c, x));
+      if (walls.some((w) => !w) || list[0].body !== list[1].body) return 'Pick two flanges of one sheet metal part that meet at a corner.';
+      if (walls[0] === walls[1]) return 'Both picks are on the same wall.';
+      const [a, b] = v.style === 'two' ? [walls[1], walls[0]] : walls;
+      return modify('sheet.corner_join', {
+        body: list[0].body, covering: a, covered: b, kind: { edge: 'butt', part: 'partial_overlap' }[v.style as string] ?? 'full_overlap',
+        ...(v.style === 'part' ? { overlap: v.overlap } : {}), ...(v.modelGap ? {} : { gap: v.gap }),
+      });
+    },
+  },
+
   jog: {
     title: 'Jog',
     icon: 'jog',
@@ -621,7 +664,6 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       ...(v.end === 'to' ? [] : [{ t: 'select', key: 'measure', label: 'Jog offset anchor', stack: true, options: [{ id: 'inside', label: 'Inside' }, { id: 'faces', label: 'Nominal' }, { id: 'outside', label: 'Outside' }] } as Field]),
       ...angleFields(v),
       ...radiusFields(v),
-      { t: 'check', key: 'preserve', label: 'Preserve material', off: 'SolidCraft always keeps the length of the sheet' },
     ],
     build: (v, s, c) => {
       if (!s.line?.[0] || !s.face?.[0]) return null;

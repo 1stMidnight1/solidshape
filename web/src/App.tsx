@@ -26,6 +26,7 @@ import { BottomBar } from './components/BottomBar';
 import { ContextMenu } from './components/ContextMenu';
 import { SearchPalette } from './components/SearchPalette';
 import { followAll } from './features/follow';
+import { CutList } from './components/CutList';
 import { UtilityPanel } from './components/UtilityPanels';
 import { Dependencies, MassPanel, MaterialPanel, MeasurePanel, NO_SECTION, SectionPanel, TimesPanel, type Section } from './components/Analysis';
 import { Settings, type SettingsTab } from './components/Settings';
@@ -95,7 +96,7 @@ const EMPTY: AppState = {
 
 /** Groups of shortcuts that also mean something in a table. */
 const TABLE_KEYS = /^(Commands|Document|Tabs)$/;
-const UTILITY: DialogKind[] = ['measure', 'massProps', 'docDetails', 'appearances', 'variables', 'configurations', 'sectionView', 'times', 'insertParts', 'jointValues', 'gear', 'rackPinion', 'screw', 'motionLink', 'bom', 'interference'];
+const UTILITY: DialogKind[] = ['measure', 'massProps', 'docDetails', 'appearances', 'variables', 'configurations', 'sectionView', 'times', 'insertParts', 'jointValues', 'gear', 'rackPinion', 'screw', 'motionLink', 'bom', 'interference', 'cutList'];
 const RELATIONS: DialogKind[] = ['gear', 'rackPinion', 'screw', 'motionLink'];
 /** Of the shortcuts for the feature list, those that mean something in an assembly too. */
 const BOTH = /^(edit|suppress|list)$/;
@@ -1133,6 +1134,7 @@ export const App: React.FC = () => {
       case 'configurations':
       case 'appearances':
       case 'times':
+      case 'cutList':
         void open(id);
         return true;
       case 'material': {
@@ -2171,6 +2173,8 @@ export const App: React.FC = () => {
                 <BillOfMaterials state={state} onError={fail} onClose={() => setUtility(null)} />
               ) : utility === 'interference' ? (
                 <Interference state={state} onError={fail} onClose={() => setUtility(null)} onShow={(names) => setSelection(names.map(bodyItem))} />
+              ) : utility === 'cutList' ? (
+                <CutList state={state} onShow={(names) => setSelection(names.map(bodyItem))} onClose={() => setUtility(null)} />
               ) : utility === 'times' ? (
                 <TimesPanel timeline={state.timeline} revision={version} onSelect={(t) => setSelection([rowItem(t)])} onClose={() => setUtility(null)} />
               ) : utility === 'dependencies' && subject.feature != null ? (

@@ -4,7 +4,7 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import type { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { settings } from '../settings';
 import type { Callout, Frame, PictureItem, SelectionItem, SketchCurve, SketchDetail, Look, Vec3 } from '../types';
-import { arrange, lineGeometry, TURN, turnGeometry, type Batch } from './batch';
+import { arrange, lineGeometry, TURN, turnGeometry, type Batch, type Part } from './batch';
 import { RUN, findEdge, findFace, ownerFeature, type BodyModel } from './bodyModel';
 import { definedCurves } from './defined';
 import { toThree, type CameraRig } from './rig';
@@ -552,7 +552,7 @@ export class StudioScene {
     this.dirty = true;
   }
 
-  setBodies(list: Array<{ m: BodyModel; color: string; opacity: number }>, { visualStyle: style, hiddenEdges, tangentEdges }: Look, edge: string) {
+  setBodies(list: Array<Omit<Part, 'free'>>, { visualStyle: style, hiddenEdges, tangentEdges }: Look, edge: string) {
     this.clear('bodies');
     this.seen = -1;
     const flat = style === 'unshaded';

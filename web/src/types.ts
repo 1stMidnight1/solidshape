@@ -55,6 +55,8 @@ export interface BodySnapshot {
   /** Null: the theme's part colour. */
   color: string | null;
   opacity: number;
+  /** Faces with a colour of their own, by index. */
+  faceColors?: Record<number, string>;
   mesh: Mesh;
   faces: FaceInfo[];
   edges: EdgeInfo[];

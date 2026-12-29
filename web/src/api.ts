@@ -211,6 +211,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  /** Colours parts; without a colour they look like new ones again. Changes with the same mark are undone together. */
+  paint: (bodies: string[], look: { color: string; opacity: number } | null, gesture?: string) => requestJson<{ state: AppState }>('/api/appearance', { method: 'POST', body: JSON.stringify({ bodies, ...look, gesture }) }),
   history: () => requestJson<HistoryList>('/api/history'),
   /** Names a state of the document, or with id null what it is like now. */
   nameVersion: (id: number | null, name: string, description: string) => requestJson<{ id: number }>('/api/history/version', { method: 'POST', body: JSON.stringify({ id, name, description }) }),

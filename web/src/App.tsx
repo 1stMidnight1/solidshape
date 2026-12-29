@@ -405,15 +405,17 @@ export const App: React.FC = () => {
   }, [prefs.theme, prefs.draft, prefs.saved]);
   useEffect(() => rig.setPerspective(perspective), [rig, perspective]);
 
-  // Each Part Studio keeps its own view; a new one opens on the default view.
+  // Each Part Studio keeps its own view; one that is opened shows all of its parts.
   const poses = useRef(new Map<string, CameraRig['pose']>());
-  const tab = useRef(state.activeTabId);
+  const tab = useRef<string | null>(null);
   useEffect(() => {
-    if (tab.current === state.activeTabId) return;
-    poses.current.set(tab.current, rig.pose);
+    if (state === EMPTY || tab.current === state.activeTabId) return;
+    if (tab.current) poses.current.set(tab.current, rig.pose);
     tab.current = state.activeTabId;
-    rig.jump(poses.current.get(state.activeTabId) ?? new CameraRig().pose);
-  }, [state.activeTabId, rig]);
+    const was = poses.current.get(state.activeTabId);
+    rig.jump(was ?? new CameraRig().pose);
+    if (!was && state.bodies.length) view.current?.fit(true);
+  }, [state, rig]);
 
   /* ------------------------------------------------------------ sketches */
 
@@ -1219,7 +1221,14 @@ export const App: React.FC = () => {
     rollTo: (position) => void run('timeline.roll_to', { position: position === 'end' ? state.timeline.length : position }).catch(fail),
     show: (what, visible) => void meta({ show: { ...what, visible } }),
     isolate: (names) => void meta({ isolated: names }),
-    opacity: (name, opacity) => void meta({ setBodyOpacity: { name, opacity } }),
+    opacity: (names, opacity) => {
+      const of = (n: string) => state.bodies.find((b) => b.name === n)?.color ?? theme.part;
+      const gesture = `look-${Date.now()}`;
+      // Each keeps its colour.
+      void (async () => {
+        for (const color of new Set(names.map(of))) setState((await api.paint(names.filter((n) => of(n) === color), { color, opacity }, gesture)).state);
+      })().catch(fail);
+    },
     appearance: (name) => {
       setSelection([bodyItem(name)]);
       setUtility('appearances');

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { readZip } from '../src/scfile.mjs';
 import { startServer } from './run.mjs';
 
 let s;
@@ -106,4 +107,25 @@ test('refuses damaged files and keeps what is open', async () => {
 test('opens STEP files as new documents', async () => {
   const r = await s.post('/api/file/open', { path: path.join(s.projects, 'Bracket.step') });
   assert.ok(r.state.bodies.length >= 1);
+});
+
+test('colors belong to the design', async () => {
+  await s.post('/api/file/new', {});
+  await s.run('solid.box', { length: 10, width: 10, height: 10, name: 'Box' });
+  const [part] = (await s.state()).bodies.map((b) => b.name);
+  const look = async () => { const b = (await s.state()).bodies.find((b) => b.name === part); return [b.color, b.opacity, b.faceColors]; };
+  await s.post('/api/appearance', { bodies: [part], color: '#ff8800', opacity: 0.5 });
+  assert.deepEqual(await look(), ['#ff8800', 0.5, undefined]);
+  const file = path.join(s.projects, 'Colored.sc');
+  await s.post('/api/file/save', { path: file });
+  assert.deepEqual(JSON.parse(readZip(file).get('document.json')().toString()).appearances.bodies[part].color, [255, 136, 0]);
+  await s.run('appearance.assign', { body: part, faces: [[5, 5, 10]], color: '#00ff00' });
+  assert.deepEqual(Object.values((await look())[2]), ['#00ff00']);
+  await s.run('edit.undo');
+  await s.post('/api/appearance', { bodies: [part] });
+  assert.deepEqual(await look(), [null, 1, undefined]);
+  await s.run('edit.undo');
+  assert.deepEqual(await look(), ['#ff8800', 0.5, undefined]);
+  await s.run('edit.undo');
+  assert.deepEqual(await look(), [null, 1, undefined]);
 });

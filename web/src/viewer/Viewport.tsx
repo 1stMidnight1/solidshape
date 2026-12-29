@@ -38,7 +38,8 @@ export interface GhostDraw {
 export interface ViewportHandle {
   view(q: THREE.Quaternion): void;
   standard(view: StandardView): void;
-  fit(): void;
+  /** Shows everything, with `now` without a move there. */
+  fit(now?: boolean): void;
   normalTo(item?: SelectionItem): void;
   /** Zooms to these things only. */
   zoomTo(items: SelectionItem[]): void;
@@ -243,7 +244,11 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     cursor: () => over.current,
     view: (q) => rig.animateTo(rig.fitPose(corners(), q)),
     standard: (view) => rig.animateTo(rig.fitPose(corners(), VIEWS[view]())),
-    fit: () => rig.animateTo(rig.fitPose(corners(), rig.pose.q)),
+    fit: (now) => {
+      const pose = rig.fitPose(corners(), rig.pose.q);
+      if (now) rig.jump(pose);
+      else rig.animateTo(pose);
+    },
     normalTo: (item) => {
       const s = item ?? selection.find((x) => ['face', 'plane', 'region', 'sketch'].includes(x.kind));
       if (s?.kind === 'face') {
@@ -314,7 +319,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     if (!scene) return;
     scene.cut = cut;
     scene.setBodies(
-      props.bodies.filter((b) => !isEmpty(b)).map((b) => ({ m: bodyModel(b), color: b.color || theme.part, opacity: b.opacity ?? 1 })),
+      props.bodies.filter((b) => !isEmpty(b)).map((b) => ({ m: bodyModel(b), color: b.color || theme.part, opacity: b.opacity ?? 1, faces: b.faceColors })),
       look,
       theme.edge
     );

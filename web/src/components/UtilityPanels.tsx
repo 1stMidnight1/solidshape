@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import { api } from '../api';
 import { followAll } from '../features/follow';
@@ -140,8 +140,26 @@ const Appearances: React.FC<UtilityPanelProps> = ({ state, selection, onState, o
   const [name, setName] = useState(selection.find((s) => s.body)?.body ?? state.bodies[0]?.name ?? '');
   const { run } = useRun(onNotice);
   const body = state.bodies.find((b) => b.name === name);
-  const set = (payload: Record<string, unknown>) => run(async () => onState((await api.updateMeta(payload)).state));
-  const color = (hex: string) => void set({ setBodyColor: { name, color: hex } });
+  const gesture = useMemo(() => `look-${name}-${Date.now()}`, [name]);
+  // Dragging the slider asks faster than the parts can be drawn: only the latest counts.
+  const jobs = useRef<{ busy: boolean; next: { color: string; opacity: number } | null | undefined }>({ busy: false, next: undefined }).current;
+  const paint = (look: { color: string; opacity: number } | null) => {
+    jobs.next = look;
+    if (jobs.busy) return;
+    jobs.busy = true;
+    void run(async () => {
+      try {
+        while (jobs.next !== undefined) {
+          const now = jobs.next;
+          jobs.next = undefined;
+          onState((await api.paint([name], now, gesture)).state);
+        }
+      } finally {
+        jobs.busy = false;
+      }
+    });
+  };
+  const color = (hex: string) => paint({ color: hex, opacity: body?.opacity ?? 1 });
   if (!body) {
     return (
       <DialogFrame title="Appearances" onCancel={onClose}>
@@ -166,8 +184,13 @@ const Appearances: React.FC<UtilityPanelProps> = ({ state, selection, onState, o
       </div>
       <label className="ss-panel-row">
         <span className="grow">Opacity</span>
-        <input type="range" min={0.1} max={1} step={0.05} value={body.opacity} onChange={(e) => void set({ setBodyOpacity: { name, opacity: Number(e.target.value) } })} />
+        <input type="range" min={0.1} max={1} step={0.05} value={body.opacity} onChange={(e) => paint({ color: body.color ?? '#8cb8d4', opacity: Number(e.target.value) })} />
       </label>
+      <div className="ss-panel-row">
+        <button type="button" className="ss-secondary-btn" disabled={!body.color} onClick={() => paint(null)}>
+          Reset to default
+        </button>
+      </div>
     </DialogFrame>
   );
 };

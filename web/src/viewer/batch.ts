@@ -6,6 +6,8 @@ export interface Part {
   m: BodyModel;
   color: string;
   opacity: number;
+  /** Faces with a colour of their own. */
+  faces?: Record<number, string>;
   /** A section view leaves it whole. */
   free: boolean;
 }
@@ -35,7 +37,7 @@ export class Batch {
 
   /** The colour of the part, or null when each corner has its own. */
   get color(): string | null {
-    return this.parts.length === 1 ? this.parts[0].color : null;
+    return this.parts.length === 1 && !this.parts[0].faces ? this.parts[0].color : null;
   }
 
   private once(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
@@ -49,20 +51,27 @@ export class Batch {
 
   faces(): THREE.BufferGeometry {
     return this.once('faces', () => {
-      if (this.parts.length === 1) return this.parts[0].m.geometry;
+      if (this.color) return this.parts[0].m.geometry;
       const n = this.size * 9;
       const [pos, nor, tint] = [new Float32Array(n), new Float32Array(n), new Uint8Array(this.size * 12)];
       let at = 0;
-      for (const { m, color } of this.parts) {
+      const rgbOf = (color: string) => {
+        const c = new THREE.Color().setStyle(color, THREE.LinearSRGBColorSpace);
+        return [c.r, c.g, c.b].map((x) => Math.round(x * 255));
+      };
+      for (const { m, color, faces } of this.parts) {
         const p = m.geometry.getAttribute('position').array;
         pos.set(p, at);
         nor.set(m.geometry.getAttribute('normal').array, at);
-        const c = new THREE.Color().setStyle(color, THREE.LinearSRGBColorSpace);
-        const rgb = [c.r, c.g, c.b].map((x) => Math.round(x * 255));
-        for (let i = (at / 3) * 4; i < ((at + p.length) / 3) * 4; i += 4) {
-          tint[i] = rgb[0];
-          tint[i + 1] = rgb[1];
-          tint[i + 2] = rgb[2];
+        const plain = rgbOf(color);
+        const own = new Map(Object.entries(faces ?? {}).map(([f, c]) => [Number(f), rgbOf(c)]));
+        for (let t = 0; t < m.faceOf.length; t++) {
+          const rgb = own.get(m.faceOf[t]) ?? plain;
+          for (let i = (at / 9 + t) * 12, k = 0; k < 3; k++, i += 4) {
+            tint[i] = rgb[0];
+            tint[i + 1] = rgb[1];
+            tint[i + 2] = rgb[2];
+          }
         }
         at += p.length;
       }
@@ -88,7 +97,7 @@ export class Batch {
 
 /** Keeps the batches of last time whose parts are all still there, and puts the other parts into new ones. */
 export function arrange(list: Part[], before: Batch[]): Batch[] {
-  const id = (p: Part) => `${p.color}|${p.opacity}|${p.free}`;
+  const id = (p: Part) => `${p.color}|${p.opacity}|${p.free}|${p.faces ? JSON.stringify(p.faces) : ''}`;
   const open = new Map<THREE.BufferGeometry, Part>(list.map((p) => [p.m.geometry, p]));
   const out: Batch[] = [];
   for (const b of before) {

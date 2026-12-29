@@ -16,7 +16,7 @@ import { FEATURES } from './defs';
  */
 const WORKED_OUT = new Set<DialogKind>([
   ...(Object.keys(CURVE_FEATURES) as DialogKind[]),
-  'transform', 'moveFace', 'enclose', 'plane', 'mutualTrim', 'thread', 'bodyDraft', 'deleteFace', 'linearPattern', 'circularPattern', 'curvePattern', 'draft', 'jog', 'faceBlend', 'fillPattern', 'advancedThread',
+  'transform', 'moveFace', 'enclose', 'plane', 'mutualTrim', 'thread', 'bodyDraft', 'deleteFace', 'linearPattern', 'circularPattern', 'curvePattern', 'draft', 'jog', 'faceBlend', 'fillPattern', 'advancedThread', 'belt',
 ]);
 const isWorkedOut = (kind: DialogKind, v: Values) =>
   WORKED_OUT.has(kind) ||
@@ -86,7 +86,7 @@ export function asNow(sels: Sels, models: BodyModel[], state: AppState): Sels {
     }
     return s;
   };
-  return Object.fromEntries(Object.entries(sels).map(([k, list]) => [k, list.map(now)]));
+  return Object.fromEntries(Object.entries(sels).map(([k, list]) => [k, list.map((s) => (s.flip ? { ...now(s), flip: true } : now(s)))]));
 }
 /** The longest step between the points of a curve. */
 const size = (pts: number[][]) => Math.max(...pts.slice(1).map((p, i) => Math.hypot(...p.map((x, k) => x - pts[i][k]))));

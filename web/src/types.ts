@@ -450,6 +450,8 @@ export interface SelectionItem {
   regionKey?: string;
   regionPoint?: Vec2;
   feature?: number;
+  /** Turned over in a list that allows it. */
+  flip?: boolean;
 }
 
 /** What a selection box takes. */
@@ -498,6 +500,7 @@ export type DialogKind =
   | 'curvePattern'
   | 'fillPattern'
   | 'advancedThread'
+  | 'belt'
   | 'wrap'
   | 'decal'
   | 'modifyFillet'

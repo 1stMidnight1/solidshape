@@ -47,7 +47,7 @@ export function accepts(f: BoxField, s: SelectionItem): boolean {
     if (a.round && !turned(s.surfaceType)) return false;
   }
   if ((s.kind === 'edge' || s.kind === 'sketchCurve') && a.straight && !s.dir) return false;
-  if (s.kind === 'edge' && a.round && !s.axis) return false;
+  if ((s.kind === 'edge' || s.kind === 'sketchCurve') && a.round && !s.axis) return false;
   if ((s.kind === 'edge' || s.kind === 'sketchCurve') && a.axial && !s.axis && !s.dir) return false;
   if (a.flat && s.space) return false;
   return true;

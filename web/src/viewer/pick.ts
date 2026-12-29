@@ -241,6 +241,7 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
       for (const c of s.detail.curves || []) {
         if (!isDrawn(c)) continue;
         if (accept?.straight && c.type !== 'line') continue;
+        if (accept?.round && c.type !== 'circle' && c.type !== 'arc') continue;
         const q = closestOnCurve(c, at);
         if (!q) continue;
         const p = s.basis.to3(q.at);

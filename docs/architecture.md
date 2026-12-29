@@ -46,7 +46,7 @@ Host (the computer SolidShape is installed on)
 
 ## Features
 
-Every tool is a `FeatureDef` in `web/src/features`: its fields, and a `build` that turns what was typed and picked into engine commands. One dialog, preview and edit path (`useFeature.ts`, `FeatureDialog.tsx`) serves them all. Fill pattern and Advanced thread (`lab.ts`) are such definitions too; they only show when they are turned on in the settings.
+Every tool is a `FeatureDef` in `web/src/features`: its fields, and a `build` that turns what was typed and picked into engine commands. One dialog, preview and edit path (`useFeature.ts`, `FeatureDialog.tsx`) serves them all. Fill pattern, Advanced thread (`lab.ts`) and Belt (`beltDialog.ts`, its geometry in `belt.ts`) are such definitions too; they only show when they are turned on in the settings.
 
 ## Autosave and version history
 

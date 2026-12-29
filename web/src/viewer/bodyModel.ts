@@ -31,7 +31,8 @@ export interface BodyModel {
   box: THREE.Box3;
 }
 
-const RUN = 64;
+/** Triangles to a run. */
+export const RUN = 64;
 
 /** Calls `each` with the corners of every triangle near the ray; the corners are only good until the next call. */
 export function nearRay(m: BodyModel, ray: THREE.Ray, each: (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, i: number) => void) {

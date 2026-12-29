@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
-import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import type { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { settings } from '../settings';
 import type { Callout, Frame, PictureItem, SelectionItem, SketchCurve, SketchDetail, Look, Vec3 } from '../types';
-import { partOutline, findEdge, findFace, ownerFeature, type BodyModel } from './bodyModel';
+import { arrange, lineGeometry, TURN, turnGeometry, type Batch } from './batch';
+import { RUN, findEdge, findFace, ownerFeature, type BodyModel } from './bodyModel';
 import { definedCurves } from './defined';
 import { toThree, type CameraRig } from './rig';
 import { Basis, curvePoints, hiddenPoints, isDrawn, isImprint, ownRegions, regionGeometry, sketchRegions } from './sketchGeom';
@@ -90,7 +91,7 @@ const clipKey = (clip: THREE.Plane[] = NONE) => clip.map((p) => [p.normal.x, p.n
 
 /** What a preview volume is drawn in: first where it is, then its colour. */
 type Pass = 'depth' | 'walls' | 'ends' | 'mark';
-function shaded(base: string, opacity: number, clip: THREE.Plane[], pass?: Pass): THREE.ShaderMaterial {
+function shaded(base: string | null, opacity: number, clip: THREE.Plane[], pass?: Pass): THREE.ShaderMaterial {
   return material(['shaded', base, opacity, clipKey(clip), pass], () => {
     const mat = shade(base, opacity, clip, pass === 'mark' ? 0.33 : 0);
     if (!pass) return mat;
@@ -115,16 +116,24 @@ function shaded(base: string, opacity: number, clip: THREE.Plane[], pass?: Pass)
   });
 }
 
-/** Part shading as sampled from Onshape: a light fixed to the camera, up and to the right. */
-function shade(base: string, opacity: number, clip: THREE.Plane[], soft: number): THREE.ShaderMaterial {
+/** Part shading as sampled from Onshape: a light fixed to the camera, up and to the right. Without a colour each corner brings its own. */
+function shade(base: string | null, opacity: number, clip: THREE.Plane[], soft: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { base: { value: raw(base) }, opacity: { value: opacity }, aspect: ASPECT, soft: { value: soft } },
+    defines: base ? {} : { TINTED: '' },
+    uniforms: { base: { value: raw(base ?? '#fff') }, opacity: { value: opacity }, aspect: ASPECT, soft: { value: soft } },
     vertexShader: `
       #include <clipping_planes_pars_vertex>
       varying vec3 vN;
       varying vec2 vAt;
       uniform float aspect;
+      #ifdef TINTED
+        attribute vec4 tint;
+        varying vec3 vTint;
+      #endif
       void main() {
+        #ifdef TINTED
+          vTint = tint.rgb;
+        #endif
         #include <begin_vertex>
         #include <project_vertex>
         #include <clipping_planes_vertex>
@@ -132,11 +141,16 @@ function shade(base: string, opacity: number, clip: THREE.Plane[], soft: number)
         vAt = gl_Position.xy / gl_Position.w * vec2(aspect, 1.0);
       }`,
     fragmentShader: `
-      uniform vec3 base;
       uniform float opacity;
       uniform float soft;
       varying vec3 vN;
       varying vec2 vAt;
+      #ifdef TINTED
+        varying vec3 vTint;
+        #define base vTint
+      #else
+        uniform vec3 base;
+      #endif
       #include <clipping_planes_pars_fragment>
       void main() {
         #include <clipping_planes_fragment>
@@ -171,7 +185,13 @@ function slice(m: BodyModel, plane: THREE.Plane): number[] {
   const P = m.geometry.getAttribute('position').array;
   const { x, y, z } = plane.normal;
   const out: number[] = [];
+  if (!m.box.intersectsPlane(plane)) return out;
   for (let t = 0; t < P.length; t += 9) {
+    // Most of the part is nowhere near.
+    if (t % (RUN * 9) === 0 && !m.runs[t / (RUN * 9)].intersectsPlane(plane)) {
+      t += (RUN - 1) * 9;
+      continue;
+    }
     const d = [0, 3, 6].map((k) => x * P[t + k] + y * P[t + k + 1] + z * P[t + k + 2] + plane.constant || 1e-9);
     if (d[0] > 0 === d[1] > 0 && d[1] > 0 === d[2] > 0) continue;
     for (let k = 0; k < 3; k++) {
@@ -265,26 +285,38 @@ interface LineOpts {
   under?: boolean;
   /** The points belong to a part: they stay on the graphics card as long as its shape does. */
   kept?: boolean;
+  /** The geometry comes from `turnGeometry`. */
+  turn?: boolean;
 }
-const partLines = new WeakMap<number[], LineSegmentsGeometry>();
-function fatLines(pos: number[], color: string, o: LineOpts = {}): LineSegments2 | null {
+const partLines = new WeakMap<ArrayLike<number>, THREE.BufferGeometry>();
+function fatLines(pos: ArrayLike<number>, color: string, o: LineOpts = {}): LineSegments2 | null {
   if (!pos.length) return null;
   let geo = o.kept ? partLines.get(pos) : undefined;
   if (!geo) {
-    geo = new LineSegmentsGeometry();
-    geo.setPositions(pos);
+    geo = lineGeometry([pos]);
     if (o.kept) partLines.set(pos, geo);
   }
+  return drawLines(geo, color, o);
+}
+/** The same for points that are ready to be drawn. */
+function drawLines(geo: THREE.BufferGeometry | null, color: string, o: LineOpts = {}): LineSegments2 | null {
+  if (!geo || (geo as THREE.InstancedBufferGeometry).instanceCount === 0) return null;
   const { order, late, kept, ...look } = o;
   // Anything drawn over the model has to wait for the see-through volumes.
   const over = Boolean(late) || (order ?? 5) >= 8;
   const mat = material(['line', color, over, { ...look, clip: clipKey(o.clip) }], () => lineMaterial(color, o, over));
-  const line = new LineSegments2(geo, mat);
-  if (o.dashed || o.phantom) line.computeLineDistances();
+  const line = new LineSegments2(geo as LineSegmentsGeometry, mat);
+  if ((o.dashed || o.phantom) && !geo.getAttribute('instanceDistanceStart')) line.computeLineDistances();
   line.userData.shared = Boolean(kept);
   line.renderOrder = order ?? 5;
   line.frustumCulled = false;
   return line;
+}
+const partTurns = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+function turnsOf(m: BodyModel): THREE.BufferGeometry {
+  let g = partTurns.get(m.geometry);
+  if (!g) partTurns.set(m.geometry, (g = turnGeometry([m])));
+  return g;
 }
 function lineMaterial(color: string, o: LineOpts, over: boolean): LineMaterial {
   const mat = new LineMaterial({
@@ -301,6 +333,7 @@ function lineMaterial(color: string, o: LineOpts, over: boolean): LineMaterial {
   });
   if (o.hidden) mat.depthFunc = THREE.GreaterDepth;
   if (o.covered) covered(mat);
+  if (o.turn) mat.onBeforeCompile = TURN;
   return mat;
 }
 
@@ -350,21 +383,21 @@ export function planeCorners(basis: Basis, half: number): THREE.Vector3[] {
 }
 
 function faceGeometry(m: BodyModel, test: (face: number) => boolean): THREE.BufferGeometry | null {
-  const src = m.geometry.getAttribute('position').array;
-  const nrm = m.geometry.getAttribute('normal').array;
-  const pos: number[] = [];
-  const nor: number[] = [];
-  m.faceOf.forEach((f, i) => {
-    if (!test(f)) return;
-    for (let k = i * 9; k < i * 9 + 9; k++) {
-      pos.push(src[k]);
-      nor.push(nrm[k]);
-    }
-  });
-  if (!pos.length) return null;
+  const on = new Set([...new Set(m.faceOf)].filter(test));
+  let n = 0;
+  for (const f of m.faceOf) if (on.has(f)) n++;
+  if (!n) return null;
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  for (const name of ['position', 'normal']) {
+    const src = m.geometry.getAttribute(name).array;
+    const out = new Float32Array(n * 9);
+    let at = 0;
+    for (let i = 0; i < m.faceOf.length; i++) {
+      if (!on.has(m.faceOf[i])) continue;
+      for (let k = i * 9; k < i * 9 + 9; k++) out[at++] = src[k];
+    }
+    g.setAttribute(name, new THREE.BufferAttribute(out, 3));
+  }
   return g;
 }
 
@@ -455,13 +488,8 @@ export class StudioScene {
   private layers: Record<string, THREE.Group> = {};
   private labels: Array<{ mesh: THREE.Mesh; anchor: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3; w: number; h: number; dx: number; dy: number; /** Name of a plane, dimmed by the planes in front of it. */ shade?: number; /** Largest model size of a pixel of the label: from there on it shrinks with its plane. */ most?: number }> = [];
   private planeQuads: Array<{ basis: Basis; half: number }> = [];
-  private silhouetteModels: Array<{ m: BodyModel; edge: string; order?: number; hidden?: [string, LineOpts] }> = [];
-  private ghostModels: StudioScene['silhouetteModels'] = [];
-  private markOutlines: Array<{ layer: string; m: BodyModel; test: (f: number) => boolean; color: string; width: number }> = [];
+  private batches: Batch[] = [];
   private seen = -1;
-  private viewed = -1;
-  private lastQ = new THREE.Quaternion(9, 9, 9, 9);
-  private lastPersp = false;
   private shaders = new WeakSet<object>();
   dirty = true;
   cut: Cut = NO_CUT;
@@ -470,7 +498,7 @@ export class StudioScene {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
     this.renderer.localClippingEnabled = true;
     this.renderer.setPixelRatio(density());
-    for (const name of ['bodies', 'images', 'ghosts', 'silhouette', 'planes', 'sketches', 'wires', 'active', 'marks', 'hover', 'marksTurn', 'hoverTurn', 'callout']) {
+    for (const name of ['bodies', 'images', 'ghosts', 'planes', 'sketches', 'wires', 'active', 'marks', 'hover', 'callout']) {
       this.layers[name] = new THREE.Group();
       this.scene.add(this.layers[name]);
     }
@@ -528,38 +556,44 @@ export class StudioScene {
   setBodies(list: Array<{ m: BodyModel; color: string; opacity: number }>, { visualStyle: style, hiddenEdges, tangentEdges }: Look, edge: string) {
     this.clear('bodies');
     this.seen = -1;
-    this.silhouetteModels = [];
     const flat = style === 'unshaded';
     const back = `#${(this.scene.background as THREE.Color).getHexString()}`;
     const line = flat ? COLORS.ink : edge;
     // Light on shaded faces, faint on blank ones.
     const hidden: [string, LineOpts] | undefined = hiddenEdges && (flat || style === 'shadedEdges') ? [flat ? COLORS.ink : '#e4e8ea', { hidden: true, order: 3.9, width: 1.1, opacity: flat ? 0.28 : 0.5 }] : undefined;
-    for (const { m, color, opacity: own } of list) {
-      const clip = cutsOf(this.cut, m);
+    const whole = this.cut.planes.length > 0;
+    this.batches = arrange(list.map((p) => ({ ...p, free: whole && this.cut.free.has(p.m.snap.name) })), this.batches);
+    const put = (o: THREE.Object3D | null) => {
+      if (!o) return;
+      o.userData.shared = true;
+      o.frustumCulled = true;
+      this.add('bodies', o);
+    };
+    for (const batch of this.batches) {
+      const { opacity: own, free } = batch.parts[0];
+      const clip = free ? NONE : this.cut.planes;
       const opacity = style === 'translucent' ? Math.min(own, 0.35) : own;
       if (!flat || opacity === 1) {
-        const mesh = new THREE.Mesh(m.geometry, flat ? blank(back, clip) : shaded(color, opacity, clip));
-        mesh.userData.shared = true;
-        mesh.frustumCulled = false;
+        const mesh = new THREE.Mesh(batch.faces(), flat ? blank(back, clip) : shaded(batch.color, opacity, clip));
         mesh.renderOrder = opacity < 1 ? 2 : 0;
-        this.add('bodies', mesh);
+        put(mesh);
       }
-      const look: LineOpts = { kept: true, clip, order: 4, opacity: style === 'translucent' ? 0.85 : own < 1 ? Math.max(0.35, own) : 1 };
+      const look: LineOpts = { clip, order: 4, opacity: style === 'translucent' ? 0.85 : own < 1 ? Math.max(0.35, own) : 1 };
       if (style !== 'shaded') {
-        const edges = tangentEdges === 'visible' ? { sharp: m.outline, tangent: [] } : partOutline(m);
-        this.add('bodies', lift(fatLines(edges.sharp, line, look)));
-        if (hidden) this.add('bodies', lift(fatLines(edges.sharp, hidden[0], { ...look, ...hidden[1] })));
-        if (tangentEdges === 'phantom') {
-          this.add('bodies', lift(fatLines(edges.tangent, line, { ...look, phantom: true })));
-          if (hidden) this.add('bodies', lift(fatLines(edges.tangent, hidden[0], { ...look, ...hidden[1], phantom: true })));
-        }
-        this.silhouetteModels.push({ m, edge: line, hidden });
+        const edges = batch.lines(tangentEdges === 'visible' ? 'all' : 'sharp');
+        const tangent = tangentEdges === 'phantom' ? batch.lines('tangent') : null;
+        const draw = (color: string, look: LineOpts) => {
+          put(lift(drawLines(edges, color, look)));
+          put(lift(drawLines(tangent, color, { ...look, phantom: true })));
+          put(lift(drawLines(batch.turns(), color, { ...look, turn: true, opacity: look.hidden ? look.opacity : 1 })));
+        };
+        draw(line, look);
+        if (hidden) draw(hidden[0], { ...look, ...hidden[1] });
       }
-      this.add('bodies', lift(fatLines(m.threads, line, { ...look, width: 1, opacity: 0.5 * opacity })));
+      put(lift(drawLines(batch.lines('threads'), line, { ...look, width: 1, opacity: 0.5 * opacity })));
     }
     if (this.cut.planes.length) this.addCaps(list, line);
     this.tidy();
-    this.lastQ.set(9, 9, 9, 9);
   }
 
   private addCaps(list: Array<{ m: BodyModel; color: string; opacity: number }>, edge: string) {
@@ -589,8 +623,6 @@ export class StudioScene {
   setGhosts(list: Array<{ m: BodyModel; color: string; opacity: number; edge: string; cut?: boolean }>, profiles: Basis[] = []) {
     this.clear('ghosts');
     this.seen = -1;
-    this.ghostModels = [];
-    this.lastQ.set(9, 9, 9, 9);
     for (const { m, color, opacity, edge, cut } of list) {
       const ends = new Set(
         [...m.faces.values()]
@@ -615,7 +647,7 @@ export class StudioScene {
         this.add('ghosts', mesh);
       }
       this.add('ghosts', lift(fatLines(m.outline, edge, { kept: true, order: 6.55, clip: cutsOf(this.cut, m), opacity: 0.8 })));
-      this.ghostModels.push({ m, edge, order: 6.55 });
+      this.add('ghosts', lift(drawLines(turnsOf(m), edge, { turn: true, kept: true, order: 6.55, clip: cutsOf(this.cut, m), opacity: 0.8 })));
     }
     this.tidy();
   }
@@ -758,18 +790,7 @@ export class StudioScene {
 
   setMarks(layer: 'marks' | 'hover', marks: Mark[], models: BodyModel[], planes: PlaneDraw[], sketches: SketchDraw[]) {
     this.clear(layer);
-    this.markOutlines = this.markOutlines.filter((o) => o.layer !== layer);
     for (const { item, style, faint } of marks) this.addMark(layer, item, style, models, planes, sketches, faint);
-    this.updateMarkOutlines(layer);
-  }
-
-  /** Marked round faces also get a line where they turn out of sight. */
-  private updateMarkOutlines(layer: string) {
-    this.clear(`${layer}Turn`);
-    for (const o of this.markOutlines) {
-      if (o.layer !== layer) continue;
-      this.add(`${layer}Turn`, fatLines(this.turnLines(o.m, o.test), o.color, { width: o.width, order: 12, through: true, clip: cutsOf(this.cut, o.m) }));
-    }
   }
 
   private addFaces(layer: string, m: BodyModel, test: (f: number) => boolean, style: MarkStyle) {
@@ -784,7 +805,8 @@ export class StudioScene {
     }
     const width = style === 'hover' ? 1.8 : 2.2;
     this.add(layer, fatLines(faceBoundary(m, test), color, { width, order: 12, through: true, clip: cutsOf(this.cut, m) }));
-    this.markOutlines.push({ layer, m, test, color, width });
+    // Round faces also get a line where they turn out of sight.
+    this.add(layer, drawLines(turnGeometry([m], test), color, { turn: true, width, order: 12, through: true, clip: cutsOf(this.cut, m) }));
   }
 
   private addMark(layer: string, item: SelectionItem, style: MarkStyle, models: BodyModel[], planes: PlaneDraw[], sketches: SketchDraw[], faint = false) {
@@ -852,53 +874,6 @@ export class StudioScene {
     this.add(layer, fatLines(pos, color, { width: hover ? 2.4 : 2.8, order: 12, through: true }));
   }
 
-  private updateSilhouettes() {
-    this.clear('silhouette');
-    for (const { m, edge, order, hidden } of [...this.silhouetteModels, ...this.ghostModels]) {
-      const turns = this.turnLines(m);
-      const clip = cutsOf(this.cut, m);
-      this.add('silhouette', lift(fatLines(turns, edge, { order: order ?? 4, clip, opacity: order ? 0.8 : 1 })));
-      if (hidden) this.add('silhouette', lift(fatLines(turns, hidden[0], { ...hidden[1], clip })));
-    }
-    this.updateMarkOutlines('marks');
-    this.updateMarkOutlines('hover');
-  }
-
-  /** Where curved faces turn away from the eye there is no edge to draw, so find the line. */
-  private turnLines(m: BodyModel, test?: (face: number) => boolean): number[] {
-    const eye = this.rig.camera.position;
-    const dir = this.rig.viewDir();
-    const persp = this.rig.perspective;
-    const v = new THREE.Vector3();
-    const out: number[] = [];
-    {
-      const P = m.geometry.getAttribute('position').array;
-      const N = m.geometry.getAttribute('normal').array;
-      for (let t = 0; t < m.faceOf.length; t++) {
-        if (test && !test(m.faceOf[t])) continue;
-        if (m.faces.get(m.faceOf[t])?.surface_type === 'plane') continue;
-        const d = [0, 0, 0];
-        for (let k = 0; k < 3; k++) {
-          const o = t * 9 + k * 3;
-          if (persp) v.set(eye.x - P[o], eye.y - P[o + 1], eye.z - P[o + 2]).normalize();
-          else v.copy(dir);
-          d[k] = N[o] * v.x + N[o + 1] * v.y + N[o + 2] * v.z;
-        }
-        const cut: number[] = [];
-        for (let k = 0; k < 3; k++) {
-          const j = (k + 1) % 3;
-          if (d[k] > 0 === d[j] > 0) continue;
-          const u = d[k] / (d[k] - d[j]);
-          const a = t * 9 + k * 3;
-          const b = t * 9 + j * 3;
-          for (let x = 0; x < 3; x++) cut.push(P[a + x] + (P[b + x] - P[a + x]) * u);
-        }
-        if (cut.length === 6) out.push(...cut);
-      }
-    }
-    return out;
-  }
-
   /** How many plane squares lie between a point and the eye. */
   private planesBefore(at: THREE.Vector3): number {
     const eye = this.rig.viewDir();
@@ -920,17 +895,10 @@ export class StudioScene {
     if (rig.version !== this.seen) {
       this.seen = rig.version;
       this.dirty = true;
-      const moved = rig.version !== this.viewed;
-      this.viewed = rig.version;
-      if (this.lastQ.x > 8 || rig.perspective !== this.lastPersp || (moved && (rig.perspective || rig.pose.q.angleTo(this.lastQ) > 1e-4))) {
-        this.lastQ.copy(rig.pose.q);
-        this.lastPersp = rig.perspective;
-        this.updateSilhouettes();
-      }
       const px = 1 / rig.pose.ppm;
       GRAIN.value = 2 ** Math.round(Math.log2(11 * px));
       const toward = rig.viewDir().multiplyScalar(1.6 * px + 0.03);
-      for (const g of [this.layers.bodies, this.layers.ghosts, this.layers.silhouette, this.layers.sketches]) {
+      for (const g of [this.layers.bodies, this.layers.ghosts, this.layers.sketches]) {
         for (const o of g.children) if (o.userData.lift) o.position.copy(toward);
       }
       for (const l of this.labels) {
@@ -945,9 +913,6 @@ export class StudioScene {
           if (mat?.isLineMaterial && mat.dashed) mat.dashScale = rig.pose.ppm;
         }
       }
-    } else if (this.lastQ.x > 8) {
-      this.lastQ.copy(rig.pose.q);
-      this.updateSilhouettes();
     }
     if (!this.dirty) return;
     this.dirty = false;

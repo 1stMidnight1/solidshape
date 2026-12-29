@@ -47,7 +47,7 @@ export function accepts(f: BoxField, s: SelectionItem): boolean {
     if (a.round && !turned(s.surfaceType)) return false;
   }
   if ((s.kind === 'edge' || s.kind === 'sketchCurve') && a.straight && !s.dir) return false;
-  if (s.kind === 'edge' && a.round && !s.axis) return false;
+  if ((s.kind === 'edge' || s.kind === 'sketchCurve') && a.round && !s.axis) return false;
   if ((s.kind === 'edge' || s.kind === 'sketchCurve') && a.axial && !s.axis && !s.dir) return false;
   if (a.flat && s.space) return false;
   return true;
@@ -57,7 +57,7 @@ export function accepts(f: BoxField, s: SelectionItem): boolean {
 export function settle(s: Session, c: Ctx): Session {
   const d = FEATURES[s.kind]!;
   let values = s.values;
-  if (d.adapt && (!s.editing || s.kind === 'thread' || s.kind === 'advancedThread')) values = { ...values, ...d.adapt(values, s.sels, c, s.touched) };
+  if (d.adapt && (!s.editing || s.kind === 'thread' || s.kind === 'advancedThread' || s.kind === 'spurGear' || s.kind === 'autoLayout')) values = { ...values, ...d.adapt(values, s.sels, c, s.touched) };
   let sels = s.sels;
   if (!s.editing && !s.touched.has('scope') && 'op' in values && values.op !== 'new') {
     const host = hostBody(s.sels.profiles, c) ?? Object.values(s.sels).flat().find((x) => x.body)?.body ?? c.bodies.filter((b) => b.visible)[0]?.name;

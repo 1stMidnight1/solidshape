@@ -1025,6 +1025,8 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-dlg-group .ss-dlg-row.select.stack .ss-drop > button { height: 25px; padding: 1px 6px 0 5px; }
 .ss-dlg-group .ss-dlg-row.num { height: 25px; padding-right: 0; }
 .ss-dlg-group .ss-num { flex: none; width: 79px; margin-left: auto; }
+.ss-dlg-row.info { height: 28.2px; padding: 4px 27px 0 5px; }
+.ss-dlg-row.info output { flex: 1; padding: 0 4px; font-size: 13.33px; text-align: right; user-select: text; }
 /* A list typed as text needs the whole width: its label goes above it. */
 .ss-dlg-row.num.text { flex-direction: column; align-items: stretch; gap: 0; height: 47px; padding-right: 27px; }
 .ss-dlg-row.num.text .ss-num { flex: none; width: 100%; text-align: left; }
@@ -1038,6 +1040,8 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-selbox .item { display: flex; align-items: center; height: 24px; padding: 0 6px; color: var(--ss-text-secondary); }
 .ss-selbox.active .item { color: var(--ss-text-primary); }
 .ss-selbox .item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-selbox .item label { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--ss-text-muted); }
+.ss-selbox .item label .ss-num { width: 38px; height: 20px; color: var(--ss-text-primary); }
 .ss-selbox .item button { width: 18px; padding: 0; background: none; border: none; color: var(--ss-text-muted); font-size: 17px; line-height: 1; cursor: pointer; }
 .ss-selbox .item button:hover { color: var(--ss-text-primary); }
 .ss-selbox.active { background: var(--ss-bg-tint-primary); border-color: var(--ss-accent); }
@@ -1054,6 +1058,9 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-selbox.list .row > .item { height: 29px; padding: 0 3px 0 6px; }
 .ss-selbox .item button.open { display: flex; width: 20px; height: 24px; padding: 0; align-items: center; }
 .ss-selbox .item button.open + span { padding-left: 0; }
+.ss-selbox .item button.turn { display: flex; justify-content: center; }
+.ss-selbox .item button.turn.on { color: var(--ss-accent); }
+.ss-selbox .item button.turn.on svg { transform: rotate(180deg); }
 .ss-selbox .grip { flex: none; width: 10px; height: 7px; margin-right: 5px; border: solid var(--ss-text-muted); border-width: 1px 0; background: linear-gradient(var(--ss-text-muted), var(--ss-text-muted)) center / 100% 1px no-repeat; }
 .ss-selbox .chev { flex: none; width: 14px; height: 14px; display: flex; align-items: center; justify-content: center; }
 .ss-selbox .chev::before { content: ''; width: 7px; height: 7px; border: solid var(--ss-text-secondary); border-width: 0 2px 2px 0; transform: rotate(-45deg); }

@@ -70,14 +70,14 @@ export const SHORTCUTS: Shortcut[] = [
     ['newTab', 'Create Part Studio'],
     ['importTab', 'Import into a new tab'],
   ]),
-  ...F('Features', ['sketch', 'extrude', 'revolve', 'sweep', 'loft', 'thicken', 'enclose', 'fillet', 'faceBlend', 'chamfer', 'draft', 'bodyDraft', 'rib', 'shell', 'hole', 'thread', 'advancedThread'], {
+  ...F('Features', ['sketch', 'extrude', 'revolve', 'sweep', 'belt', 'loft', 'thicken', 'enclose', 'fillet', 'faceBlend', 'chamfer', 'draft', 'bodyDraft', 'rib', 'shell', 'hole', 'thread', 'advancedThread', 'spurGear'], {
     sketch: 'shift+s',
     extrude: 'shift+e',
     revolve: 'shift+w',
     fillet: 'shift+f',
   }),
   ...F('Patterns', ['linearPattern', 'circularPattern', 'curvePattern', 'fillPattern', 'mirror']),
-  ...F('Change parts', ['boolean', 'split', 'transform', 'wrap', 'decal', 'deletePart', 'compositePart', 'derived']),
+  ...F('Change parts', ['boolean', 'split', 'transform', 'autoLayout', 'wrap', 'decal', 'deletePart', 'compositePart', 'derived']),
   ...F('Change faces', ['moveFace', 'modifyFillet', 'deleteFace', 'replaceFace']),
   ...F('Surfaces', ['offsetSurface', 'boundarySurface', 'fill', 'extendSurface', 'ruledSurface', 'mutualTrim']),
   ...F('Planes and curves', ['plane', 'mateConnector', 'helix', 'fitSpline', 'projectedCurve', 'bridgingCurve', 'compositeCurve', 'intersectionCurve', 'trimCurve', 'isocline', 'offsetCurve', 'isoparametricCurve', 'routingCurve']),
@@ -302,7 +302,7 @@ export function clashes(s: Shortcut, combo: string): Shortcut[] {
 }
 
 /** Experimental features are listed once they are switched on. */
-export const isOffered = (id: string, s = settings()) => !(id in LAB) || (s.experimental && (id === 'fillPattern' ? s.fillPattern : s.advancedThreads));
+export const isOffered = (id: string, s = settings()) => !(id in LAB) || (s.experimental && { fillPattern: s.fillPattern, advancedThread: s.advancedThreads, belt: s.belt, autoLayout: s.autoLayout, spurGear: s.spurGear }[id as keyof typeof LAB]);
 
 /** What needs a model on the screen and so means nothing in a drawing. */
 export const NO_MODEL = (s: Shortcut) => (s.section === '3D view' && s.group !== 'Zoom') || (s.section === 'General' && s.group === 'Panels') || /^(zoomWindow|zoomTo|selectOther|toolbar)$/.test(s.id);

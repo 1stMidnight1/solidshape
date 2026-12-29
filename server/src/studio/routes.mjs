@@ -19,7 +19,7 @@ import { opened, report } from './front.mjs';
 import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan } from './previews.mjs';
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
 import { appearancesIn, countAndSize, lookAfter, placements, withHelpers } from './shapes.mjs';
-import { collectFullState, faceSketches, keepOutline, markHelpers, matchConfig, noteGesture, notePattern, setAside } from './state.mjs';
+import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, matchConfig, noteGesture, notePattern, setAside } from './state.mjs';
 import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, saveFileNow, settle, tabsOf, tellOf, travel } from './steps.mjs';
 import { addTab, bringFor, callOf, change, deskWith, dropVariables, freshen, goTo, insertShape, moving, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
 import { broadcast, deskOf, lead, present, refreshAll, seats, tell, tellCommon } from './windows.mjs';
@@ -375,6 +375,7 @@ export async function answer(req, res, url, pathname, person) {
           // Sketches a feature used up show again when it goes, and hide when it comes back.
           const design = await desk.bridge.inspect();
           syncRenames(depthOf(design));
+          dialogsAt(depthOf(design));
           const now = new Set(design?.timeline?.map((t) => t.id));
           for (const [id, used] of Object.entries(tm().hid))
             if (steps.has(Number(id)) !== now.has(Number(id))) for (const sid of used) tm().hiddenSketches[now.has(Number(id)) ? 'add' : 'delete'](sid);

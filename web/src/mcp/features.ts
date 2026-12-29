@@ -37,7 +37,7 @@ function fieldLines(fields: Field[], s: Session, state: AppState, deep = 0): str
     switch (f.t) {
       case 'box': {
         const now = s.sels[f.key] ?? [];
-        return [`${pad}${f.key} (selection): ${f.label} — takes ${takes(f)}${f.optional ? ', optional' : f.key === 'scope' ? ', chosen by itself if left out' : ''}${now.length ? ` — ${now.map((i) => refOf(i, state)).join('; ')}` : ''}`, ...flip(f.flip)];
+        return [`${pad}${f.key} (selection): ${f.label} — takes ${takes(f)}${f.optional ? ', optional' : f.key === 'scope' ? ', chosen by itself if left out' : ''}${f.turns ? `. An item given as {"ref": …, "flip": true} is turned over (${f.turns.toLowerCase()})` : ''}${f.counts ? '. An item given as {"ref": …, "count": 4} is there so many times' : ''}${now.length ? ` — ${now.map((i) => refOf(i, state)).join('; ')}` : ''}`, ...flip(f.flip)];
       }
       case 'tabs':
       case 'select':
@@ -52,6 +52,8 @@ function fieldLines(fields: Field[], s: Session, state: AppState, deep = 0): str
         return [`${pad}${f.key}: ${f.label}, text${f.hint ? ` such as ${f.hint}` : ''} — ${shown(v[f.key])}`];
       case 'file':
         return [`${pad}${f.key}: ${f.label.replace('…', '')}, a file from send_file — ${shown(v[f.key]) || 'none'}`];
+      case 'info':
+        return [`${pad}(${f.label}: ${f.text})`];
       case 'group':
         return fieldLines(f.kids, s, state, deep);
       default:

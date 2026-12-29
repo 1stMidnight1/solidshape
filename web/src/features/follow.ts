@@ -16,7 +16,7 @@ import { FEATURES } from './defs';
  */
 const WORKED_OUT = new Set<DialogKind>([
   ...(Object.keys(CURVE_FEATURES) as DialogKind[]),
-  'transform', 'moveFace', 'enclose', 'plane', 'mutualTrim', 'thread', 'bodyDraft', 'deleteFace', 'linearPattern', 'circularPattern', 'curvePattern', 'draft', 'jog', 'faceBlend', 'fillPattern', 'advancedThread',
+  'transform', 'moveFace', 'enclose', 'plane', 'mutualTrim', 'thread', 'bodyDraft', 'deleteFace', 'linearPattern', 'circularPattern', 'curvePattern', 'draft', 'jog', 'faceBlend', 'fillPattern', 'advancedThread', 'belt', 'autoLayout', 'spurGear',
 ]);
 const isWorkedOut = (kind: DialogKind, v: Values) =>
   WORKED_OUT.has(kind) ||
@@ -86,7 +86,7 @@ export function asNow(sels: Sels, models: BodyModel[], state: AppState): Sels {
     }
     return s;
   };
-  return Object.fromEntries(Object.entries(sels).map(([k, list]) => [k, list.map(now)]));
+  return Object.fromEntries(Object.entries(sels).map(([k, list]) => [k, list.map((s) => (s.flip ? { ...now(s), flip: true } : now(s)))]));
 }
 /** The longest step between the points of a curve. */
 const size = (pts: number[][]) => Math.max(...pts.slice(1).map((p, i) => Math.hypot(...p.map((x, k) => x - pts[i][k]))));
@@ -101,10 +101,13 @@ export async function followAll(start: AppState, from: number, gesture: string, 
     const r = await api.inspectFeature(id);
     if (!r.ui || !r.sig) continue;
     const d = FEATURES[r.ui.kind]!;
-    const values = { ...d.defaults, ...r.ui.values } as Values;
+    let values = { ...d.defaults, ...r.ui.values } as Values;
     const sels = asNow(r.ui.sels, r.baseBodies.map(bodyModel), state);
     const c: Ctx = { state, bodies: r.baseBodies, editing: true };
+    // What was filled in by itself follows too.
+    if (values.auto && d.adapt) values = { ...values, ...d.adapt(values, sels, c, new Set()) };
     const built = d.build(values, sels, c);
+    if (typeof built === 'string') onError(`${t.name} could not follow the change: ${built}`);
     if (!built || typeof built === 'string') continue;
     const sig = signature(built);
     if (sig === r.sig) continue;

@@ -33,6 +33,17 @@ test('models, edits and undoes', async () => {
   near(volume(await s.state()), volume(hole.state), 1e-9);
   await s.run('edit.redo');
   near(volume(await s.state()), volume(round.state), 1e-9);
+  // The dialog goes along with the model.
+  const id = hole.result.feature;
+  const shown = async () => (await s.post('/api/feature/inspect', { feature: id })).ui?.values.diameter;
+  const drill = (diameter) => s.feature('solid.hole', { position: [10, 10, 5], diameter }, { name: 'Hole 1', editing: id, ui: { kind: 'hole', values: { diameter }, sels: {} } });
+  await drill('5 mm');
+  await drill('6 mm');
+  assert.equal(await shown(), '6 mm');
+  await s.run('edit.undo');
+  assert.equal(await shown(), '5 mm');
+  await s.run('edit.redo');
+  assert.equal(await shown(), '6 mm');
 });
 
 test('previews without changing the document', async () => {

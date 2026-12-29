@@ -62,6 +62,8 @@ function freshTabMeta() {
     hid: {},
     /** Renamed parts and features, as { depth, kind, id, from, to, on }: undo gives the old name back. */
     renames: [],
+    /** Undo depth -> what the dialogs held then, see `keepDialogs`. */
+    dialogs: new Map(),
     /** sketchId -> { constraintId -> [x, y] } dimension text positions. */
     dimText: {},
     /** sketchId -> curves the engine adds to hold a shape together, like a centre rectangle's diagonals. */
@@ -167,7 +169,7 @@ export function tm() {
 const UI_METADATA_KEY = 'app.solidshape.ui';
 
 /** What a file keeps of a studio. Undo steps are not part of the file, so neither is how they are grouped. */
-export function packTabMeta({ partsWas, gestures, undoDepth, adopted, renames, ...meta }) {
+export function packTabMeta({ partsWas, gestures, undoDepth, adopted, renames, dialogs, ...meta }) {
   return { ...meta, hiddenBodies: [...meta.hiddenBodies], hiddenSketches: [...meta.hiddenSketches], hiddenPlanes: [...meta.hiddenPlanes] };
 }
 /** The studio's data in a file: { id, ui, studios }. SolidCraft drops it when it saves the file, but keeps the list of studios. */

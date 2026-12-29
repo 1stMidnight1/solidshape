@@ -28,7 +28,8 @@ export function useShown(app: AppParts) {
     return newPicture ? [...rest, { ...newPicture, sketch: null }] : rest;
   }, [state?.images, newPicture, session?.editing]);
   const inSpace = feature.preview?.drawn;
-  const drawn = useMemo(() => (inSpace ? tracesOfDetail(inSpace).map((t) => t.pts) : null), [inSpace]);
+  const outline = feature.build?.outline;
+  const drawn = useMemo(() => (inSpace ? tracesOfDetail(inSpace).map((t) => t.pts) : outline ?? null), [inSpace, outline]);
   useEffect(() => {
     if (inSketch) return;
     setFinal(false);
@@ -94,7 +95,9 @@ export function useShown(app: AppParts) {
   const marks = useMemo(() => (session ? (session.focus ? session.sels[session.focus] || [] : picked) : selection), [session, picked, selection]);
   const drawnSketches = useMemo(() => {
     const used = new Set(session ? picked.map((m) => m.sketch) : []);
-    return new Set(state.sketches.filter((s) => (posOf.get(Number(s.id)) ?? 0) < limit && (!s.hidden || used.has(Number(s.id)))).map((s) => Number(s.id)));
+    // A sketch that is a step of the feature being edited is about to be drawn anew.
+    const own = new Set(state.timeline.filter((t) => t.partOf != null && t.partOf === session?.editing?.id).map((t) => t.id));
+    return new Set(state.sketches.filter((s) => (posOf.get(Number(s.id)) ?? 0) < limit && !own.has(Number(s.id)) && (!s.hidden || used.has(Number(s.id)))).map((s) => Number(s.id)));
   }, [state.sketches, session, picked, posOf, limit]);
   const madePlanes = useMemo(() => state.planes.filter((x) => (posOf.get(x.id) ?? 0) < limit), [state.planes, posOf, limit]);
   const planes = useMemo(() => {

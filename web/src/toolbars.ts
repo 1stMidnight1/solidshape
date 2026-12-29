@@ -53,7 +53,7 @@ export interface PartProps extends Shared {
   active: DialogKind | null;
   onOpen: (k: DialogKind) => void;
 }
-export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern', extra: { fill?: boolean; threads?: boolean } = {}): Row[] {
+export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern', extra: { fill?: boolean; threads?: boolean; belt?: boolean; layout?: boolean; gear?: boolean } = {}): Row[] {
   const tool = (kind: DialogKind, icon: string, name: string, menu?: MenuEntry[]): Tool => ({ id: menu ? `${kind}+` : kind, name, icon, key: kind, menu, active: p.active === kind, run: () => p.onOpen(kind) });
   const go = (label: string, kind: DialogKind): MenuEntry => ({ id: kind, label, icon: kind === 'variables' ? 'variable' : kind === 'cutList' ? 'bom' : FEATURES[kind]?.icon, shortcut: keyOf(kind), checked: p.active === kind, onClick: () => p.onOpen(kind) });
   return [
@@ -62,7 +62,7 @@ export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern', e
     '|',
     tool('extrude', 'extrude', 'Extrude'),
     tool('revolve', 'revolve', 'Revolve'),
-    tool('sweep', 'sweep', 'Sweep'),
+    extra.belt ? { ...tool('sweep', 'sweep', 'Sweep', [go('Sweep', 'sweep'), go('Belt', 'belt')]), id: 'sweep' } : tool('sweep', 'sweep', 'Sweep'),
     tool('loft', 'loft', 'Loft'),
     tool('thicken', 'thicken', 'Thicken', [go('Thicken', 'thicken'), go('Enclose', 'enclose')]),
     '|',
@@ -72,7 +72,7 @@ export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern', e
     tool('rib', 'rib', 'Rib'),
     tool('shell', 'shell', 'Shell'),
     tool('hole', 'hole', 'Hole'),
-    extra.threads ? { ...tool('thread', 'thread', 'External thread', [go('External thread', 'thread'), go('Advanced thread', 'advancedThread')]), id: 'thread' } : tool('thread', 'thread', 'External thread'),
+    extra.threads || extra.gear ? { ...tool('thread', 'thread', 'External thread', [go('External thread', 'thread'), ...(extra.threads ? [go('Advanced thread', 'advancedThread')] : []), ...(extra.gear ? [go('Spur gear', 'spurGear')] : [])]), id: 'thread' } : tool('thread', 'thread', 'External thread'),
     '|',
     { ...tool(pattern, pattern === 'circularPattern' ? 'patternCircular' : 'patternLinear', pattern === 'circularPattern' ? 'Circular pattern' : 'Linear pattern', [
       go('Linear pattern', 'linearPattern'),
@@ -84,7 +84,7 @@ export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern', e
     '|',
     tool('boolean', 'boolean', 'Boolean'),
     tool('split', 'split', 'Split'),
-    tool('transform', 'transform', 'Transform', [go('Transform', 'transform'), go('Wrap', 'wrap'), go('Decal', 'decal')]),
+    tool('transform', 'transform', 'Transform', [go('Transform', 'transform'), ...(extra.layout ? [go('Auto layout', 'autoLayout')] : []), go('Wrap', 'wrap'), go('Decal', 'decal')]),
     tool('deletePart', 'deletePart', 'Delete part'),
     '|',
     tool('moveFace', 'modifyFillet', 'Move face', [

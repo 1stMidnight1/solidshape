@@ -280,16 +280,16 @@ test('a copy of a file that no host had opened is told from what was changed sin
   await inStep();
   // The window that was open comes back with what changed at home.
   await until(() => m.state.tabs.find((t) => t.name === 'Other') && !m.failed, 20000);
-  await until(async () => (await m.go('Other').catch(() => {}), await wait(300), volume(m.state) === 91), 20000);
+  // While the document is loaded anew its tabs get new ids, and a click may come too early.
+  const shows = (w, name, size) => until(async () => (await w.go(name).catch(() => {}), await wait(300), volume(w.state) === size), 20000);
+  await shows(m, 'Other', 91);
   m.close();
 
   for (const [id, first, second] of [[looked, 133, 27], [both, 133, 91], [open, 133, 91]]) {
-    const h = await openWindow(home, id, 'owner');
+    const h = await openWindow(home, id, 'owner', { stay: true });
+    await shows(h, 'Part Studio 1', first);
+    await shows(h, 'Other', second);
     assert.deepEqual(h.names(), ['Part Studio 1', 'Other']);
-    for (const [name, size] of [['Part Studio 1', first], ['Other', second]]) {
-      await h.go(name);
-      await until(() => volume(h.state) === size);
-    }
     h.close();
   }
 });

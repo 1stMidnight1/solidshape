@@ -402,7 +402,7 @@ export const App: React.FC = () => {
     const { vars, light } = applyTheme(prefs);
     return { light, background: vars['--ss-viewport-bg'], part: vars['--ss-part-default'], edge: vars['--ss-edge-color'], planeBorder: vars['--ss-plane-border'] };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefs.theme, prefs.edited, prefs.saved]);
+  }, [prefs.theme, prefs.draft, prefs.saved]);
   useEffect(() => rig.setPerspective(perspective), [rig, perspective]);
 
   // Each Part Studio keeps its own view; a new one opens on the default view.

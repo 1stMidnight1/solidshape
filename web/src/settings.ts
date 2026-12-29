@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { THEME_PRESETS, freeName, keptColors, savedId, type OwnTheme, type ThemeChoice, type ThemeColors } from './themes';
+import { THEME_PRESETS, freeName, keptColors, savedId, themesOf, type OwnTheme, type ThemeChoice, type ThemeColors } from './themes';
 import type { Look } from './types';
 
 /** What belongs to this browser. The keys are apart, in `keys.ts`: those are the same on every device. */
@@ -29,7 +29,7 @@ export const DEFAULTS: Settings = {
   deviceName: '',
   newUnits: 'same',
   theme: THEME_PRESETS[0].id,
-  edited: {},
+  draft: null,
   saved: [],
   perspective: false,
   visualStyle: 'shadedEdges',
@@ -65,7 +65,8 @@ const speed = (v: unknown) => Number(v) >= 0.25 && Number(v) <= 3;
 const FITS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   newUnits: oneOf('same', 'mm', 'in'),
   theme: (v) => String(v).startsWith('my:') || THEME_PRESETS.some((p) => p.id === v),
-  edited: (v) => v !== null && Object.values(v as object).every(themeColors),
+  // Never kept.
+  draft: () => false,
   saved: (v) => Array.isArray(v) && v.every((t) => ownTheme(t)?.name),
   visualStyle: oneOf('shadedEdges', 'shaded', 'unshaded', 'translucent'),
   tangentEdges: oneOf('visible', 'phantom', 'removed'),
@@ -80,21 +81,26 @@ function older(from: Record<string, unknown>) {
   const { accent, viewColor: view, partColor: part } = from;
   const custom = ownTheme(from.custom);
   const saved = Array.isArray(from.saved) ? (from.saved as OwnTheme[]).filter((t) => ownTheme(t)?.name) : [];
+  from.saved = saved;
   if (custom) {
     const name = freeName(custom.name || 'My theme', saved);
     from.saved = [...saved, { ...custom, name }];
     if (from.theme === 'custom') from.theme = savedId(name);
   }
   const colors = { ...(accent ? { accent, fill: accent } : {}), ...(view ? { view } : {}), ...(part ? { part } : {}) };
-  const id = String(from.theme);
-  if (Object.keys(colors).length && FITS.theme!(id)) from.edited = { [id]: { ...keptColors({ theme: id, edited: {}, saved }, id), ...colors } };
+  const mine = (from.saved ?? []) as OwnTheme[];
+  const theme = Object.keys(colors).length && themesOf({ saved: mine }).find((t) => t.id === from.theme);
+  if (!theme) return;
+  const name = freeName(theme.label, mine);
+  from.saved = [...mine, { name, colors: { ...keptColors({ saved: mine }, theme.id), ...colors }, base: mine.find((t) => savedId(t.name) === theme.id)?.base ?? theme.id }];
+  from.theme = savedId(name);
 }
 /** Keeps what can be used of something read from a file or an older version. */
 export function sane(raw: unknown): Settings {
   const from = { ...(raw && typeof raw === 'object' ? raw : {}) } as Record<string, unknown>;
   // What the first versions called this.
   if (from.visualStyle === 'wireframe') Object.assign(from, { visualStyle: 'unshaded', hiddenEdges: true });
-  if (!('edited' in from)) older(from);
+  if ('custom' in from || 'accent' in from) older(from);
   const good = (Object.keys(DEFAULTS) as Array<keyof Settings>).filter((k) => typeof from[k] === typeof DEFAULTS[k] && (FITS[k]?.(from[k]) ?? true));
   return { ...DEFAULTS, ...Object.fromEntries(good.map((k) => [k, from[k]])) };
 }
@@ -121,16 +127,18 @@ const take = (next: Settings) => {
   for (const w of watchers) w();
 };
 export function setSettings(change: Partial<Settings>) {
-  take({ ...now, ...change });
+  take({ ...now, ...('theme' in change ? { draft: null } : {}), ...change });
   try {
-    localStorage.setItem(STORE, JSON.stringify(now));
+    localStorage.setItem(STORE, JSON.stringify({ ...now, draft: undefined }));
   } catch {
     // Private windows keep nothing.
   }
 }
 // Another window of the same browser changed something.
 window.addEventListener('storage', (e) => {
-  if (e.key === STORE) take(load());
+  if (e.key !== STORE) return;
+  const next = load();
+  take({ ...next, draft: next.theme === now.theme ? now.draft : null });
 });
 /** Draws a component again when a setting changes. */
 export const useSettings = (): Settings =>

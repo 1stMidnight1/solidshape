@@ -4,8 +4,6 @@ export interface ThemePreset {
   light?: boolean;
   /** Listed with the user's own themes: those, and the one everyone starts with. */
   custom?: boolean;
-  /** Its colors were changed and not saved. */
-  edited?: boolean;
   vars: Record<string, string>;
 }
 /** The colors a theme is made from; the rest follows from them. */
@@ -334,8 +332,8 @@ const NAMES = new Set(THEME_PRESETS.flatMap((p) => Object.keys(p.vars)));
 /** What the settings say about colors. */
 export interface ThemeChoice {
   theme: string;
-  /** Theme id -> its colors, where they were changed and not saved. The themes themselves stay as they are. */
-  edited: Record<string, ThemeColors>;
+  /** The colors of the theme on screen, changed and not saved. Gone with the settings window or another theme. */
+  draft: ThemeColors | null;
   saved: OwnTheme[];
 }
 export const savedId = (name: string) => `my:${name}`;
@@ -359,19 +357,27 @@ function build(colors: ThemeColors, base?: ThemePreset): Pick<ThemePreset, 'ligh
   return { light, vars: { ...base.vars, ...Object.fromEntries(Object.entries(vars).filter(([k, v]) => v !== was[k])) } };
 }
 const preset = (id?: string) => THEME_PRESETS.find((t) => t.id === id);
-/** The colors a theme has without the changes that were not saved. */
-export const keptColors = (s: ThemeChoice, id: string): ThemeColors => s.saved.find((t) => savedId(t.name) === id)?.colors ?? colorsOf(preset(id) ?? THEME_PRESETS[0]);
-/** Every theme there is to choose, as it looks with the changes made to it. */
-export function themesOf({ edited, saved }: ThemeChoice): ThemePreset[] {
-  const own = saved.map((t) => ({ id: savedId(t.name), label: t.name, custom: true, ...build(edited[savedId(t.name)] ?? t.colors, preset(t.base)), edited: savedId(t.name) in edited }));
-  const [first, ...rest] = THEME_PRESETS.map((t) => (edited[t.id] ? { ...t, ...build(edited[t.id], t), edited: true } : t));
-  return [first, ...own, ...rest];
+/** The colors a theme is kept with. */
+export const keptColors = (s: Pick<ThemeChoice, 'saved'>, id: string): ThemeColors => s.saved.find((t) => savedId(t.name) === id)?.colors ?? colorsOf(preset(id) ?? THEME_PRESETS[0]);
+/** Every theme there is to choose. */
+export const themesOf = ({ saved }: Pick<ThemeChoice, 'saved'>): ThemePreset[] => [
+  THEME_PRESETS[0],
+  ...saved.map((t) => ({ id: savedId(t.name), label: t.name, custom: true, ...build(t.colors, preset(t.base)) })),
+  ...THEME_PRESETS.slice(1),
+];
+/** The theme on screen, with the changes being made to it and a star for them. */
+export function themeOf(s: ThemeChoice): ThemePreset {
+  const theme = themesOf(s).find((t) => t.id === s.theme) ?? THEME_PRESETS[0];
+  return s.draft ? { ...theme, ...build(s.draft, preset(s.saved.find((t) => savedId(t.name) === theme.id)?.base ?? theme.id)), label: starred(theme.label) } : theme;
 }
-export const themeOf = (s: ThemeChoice): ThemePreset => themesOf(s).find((t) => t.id === s.theme) ?? THEME_PRESETS[0];
-/** `name`, or with a number behind it if there is a theme called that. */
+export const starred = (name: string) => `${name.replace(/\*$/, '')}*`;
+/** `name` if no theme is called that. What comes from a built-in theme gets a star, and a number if that is not enough. */
 export function freeName(name: string, saved: OwnTheme[]): string {
-  let free = name;
-  for (let i = 2; builtIn(free) || saved.some((t) => t.name === free); i++) free = `${name} ${i}`;
+  const taken = (n: string) => builtIn(n) || saved.some((t) => t.name === n);
+  const star = builtIn(name) || name.endsWith('*') ? '*' : '';
+  const plain = name.replace(/\*$/, '');
+  let free = taken(name) ? plain + star : name;
+  for (let i = 2; taken(free); i++) free = `${plain} ${i}${star}`;
   return free;
 }
 export const builtIn = (name: string) => THEME_PRESETS.some((t) => t.label.toLowerCase() === name.toLowerCase());

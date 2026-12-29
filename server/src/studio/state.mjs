@@ -133,6 +133,23 @@ export function noteGesture(command, id, before, after) {
   else meta.gestures.push([before, after, id]);
 }
 
+const DIALOGS = ['featureUi', 'built', 'sig'];
+/** Remembers what the dialogs hold at this step, as undo of the engine knows nothing of it. */
+function keepDialogs(meta, design) {
+  const { dialogs, undoDepth: depth } = meta;
+  const first = depth - (design?.undo ?? 0);
+  for (const d of dialogs.keys()) if (d < first || (d > depth && !design?.redo)) dialogs.delete(d);
+  // Most steps leave them alone, such as those in a sketch.
+  const last = dialogs.get(depth) ?? dialogs.get(depth - 1);
+  const same = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
+  dialogs.set(depth, last && DIALOGS.every((k) => same(last[k], meta[k])) ? last : Object.fromEntries(DIALOGS.map((k) => [k, { ...meta[k] }])));
+}
+/** After undo or redo: what the dialogs held at that step. */
+export function dialogsAt(depth) {
+  const was = tm().dialogs.get(depth);
+  if (was) for (const k of DIALOGS) tm()[k] = { ...was[k] };
+}
+
 export function markHelpers(detail, sketchId) {
   const ids = tm().helpers[sketchId] || [];
   const dropped = tm().dropped?.[sketchId];
@@ -248,6 +265,7 @@ export async function collectFullState(exact = false) {
   if (meta.undoDepth) activeTab().ahead = null;
   // What was undone and has been replaced by a new step can't be redone.
   if (!design?.redo) meta.gestures = meta.gestures.filter(([, to]) => to <= meta.undoDepth);
+  keepDialogs(meta, design);
   const timeline = await annotateTimeline(Array.isArray(design?.timeline) ? design.timeline : []);
   const autoIds = new Set(timeline.filter((t) => t.auto).map((t) => t.id));
   // Of the model behind a drawing only the drawing is shown.

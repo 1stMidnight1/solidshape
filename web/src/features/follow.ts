@@ -101,10 +101,13 @@ export async function followAll(start: AppState, from: number, gesture: string, 
     const r = await api.inspectFeature(id);
     if (!r.ui || !r.sig) continue;
     const d = FEATURES[r.ui.kind]!;
-    const values = { ...d.defaults, ...r.ui.values } as Values;
+    let values = { ...d.defaults, ...r.ui.values } as Values;
     const sels = asNow(r.ui.sels, r.baseBodies.map(bodyModel), state);
     const c: Ctx = { state, bodies: r.baseBodies, editing: true };
+    // What was filled in by itself follows too.
+    if (values.auto && d.adapt) values = { ...values, ...d.adapt(values, sels, c, new Set()) };
     const built = d.build(values, sels, c);
+    if (typeof built === 'string') onError(`${t.name} could not follow the change: ${built}`);
     if (!built || typeof built === 'string') continue;
     const sig = signature(built);
     if (sig === r.sig) continue;

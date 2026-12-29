@@ -41,9 +41,9 @@ export const autoLayout: FeatureDef = {
   title: 'Auto layout',
   icon: 'autoLayout',
   defaults: { thickness: '5 mm', quantity: '1', width: '1000 mm', length: '2000 mm', gap: '5 mm', edge: '10 mm', turn: 'quarter', showSheets: true },
-  /** The thickness is that of the first part picked, or the one most parts have. */
-  adapt: (_v, s, c, touched) => {
-    if (touched.has('thickness')) return {};
+  /** The thickness is that of the first part picked, or the one most parts have, also later (`auto`), until one is typed. */
+  adapt: (v, s, c, touched) => {
+    if (touched.has('thickness') || (c.editing && !v.auto)) return { auto: false };
     const first = bodyOf(c, s.parts?.[0]?.body);
     const found = new Map<number, number>();
     for (const b of first ? [first] : stock(c)) {
@@ -52,7 +52,7 @@ export const autoLayout: FeatureDef = {
     }
     const [most] = [...found].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
     const unit = c.state.doc.units in LENGTHS ? c.state.doc.units : 'mm';
-    return most ? { thickness: `${Number((most[0] / LENGTHS[unit]).toFixed(5))} ${unit}` } : {};
+    return most ? { auto: true, thickness: `${Number((most[0] / LENGTHS[unit]).toFixed(5))} ${unit}` } : {};
   },
   fields: (_v, s) => [
     { t: 'num', key: 'thickness', label: 'Material thickness', unit: 'mm' },

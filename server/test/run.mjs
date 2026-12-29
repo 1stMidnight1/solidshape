@@ -12,7 +12,7 @@ export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const projects = path.join(dir, 'projects');
-  const proc = spawn(process.execPath, ['src/server.mjs'], {
+  const proc = spawn(process.execPath, ['src/studio.mjs'], {
     cwd: path.resolve(import.meta.dirname, '..'),
     env: { ...process.env, PORT: String(port), SOLIDSHAPE_PROJECTS_DIR: projects, SOLIDSHAPE_HISTORY_DIR: path.join(dir, 'history'), ...env },
     stdio: ['ignore', 'pipe', 'pipe'],

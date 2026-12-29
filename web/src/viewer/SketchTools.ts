@@ -27,6 +27,7 @@ import {
   type DimShape,
   isDriven,
 } from './sketchGeom';
+import { autoConstrain, type AutoOptions } from './autoConstrain';
 import { clearPlace, dimTexts } from './spread';
 import {
   chainOf,
@@ -1833,15 +1834,20 @@ export class SketchTools {
   /** A slot is an offset to both sides with an arc round each end. */
   async makeSlot(curves: SketchCurve[], size: number, text = len(size)) {
     for (const chain of chainsOf(curves)) {
-      await this.run('sketch.offset', {
+      const { result } = await this.run('sketch.offset', {
         curves: chain.map((r) => r.c.id),
         distance: halved(text),
         chain: false,
         symmetric: true,
         construction: this.construction || undefined,
       });
+      const ends = ((result.created?.curves || []) as string[]).flatMap((id) => [this.curve(id)?.start, this.curve(id)?.end]).filter(Boolean).map(String);
       for (const { curve, center } of slotCaps(chain, size / 2)) {
-        const near = (at: Vec2) => (this.detail?.points || []).find((p) => p.at && dist2(p.at, at) < 1e-4)?.id;
+        // How a spline leaves its end is only known roughly, but no other end of the sides is anywhere near.
+        const near = (at: Vec2) => {
+          const all = ends.map((id) => ({ id, d: dist2(this.pointAt(id) ?? [Infinity, 0], at) })).sort((a, b) => a.d - b.d);
+          return all[0]?.d < size / 8 ? all[0].id : undefined;
+        };
         const [start, end] = [near(curve.start_at!), near(curve.end_at!)];
         if (start && end) await this.run('sketch.arc.center_point', { center, start, end, construction: this.construction || undefined });
       }
@@ -2370,6 +2376,15 @@ export class SketchTools {
       }
     });
     return true;
+  }
+
+  /** Tells what was added; nothing if it did not work. */
+  async autoConstrain(how: AutoOptions): Promise<string> {
+    let text = '';
+    await this.enqueue(async () => {
+      text = await autoConstrain({ run: (command, params) => this.run(command, params), detail: () => this.detail! }, how);
+    });
+    return text;
   }
 
   private async constrainStep(step: Step, held: Held[], made: string[]) {

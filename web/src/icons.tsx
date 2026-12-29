@@ -315,6 +315,8 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M4 4v12M16 4v12M4 10h12m-12 0 2.5-2m-2.5 2 2.5 2m9.5-2-2.5-2m2.5 2-2.5 2" stroke="var(--ss-accent)" /></svg>;
     case 'constraint':
       return <svg {...s}><circle cx="10" cy="10" r="5.5" /><path d="M6.5 10h7M10 6.5v7" /></svg>;
+    case 'autoConstrain':
+      return <svg {...s}><path d="M4 4.500v11.500h11.500M7 13h2.500v-2.500" /><path d="M13 3c.4 2.900 1.600 4.100 4.500 4.500-2.900.4-4.100 1.600-4.500 4.500-.4-2.900-1.600-4.100-4.500-4.500 2.900-.4 4.100-1.600 4.500-4.500Z" stroke="var(--ss-accent)" /></svg>;
     case 'rotateCcw':
       return <svg {...s}><path d="M5 10a5.5 5.5 0 1 1 2 4.3" /><path d="M4 6.5V10h3.5" /></svg>;
     case 'rotateCw':

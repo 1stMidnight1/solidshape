@@ -36,6 +36,7 @@ export interface Settings extends ThemeChoice, Look {
   belt: boolean;
   autoLayout: boolean;
   spurGear: boolean;
+  autoConstrain: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -65,6 +66,7 @@ export const DEFAULTS: Settings = {
   belt: false,
   autoLayout: false,
   spurGear: false,
+  autoConstrain: false,
 };
 
 /** What depends on the device and stays on it. */

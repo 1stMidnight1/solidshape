@@ -772,6 +772,7 @@ export const App: React.FC = () => {
               onRevolve={() => void open('revolve')}
               onInsert={(kind) => chooseFile(kind)}
               onConstraint={(c) => chooseConstraint(c)}
+              onAutoConstrain={() => void perform('autoConstrain')}
             />
           ) : assembly ? (
             <AssemblyToolbar

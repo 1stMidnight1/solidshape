@@ -305,12 +305,13 @@ export interface SketchProps extends Shared {
   onExtrude: () => void;
   onRevolve: () => void;
   onConstraint: (c: ConstraintTool) => void;
+  onAutoConstrain: () => void;
   onInsert: (kind: 'drawing' | 'image') => void;
 }
 /** The button a sketch tool shares with others, if any. */
 export const groupOf = (t: SketchTool) => GROUPS.findIndex((g) => g.some((x) => x.tool === t));
 /** `last` has the tool last chosen from each shared button, which then shows that one. */
-export function sketchTools(p: SketchProps, last: Record<string, SketchTool> = {}): Row[] {
+export function sketchTools(p: SketchProps, last: Record<string, SketchTool> = {}, auto = false): Row[] {
   const tool = (t: SketchTool, icon: string, name: string, menu?: MenuEntry[]): Tool => ({ id: toolId(t), name, icon, key: toolId(t), menu, active: p.tool === t, off: !p.ready, run: () => p.onTool(p.tool === t ? 'select' : t) });
   const group = (first: SketchTool): Tool => {
     const row = groupOf(first);
@@ -363,7 +364,7 @@ export function sketchTools(p: SketchProps, last: Record<string, SketchTool> = {
       active: p.tool === 'constraint',
       off: !p.ready,
       run: () => p.onConstraint(p.constraint ?? CONSTRAINTS[0]),
-      menu: list,
+      menu: auto ? [...list, { separator: true, label: '' }, { id: 'autoConstrain', icon: 'autoConstrain', label: 'Auto constrain', shortcut: keyOf('autoConstrain'), onClick: p.onAutoConstrain }] : list,
     },
   ];
 }
@@ -374,7 +375,7 @@ const nothing = () => {};
 const none = { canUndo: false, canRedo: false, onUndo: nothing, onRedo: nothing, active: null, onOpen: nothing };
 const ROWS: Record<BarId, Row[]> = {
   part: partTools(none),
-  sketch: sketchTools({ ...none, ready: true, tool: 'select', construction: false, constraint: null, onTool: nothing, onConstruction: nothing, onExtrude: nothing, onRevolve: nothing, onConstraint: nothing, onInsert: nothing }),
+  sketch: sketchTools({ ...none, ready: true, tool: 'select', construction: false, constraint: null, onTool: nothing, onConstruction: nothing, onExtrude: nothing, onRevolve: nothing, onConstraint: nothing, onAutoConstrain: nothing, onInsert: nothing }),
   assembly: assemblyTools({ ...none, joint: null, onJoint: nothing, onRigidGroup: nothing, onGround: nothing }),
   drawing: drawingTools({ ...none, tool: null, off: false, model: true, any: true, onTool: nothing }),
 };
@@ -395,7 +396,7 @@ const byId = (rows: Row[]) => new Map([...singles(rows), ...toolsOf(rows)].map((
 const KNOWN = Object.fromEntries(BARS.map((b) => [b.id, byId(ROWS[b.id])])) as Record<BarId, Map<string, Tool>>;
 export const known = (bar: BarId) => KNOWN[bar];
 /** The icon of a tool, by the id of its shortcut. */
-export const iconOf = (id: string): string | undefined => BARS.map((b) => KNOWN[b.id].get(id) ?? KNOWN[b.id].get(`${id}+`)).find(Boolean)?.icon ?? FEATURES[id as DialogKind]?.icon;
+export const iconOf = (id: string): string | undefined => BARS.map((b) => KNOWN[b.id].get(id) ?? KNOWN[b.id].get(`${id}+`)).find(Boolean)?.icon ?? FEATURES[id as DialogKind]?.icon ?? (id === 'autoConstrain' ? id : undefined);
 
 /* ---------------------------------------------------------------- how it is laid out */
 

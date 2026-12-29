@@ -156,11 +156,12 @@ export const AssemblyToolbar = steady<ToolbarProps & AssemblyProps>((p) => <Tool
 export const DrawingToolbar = steady<ToolbarProps & DrawingProps>((p) => <Toolbar {...p} name="Drawing tools" bar="drawing" tools={drawingTools(p)} />);
 
 export const SketchToolbar = steady<ToolbarProps & SketchProps>((p) => {
+  const s = useSettings();
   // A button with a menu becomes the tool last chosen from it.
   const [last, setLast] = React.useState<Record<string, SketchTool>>({});
   React.useEffect(() => {
     const row = groupOf(p.tool);
     if (row >= 0) setLast((l) => ({ ...l, [row]: p.tool }));
   }, [p.tool]);
-  return <Toolbar {...p} name="Sketch tools" bar="sketch" tools={sketchTools(p, last)} />;
+  return <Toolbar {...p} name="Sketch tools" bar="sketch" tools={sketchTools(p, last, s.experimental && s.autoConstrain)} />;
 });

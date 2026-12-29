@@ -258,6 +258,7 @@ export const SHORTCUTS: Shortcut[] = [
     ['c.symmetry', 'Symmetric', 'shift+q'],
     ['c.fix', 'Fix', 'shift+j'],
     ['c.curvature', 'Curvature', 'shift+u'],
+    ['autoConstrain', 'Auto constrain'],
   ]),
 ];
 
@@ -302,7 +303,10 @@ export function clashes(s: Shortcut, combo: string): Shortcut[] {
 }
 
 /** Experimental features are listed once they are switched on. */
-export const isOffered = (id: string, s = settings()) => !(id in LAB) || (s.experimental && { fillPattern: s.fillPattern, advancedThread: s.advancedThreads, belt: s.belt, autoLayout: s.autoLayout, spurGear: s.spurGear }[id as keyof typeof LAB]);
+export const isOffered = (id: string, s = settings()) => {
+  const on: Record<keyof typeof LAB | 'autoConstrain', boolean> = { fillPattern: s.fillPattern, advancedThread: s.advancedThreads, belt: s.belt, autoLayout: s.autoLayout, spurGear: s.spurGear, autoConstrain: s.autoConstrain };
+  return !(id in on) || (s.experimental && on[id as keyof typeof on]);
+};
 
 /** What needs a model on the screen and so means nothing in a drawing. */
 export const NO_MODEL = (s: Shortcut) => (s.section === '3D view' && s.group !== 'Zoom') || (s.section === 'General' && s.group === 'Panels') || /^(zoomWindow|zoomTo|selectOther|toolbar)$/.test(s.id);

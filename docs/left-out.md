@@ -74,7 +74,7 @@ SolidCraft does these by itself, always the same way.
 
 ## Not possible
 
-- FeatureScript, Feature Studios and custom features. SolidCraft has scripts and plugins of its own. Popular custom features are built in: Fill pattern, Advanced thread, Spur gear, Auto layout and Belt (flat, without teeth or V profile), under Experimental features in the settings.
+- FeatureScript, Feature Studios and custom features. SolidCraft has scripts and plugins of its own. Popular custom features are built in: Fill pattern, Advanced thread, Spur gear, Auto layout, Auto constrain and Belt (flat, without teeth or V profile), under Experimental features in the settings.
 - DWG and Parasolid files. DXF, SVG, STEP and IGES work.
 - Constrained surface and Edit curve.
 - PEM hardware in the Hole dialog. SolidCraft has press-in hardware for sheet metal (`sheet.hardware`) instead.

@@ -28,6 +28,8 @@ class Sketcher {
   state: AppState;
   /** What the steps called things. */
   names: Made = { origin: 'origin' };
+  /** What a step has to tell besides names. */
+  notes: string[] = [];
   private failed: string | null = null;
 
   constructor(state: AppState) {
@@ -475,6 +477,11 @@ const OPS: Record<string, (k: Sketcher, o: Op) => Promise<Made | void>> = {
     const id = (k.detail.constraints || []).find((c) => !before.has(String(c.id)) && !c.helper)?.id;
     return id ? { '': String(id) } : undefined;
   },
+  async auto_constrain(k, o) {
+    const datum = o.point != null ? k.at(o.point, 'point') : null;
+    if (datum && !datum.id) throw new Error('point is a point of the sketch, such as “line1.end”.');
+    k.notes.push(String(await k.byTool(() => k.tools.autoConstrain({ datum: datum?.id, dimensions: o.dimensions !== false }))));
+  },
   async dimension(k, o) {
     const items = ([o.items ?? []].flat() as Ref[]).flatMap((r) => k.pick(r));
     if (!items.length) throw new Error('items is missing: one curve, or two things to measure between.');
@@ -564,7 +571,7 @@ async function draw(k: Sketcher, ops: Op[], before: AppState, name: string, pos:
   if (pos != null) await followAll(r.state, pos, mark(), take, say);
   const now = await exact();
   const more = pos == null ? '' : changes(before, now);
-  return `${sketchText(now, id)}${told.length ? `\n\nNames of what was made:\n${told.map((t) => `  ${t}`).join('\n')}` : ''}${more && !/^Nothing/.test(more) ? `\n\n${more}` : ''}`;
+  return `${sketchText(now, id)}${k.notes.map((n) => `\n\nauto_constrain: ${n}`).join('')}${told.length ? `\n\nNames of what was made:\n${told.map((t) => `  ${t}`).join('\n')}` : ''}${more && !/^Nothing/.test(more) ? `\n\n${more}` : ''}`;
 }
 
 const closed = (s: AppState) => {

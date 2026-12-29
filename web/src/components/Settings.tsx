@@ -27,7 +27,7 @@ const TABS: Array<{ id: SettingsTab; label: string; icon: string; holds: Array<k
   { id: 'mouse', label: 'Mouse and touchpad', icon: 'mouse', holds: ['mouse', 'scroll', 'reverseZoom', 'zoomSpeed', 'turnSpeed'] },
   { id: 'toolbars', label: 'Toolbars', icon: 'toolbar', holds: ['bars', 'layout'] },
   { id: 'keys', label: 'Keyboard shortcuts', icon: 'keyboard', holds: [] },
-  { id: 'experimental', label: 'Experimental features', icon: 'flask', holds: ['experimental', 'fillPattern', 'advancedThreads', 'belt', 'autoLayout', 'spurGear'] },
+  { id: 'experimental', label: 'Experimental features', icon: 'flask', holds: ['experimental', 'fillPattern', 'advancedThreads', 'belt', 'autoLayout', 'spurGear', 'autoConstrain'] },
 ];
 
 /** Where the window was left. */
@@ -350,6 +350,9 @@ const Experimental: React.FC<{ s: All }> = ({ s }) => (
         </Line>
         <Line label="Spur Gear" note="Involute gears with bore, keyway, chamfer and helical teeth. In the thread menu.">
           <Tick label="Spur Gear" on={s.spurGear} onChange={(spurGear) => setSettings({ spurGear })} />
+        </Line>
+        <Line label="Auto Constrain" note="Adds the constraints and dimensions a sketch still needs. In the constraint menu.">
+          <Tick label="Auto Constrain" on={s.autoConstrain} onChange={(autoConstrain) => setSettings({ autoConstrain })} />
         </Line>
       </>
     ) : null}

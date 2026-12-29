@@ -14,6 +14,8 @@ let heard: string[] = [];
 export const notices = () => heard.splice(0);
 export const say = (text: string) => void heard.push(text);
 
+/** It was closed or taken away, and does not come back by itself. */
+export const isGone = () => gone != null;
 /** What is known of it without waiting. */
 export const peek = () => now;
 export function take(next: AppState): AppState {

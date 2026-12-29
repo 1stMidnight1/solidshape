@@ -160,10 +160,14 @@ export const account = {
   devices: () => call<{ devices: SignIn[] }>('/api/account/devices', {}).then((r) => r.devices),
   /** One of them, or with null all but this one. */
   signOutDevice: (id: string | null) => call('/api/account/signoutdevice', { id }),
+  /** Lets an app work in one's documents; the token is not told again. */
+  connect: (name: string) => call<{ token: string }>('/api/account/connect', { name }).then((r) => r.token),
 };
 export interface SignIn {
   id: string;
   device: string;
+  /** An app that was connected, not a browser. */
+  app: boolean;
   seen: number;
   created: number;
   current: boolean;

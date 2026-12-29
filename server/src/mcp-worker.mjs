@@ -6,14 +6,13 @@ import zlib from 'node:zlib';
 import { parentPort, workerData } from 'node:worker_threads';
 import WebSocket from 'ws';
 
-const { base, doc, cookie, tab, bundle } = workerData;
+const { base, doc, headers: own, tab, bundle } = workerData;
 
 /* What the page expects of a browser. */
 const store = (start = {}) => {
   const all = new Map(Object.entries(start));
   return { getItem: (k) => all.get(k) ?? null, setItem: (k, v) => void all.set(k, String(v)), removeItem: (k) => void all.delete(k) };
 };
-const own = { cookie };
 globalThis.window = globalThis;
 globalThis.location = { ...Object.fromEntries(['protocol', 'host', 'hostname', 'origin'].map((k) => [k, new URL(base)[k]])), pathname: `/d/${doc}`, search: '' };
 globalThis.sessionStorage = store({ [`solidshape.tab.${doc}`]: tab ?? '' });
@@ -49,7 +48,7 @@ globalThis.toPng = (width, height, pixels) => {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
 };
 
-const { call } = await import(bundle);
+const { call, isGone } = await import(bundle);
 let last = Promise.resolve();
 parentPort.on('message', ({ id, tool, args }) => {
   // One after the other: a call may build on what the one before it made.
@@ -57,7 +56,7 @@ parentPort.on('message', ({ id, tool, args }) => {
     try {
       parentPort.postMessage({ id, content: await call(tool, args), tab: sessionStorage.getItem(`solidshape.tab.${doc}`) });
     } catch (e) {
-      parentPort.postMessage({ id, error: e?.message || String(e), stack: e?.stack });
+      parentPort.postMessage({ id, error: e?.message || String(e), stack: e?.stack, gone: isGone() });
     }
   });
 });

@@ -2,7 +2,7 @@
 import { api } from '../api';
 import { FINISHES, finishPieces } from '../drawing/finish';
 import type { AppState, DrawingState, SheetObject, Vec2 } from '../types';
-import { tabNamed } from './model';
+import { partsIn, tabNamed } from './model';
 import { round } from './refs';
 import { exact, run, say, state, take } from './window';
 
@@ -21,6 +21,7 @@ const place = (p: number[]) => p.map((x) => round(x, 1)).join(', ');
 /** What a projected view shows of the model, by where it stands. */
 const shows = (d: DrawingState, v: DrawingState['sheets'][number]['views'][number], views: Map<string, typeof v>): string | null => {
   if (v.kind === 'base') return /^(front|back|top|bottom|left|right|isometric)/i.exec(v.label)?.[1].toLowerCase() ?? null;
+  if ((v.kind as string) === 'pictorial') return 'isometric';
   const parent = v.parent ? views.get(v.parent) : null;
   if (v.kind !== 'projected' || !parent || shows(d, parent, views) !== 'front') return null;
   const own: Record<string, string> = { above: 'top', below: 'bottom', left: 'left', right: 'right' };
@@ -58,7 +59,7 @@ export async function sheetPicture(s: AppState, width = 1400): Promise<Content> 
 }
 
 export async function createDrawing(a: { of?: string; part?: string; configuration?: string; size?: string; projection?: string; views?: boolean; dimensions?: boolean; name?: string }): Promise<Content[]> {
-  let s = await exact();
+  const s = await exact();
   const t = tabNamed(s, a.of ?? s.tabs.find((x) => x.id === s.activeTabId)!.name, ['part-studio', 'assembly']);
   const size = String(a.size ?? 'a3').toLowerCase();
   if (!SIZES.includes(size)) throw new Error(`size is one of: ${SIZES.join(', ')}.`);
@@ -66,19 +67,20 @@ export async function createDrawing(a: { of?: string; part?: string; configurati
   if (!['first', 'third'].includes(projection)) throw new Error('projection is first or third.');
   const config = a.configuration && t.configs.find((c) => c.name === a.configuration);
   if (a.configuration && !config) throw new Error(`${t.name} has no configuration “${a.configuration}”.`);
-  const part = a.part?.replace(/^part:/, '');
-  if (part) {
-    if (t.id !== s.activeTabId && t.parts === null) s = take((await api.tabParts(t.key)).state);
-    const parts = t.id === s.activeTabId ? s.bodies.map((b) => b.name) : s.tabs.find((x) => x.key === t.key)?.parts ?? [];
-    if (!parts.includes(part)) throw new Error(`${t.name} has no part “${part}”. There are: ${parts.join(', ')}.`);
-  }
+  const parts = t.type === 'part-studio' || t.id === s.activeTabId ? await partsIn(t, a.part ? [a.part] : []) : [];
   const views = a.views !== false;
-  take((await api.createDrawing({ source: t.key, dimensions: views && a.dimensions !== false && t.type === 'part-studio', ...(part ? { parts: [part] } : {}), ...(config ? { configuration: config.id } : {}), template: `iso-${size}-${t.type === 'assembly' ? 'assembly' : 'part'}`, projection, views })).state);
+  take((await api.createDrawing({ source: t.key, dimensions: views && a.dimensions !== false && t.type === 'part-studio', ...(parts.length ? { parts } : {}), ...(config ? { configuration: config.id } : {}), template: `iso-${size}-${t.type === 'assembly' ? 'assembly' : 'part'}`, projection, views })).state);
   if (a.name) take((await api.renameTab((await state()).activeTabId, a.name)).state);
   const now = await state();
   return [{ type: 'text', text: drawingText(now) }, await sheetPicture(now)];
 }
 
+/** How a view stands: its axes in the model, and what it covers there and on paper. */
+interface ViewPlace {
+  direction: { origin: number[]; x: number[]; y: number[] };
+  extents: { min: Vec2; max: Vec2 };
+  boundary_mm: { min: Vec2; max: Vec2 };
+}
 /** On paper [x, y], or a point of the model [x, y, z] in one of the views. */
 type Spot = number[];
 export interface Edit {
@@ -137,6 +139,13 @@ async function step(o: Edit): Promise<string | void> {
     if (!v || !box) throw new Error(`There is no view “${want}” on this sheet. There are: ${sheet.views.map((x) => `${x.label} (${x.id})`).join(', ') || 'none'}.`);
     return { ...v, box, middle: center(box) };
   };
+  // In an assembly a point alone does not say which instance is meant; the line drawn there does.
+  if (!d.model && o.on && o.view && !/view$/.test(o.do)) {
+    const { direction: to, extents, boundary_mm: box } = await api.ask<ViewPlace>('drawing.view.inspect', { view: viewNamed(o.view).id });
+    const onPaper = (p: Spot): Spot =>
+      p.length !== 3 ? p : [to.x, to.y].map((axis, k) => box.min[k] + ((axis.reduce((n, a, i) => n + a * (p[i] - to.origin[i]), 0) - extents.min[k]) * (box.max[k] - box.min[k])) / (extents.max[k] - extents.min[k]));
+    o = { ...o, on: Array.isArray(o.on[0]) ? (o.on as Spot[]).map(onPaper) : onPaper(o.on as Spot) };
+  }
   const spots = (n: number): Spot[] => {
     const list = Array.isArray(o.on?.[0]) ? (o.on as Spot[]) : o.on ? [o.on as Spot] : [];
     if (list.length < n) throw new Error(`Give ${n > 1 ? `${n} places` : 'the line'} in on: [x, y] on paper, or a point of the model [x, y, z] together with view.`);

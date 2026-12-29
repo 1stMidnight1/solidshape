@@ -3,7 +3,7 @@ import { api } from '../api';
 import type { AppState, InstanceItem, JointItem } from '../types';
 import { show } from '../viewer/measure';
 import { changes } from './describe';
-import { sized, tabNamed } from './model';
+import { partsIn, sized, tabNamed } from './model';
 import { round } from './refs';
 import { exact, run, state, take } from './window';
 
@@ -66,7 +66,8 @@ async function step(o: Change): Promise<void> {
       const t = tabNamed(s, o.from, ['part-studio', 'assembly']);
       const config = o.configuration && t.configs.find((c) => c.name === o.configuration);
       if (o.configuration && !config) throw new Error(`${t.name} has no configuration “${o.configuration}”. There are: ${t.configs.map((c) => c.name).join(', ') || 'none'}.`);
-      take((await api.insertInstance({ studio: t.key, ...(o.parts?.length ? { parts: o.parts.map((p) => p.replace(/^part:/, '')) } : {}), ...(config ? { configuration: config.id } : {}) })).state);
+      const parts = t.type === 'part-studio' ? await partsIn(t, o.parts) : [];
+      take((await api.insertInstance({ studio: t.key, ...(parts.length ? { parts } : {}), ...(config ? { configuration: config.id } : {}) })).state);
       return;
     }
     case 'duplicate':

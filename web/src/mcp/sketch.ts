@@ -598,6 +598,7 @@ export async function editSketch(sketch: string, on: Ref | undefined, name: stri
     await k.run('sketch.redefine', { sketch: t.id, plane: plane.kind === 'plane' && frame && ['Top', 'Front', 'Right'].includes(plane.id) ? frame : planeRef(c, plane) }, { kind: 'sketch', values: {}, sels: { plane: [plane] } });
   }
   const text = await draw(k, ops, state, t.name, t.pos);
-  if (name && name !== t.name) take((await api.execute('timeline.rename', { feature: t.id, name }, undefined, mark())).state);
-  return text;
+  if (!name || name === t.name) return text;
+  take((await api.execute('timeline.rename', { feature: t.id, name }, undefined, mark())).state);
+  return `${text}\n\nRenamed: ${t.name} is now ${name}.`;
 }

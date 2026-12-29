@@ -25,6 +25,18 @@ export function tabNamed(s: AppState, name: string, types?: TabItem['type'][]): 
   if (!hit) throw new Error(`There is no ${types ? types.map((t) => TYPES[t]).join(' or ') : 'tab'} “${name}”. There are: ${all.map((t) => t.name).join(', ') || 'none'}.`);
   return hit;
 }
+/** Parts of a tab by the names they have there; all of them must exist. */
+export async function partsIn(t: TabItem, names: string[] = []): Promise<string[]> {
+  let s = await state();
+  if (t.id !== s.activeTabId && t.parts === null) s = take((await api.tabParts(t.key)).state);
+  const there = t.id === s.activeTabId ? s.bodies.map((b) => b.name) : s.tabs.find((x) => x.key === t.key)?.parts ?? [];
+  if (!there.length) throw new Error(`There are no parts in ${t.name} yet.`);
+  return names.map((n) => {
+    const own = n.replace(/^part:/, '');
+    if (!there.includes(own)) throw new Error(`${t.name} has no part “${own}”. There are: ${there.join(', ')}.`);
+    return own;
+  });
+}
 export async function tabs(a: { action: string; tab?: string; type?: string; name?: string; file?: { path: string; name?: string } }): Promise<string> {
   const s = await state();
   const its = () => tabNamed(s, a.tab ?? s.tabs.find((t) => t.id === s.activeTabId)!.name);

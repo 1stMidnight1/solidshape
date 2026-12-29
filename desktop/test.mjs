@@ -51,7 +51,7 @@ const pages = () => json(`http://127.0.0.1:${TALK}/json`).then((l) => l.filter((
 /** The engines of this app that run. */
 const engines = () => {
   const list = WINDOWS
-    ? execFileSync('powershell', ['-NoProfile', '-Command', 'Get-Process solidcraft-cli -ErrorAction SilentlyContinue | ForEach-Object { $_.Path }'], { encoding: 'utf8' })
+    ? execFileSync('powershell', ['-NoProfile', '-Command', 'Get-Process solidcraft-cli -ErrorAction SilentlyContinue | ForEach-Object { $_.Path }; exit 0'], { encoding: 'utf8' })
     : execFileSync('ps', ['-axww', '-o', 'args='], { encoding: 'utf8' });
   return list.split('\n').filter((l) => l.includes(path.join(DATA, 'bin')) && l.includes('solidcraft-cli'));
 };

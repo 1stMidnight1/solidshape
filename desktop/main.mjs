@@ -195,6 +195,10 @@ function showTray() {
 
 /* ---------------------------------------------------------------- the app */
 
+// Without a graphics card, as in many virtual machines, the 3D view is drawn by the processor. Browsers no longer do
+// that for pages of strangers; here there are none.
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', (_, args) => !args.includes('--hidden') && show());

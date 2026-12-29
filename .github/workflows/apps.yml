@@ -111,7 +111,8 @@ jobs:
         if: matrix.container
         run: |
           dnf install -y "./installers/${{ matrix.file }}" xorg-x11-server-Xvfb xorg-x11-xauth openbox wmctrl procps-ng dbus-daemon
-          # The app does not run as root.
+          # The app does not run as root, and Ubuntu under this container would forbid it the sandbox.
+          sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           useradd -m tess && mkdir pictures && chown tess pictures
           su tess -c "PATH='$PATH' XDG_CURRENT_DESKTOP=XFCE xvfb-run -s '-screen 0 1600x1000x24' sh -c 'openbox & sleep 1; node desktop/test.mjs /usr/bin/solidshape pictures'"
 

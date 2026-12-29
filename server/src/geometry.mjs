@@ -59,23 +59,36 @@ function quantVertexKey(v) {
   return `${Math.round(v[0] * 1000)},${Math.round(v[1] * 1000)},${Math.round(v[2] * 1000)}`;
 }
 
-/** Whether a corner of the mesh lies on a flat or round face; null for other faces. */
+/** Whether a corner of the mesh lies on a face; null for free-form faces, which have no formula. */
 function surfaceTest(f) {
-  const NEAR = 4e-3;
+  // Corners shared by imported curved faces are several micrometres off.
+  const NEAR = f.surface_type === 'plane' ? 4e-3 : 0.012;
   if (f.surface_type === 'plane' && f.plane_normal && f.point) {
     const n = norm(f.plane_normal);
     const d = dot(n, f.point);
     return (p) => Math.abs(dot(n, p) - d) < NEAR;
   }
-  const c = f.surface_type === 'cylinder' && f.cylinder;
-  if (!c) return null;
-  const axis = norm(c.axis);
-  return (p) => Math.abs(distToLine(p, c.origin, axis) - c.radius) < NEAR;
+  const { cylinder, sphere, torus, cone } = f;
+  if (cylinder) {
+    const axis = norm(cylinder.axis);
+    return (p) => Math.abs(distToLine(p, cylinder.origin, axis) - cylinder.radius) < NEAR;
+  }
+  if (sphere) return (p) => Math.abs(dist(p, sphere.center) - sphere.radius) < NEAR;
+  if (torus) {
+    const axis = norm(torus.axis);
+    return (p) => Math.abs(Math.hypot(distToLine(p, torus.center, axis) - torus.major, dot(sub(p, torus.center), axis)) - torus.minor) < NEAR;
+  }
+  if (cone) {
+    const axis = norm(cone.axis);
+    const half = (cone.half_angle_deg * Math.PI) / 180;
+    return (p) => Math.abs(distToLine(p, cone.apex, axis) * Math.cos(half) - Math.abs(dot(sub(p, cone.apex), axis)) * Math.sin(half)) < NEAR;
+  }
+  return null;
 }
 
 /**
  * Cuts the triangle list into one run per face. A run ends where its area and its outline both
- * fit the face; on a flat or round face also where the corners leave its surface. Null when some face does not fit: the mesh is then not in face order.
+ * fit the face; on a face with a formula also where the corners leave its surface. Null when some face does not fit: the mesh is then not in face order.
  */
 function splitByOrder(triArea, triWeld, triVerts, weldPos, faces, edges) {
   const n = triArea.length;
@@ -83,7 +96,7 @@ function splitByOrder(triArea, triWeld, triVerts, weldPos, faces, edges) {
   if (!list.length || list.some((f) => !(f.area > 0))) return null;
   const outline = new Map(list.map((f) => [f.name, 0]));
   for (const e of edges || []) {
-    const parts = splitTopLevelPipe(String(e.name || ''));
+    const parts = facesOf(e, outline);
     if (parts.length !== 2 || parts[0] === parts[1]) continue;
     for (const p of parts) if (outline.has(p)) outline.set(p, outline.get(p) + (e.length || 0));
   }
@@ -499,7 +512,7 @@ export function classifyBodyGeometry(positions, triangles, faces, edges) {
 
   // Map each SolidCraft B-rep edge to its exact list of 3D boundary segments
   const edgePolylines = (edges || []).map((e) => {
-    const parts = splitTopLevelPipe(String(e.name || ''));
+    const parts = facesOf(e, faceByName);
     let segs = [];
     if (parts.length === 2) {
       const fa = faceByName.get(parts[0]);
@@ -508,14 +521,14 @@ export function classifyBodyGeometry(positions, triangles, faces, edges) {
         const candidates = segByPairKey.get(edgeKey(fa.faceIndex, fb.faceIndex)) || [];
         if (candidates.length > 0 && e.mid) {
           // If multiple disjoint edges share the same face pair, cluster segments connected nearest e.mid
-          segs = filterClosestSegments(candidates, e.mid, e.length);
+          segs = filterClosestSegments(candidates, e);
         } else {
           segs = candidates;
         }
       }
     } else if (parts.length === 1 && e.start && e.end) {
       // Seam edge (e.g. cylinder seam `F2:side:c1`)
-      segs = [[e.start, e.end]];
+      segs = e.mid ? [[e.start, e.mid], [e.mid, e.end]] : [[e.start, e.end]];
     }
     if (!segs.length && e.start && e.end && dist(e.start, e.end) > 1e-4) {
       segs = [[e.start, e.end]];
@@ -525,6 +538,11 @@ export function classifyBodyGeometry(positions, triangles, faces, edges) {
 
   // Pack face triangle arrays efficiently (grouped by face index for fast Three.js highlighting)
   return { triFaceIds, edgeSegments, edgePolylines };
+}
+
+/** Names of the faces an edge runs between. The pieces of an edge that something cuts end in ~1, ~2 and so on. */
+function facesOf(edge, known) {
+  return splitTopLevelPipe(String(edge.name || '')).map((n) => (known.has(n) ? n : n.replace(/~\d+$/, '')));
 }
 
 function splitTopLevelPipe(str) {
@@ -544,14 +562,14 @@ function splitTopLevelPipe(str) {
   return parts;
 }
 
-function filterClosestSegments(segs, midPt, expectedLen) {
-  if (segs.length <= 2) return segs;
+function filterClosestSegments(segs, { mid: midPt, length: expectedLen, start, end }) {
+  if (segs.length <= 1) return segs;
   // Total length of candidates vs expected B-rep edge length
   let totalLen = 0;
   for (const [a, b] of segs) totalLen += dist(a, b);
-  if (!expectedLen || totalLen <= expectedLen * 1.25 + 0.5) return segs;
+  if (!expectedLen || totalLen <= expectedLen * 1.001) return segs;
 
-  // Group segments into connected components by vertex proximity
+  // Group segments into connected runs, which stop at the ends of the edge
   const adj = new Map();
   const vKey = (v) => quantVertexKey(v);
   for (let i = 0; i < segs.length; i++) {
@@ -562,6 +580,8 @@ function filterClosestSegments(segs, midPt, expectedLen) {
     adj.get(k0).push(i);
     adj.get(k1).push(i);
   }
+  const corners = segs.flat();
+  const ends = new Set([start, end].filter(Boolean).map((p) => vKey(corners.reduce((a, b) => (dist(b, p) < dist(a, p) ? b : a)))));
   const seen = new Uint8Array(segs.length);
   let bestComp = segs;
   let bestDist = Infinity;
@@ -582,7 +602,7 @@ function filterClosestSegments(segs, midPt, expectedLen) {
       const dm = dist(segMid, midPt);
       if (dm < dMin) dMin = dm;
       for (const vk of [vKey(segs[idx][0]), vKey(segs[idx][1])]) {
-        for (const ni of adj.get(vk) || []) {
+        for (const ni of ends.has(vk) ? [] : adj.get(vk) || []) {
           if (!seen[ni]) { seen[ni] = 1; q.push(ni); }
         }
       }

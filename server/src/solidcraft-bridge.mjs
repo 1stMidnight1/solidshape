@@ -3,12 +3,49 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { loaded, noteWrite } from './cache.mjs';
+import { Trail } from './trail.mjs';
 
 /** Only these are known now; everything before is out of date. */
-function setAnswers(bridge, questions, answers, listed) {
-  bridge.memo.clear();
-  if (listed) bridge.memo.set(PARAMETERS, listed);
-  answers.forEach((a, i) => bridge.keep(questions[i], a));
+/** Changes that show in the feature list wherever they change a feature. */
+const PARTLY = /^((solid|surface|sheet|sketch)\.|timeline\.(add|edit|redefine|rename|suppress)$)/;
+/** The question about every feature. */
+const FEATURES = ['timeline.inspect', { features: 'all' }];
+const MAKERS = ['model.body_features', {}];
+const keyOf = ([command, params = {}]) => command + JSON.stringify(params);
+
+/** Features that are not as they were: id -> whether more than the name is new. */
+function changedIn(before, now) {
+  const was = new Map(before.timeline.map((t) => [t.id, t]));
+  const changed = new Map();
+  for (const t of now.timeline) {
+    const o = was.get(t.id);
+    const more = !o || o.ms !== t.ms || o.suppressed !== t.suppressed || o.rolled_back !== t.rolled_back || JSON.stringify([o.error, o.warning]) !== JSON.stringify([t.error, t.warning]);
+    if (more || o.name !== t.name) changed.set(t.id, more);
+  }
+  return changed;
+}
+/** Whether parts have other names than before. Features name the parts they make, so those that did not change may read differently then. */
+function renamedParts(before, now, changed) {
+  const was = new Map(before.bodies.map((b) => [b.name, b.feature]));
+  const names = new Set(now.bodies.map((b) => b.name));
+  return before.bodies.some((b) => !names.has(b.name)) || now.bodies.some((b) => was.get(b.name) !== b.feature && !changed.has(b.feature));
+}
+/** Part -> features after a change, from those before it; null when it takes the engine to tell. `made` is what a new feature says of itself. */
+function makersAfter(old, before, now, changed, made) {
+  if (!old) return null;
+  const line = new Map(now.timeline.map((t) => [t.id, t]));
+  const built = [...changed].filter(([id, more]) => more && line.get(id).type !== 'SketchFeature').map(([id]) => id);
+  let list = old.bodies;
+  if (built.length) {
+    const { feature, created_bodies: created, changed_bodies: altered, removed_bodies: removed } = made ?? {};
+    // A part that comes off another one may have the features of that one too.
+    if (!created || !altered || removed?.length || (created.length && altered.length) || built.length !== 1 || built[0] !== feature || before.timeline.some((t) => t.id === feature)) return null;
+    list = [...list.map((b) => (altered.includes(b.body) ? { ...b, features: [...b.features, { id: feature }] } : b)), ...created.map((body) => ({ body, features: [{ id: feature }] }))];
+  }
+  if (before.timeline.some((t) => !line.has(t.id) && t.type !== 'SketchFeature')) return null;
+  const names = new Set(now.bodies.map((b) => b.name));
+  if (list.length !== now.bodies.length || !list.every((b) => names.has(b.body) && b.features.every((f) => line.has(f.id)))) return null;
+  return { bodies: list.map((b) => ({ ...b, features: b.features.map(({ id }) => ({ id, name: line.get(id).name })) })) };
 }
 
 /** Where the answer about the design's parameters is kept. */
@@ -50,6 +87,11 @@ export function findSolidCraftCli() {
  * Keeps a single warm SolidCraft B-rep engine session per server instance.
  */
 export class SolidCraftBridge {
+  /** From this many features on it pays to ask only for those that changed, */
+  static many = 300;
+  /** and from this many for each message to send messages instead of a row of commands. */
+  static each = 150;
+
   constructor(cliPath, allowPaths = []) {
     this.cliPath = cliPath;
     this.allowPaths = allowPaths.filter(Boolean);
@@ -64,6 +106,9 @@ export class SolidCraftBridge {
     /** Answers to questions about the design as it is now. */
     this.memo = new Map();
     this.writing = 0;
+    this.trail = new Trail();
+    /** Features in the design, as of the last look at it. */
+    this.size = 0;
     /** Which design is in the engine, see `marksOf`. */
     this.loaded = null;
     /** The engine went away by itself; `onLost` brings its document back before anything else runs. */
@@ -84,6 +129,7 @@ export class SolidCraftBridge {
       args.push('--allow-path', dir);
     }
     this.loaded = loaded();
+    this.trail.forget();
     this.proc = spawn(this.cliPath, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
@@ -234,18 +280,30 @@ export class SolidCraftBridge {
     const open = steps.filter((_, i) => !this.memo.has(keys[i]));
     if (open.length) {
       const { revision, writing } = this;
-      for (let rest = open; rest.length; ) {
-        const { results } = await this.batch(rest);
-        if (!writing && !this.writing && revision === this.revision) results.forEach((r, i) => this.keep(rest[i], r));
-        else return Promise.all(steps.map(([c, p]) => this.call(c, p).catch(() => null)));
-        if (results.length < rest.length) this.keep(rest[results.length], null);
-        rest = rest.slice(results.length + 1);
-      }
+      const answers = await this.read(open);
+      if (writing || this.writing || revision !== this.revision) return Promise.all(steps.map(([c, p]) => this.call(c, p).catch(() => null)));
+      open.forEach((step, i) => this.keep(step, answers[i]));
     }
     return keys.map((k) => this.memo.get(k) ?? null);
   }
-  keep([command, params = {}], answer) {
-    this.memo.set(command + JSON.stringify(params), answer);
+  keep(step, answer) {
+    this.memo.set(keyOf(step), answer);
+    if (keyOf(step) === keyOf(WHOLE)) this.size = answer?.timeline?.length ?? 0;
+  }
+  /** For a row of commands the engine looks for failing features before and after, which takes longer the more there are. */
+  single(messages) {
+    return this.size > SolidCraftBridge.each * messages;
+  }
+  /** Answers straight from the engine. A question that fails gives null. */
+  async read(steps) {
+    if (this.single(steps.length)) return Promise.all(steps.map(([c, p]) => this.call(c, p).catch(() => null)));
+    const answers = [];
+    while (answers.length < steps.length) {
+      const { results } = await this.batch(steps.slice(answers.length));
+      answers.push(...results);
+      if (answers.length < steps.length) answers.push(null);
+    }
+    return answers;
   }
 
   /** One command by itself. */
@@ -261,7 +319,7 @@ export class SolidCraftBridge {
       if (this.memo.has(key) && this.memo.get(key) !== null) return this.memo.get(key);
       const { revision, writing } = this;
       const answer = await this.call(id, params, timeout);
-      if (!writing && !this.writing && revision === this.revision) this.memo.set(key, answer);
+      if (!writing && !this.writing && revision === this.revision) this.keep([id, params], answer);
       return answer;
     }
     return this.run([[id, params]], { timeout, also });
@@ -274,6 +332,9 @@ export class SolidCraftBridge {
   async run(steps, { timeout = 120000, also = [], all = false } = {}) {
     if (!steps.length) return null;
     this.writing++;
+    const known = this.memo;
+    const before = known.get(keyOf(WHOLE)) ?? null;
+    this.trail.note(before, known);
     const twin = this.mirror?.(steps);
     let told = false;
     try {
@@ -281,20 +342,42 @@ export class SolidCraftBridge {
       let done = 1;
       let failed = null;
       let result;
+      const travels = steps.every(([id]) => /^edit\.(undo|redo)$/.test(id));
+      const answers = new Map();
       if (steps.length + also.length > 1) {
-        const r = await this.batch([...steps, ...also], timeout);
-        if (!r.results.length) throw new Error(r.failed?.error || 'The CAD engine refused this.');
-        done = Math.min(steps.length, r.results.length);
-        result = r.results[done - 1];
-        if (done < steps.length) failed = r.failed;
+        // What may be known already, or for the most part, is not asked before the design tells.
+        const whole = also[0] === WHOLE;
+        const partly = whole && !travels && before && this.size > SolidCraftBridge.many && steps.length === 1 && PARTLY.test(steps[0][0]);
+        const later = !whole ? [] : travels ? also.slice(1) : partly ? also.filter((q) => [FEATURES, MAKERS].some((k) => keyOf(k) === keyOf(q) && known.get(keyOf(k)))) : [];
+        const first = also.filter((q) => !later.includes(q));
+        let looks;
+        if (steps.length === 1 && this.single(1 + first.length)) {
+          const made = this.call(...steps[0], timeout);
+          looks = first.map(([c, p]) => this.call(c, p, timeout).catch(() => null));
+          result = await made;
+        } else {
+          const r = await this.batch([...steps, ...first], timeout);
+          if (!r.results.length) throw new Error(r.failed?.error || 'The CAD engine refused this.');
+          done = Math.min(steps.length, r.results.length);
+          result = r.results[done - 1];
+          if (done < steps.length) failed = r.failed;
+          looks = r.results.slice(steps.length);
+        }
+        const now = whole ? await looks[0] : null;
+        this.trail.move(before, now, travels);
+        const more = later.length && now && !failed ? this.rest(later, { known, before, now, travels, step: steps[0], result }) : [];
+        const [firstly, lastly] = await Promise.all([Promise.all(looks), more]);
+        for (const [i, a] of firstly.entries()) answers.set(first[i], a);
+        for (const [q, a] of lastly) answers.set(q, a);
         // Asked for everything but the parameters: they are the same as before.
-        const listed = also[0] === WHOLE && also.some(([c]) => c === 'sketch.inspect') && !also.some(([c]) => c === 'parameters.list') ? this.memo.get(PARAMETERS) : null;
-        if (this.writing === 1) setAnswers(this, also, r.results.slice(steps.length), listed);
-        else this.memo.clear();
+        if (whole && also.some(([c]) => c === 'sketch.inspect') && !also.some(([c]) => c === 'parameters.list') && known.get(PARAMETERS)) answers.set(['parameters.list', {}], known.get(PARAMETERS));
       } else {
         result = await this.call(...steps[0], timeout);
-        this.memo.clear();
+        this.trail.forget();
       }
+      this.memo = new Map();
+      if (this.writing === 1) for (const [q, a] of answers) this.keep(q, a);
+      else this.trail.forget();
       this.revision++;
       for (const [id, params] of steps.slice(0, done)) {
         if (/^(doc\.open|file\.new)$/.test(id)) this.loaded = loaded(params?.path);
@@ -309,12 +392,40 @@ export class SolidCraftBridge {
       return result;
     } catch (e) {
       // What did not work may still have finished an open sketch.
-      this.memo.clear();
+      this.memo = new Map();
+      this.trail.forget();
       if (!told) twin?.after(0);
       throw e;
     } finally {
       this.writing--;
     }
+  }
+
+  /** Answers to the questions that waited for the design: from an earlier time it was like this, put together from those before, or asked. */
+  async rest(questions, { known, before, now, travels, step, result }) {
+    const have = new Map();
+    let some = null;
+    if (travels) for (const [k, a] of this.trail.recall(now)) have.set(k, a);
+    else {
+      const changed = changedIn(before, now);
+      const makers = makersAfter(known.get(keyOf(MAKERS)), before, now, changed, /^(solid|surface|sheet)\./.test(step[0]) ? result : null);
+      if (makers) have.set(keyOf(MAKERS), makers);
+      const named = [step[1]?.feature, step[1]?.sketch, before.active_sketch, now.active_sketch, result?.feature, ...(step[1]?.features || [])].map((f) => now.timeline.find((t) => t.id === f || t.name === f)?.id);
+      const ids = [...new Set([...changed.keys(), ...named])].filter((id) => id != null);
+      if (ids.length < now.timeline.length / 2 && !renamedParts(before, now, changed)) some = ids;
+    }
+    const open = questions.filter((q) => !have.has(keyOf(q)));
+    const asked = await this.read(open.map((q) => (some && keyOf(q) === keyOf(FEATURES) ? ['timeline.inspect', { features: some }] : q)));
+    for (const [i, q] of open.entries()) {
+      let answer = asked[i];
+      if (some && answer && keyOf(q) === keyOf(FEATURES)) {
+        const all = new Map([...known.get(keyOf(FEATURES)).features, ...answer.features].map((f) => [f.id, f]));
+        const features = now.timeline.map((t) => all.get(t.id));
+        answer = features.every(Boolean) ? { ...answer, features } : (await this.read([FEATURES]))[0];
+      }
+      have.set(keyOf(q), answer);
+    }
+    return questions.map((q) => [q, have.get(keyOf(q)) ?? null]);
   }
 
   /**

@@ -69,11 +69,11 @@ const Toolbar: React.FC<Pick<ToolbarProps, 'onOpenMenu' | 'onSearch' | 'onCustom
     e.preventDefault();
     const layout = (l: string): MenuEntry => ({ label: layoutLabel(s, l), checked: s.layout === l, onClick: () => takeLayout(l) });
     onOpenMenu(e.clientX, e.clientY, [
-      arranging ? { label: 'Finish rearranging', onClick: () => setArranging(false) } : { label: 'Rearrange toolbar', onClick: () => setArranging(true) },
+      arranging ? { label: 'Done rearranging', onClick: () => setArranging(false) } : { label: 'Rearrange toolbar', onClick: () => setArranging(true) },
       {
         label: 'Restore to default',
         disabled: isStandard(s, bar),
-        onClick: () => window.confirm(`Restore the ${BARS.find((b) => b.id === bar)!.label} toolbar to its default?`) && setBar(bar, null),
+        onClick: () => window.confirm(`Restore the ${BARS.find((b) => b.id === bar)!.label} toolbar to its default layout?`) && setBar(bar, null),
       },
       { separator: true, label: '' },
       { label: 'Layout', menu: ['', ...s.layouts.map((l) => l.name)].map(layout) },
@@ -85,7 +85,7 @@ const Toolbar: React.FC<Pick<ToolbarProps, 'onOpenMenu' | 'onSearch' | 'onCustom
     return (
       <div className="ss-tools arranging" role="toolbar" aria-label={name} onContextMenu={menu}>
         <Arrange bar={bar} ids={barOf(s, bar)} onChange={(ids) => setBar(bar, ids)} />
-        <button type="button" className="search" title="Puts a divider at the end, to be dragged where it belongs" onClick={() => setBar(bar, [...barOf(s, bar), '|'])}>
+        <button type="button" className="search" title="Adds a divider to the end of the toolbar" onClick={() => setBar(bar, [...barOf(s, bar), '|'])}>
           Add divider
         </button>
         <button type="button" className="search" onClick={onCustomize}>

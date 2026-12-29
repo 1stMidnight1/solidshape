@@ -37,7 +37,7 @@ export const ToolbarSettings: React.FC<{ s: Settings; first: BarId }> = ({ s, fi
   const [own, menus] = [buttons.filter(fits), singles.filter(fits)];
   return (
     <>
-      <Line label="Layout" note={changed ? 'Has changes that are not saved in the layout.' : 'Holds all four toolbars.'}>
+      <Line label="Layout" note={changed ? 'This layout has unsaved changes.' : 'Applies to all four toolbars.'}>
         <select className="ss-input" aria-label="Layout" value={s.layout} onChange={(e) => takeLayout(e.target.value)}>
           {['', ...s.layouts.map((l) => l.name)].map((name) => (
             <option key={name} value={name}>
@@ -54,20 +54,20 @@ export const ToolbarSettings: React.FC<{ s: Settings; first: BarId }> = ({ s, fi
           </button>
         ))}
       </div>
-      <p className="lead">Drag tools and dividers to rearrange. The x hides a tool; it can still be found with Search tools and used by its shortcut.</p>
+      <p className="lead">Drag to rearrange. Hidden tools are still available from search and keyboard shortcuts.</p>
       <Arrange key={bar} bar={bar} ids={ids} onChange={(next) => setBar(bar, next)} />
       <div className="ss-arrange-more">
-        <button type="button" className="ss-secondary-btn" title="Puts a divider at the end, to be dragged where it belongs" onClick={() => setBar(bar, [...ids, '|'])}>
+        <button type="button" className="ss-secondary-btn" title="Adds a divider to the end of the toolbar" onClick={() => setBar(bar, [...ids, '|'])}>
           Add divider
         </button>
         <button type="button" className="ss-secondary-btn" disabled={isStandard(s, bar)} onClick={() => setBar(bar, null)}>
-          Restore this toolbar
+          Restore to default
         </button>
         <input type="search" className="ss-input" aria-label="Search tools" placeholder="Search tools" value={find} onChange={(e) => setFind(e.target.value)} />
       </div>
-      {rows('Tools', own)}
-      {rows('From the menus, as buttons of their own', menus)}
-      {own.length || menus.length ? null : <p className="lead">Nothing found.</p>}
+      {rows('Default tools', own)}
+      {rows('Individual tools', menus)}
+      {own.length || menus.length ? null : <p className="lead">No matching tools.</p>}
     </>
   );
 };
@@ -85,7 +85,7 @@ const SaveLayout: React.FC<{ s: Settings; changed: boolean }> = ({ s, changed })
   const other = name !== s.layout && s.layouts.some((l) => l.name === name);
   const idle = !name || reserved || (mine && name === s.layout && !changed);
   const save = () => !idle && saveLayout(name);
-  const note = reserved ? (text === null ? 'Change a toolbar, or type a name, to make a layout of your own.' : 'This name belongs to the layout solidshape comes with.') : other ? 'Replaces your layout of this name.' : mine ? 'Another name saves a copy.' : 'Saves a layout of your own.';
+  const note = reserved ? (text === null ? 'Edit a toolbar or enter a name to create a layout.' : 'This name is reserved.') : other ? 'Replaces your existing layout with this name.' : mine ? 'Enter a new name to save a copy.' : 'Saves as a new layout.';
   return (
     <Line label="Name" note={note}>
       <input type="text" className="ss-input" aria-label="Layout name" placeholder="My layout" maxLength={40} value={shown} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
@@ -99,7 +99,7 @@ const SaveLayout: React.FC<{ s: Settings; changed: boolean }> = ({ s, changed })
           onBlur={() => setSure(false)}
           onClick={() => (sure ? setSettings({ layouts: s.layouts.filter((l) => l.name !== s.layout), layout: '', bars: {} }) : setSure(true))}
         >
-          {sure ? 'Delete for good' : 'Delete'}
+          {sure ? 'Confirm delete' : 'Delete'}
         </button>
       ) : null}
     </Line>

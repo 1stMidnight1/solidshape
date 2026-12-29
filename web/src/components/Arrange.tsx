@@ -58,16 +58,16 @@ export const Arrange: React.FC<{ bar: BarId; ids: string[]; onChange: (ids: stri
       follow();
       const p = spot();
       const all = boxes();
-      all.delete(held);
-      let near: string | null = null;
-      let least = Infinity;
-      for (const [key, b] of all) {
-        const far = Math.abs(b.x - p.x) + 4 * Math.abs(b.y - p.y);
-        if (far < least) [near, least] = [key, far];
-      }
-      if (!near) return;
+      const half = all.get(held)!.el.offsetWidth / 2;
       const rest = now.current.filter((t) => t.key !== held);
-      const i = rest.findIndex((t) => t.key === near) + (p.x > all.get(near)!.x ? 1 : 0);
+      if (!rest.length) return;
+      const from = now.current.findIndex((t) => t.key === held);
+      const row = rest.map((t) => all.get(t.key)!.y).reduce((a, b) => (Math.abs(b - p.y) < Math.abs(a - p.y) ? b : a));
+      // Another tool gives way as soon as the edge of the held one is over its middle.
+      const i = rest.filter((t, k) => {
+        const b = all.get(t.key)!;
+        return Math.abs(b.y - row) > 2 ? b.y < row : b.x < p.x + (k < from ? -half : half);
+      }).length;
       const next = [...rest.slice(0, i), now.current.find((t) => t.key === held)!, ...rest.slice(i)];
       if (next.some((t, k) => t !== now.current[k])) setList(next);
     };

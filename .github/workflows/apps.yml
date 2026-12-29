@@ -63,6 +63,7 @@ jobs:
           - { on: ubuntu-latest, file: SolidShape-linux-amd64.deb }
           - { on: ubuntu-24.04-arm, file: SolidShape-linux-arm64.deb }
           - { on: ubuntu-latest, file: SolidShape-linux-x86_64.rpm, container: 'fedora:latest' }
+          - { on: ubuntu-24.04-arm, file: SolidShape-linux-aarch64.rpm, container: 'fedora:latest' }
     name: use ${{ matrix.file }} ${{ matrix.how }}
     runs-on: ${{ matrix.on }}
     container: ${{ matrix.container && fromJSON(format('{{"image":"{0}","options":"--privileged --shm-size=1g"}}', matrix.container)) || null }}

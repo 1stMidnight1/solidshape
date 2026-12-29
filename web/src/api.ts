@@ -364,8 +364,12 @@ export function connectWebSocket(
     ws.onerror = () => onStatus(false);
   };
 
+  // A browser may keep a page that was left, for the way back, and the host would take its user to be here still.
+  const left = () => ws?.close();
+  window.addEventListener('pagehide', left);
   connect();
   return () => {
+    window.removeEventListener('pagehide', left);
     closed = true;
     deliver = null;
     if (timer) window.clearTimeout(timer);

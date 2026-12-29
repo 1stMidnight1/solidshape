@@ -849,8 +849,8 @@ export const App: React.FC = () => {
     resetDialogs();
     api.createTab(type).then((r) => setState(r.state)).catch(fail);
   };
-  const importTab = () => {
-    void chooseFiles(SHAPE_FILES)
+  const importTab = (dropped?: File) => {
+    void (dropped ? Promise.resolve(dropped) : chooseFiles(SHAPE_FILES))
       .then(async (file) => {
         if (!file) return;
         resetDialogs();
@@ -861,6 +861,28 @@ export const App: React.FC = () => {
       })
       .catch(fail);
   };
+  // A file dropped on the window becomes a tab like an imported one; the browser would open or download it.
+  const dropFile = useRef<(file: File) => void>(() => {});
+  dropFile.current = (file) => {
+    if (state.doc.viewing) return notify(READ_ONLY, true);
+    if (!SHAPE_FILES.split(',').some((e) => file.name.toLowerCase().endsWith(e))) return notify('Only STEP, STL, 3MF and OBJ files can be imported into a document.', true);
+    importTab(file);
+  };
+  useEffect(() => {
+    const over = (e: DragEvent) => e.dataTransfer?.types.includes('Files') && e.preventDefault();
+    const drop = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes('Files') || e.defaultPrevented) return;
+      e.preventDefault();
+      const [file] = e.dataTransfer.files;
+      if (file) dropFile.current(file);
+    };
+    window.addEventListener('dragover', over);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('drop', drop);
+    };
+  }, []);
   const openSettings = (tab?: SettingsTab) => setPopup({ kind: 'settings', x: 0, y: 0, tab });
   const duplicate = () =>
     library.duplicate(docId()!).then((r) => {
@@ -2213,7 +2235,7 @@ export const App: React.FC = () => {
               resetDialogs();
               api.duplicateTab(id).then((r) => setState(r.state)).catch(fail);
             }}
-            onImport={importTab}
+            onImport={() => importTab()}
             onMaterials={() => act.material([])}
             onDraw={(key) => setDrawingOf({ key })}
             onOpenMenu={openMenu}

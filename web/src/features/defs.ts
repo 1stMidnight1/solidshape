@@ -201,6 +201,41 @@ export function sources({ tabs, activeTabId }: AppState) {
   return tabs.filter((t) => t.key !== here && (t.type === 'part-studio' || t.type === 'assembly') && !uses(t));
 }
 
+/**
+ * SolidCraft takes the regions of one sketch, or the faces in one plane of a part, at a time. Picks from several of them
+ * become more steps of the same feature, all along the first one's normal.
+ */
+const parted = (build: FeatureDef['build']): FeatureDef['build'] => (v, s, c) => {
+  const groups = new Map<string, SelectionItem[]>();
+  for (const x of s.profiles || []) {
+    const n = x.kind === 'face' && x.normal;
+    const key = n ? `${x.body} ${n.map((q) => q.toFixed(4))} ${dot(n, x.point!).toFixed(3)}` : String(x.sketch ?? x.body);
+    groups.set(key, [...(groups.get(key) || []), x]);
+  }
+  if (groups.size < 2) return build(v, s, c);
+  let front: Vec3 | null = null;
+  const made: Build[] = [];
+  for (const profiles of groups.values()) {
+    const p = v.body === 'solid' ? profile(profiles, c) : wallCurves(profiles, c);
+    if (!p || typeof p === 'string') return p;
+    const more: Values = front && !v.dir ? { ...v, dir: true, start: signed(v.start ?? '0 mm', dot(front, p.normal) < 0) } : v;
+    const b = build(more, front && !v.dir ? { ...s, profiles, way: [{ ...profiles[0], dir: front }] } : { ...s, profiles }, c);
+    if (!b || typeof b === 'string') return b;
+    if (front) delete b.params.body_name;
+    front ??= p.normal;
+    made.push(b);
+  }
+  const last = made.pop()!;
+  return {
+    ...made[0],
+    command: last.command,
+    params: last.params,
+    op: v.op === 'new' ? 'new' : 'modify',
+    before: [...made.flatMap((b) => [...(b.before || []), { command: b.command, params: b.params }]), ...(last.before || [])],
+    consumes: [...new Set([...made, last].flatMap((b) => b.consumes))],
+  };
+};
+
 export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   extrude: {
     title: 'Extrude',
@@ -247,7 +282,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
           ]),
       ...scope(v),
     ],
-    build: (v, s, c) => {
+    build: parted((v, s, c) => {
       const p = v.body === 'solid' ? profile(s.profiles, c) : wallCurves(s.profiles, c);
       if (!p || typeof p === 'string') return p;
       const params: Record<string, any> = { ...p.params };
@@ -322,7 +357,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         flip: 'flip',
         consumes: p.consumes,
       };
-    },
+    }),
   },
 
   revolve: {
@@ -353,7 +388,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
           ] as Field[])),
       ...scope(v),
     ],
-    build: (v, s, c) => {
+    build: parted((v, s, c) => {
       const p = v.body === 'solid' ? profile(s.profiles, c) : wallCurves(s.profiles, c);
       if (!p || typeof p === 'string') return p;
       if (!s.axis?.length) return null;
@@ -362,7 +397,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       if (!v.full && v.type === 'two') params.angle2 = v.angle2;
       if (v.body !== 'solid') return walls(v, s, c, 'surface.revolve', params, { flip: 'flip', consumes: p.consumes });
       return { command: 'solid.revolve', params: { ...params, ...operation(v, s, c) }, op: opOf(v), flip: 'flip', consumes: p.consumes };
-    },
+    }),
   },
 
   sweep: {

@@ -738,6 +738,8 @@ async function bringOthers() {
   }
 }
 
+/** A state of the file that could not be read; it may only be half written. */
+let unreadable = null;
 /** Whether the file is no longer what was read or written here last. The windows then ask what should count. */
 async function lookOutside() {
   if (metaState.outside) return true;
@@ -749,10 +751,20 @@ async function lookOutside() {
     if (now) {
       Object.assign(metaState, { currentFilePath: now, displayName: nameOf(now), fileTime: stampOf(now) });
       tellCommon(true);
-    }
+    } else metaState.tabs[0].unsaved = true;
     return false;
   }
-  metaState.outside = 'changed';
+  let whole = true;
+  try {
+    readZip(metaState.currentFilePath);
+  } catch {
+    whole = false;
+    if (unreadable !== stamp) {
+      unreadable = stamp;
+      return true;
+    }
+  }
+  metaState.outside = whole ? 'changed' : 'damaged';
   tellCommon(true);
   return true;
 }
@@ -3774,7 +3786,7 @@ async function writeView() {
 let watching = null;
 const watchFile = () => {
   watching = setInterval(() => {
-    if ([...seats.values()].some((s) => s.sockets.size) && !metaState.outside && stampOf(metaState.currentFilePath) !== metaState.fileTime) void apart(lead(), () => withDocument(() => at(lead(), lookOutside))).catch(() => {});
+    if ([...seats.values()].some((s) => s.sockets.size) && !metaState.outside && stampOf(metaState.currentFilePath) !== metaState.fileTime) void apart(lead(), () => withDocument(() => at(lead(), async () => !(await lookOutside()) && autoSave()))).catch(() => {});
   }, 2500);
   watching.unref();
 };

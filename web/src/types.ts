@@ -458,7 +458,7 @@ export interface Accept {
   straight?: boolean;
   /** Only things with an axis: straight or circular edges, cylindrical faces, sketch lines. */
   axial?: boolean;
-  /** Of those, only round ones. */
+  /** Only round edges, and cylinders and cones of the faces. */
   round?: boolean;
   /** Sketch curves must lie in the plane of their sketch. */
   flat?: boolean;

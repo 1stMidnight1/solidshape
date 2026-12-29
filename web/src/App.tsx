@@ -67,6 +67,7 @@ import { CameraRig, VIEWS, toThree, uprightView, type StandardView } from './vie
 import { SketchTools, brings } from './viewer/SketchTools';
 import { Basis, DEFAULT_FRAMES, frameNormal, isDrawn, setLength, sketchFrame } from './viewer/sketchGeom';
 import { NO_CUT, type Cut, type SceneTheme } from './viewer/scene';
+import { readable } from './wording';
 
 const EMPTY: AppState = {
   seq: 0,
@@ -107,12 +108,6 @@ const SHAPE_FILES = '.step,.stp,.stl,.3mf,.obj';
 const PLANE_BOX: Accept = { kinds: ['plane', 'face'], planar: true };
 const same = (a: SelectionItem, b: SelectionItem) => a.kind === b.kind && a.id === b.id;
 
-/** Engine messages, without its internal constraint names. */
-const readable = (e: unknown) => {
-  const text = (e instanceof Error ? e.message : String(e)).replace(/\s*\(conflicts with [^)]*\)/, '').trim();
-  const full = text.charAt(0).toUpperCase() + text.slice(1);
-  return /[.!?]$/.test(full) ? full : `${full}.`;
-};
 const versionOf = (s: AppState) => `${s.activeTabId}:${s.doc.revision}`;
 
 /** Tools of a sketch that a key or the search can start. */
@@ -849,8 +844,8 @@ export const App: React.FC = () => {
     resetDialogs();
     api.createTab(type).then((r) => setState(r.state)).catch(fail);
   };
-  const importTab = () => {
-    void chooseFiles(SHAPE_FILES)
+  const importTab = (dropped?: File) => {
+    void (dropped ? Promise.resolve(dropped) : chooseFiles(SHAPE_FILES))
       .then(async (file) => {
         if (!file) return;
         resetDialogs();
@@ -861,6 +856,28 @@ export const App: React.FC = () => {
       })
       .catch(fail);
   };
+  // A file dropped on the window becomes a tab like an imported one; the browser would open or download it.
+  const dropFile = useRef<(file: File) => void>(() => {});
+  dropFile.current = (file) => {
+    if (state.doc.viewing) return notify(READ_ONLY, true);
+    if (!SHAPE_FILES.split(',').some((e) => file.name.toLowerCase().endsWith(e))) return notify('Only STEP, STL, 3MF and OBJ files can be imported into a document.', true);
+    importTab(file);
+  };
+  useEffect(() => {
+    const over = (e: DragEvent) => e.dataTransfer?.types.includes('Files') && e.preventDefault();
+    const drop = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes('Files') || e.defaultPrevented) return;
+      e.preventDefault();
+      const [file] = e.dataTransfer.files;
+      if (file) dropFile.current(file);
+    };
+    window.addEventListener('dragover', over);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('drop', drop);
+    };
+  }, []);
   const openSettings = (tab?: SettingsTab) => setPopup({ kind: 'settings', x: 0, y: 0, tab });
   const duplicate = () =>
     library.duplicate(docId()!).then((r) => {
@@ -2213,7 +2230,7 @@ export const App: React.FC = () => {
               resetDialogs();
               api.duplicateTab(id).then((r) => setState(r.state)).catch(fail);
             }}
-            onImport={importTab}
+            onImport={() => importTab()}
             onMaterials={() => act.material([])}
             onDraw={(key) => setDrawingOf({ key })}
             onOpenMenu={openMenu}

@@ -1,3 +1,4 @@
+import { readable } from '../wording';
 import React, { useRef, useState } from 'react';
 import { steady } from '../steady';
 import { Icon } from '../icons';
@@ -173,7 +174,7 @@ const AssemblyPanelView: React.FC<AssemblyPanelProps> = (p) => {
       <div
         key={j.id}
         className={`row sub ${active ? 'active' : chosen(jointItem(j)) ? 'selected' : ''} ${j.suppressed ? 'suppressed' : ''} ${j.error || (active && p.active!.invalid) ? 'error' : ''}`}
-        title={j.error ?? `${j.name}: ${names.get(j.a) ?? 'the assembly'} and ${names.get(j.b) ?? 'the assembly'}`}
+        title={j.error ? readable(j.error) : `${j.name}: ${names.get(j.a) ?? 'the assembly'} and ${names.get(j.b) ?? 'the assembly'}`}
         onPointerEnter={() => p.onHover(null)}
         onClick={() => p.onSelect([jointItem(j)])}
         onDoubleClick={() => p.onEditJoint(j)}

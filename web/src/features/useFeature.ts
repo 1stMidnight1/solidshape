@@ -6,6 +6,7 @@ import { bodyModel, ownerFeature } from '../viewer/bodyModel';
 import { asNow, followAll, signature } from './follow';
 import { FEATURES, allFields, holeSize, hostBody, requiredBoxes, type Build, type Ctx, type Field, type Sels, type Values } from './defs';
 import { bodyItem } from '../viewer/bodyModel';
+import { turned } from '../viewer/pick';
 import { startIn } from './common';
 
 export interface Session {
@@ -57,6 +58,7 @@ export function accepts(f: Extract<Field, { t: 'box' }>, s: SelectionItem): bool
   if (s.kind === 'face') {
     if (a.planar && s.surfaceType !== 'plane') return false;
     if (a.axial && !s.axis) return false;
+    if (a.round && !turned(s.surfaceType)) return false;
   }
   if ((s.kind === 'edge' || s.kind === 'sketchCurve') && a.straight && !s.dir) return false;
   if (s.kind === 'edge' && a.round && !s.axis) return false;

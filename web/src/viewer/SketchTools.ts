@@ -1688,9 +1688,11 @@ export class SketchTools {
     if (done) this.held = null;
     this.emit();
   }
-  /** A handle was let go without moving it. */
-  letGo() {
+  /** A handle was clicked without moving it: the click is for the curve below it. */
+  letGo(x: number, y: number) {
     this.held = null;
+    const hit = this.curveAt(x, y);
+    if (hit) this.pickShift(hit.c);
     this.emit();
   }
   /** The number belonging to a handle, until something else is done. */

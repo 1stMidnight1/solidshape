@@ -342,30 +342,12 @@ export class SolidCraftBridge {
   async inspect() {
     return { ...(await this.execute(...WHOLE)), revision: this.revision };
   }
-  /** Name -> size, area and so on of these parts. */
-  async measure(names) {
-    if (!names.length) return new Map();
-    const r = await this.execute('inspect.measure', { bodies: names });
-    return new Map((r?.bodies || []).map((b) => [b.name, b]));
-  }
-
   async describeCommand(commandId) {
     return this.execute('engine.describe', { command: commandId });
   }
 
   async listCommands(query = '') {
     return this.callTool('find_commands', { query, limit: 25 });
-  }
-
-  /** Mesh, faces, edges and sizes of parts, in one message. `large` gives the mesh of one the engine finds too big to hand over directly. */
-  async readBodies(names, large) {
-    const all = await this.ask(names.flatMap((body) => [['inspect.measure', { bodies: [body] }], ['model.mesh', { body }], ['model.faces', { body }], ['model.edges', { body }]]));
-    return Promise.all(
-      names.map(async (name, i) => {
-        const [size, mesh, faces, edges] = all.slice(4 * i);
-        return { name, size: size?.bodies?.[0] ?? {}, mesh: mesh ?? (await large(this, name)), faces: faces?.faces || [], edges: edges?.edges || [] };
-      })
-    );
   }
 
   async close() {

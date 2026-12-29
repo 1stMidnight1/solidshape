@@ -14,7 +14,7 @@ import { ENGINE, PARAMETERS, SOLVER, WHOLE, findSolidCraftCli } from './solidcra
 import { readImages, readWires } from './images.mjs';
 import { STUDIOS_KEY as STUDIOS_METADATA_KEY, gist, readOwn, readZip, solvedBy, writeWhole, writeWithDrawings, writeWithOwn } from './scfile.mjs';
 import { Shape, encode, findRough, findShape, forgetBrowser, keepRough, keepShape, marksOf, nextId, recallFile, renumber, rememberFile, shapesBy } from './cache.mjs';
-import { classifyBodyGeometry, guessGeometry, readStl, unplace } from './geometry.mjs';
+import { classifyBodyGeometry, guessGeometry, readStl, sizeOfMesh, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
 import { Desk, apart, at, desk, desks, later, thisDesk, withDocument, hasDocument, inside } from './desks.mjs';
 import { drawingOf, holdAt, measure, openDrawing, pickLine } from './drawing.mjs';
@@ -1755,6 +1755,23 @@ async function readMeshes(br, names) {
 
 /** Milliseconds for a face, roughly. */
 const QUESTIONS = [['model.faces', 1], ['model.edges', 1.5], ['inspect.measure', 1]];
+/** Parts with more faces than this get their size from the triangles: the engine can take minutes for an exact volume. */
+const MANY_FACES = 500;
+/** What the engine says of the size of parts, given how many faces each has. A surface has no volume. */
+async function sizesOf(br, names, counts) {
+  const large = names.filter((_, i) => counts[i] > MANY_FACES);
+  const small = names.filter((n) => !large.includes(n));
+  const sizes = new Map((await br.ask(small.map((n) => ['inspect.measure', { bodies: [n] }]))).map((r, i) => [small[i], r?.bodies?.[0] ?? {}]));
+  for (const [i, m] of (large.length ? await readMeshes(br, large) : []).entries()) {
+    const { closed, volume_mm3, ...size } = m ? sizeOfMesh(m.positions, m.triangles) : {};
+    sizes.set(large[i], { ...size, ...(isSolid(large[i], closed) && { volume_mm3 }) });
+  }
+  return sizes;
+}
+/** Name -> size of parts that were not read yet. */
+const countAndSize = async (br, names) => sizesOf(br, names, (await br.ask(names.map((body) => ['model.faces', { body }]))).map((r) => r?.faces.length ?? 0));
+/** A large mesh may have tiny gaps, which make no surface of a part. */
+const isSolid = (name, closed) => closed || (desk.volumes.has(name) ? desk.volumes.get(name) != null : desk.tooLarge.has(name) && !/^Surface/.test(name));
 const readingTime = (name) => 5 + 3.5 * (desk.faceCount.get(name) ?? 0);
 
 /**
@@ -1763,7 +1780,7 @@ const readingTime = (name) => 5 + 3.5 * (desk.faceCount.get(name) ?? 0);
  * one while the two are in step, so that the next change does not wait at all.
  */
 async function readInSteps(br, names, valid) {
-  const left = names.flatMap((name) => QUESTIONS.map(([command, each]) => ({ ms: each * (desk.faceCount.get(name) ?? 5), question: [command, command === 'inspect.measure' ? { bodies: [name] } : { body: name }] })));
+  const left = names.flatMap((name) => QUESTIONS.filter(([command]) => command !== 'inspect.measure' || !(desk.faceCount.get(name) > MANY_FACES)).map(([command, each]) => ({ ms: each * (desk.faceCount.get(name) ?? 5), question: [command, command === 'inspect.measure' ? { bodies: [name] } : { body: name }] })));
   // Taking a preview away and putting it back for a step takes time too, and is only worth it for as much reading.
   let room = 40;
   while (left.length) {
@@ -1830,9 +1847,14 @@ async function refine() {
 
 /** Reads parts: { name, key, threads } each. Those with a key are remembered under it. */
 async function readShapes(br, list) {
-  await readMeshes(br, list.map((b) => b.name));
-  const read = await br.readBodies(list.map((b) => b.name), largeMesh);
-  return read.map(({ name, size, mesh, faces, edges }, i) => {
+  const names = list.map((b) => b.name);
+  const meshes = await readMeshes(br, names);
+  const read = await br.ask(names.flatMap((body) => [['model.faces', { body }], ['model.edges', { body }]]));
+  const faceLists = names.map((_, i) => read[2 * i]?.faces || []);
+  const sizes = await sizesOf(br, names, faceLists.map((f) => f.length));
+  return names.map((name, i) => {
+    let [mesh, faces, edges] = [meshes[i], faceLists[i], read[2 * i + 1]?.edges || []];
+    const size = sizes.get(name);
     let shape = NO_SHAPE;
     const { home } = list[i];
     if (home) {
@@ -1862,9 +1884,7 @@ async function readQuickly(br, list) {
       let { positions = [], triangles = [] } = meshes[i] ?? {};
       if (home && desk.tooLarge.has(name)) positions = positions.map((p) => unplace(home, p));
       const { faces, triFaceIds, sides, volume, closed } = guessGeometry(positions, triangles);
-      // A large mesh may have tiny gaps, which make no surface of a part.
-      const solid = closed || (desk.volumes.has(name) ? desk.volumes.get(name) != null : desk.tooLarge.has(name) && !/^Surface/.test(name));
-      return { name, volumeMm3: solid ? volume : null, areaMm2: null, bounds: null, shape: new Shape({ faces, edges: [], threads }, { positions, triangles, triFaceIds, sides, lines: [] }) };
+      return { name, volumeMm3: isSolid(name, closed) ? volume : null, areaMm2: null, bounds: null, shape: new Shape({ faces, edges: [], threads }, { positions, triangles, triFaceIds, sides, lines: [] }) };
     })
   );
 }
@@ -2593,10 +2613,10 @@ async function nameParts(id, had, remade = []) {
   const now = (await desk.bridge.inspect()).bodies || [];
   const used = new Set(now.map((b) => b.name));
   if (!now.some((b) => remade.includes(b.name) || !had.includes(b.name))) return;
-  const sizes = new Map([...(await desk.bridge.measure(now.map((b) => b.name).filter((n) => remade.includes(n) || !had.includes(n))))].map(([n, m]) => [n, m.volume_mm3]));
+  const sizes = await countAndSize(desk.bridge, now.map((b) => b.name).filter((n) => remade.includes(n) || !had.includes(n)));
   const steps = [];
   for (const b of now) {
-    const kind = sizes.get(b.name) ? 'Part' : 'Surface';
+    const kind = sizes.get(b.name)?.volume_mm3 ? 'Part' : 'Surface';
     const plain = b.name.match(/^(Part|Surface) \d+$/)?.[1];
     if (remade.includes(b.name) ? !plain || plain === kind : had.includes(b.name) || plain) continue;
     let n = 1;
@@ -3428,7 +3448,7 @@ async function answer(req, res, url, pathname, person) {
               try {
                 await desk.copy.execute('doc.open', { path: tab.filePath });
                 const names = ((await desk.copy.inspect()).bodies || []).map((b) => b.name);
-                tab.parts = names.length ? [...(await desk.copy.measure(names))].filter(([, m]) => m.volume_mm3).map(([n]) => n) : [];
+                tab.parts = names.length ? [...(await countAndSize(desk.copy, names))].filter(([, m]) => m.volume_mm3).map(([n]) => n) : [];
               } finally {
                 desk.twin.drop('it held another studio');
               }

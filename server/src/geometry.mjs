@@ -225,6 +225,26 @@ export function guessGeometry(positions, triangles) {
   return { faces, triFaceIds, sides: between, volume, closed };
 }
 
+/** Volume, area and box of a part from its triangles, named as the engine names them. */
+export function sizeOfMesh(positions, triangles) {
+  const alone = new Set();
+  const [min, max] = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+  let [volume, area] = [0, 0];
+  for (const t of triangles) {
+    const [p, q, r] = t.map((i) => positions[i]);
+    const c = cross(sub(q, p), sub(r, p));
+    area += Math.hypot(...c) / 2;
+    volume += dot(p, cross(q, r)) / 6;
+    for (let e = 0; e < 3; e++) {
+      const [a, b] = [t[e], t[(e + 1) % 3]];
+      const key = Math.min(a, b) * positions.length + Math.max(a, b);
+      if (!alone.delete(key)) alone.add(key);
+      for (let k = 0; k < 3; k++) (min[k] = Math.min(min[k], positions[a][k])), (max[k] = Math.max(max[k], positions[a][k]));
+    }
+  }
+  return { volume_mm3: volume, area_mm2: area, bbox: { min, max }, closed: triangles.length > 0 && !alone.size };
+}
+
 /**
  * Computes exact per-triangle face IDs and true B-rep boundary edge polylines.
  */

@@ -26,7 +26,7 @@ Desktop Compute Host (This Windows PC)
 2. **Theme Token Architecture**
    - All colors, borders, elevations, typography, and active/hover/error/preview states live in semantic CSS custom properties (e.g., `--ss-bg-canvas`, `--ss-bg-panel`, `--ss-bg-dialog`, `--ss-border`, `--ss-accent`, `--ss-selection-active`, `--ss-viewport-bg`, `--ss-preview-add`, `--ss-preview-remove`).
    - v1 ships with the dark theme matching the audited Onshape dark mode.
-   - `web/src/themes.ts` overrides those root variables. Most themes are made by `make()` from seven or eight colors (bars, panel, text, accent, fill, 3D view, part); it works out the rest and darkens or lightens a color until it can be read. A new theme is one line in `THEME_PRESETS`.
+   - `web/src/themes.ts` overrides those root variables. Most themes are made by `make()` from seven or eight colors (bars, panel, text, accent, fill, 3D view, part); it works out the rest and darkens or lightens a color until it can be read. A new theme is one line in `THEMES`.
 
 3. **Networking & Security**
    - Server binds only to loopback (and Tailscale as configured), never publicly.

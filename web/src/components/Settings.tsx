@@ -349,7 +349,7 @@ const ThemeList: React.FC<{ value: string; onPick: (id: string) => void }> = ({ 
         <div ref={list} role="listbox" aria-label="Theme" onMouseDown={(e) => e.preventDefault()}>
           {THEME_PRESETS.map((p, i) => (
             <React.Fragment key={p.id}>
-              {p.group !== THEME_PRESETS[i - 1]?.group ? <b>{p.group}</b> : null}
+              {!i || p.light !== THEME_PRESETS[i - 1].light ? <b>{p.light ? 'Light' : 'Dark'}</b> : null}
               <div
                 role="option"
                 aria-selected={p.id === value}

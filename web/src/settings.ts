@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { THEME_PRESETS, type OwnTheme, type ThemeChoice } from './themes';
+import { THEME_PRESETS, freeName, keptColors, savedId, type OwnTheme, type ThemeChoice, type ThemeColors } from './themes';
 import type { Look } from './types';
 
 /** What belongs to this browser. The keys are apart, in `keys.ts`: those are the same on every device. */
@@ -28,11 +28,8 @@ export interface Settings extends ThemeChoice, Look {
 export const DEFAULTS: Settings = {
   deviceName: '',
   newUnits: 'same',
-  theme: 'mint-dark',
-  accent: '',
-  viewColor: '',
-  partColor: '',
-  custom: null,
+  theme: THEME_PRESETS[0].id,
+  edited: {},
   saved: [],
   perspective: false,
   visualStyle: 'shadedEdges',
@@ -52,23 +49,23 @@ export const DEFAULTS: Settings = {
 
 const oneOf = (...list: string[]) => (v: unknown) => list.includes(v as string);
 const HEX = /^#[0-9a-f]{6}$/i;
-const color = (v: unknown) => v === '' || HEX.test(String(v));
+function themeColors(raw: unknown): ThemeColors | null {
+  const { bars, panel, text, accent, fill, view, part } = (raw ?? {}) as ThemeColors;
+  const whole = { bars, panel, text, accent, fill, view, part };
+  return Object.values(whole).every((c) => typeof c === 'string' && HEX.test(c)) ? whole : null;
+}
 /** A theme from storage or a file, if it is whole. */
 export function ownTheme(raw: unknown): OwnTheme | null {
-  const { name, colors } = (raw ?? {}) as Partial<OwnTheme>;
+  const { name, colors: some, base } = (raw ?? {}) as Partial<OwnTheme>;
+  const colors = themeColors(some);
   if (typeof name !== 'string' || !colors) return null;
-  const { bars, panel, text, accent, fill, view, part } = colors;
-  const whole = { bars, panel, text, accent, fill, view, part };
-  return Object.values(whole).every((c) => typeof c === 'string' && HEX.test(c)) ? { name: name.trim().slice(0, 40), colors: whole } : null;
+  return { name: name.trim().slice(0, 40), colors, ...(THEME_PRESETS.some((t) => t.id === base) ? { base } : {}) };
 }
 const speed = (v: unknown) => Number(v) >= 0.25 && Number(v) <= 3;
 const FITS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   newUnits: oneOf('same', 'mm', 'in'),
-  theme: (v) => v === 'custom' || String(v).startsWith('my:') || THEME_PRESETS.some((p) => p.id === v),
-  accent: color,
-  viewColor: color,
-  partColor: color,
-  custom: (v) => v === null || ownTheme(v) !== null,
+  theme: (v) => String(v).startsWith('my:') || THEME_PRESETS.some((p) => p.id === v),
+  edited: (v) => v !== null && Object.values(v as object).every(themeColors),
   saved: (v) => Array.isArray(v) && v.every((t) => ownTheme(t)?.name),
   visualStyle: oneOf('shadedEdges', 'shaded', 'unshaded', 'translucent'),
   tangentEdges: oneOf('visible', 'phantom', 'removed'),
@@ -78,11 +75,26 @@ const FITS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   zoomSpeed: speed,
   turnSpeed: speed,
 };
+/** Settings from when only one theme could be made, and three colors changed in the others. */
+function older(from: Record<string, unknown>) {
+  const { accent, viewColor: view, partColor: part } = from;
+  const custom = ownTheme(from.custom);
+  const saved = Array.isArray(from.saved) ? (from.saved as OwnTheme[]).filter((t) => ownTheme(t)?.name) : [];
+  if (custom) {
+    const name = freeName(custom.name || 'My theme', saved);
+    from.saved = [...saved, { ...custom, name }];
+    if (from.theme === 'custom') from.theme = savedId(name);
+  }
+  const colors = { ...(accent ? { accent, fill: accent } : {}), ...(view ? { view } : {}), ...(part ? { part } : {}) };
+  const id = String(from.theme);
+  if (Object.keys(colors).length && FITS.theme!(id)) from.edited = { [id]: { ...keptColors({ theme: id, edited: {}, saved }, id), ...colors } };
+}
 /** Keeps what can be used of something read from a file or an older version. */
 export function sane(raw: unknown): Settings {
   const from = { ...(raw && typeof raw === 'object' ? raw : {}) } as Record<string, unknown>;
   // What the first versions called this.
   if (from.visualStyle === 'wireframe') Object.assign(from, { visualStyle: 'unshaded', hiddenEdges: true });
+  if (!('edited' in from)) older(from);
   const good = (Object.keys(DEFAULTS) as Array<keyof Settings>).filter((k) => typeof from[k] === typeof DEFAULTS[k] && (FITS[k]?.(from[k]) ?? true));
   return { ...DEFAULTS, ...Object.fromEntries(good.map((k) => [k, from[k]])) };
 }

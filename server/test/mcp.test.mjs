@@ -99,6 +99,8 @@ test('builds a part from variables, a sketch and features', async () => {
   await use('undo');
   assert.ok(Math.abs((await volume()) - (60 * 40 - (4 - Math.PI) * 25 - Math.PI * 25) * 8) < 0.5);
   await assert.rejects(use('add_feature', { type: 'fillet', options: { radius: 5 } }), /Still needed: edges/);
+  await assert.rejects(use('create_drawing', { parts: ['Part 1'] }), /There is no “parts”\. There are: of, part,/);
+  await assert.rejects(use('create_sketch', { on: 'Top', steps: [{ op: 'circle', center: 'origin', size: 5 }] }), /There is no “size” in steps\[0\]/);
   // Others see who did it.
   s.turn(/\/d\/([\w-]+)/.exec(await use('open_document', { document: 'bracket' }))[1]);
   const by = async () => (await s.get('/api/history')).entries.flatMap((e) => e.by ?? []);

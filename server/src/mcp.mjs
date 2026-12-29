@@ -51,6 +51,25 @@ export function shapeOf(data, ext) {
   return w > 0 && h > 0 ? h / w : 1;
 }
 
+/** What was given under a name the tool does not have, which would else be left out without a word. */
+function strange(schema, x, where = '') {
+  if (!x || typeof x !== 'object') return null;
+  if (schema.anyOf) {
+    const found = schema.anyOf.filter((s) => s.type === (Array.isArray(x) ? 'array' : 'object')).map((s) => strange(s, x, where));
+    return found.length && found.every(Boolean) ? found[0] : null;
+  }
+  if (Array.isArray(x)) return schema.items ? x.map((y, i) => strange(schema.items, y, `${where}[${i}]`)).find(Boolean) ?? null : null;
+  if (!schema.properties) return null;
+  const known = Object.keys(schema.properties);
+  const at = where && ` in ${where}`;
+  for (const [k, y] of Object.entries(x)) {
+    if (!known.includes(k)) return `There is no “${k}”${at}. ${known.length ? `There are: ${known.join(', ')}.` : 'It takes nothing.'}`;
+    const more = strange(schema.properties[k], y, where ? `${where}.${k}` : k);
+    if (more) return more;
+  }
+  return null;
+}
+
 /** A document as an assistant has it open. */
 class Window {
   waiting = new Map();
@@ -206,8 +225,11 @@ export class Mcp {
       case 'tools/call': {
         const { name, arguments: args = {} } = params;
         const own = LIBRARY_TOOLS.some((t) => t.name === name);
-        if (!own && !TOOLS.some((t) => t.name === name)) throw wrong(-32602, `Unknown tool: ${name}`);
+        const tool = [...LIBRARY_TOOLS, ...TOOLS].find((t) => t.name === name);
+        if (!tool) throw wrong(-32602, `Unknown tool: ${name}`);
         if (!args || typeof args !== 'object') throw wrong(-32602, 'arguments must be an object');
+        const odd = strange(tool.inputSchema, args);
+        if (odd) return whole(said(odd));
         const chat = this.#chat(from);
         return whole(await (own ? OWN[name](new Library(this, from, chat), args) : this.#inDocument(name, args, from, chat)).catch(said));
       }

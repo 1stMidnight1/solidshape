@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { startServer } from './run.mjs';
+
+let s;
+before(async () => (s = await startServer()));
+after(() => s?.stop());
+
+const volume = (state) => state.bodies.reduce((v, b) => v + b.volumeMm3, 0);
+const near = (a, b, tolerance = 1e-3) => assert.ok(Math.abs(a - b) <= tolerance * Math.max(1, Math.abs(b)), `${a} is not ${b}`);
+
+async function plate(width = 40) {
+  await s.run('sketch.create', { plane: 'XY' });
+  await s.run('sketch.rectangle.two_point', { p0: [0, 0], p1: [width, 20] });
+  await s.run('sketch.finish');
+  return s.feature('solid.extrude', { distance: '5 mm', operation: 'new' }, { name: 'Extrude 1' });
+}
+
+test('models, edits and undoes', async () => {
+  await s.post('/api/file/new', { name: 'Bracket', units: 'mm' });
+  const made = await plate();
+  near(volume(made.state), 40 * 20 * 5);
+  const hole = await s.feature('solid.hole', { position: [10, 10, 5], diameter: '4 mm' }, { name: 'Hole 1' });
+  near(volume(hole.state), 4000 - Math.PI * 4 * 5);
+  const round = await s.feature('solid.fillet', { edges: [[0, 0, 2.5]], radius: '3 mm' }, { name: 'Fillet 1' });
+  assert.ok(volume(round.state) < volume(hole.state));
+  await s.run('edit.undo');
+  near(volume(await s.state()), volume(hole.state), 1e-9);
+  await s.run('edit.redo');
+  near(volume(await s.state()), volume(round.state), 1e-9);
+});
+
+test('previews without changing the document', async () => {
+  const was = await s.state();
+  const p = await s.post('/api/preview', { command: 'solid.box', params: { length: 10, width: 10, height: 10, corner: [100, 0, 0], operation: 'new' } });
+  assert.ok(p);
+  near(volume(await s.state()), volume(was), 1e-9);
+});
+
+test('a refused feature leaves the part alone', async () => {
+  const was = volume(await s.state());
+  await assert.rejects(s.feature('solid.fillet', { edges: [[20, 0, 5]], radius: '500 mm' }));
+  near(volume(await s.state()), was, 1e-9);
+});
+
+test('tabs keep their own parts', async () => {
+  const first = await s.state();
+  await s.post('/api/tabs/create', { type: 'part-studio' });
+  await s.feature('solid.cylinder', { diameter: 10, height: 10, operation: 'new' }, { name: 'Cylinder' });
+  near(volume(await s.state()), Math.PI * 25 * 10);
+  await s.post('/api/tabs/switch', { id: first.activeTabId });
+  near(volume(await s.state()), volume(first), 1e-9);
+  assert.equal((await s.state()).tabs.length, 2);
+});
+
+test('assemblies and drawings', async () => {
+  const part = (await s.state()).tabs[0];
+  const a = await s.post('/api/tabs/create', { type: 'assembly', name: 'Assembly 1' });
+  assert.equal(a.state.tabs.find((t) => t.id === a.state.activeTabId).type, 'assembly');
+  const put = await s.post('/api/assembly/insert', { studio: part.key });
+  assert.equal(put.state.assembly.instances.length, 1);
+  assert.equal((await s.post('/api/assembly/insert', { occurrence: put.state.assembly.instances[0].id })).state.assembly.instances.length, 2);
+  const d = await s.post('/api/drawing/create', { source: part.key });
+  assert.ok(d.state.drawing);
+});
+
+test('saves, opens and exports', async () => {
+  const file = path.join(s.projects, 'Bracket.sc');
+  const tabs = (await s.state()).tabs.map((t) => t.name);
+  await s.post('/api/tabs/switch', { id: (await s.state()).tabs[0].id });
+  const was = volume(await s.state());
+  await s.post('/api/file/save', { path: file });
+  assert.ok(fs.existsSync(file));
+  await s.post('/api/file/new', { name: 'Other' });
+  assert.equal((await s.state()).bodies.length, 0);
+  const back = await s.post('/api/file/open', { path: file });
+  near(volume(back.state), was, 1e-9);
+  assert.deepEqual(back.state.tabs.map((t) => t.name), tabs);
+  await s.post('/api/file/export', { format: 'step', name: 'Bracket', bodies: [], folder: s.projects, quality: 'medium', unit: 'mm' });
+  assert.ok(fs.existsSync(path.join(s.projects, 'Bracket.step')));
+});
+
+test('the history brings an earlier state back', async () => {
+  const was = volume(await s.state());
+  await new Promise((r) => setTimeout(r, 1500));
+  const before = (await s.get('/api/history')).entries.at(-1).id;
+  await s.feature('solid.box', { length: 5, width: 5, height: 5, corner: [200, 0, 0], operation: 'new' }, { name: 'Box' });
+  near(volume(await s.state()), was + 125, 1e-6);
+  await new Promise((r) => setTimeout(r, 1500));
+  const back = await s.post('/api/history/restore', { id: before });
+  near(volume(back.state), was, 1e-6);
+});
+
+test('refuses damaged files and keeps what is open', async () => {
+  const was = await s.state();
+  const bad = path.join(s.projects, 'Damaged.sc');
+  fs.writeFileSync(bad, 'this is no design');
+  await assert.rejects(s.post('/api/file/open', { path: bad }));
+  const now = await s.state();
+  assert.equal(now.doc.name, was.doc.name);
+  near(volume(now), volume(was), 1e-9);
+});
+
+test('opens STEP files as new documents', async () => {
+  const r = await s.post('/api/file/open', { path: path.join(s.projects, 'Bracket.step') });
+  assert.ok(r.state.bodies.length >= 1);
+});

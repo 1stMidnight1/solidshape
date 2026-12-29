@@ -1,6 +1,6 @@
 # Onshape tools and the SolidCraft commands behind them
 
-Every tool of Onshape's Part Studio, what SolidShape runs for it, and what SolidCraft 0.75.0 cannot do.
+Every tool of Onshape's Part Studio, what SolidShape runs for it, and what SolidCraft 0.76.0 cannot do.
 Greyed-out entries stay visible in the menus and say why in their tooltip; [greyed-out-options.md](greyed-out-options.md) lists them all.
 
 ## Part tools
@@ -90,7 +90,7 @@ others) are worked out again when something earlier in the list changes.
 | Sheets, title block, projection | `drawing.sheet.add`, `drawing.sheet.set`, `drawing.set` |
 | Export | `drawing.export` |
 
-## Not possible with SolidCraft 0.75.0
+## Not possible with SolidCraft 0.76.0
 
 1. Custom features (FeatureScript); SolidCraft has its own scripts and plugins instead
 2. DWG files (DXF and SVG work)

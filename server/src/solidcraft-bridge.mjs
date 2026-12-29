@@ -16,9 +16,12 @@ export const PARAMETERS = 'parameters.list{}';
 /** The question about the whole design. */
 export const WHOLE = ['document.inspect', { measure: false }];
 
+/** The engine every host runs. Shapes one version saved are worked out again by another. */
+export const ENGINE = '0.76.0';
+
 const DEFAULT_CLI_CANDIDATES = [
   process.env.SOLIDCRAFT_CLI,
-  path.resolve(import.meta.dirname, '../../bin/solidcraft-cli-0.75.0-windows-x64/solidcraft-cli.exe'),
+  path.resolve(import.meta.dirname, `../../bin/solidcraft-cli-${ENGINE}-windows-x64/solidcraft-cli.exe`),
   path.resolve(import.meta.dirname, '../../bin/solidcraft-cli.exe'),
   path.resolve(import.meta.dirname, '../../bin/solidcraft-cli'),
 ].filter(Boolean);

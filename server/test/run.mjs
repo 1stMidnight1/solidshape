@@ -1,0 +1,54 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+
+const freePort = () => new Promise((done) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
+
+/** Starts a server of its own with empty folders, away from the user's documents. */
+export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-test-')), env = {} } = {}) {
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const projects = path.join(dir, 'projects');
+  const proc = spawn(process.execPath, ['src/server.mjs'], {
+    cwd: path.resolve(import.meta.dirname, '..'),
+    env: { ...process.env, PORT: String(port), SOLIDSHAPE_PROJECTS_DIR: projects, SOLIDSHAPE_HISTORY_DIR: path.join(dir, 'history'), ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let log = '';
+  for (const s of [proc.stdout, proc.stderr]) s.on('data', (d) => (log = (log + d).slice(-20000)));
+  for (let i = 0; ; i++) {
+    if (await fetch(`${base}/api/health`).then((r) => r.ok, () => false)) break;
+    if (i > 200 || proc.exitCode != null) throw new Error(`The server did not start:\n${log}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const send = async (method, url, body) => {
+    const r = await fetch(base + url, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+    const text = await r.text();
+    let json;
+    try { json = JSON.parse(text); } catch { json = { text }; }
+    if (!r.ok) throw Object.assign(new Error(json.error || text), { status: r.status, body: json });
+    // Large fields come once and are named by number, see `encode` in cache.mjs.
+    const state = json.state ?? (json.tabs ? json : null);
+    if (json.shapes && state) for (const [k, v] of Object.entries(state)) if (typeof v === 'number' && json.shapes[v] !== undefined && k !== 'seq') state[k] = json.shapes[v];
+    return json;
+  };
+  return {
+    base, dir, projects, log: () => log,
+    get: (url) => send('GET', url),
+    post: (url, body = {}) => send('POST', url, body),
+    run: (command, params = {}) => send('POST', '/api/execute', { command, params }),
+    state: () => send('GET', '/api/state'),
+    /** What a dialog sends when it is accepted. */
+    feature: (command, params, more = {}) => send('POST', '/api/feature/commit', { command, params, name: more.name ?? command, ui: { values: {}, picks: {} }, consumes: [], editing: null, ...more }),
+    async stop({ keep = false } = {}) {
+      const gone = new Promise((r) => proc.once('exit', r));
+      if (process.platform === 'win32') spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+      else proc.kill();
+      await gone;
+      await new Promise((r) => setTimeout(r, 300));
+      if (!keep) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    },
+  };
+}

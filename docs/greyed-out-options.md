@@ -1,6 +1,6 @@
 # Greyed-out options
 
-Every option and tool that is greyed out in SolidShape, checked against SolidCraft 0.75.0.
+Every option and tool that is greyed out in SolidShape, checked against SolidCraft 0.76.0.
 
 - [Questions](#questions): SolidCraft can do it, or something close, but not the way Onshape does. Each needs a decision.
 - [Automatic](#automatic): SolidCraft always does it, so there is nothing to switch.

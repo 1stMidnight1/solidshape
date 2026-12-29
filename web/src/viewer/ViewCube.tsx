@@ -2,24 +2,25 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { steady } from '../steady';
 import * as THREE from 'three';
 import { keyOf } from '../keys';
-import type { MenuEntry, Vec3, VisualStyle } from '../types';
+import type { Look, MenuEntry, TangentEdges, Vec3, VisualStyle } from '../types';
 import { CameraRig, VIEWS, lookFrom, toThree, uprightView, type StandardView } from './rig';
 
 interface ViewCubeProps {
   rig: CameraRig;
   perspective: boolean;
-  visualStyle: VisualStyle;
+  look: Look;
+  /** Whether opening a sketch turns the view to its plane. */
+  faceSketch: boolean;
   sectionEnabled: boolean;
-  showPlanes: boolean;
   /** Orients the camera; `fit` zooms to everything visible. */
   onView: (q: THREE.Quaternion) => void;
   onStandardView: (view: StandardView) => void;
   onFit: () => void;
-  onNormalTo: () => void;
+  onZoomWindow: () => void;
   onTogglePerspective: () => void;
-  onSetVisualStyle: (style: VisualStyle) => void;
+  onToggleFaceSketch: () => void;
+  onLook: (change: Partial<Look>) => void;
   onToggleSection: () => void;
-  onToggleAllPlanes: () => void;
   onOpenMenu: (x: number, y: number, entries: MenuEntry[]) => void;
 }
 
@@ -172,21 +173,47 @@ const ViewCubeView: React.FC<ViewCubeProps> = (props) => {
   const openMenu = (e: React.MouseEvent) => {
     const r = (e.currentTarget as Element).getBoundingClientRect();
     const v = (view: StandardView) => () => props.onStandardView(view);
-    onOpenMenu(r.right - 224, r.bottom + 4, [
+    const { look, onLook } = props;
+    /** An entry that shows the choice and opens the others beside it. */
+    const choice = <T,>(list: Array<[T, string, string?]>, now: T, pick: (v: T) => void, off?: string): MenuEntry => ({
+      label: list.find(([v]) => v === now)![1],
+      checked: !off,
+      disabled: Boolean(off),
+      tooltip: off,
+      menu: list.map(([v, label, id]) => ({ label, shortcut: id && keyOf(id), checked: v === now, onClick: () => pick(v) })),
+    });
+    const line: MenuEntry = { separator: true, label: '' };
+    const bare = look.visualStyle === 'shaded' ? 'Shaded without edges is on' : undefined;
+    onOpenMenu(r.right - 250, r.bottom + 4, [
       { label: 'Isometric', shortcut: keyOf('iso'), onClick: v('iso') },
       { label: 'Dimetric', shortcut: keyOf('dimetric'), onClick: v('dimetric') },
       { label: 'Trimetric', shortcut: keyOf('trimetric'), onClick: v('trimetric') },
-      { separator: true, label: '' },
+      line,
       { label: 'Zoom to fit', shortcut: keyOf('fit'), onClick: props.onFit },
-      { label: 'View normal to', shortcut: keyOf('normal'), onClick: props.onNormalTo },
-      { label: 'Turn on perspective', shortcut: keyOf('perspective'), checked: props.perspective, onClick: props.onTogglePerspective },
-      { separator: true, label: '' },
-      { label: 'Shaded', shortcut: keyOf('shadedEdges'), checked: props.visualStyle === 'shadedEdges', onClick: () => props.onSetVisualStyle('shadedEdges') },
-      { label: 'Shaded without edges', shortcut: keyOf('shaded'), checked: props.visualStyle === 'shaded', onClick: () => props.onSetVisualStyle('shaded') },
-      { label: 'Wireframe', shortcut: keyOf('wireframe'), checked: props.visualStyle === 'wireframe', onClick: () => props.onSetVisualStyle('wireframe') },
-      { separator: true, label: '' },
-      { label: 'Show default planes', shortcut: keyOf('togglePlanes'), checked: props.showPlanes, onClick: props.onToggleAllPlanes },
-      { label: 'Section view…', shortcut: keyOf('section'), checked: props.sectionEnabled, onClick: props.onToggleSection },
+      { label: 'Zoom to window', shortcut: keyOf('zoomWindow'), onClick: props.onZoomWindow },
+      line,
+      { label: 'Perspective view', shortcut: keyOf('perspective'), checked: props.perspective, onClick: props.onTogglePerspective },
+      { label: 'Orient normal to sketch on edit', shortcut: keyOf('faceSketch'), checked: props.faceSketch, onClick: props.onToggleFaceSketch },
+      line,
+      choice<VisualStyle>(
+        [['shadedEdges', 'Shaded with edges', 'shadedEdges'], ['shaded', 'Shaded without edges', 'shaded'], ['unshaded', 'Unshaded', 'unshaded'], ['translucent', 'Translucent', 'translucent']],
+        look.visualStyle,
+        (visualStyle) => onLook({ visualStyle })
+      ),
+      choice<boolean>(
+        [[false, 'Hidden edges removed'], [true, 'Hidden edges visible']],
+        look.hiddenEdges,
+        (hiddenEdges) => onLook({ hiddenEdges }),
+        look.visualStyle === 'translucent' ? 'Translucent parts show every edge' : bare
+      ),
+      choice<TangentEdges>(
+        [['visible', 'Tangent edges visible'], ['phantom', 'Tangent edges phantom'], ['removed', 'Tangent edges removed']],
+        look.tangentEdges,
+        (tangentEdges) => onLook({ tangentEdges }),
+        bare
+      ),
+      line,
+      { label: 'Section view…', icon: 'section', shortcut: keyOf('section'), onClick: props.onToggleSection },
     ]);
   };
 

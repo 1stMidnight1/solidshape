@@ -24,6 +24,8 @@ export interface BodyModel {
   edges: EdgeModel[];
   /** Every visible edge as segment pairs. */
   outline: number[];
+  /** Tells for each segment of the outline whether the faces beside it run into each other smoothly. */
+  smooth: () => boolean[];
   threads: number[];
   verts: THREE.Vector3[];
   box: THREE.Box3;
@@ -278,11 +280,78 @@ function asDrawn(snap: BodySnapshot): BodyModel {
     faces,
     edges,
     outline: snap.edgeSegments.flatMap(([a, b]) => [a[0], a[2], -a[1], b[0], b[2], -b[1]]),
+    smooth: once(() => smoothEdges(snap, faces, nor)),
     verts: [...vmap.values()],
     box: new THREE.Box3().setFromArray(pos),
   };
   byShape.set(snap.positions, model);
   return model;
+}
+
+function once<T>(make: () => T): () => T {
+  let made: T | undefined;
+  return () => (made ??= make());
+}
+
+/** The exact normal of a face at a point on it, pointing to either side; null where only the triangles tell. */
+function normalAt(f: FaceInfo | undefined, at: Vec3): THREE.Vector3 | null {
+  if (!f) return null;
+  if (f.plane_normal) return new THREE.Vector3(...f.plane_normal).normalize();
+  const p = new THREE.Vector3(...at);
+  if (f.sphere) return p.sub(new THREE.Vector3(...f.sphere.center)).normalize();
+  const round = f.cylinder ? { from: f.cylinder.origin, axis: f.cylinder.axis } : f.cone ? { from: f.cone.apex, axis: f.cone.axis } : f.torus && { from: f.torus.center, axis: f.torus.axis };
+  if (!round) return null;
+  const axis = new THREE.Vector3(...round.axis).normalize();
+  p.sub(new THREE.Vector3(...round.from));
+  const out = p.clone().addScaledVector(axis, -p.dot(axis)).normalize();
+  if (f.torus) return p.addScaledVector(out, -f.torus.major).normalize();
+  if (f.cone) {
+    const half = THREE.MathUtils.degToRad(f.cone.half_angle_deg);
+    return out.multiplyScalar(Math.cos(half)).addScaledVector(axis, -Math.sin(half));
+  }
+  return out;
+}
+
+/** Only asked for when tangent edges are to look different, as it goes through every triangle. */
+function smoothEdges({ positions, triangles, triFaceIds, edgeSegments }: BodySnapshot, faces: Map<number, FaceInfo>, nor: Float32Array): boolean[] {
+  const key = (p: Vec3, face: number) => `${Math.round(p[0] * 1e3)},${Math.round(p[1] * 1e3)},${Math.round(p[2] * 1e3)},${face}`;
+  /** Where the normal of a face at a point of its border is to be found. */
+  const at = new Map<string, number>();
+  for (const [a, b, fa, fb] of edgeSegments) for (const p of [a, b]) for (const f of [fa, fb]) at.set(key(p, f), -1);
+  triangles.forEach((t, i) => {
+    for (let k = 0; k < 3; k++) {
+      const id = key(positions[t[k]], triFaceIds[i] ?? -1);
+      if (at.has(id)) at.set(id, i * 9 + k * 3);
+    }
+  });
+  return edgeSegments.map(([a, b, fa, fb]) => {
+    if (fa < 0 || fb < 0) return false;
+    return [a, b].every((p) => {
+      const [m, n] = [fa, fb].map((f) => {
+        const i = at.get(key(p, f))!;
+        const drawn = i < 0 ? null : toCadVector(nor[i], nor[i + 1], nor[i + 2]);
+        const exact = normalAt(faces.get(f), p);
+        // The triangles know which side is out.
+        if (exact && drawn && exact.dot(drawn) < 0) exact.negate();
+        return { v: exact ?? drawn, exact: Boolean(exact) };
+      });
+      // Normals taken from triangles lean a little at the border of a face.
+      return Boolean(m.v && n.v) && m.v!.dot(n.v!) > Math.cos(THREE.MathUtils.degToRad(m.exact && n.exact ? 2 : 14));
+    });
+  });
+}
+const toCadVector = (x: number, y: number, z: number) => new THREE.Vector3(x, -z, y);
+
+const parted = new WeakMap<number[], { sharp: number[]; tangent: number[] }>();
+/** The outline in two: the edges one can feel, and those where a face runs smoothly into the next. */
+export function partOutline(m: BodyModel): { sharp: number[]; tangent: number[] } {
+  let out = parted.get(m.outline);
+  if (!out) {
+    const smooth = m.smooth();
+    const of = (on: boolean) => m.outline.filter((_, i) => smooth[Math.floor(i / 6)] === on);
+    parted.set(m.outline, (out = { sharp: of(false), tangent: of(true) }));
+  }
+  return out;
 }
 
 /** Tells the open border of a surface, where the mesh has a triangle on one side only. */

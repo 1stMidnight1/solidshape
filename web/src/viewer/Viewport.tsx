@@ -13,7 +13,7 @@ import type {
   TimelineItem,
   Vec2,
   Vec3,
-  VisualStyle,
+  Look,
 } from '../types';
 import { bodyModel, findEdge, findFace, ownerFeature } from './bodyModel';
 import { Overlay } from './Overlay';
@@ -70,7 +70,7 @@ interface ViewportProps {
   shownSketches: Set<number>;
   activeSketch: SketchDetail | null;
   theme: SceneTheme;
-  visualStyle: VisualStyle;
+  look: Look;
   cut: Cut;
   selection: SelectionItem[];
   /** Hovered in the feature list. */
@@ -118,7 +118,7 @@ function sketchDraw(detail: SketchDetail, id: number, name: string): SketchDraw[
 }
 
 export const Viewport: React.FC<ViewportProps> = (props) => {
-  const { rig, sketch, theme, visualStyle, selection, accept, inDialog, cut } = props;
+  const { rig, sketch, theme, look, selection, accept, inDialog, cut } = props;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<StudioScene | null>(null);
@@ -314,10 +314,10 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     scene.cut = cut;
     scene.setBodies(
       props.bodies.filter((b) => b.triangles.length).map((b) => ({ m: bodyModel(b), color: b.color || theme.part, opacity: b.opacity ?? 1 })),
-      visualStyle,
+      look,
       theme.edge
     );
-  }, [props.bodies, visualStyle, theme, cut, ready]);
+  }, [props.bodies, look, theme, cut, ready]);
   useLayoutEffect(() => sceneRef.current?.setPlanes(planes, theme.planeBorder), [planes, theme, ready]);
   useLayoutEffect(() => sceneRef.current?.setSketches(sketches), [sketches, light, ready]);
   useLayoutEffect(() => sceneRef.current?.setWires(props.wires || [], props.isocurves), [props.wires, props.isocurves, light, ready]);

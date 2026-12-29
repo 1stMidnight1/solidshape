@@ -146,8 +146,11 @@ export const SHORTCUTS: Shortcut[] = [
   ...S('3D view', 'Look', [
     ['shadedEdges', 'Shaded with edges'],
     ['shaded', 'Shaded without edges'],
-    ['wireframe', 'Wireframe'],
+    ['unshaded', 'Unshaded'],
+    ['translucent', 'Translucent'],
+    ['hiddenEdges', 'Show/remove hidden edges'],
     ['perspective', 'Perspective view'],
+    ['faceSketch', 'Orient normal to sketch on edit'],
   ]),
   ...S('3D view', 'Zoom', [
     ['fit', 'Zoom to fit', 'f'],

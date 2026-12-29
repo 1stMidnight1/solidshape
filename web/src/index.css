@@ -1266,6 +1266,8 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
   text-align: left;
   cursor: pointer;
 }
+.ss-menu-item .more { border: 4px solid transparent; border-left: 6px solid currentColor; border-right: none; }
+.ss-menu-item.open,
 .ss-menu-item:hover:not(:disabled) {
   background: var(--ss-accent-hover);
 }

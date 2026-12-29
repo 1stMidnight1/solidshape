@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { Icon } from '../icons';
 import { Name } from '../components/AssemblyPanel';
-import { DrawingToolbar, type Shared as ToolbarProps } from '../components/Toolbar';
+import { DrawingToolbar, type ToolbarProps } from '../components/Toolbar';
 import type { AppState, DrawingState, MenuEntry, SheetInfo, SheetObject } from '../types';
 import { DatumDialog, DimensionDialog, FinishDialog, FrameDialog, type FinishPlace, type FramePlace, InsertView, NoteDialog, SheetDialog, ViewDialog, nameOf, type NewView, type NotePlace } from './dialogs';
 import { SheetView, type SheetHandle, type SheetTool } from './SheetView';

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { FEATURES } from './features/defs';
+import { JOINT_TYPES } from './features/joints';
 import type { DialogKind } from './types';
 
 /**
@@ -105,6 +106,7 @@ export const SHORTCUTS: Shortcut[] = [
     ['bom', 'Bill of materials'],
     ['interference', 'Interference detection'],
   ]),
+  ...S('Assembly', 'Joints', JOINT_TYPES.map((t) => [`j.${t.id}`, `${t.label} joint`])),
   ...S('Drawing', 'Views', [
     ['insertView', 'Insert view', 'i'],
     ['projectedView', 'Projected view', 'p'],

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { THEME_PRESETS, freeName, keptColors, savedId, themesOf, type OwnTheme, type ThemeChoice, type ThemeColors } from './themes';
+import type { Bars, Layout } from './toolbars';
 import type { Look } from './types';
 
 /** What belongs to this browser. The keys are apart, in `keys.ts`: those are the same on every device. */
@@ -22,6 +23,11 @@ export interface Settings extends ThemeChoice, Look {
 
   /** Turns the view to a sketch that opens; switched in the view menu. */
   faceSketch: boolean;
+
+  /** The toolbars as they are now, the layout they were taken from ('' for the one that comes with solidshape) and the saved ones. */
+  bars: Bars;
+  layout: string;
+  layouts: Layout[];
 
   /** Without this the features below are off, whatever they say. */
   experimental: boolean;
@@ -47,6 +53,9 @@ export const DEFAULTS: Settings = {
   zoomSpeed: 1,
   turnSpeed: 1,
   faceSketch: false,
+  bars: {},
+  layout: '',
+  layouts: [],
   experimental: false,
   fillPattern: false,
   advancedThreads: false,
@@ -66,6 +75,7 @@ export function ownTheme(raw: unknown): OwnTheme | null {
   if (typeof name !== 'string' || !colors) return null;
   return { name: name.trim().slice(0, 40), colors, ...(THEME_PRESETS.some((t) => t.id === base) ? { base } : {}) };
 }
+const bars = (v: unknown) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((ids) => Array.isArray(ids) && ids.every((id) => typeof id === 'string'));
 const speed = (v: unknown) => Number(v) >= 0.25 && Number(v) <= 3;
 const FITS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   newUnits: oneOf('same', 'mm', 'in'),
@@ -78,6 +88,8 @@ const FITS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   quality: oneOf('sharp', 'balanced', 'fast'),
   mouse: oneOf('onshape', 'solidworks', 'fusion', 'blender'),
   scroll: oneOf('zoom', 'pan'),
+  bars,
+  layouts: (v) => Array.isArray(v) && v.every((l) => typeof l?.name === 'string' && l.name && bars(l.bars)),
   zoomSpeed: speed,
   turnSpeed: speed,
 };

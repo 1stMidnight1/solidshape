@@ -5,7 +5,7 @@ import { toThree } from './rig';
 import { patternNotes } from './pattern';
 import { valueOf, type PatternView, type SketchTools } from './SketchTools';
 import type { ShiftGrip } from './shift';
-import { Icon } from '../icons';
+import { Icon, GLYPHS, glyphPath } from '../icons';
 import { sharpCorners } from './modify';
 import { bare, Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isDriven, isPulled, linePair, middleAt, shownDims, type DimShape } from './sketchGeom';
 import { planeCorners, type PlaneDraw } from './scene';
@@ -131,22 +131,6 @@ const DragArrow: React.FC<{
 
 /* ---------------------------------------------------------------- sketch */
 
-const GLYPHS: Record<string, string> = {
-  coincident: 'M-4 4L4 -4M0 0L4 4M-0.9 -0.9h1.8v1.8h-1.8Z',
-  horizontal: 'M-4 0H4',
-  vertical: 'M0 -4V4',
-  parallel: 'M-4.5 -2.5L2 4M-2 -4L4.5 2.5',
-  perpendicular: 'M-4 4H4M0 4V-4',
-  equal: 'M-3.5 -1.6H3.5M-3.5 1.6H3.5',
-  tangent: 'M-4 -3.5H4M-3 0.5a3 3 0 1 0 6 0a3 3 0 1 0 -6 0',
-  midpoint: 'M-4 3H4L0 -3Z',
-  concentric: 'M-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M-1.6 0a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0',
-  symmetric: 'M0 -4V4M-3.6 -2V2M3.6 -2V2',
-  fix: 'M-3 -3H3M0 -3V1M-3 4L0 1L3 4',
-  normal: 'M-4.5 2.5C-2 -0.5 2 -0.5 4.5 2.5M0 0.2V-4.5M0 -2.2H2.2V0.4',
-  pierce: 'M-4.5 1.5L-1 -2H4.5L1 1.5ZM0 -4.5V-0.4M0 1.8V4.5',
-  curvature: 'M-4.5 3.5C-4.5 -1 -1.5 -3 4.5 -3M-4.5 0.5L-2.8 1.4M-1.5 -3.6L-0.9 -1.6M3 -4.5V-2.2',
-};
 /** Onshape's names for what the engine calls the constraint, by its type. */
 const KINDS: Record<string, string> = {
   point_on_curve: 'Coincident',
@@ -154,7 +138,7 @@ const KINDS: Record<string, string> = {
   midpoint: 'Midpoint',
   smooth: 'Curvature',
 };
-const glyphPath = (name: string) => GLYPHS[Object.keys(GLYPHS).find((k) => name.toLowerCase().startsWith(k.slice(0, 6))) ?? 'coincident'];
+
 
 export interface Sign {
   id: string;

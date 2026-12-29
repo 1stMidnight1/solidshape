@@ -8,7 +8,7 @@ import { desk } from '../desks.mjs';
 import { inFull, within } from '../files.mjs';
 import { History } from '../history.mjs';
 import { STUDIOS_KEY as STUDIOS_METADATA_KEY, readOwn, readZip } from '../scfile.mjs';
-import { findSolidCraftCli } from '../solidcraft-bridge.mjs';
+import { findEngine } from '../engine.mjs';
 
 /** What the app keeps about all documents. */
 const DATA_DIR = process.env.SOLIDSHAPE_DATA;
@@ -17,7 +17,7 @@ export const TAB_CACHE_DIR = fs.mkdtempSync(path.join(inFull(os.tmpdir()), 'soli
 export const UPLOAD_DIR = path.join(TAB_CACHE_DIR, 'uploads');
 export const EXPORT_DIR = path.join(TAB_CACHE_DIR, 'exports');
 
-export const cliPath = findSolidCraftCli();
+export const cliPath = findEngine();
 // The engines work on copies, so they need no other folders.
 export const allowPaths = [TAB_CACHE_DIR, DATA_DIR];
 

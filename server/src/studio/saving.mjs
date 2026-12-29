@@ -7,7 +7,7 @@ import { at, desk, desks, thisDesk } from '../desks.mjs';
 import { openDrawing } from '../drawing.mjs';
 import { copyFile, nameOf, renameFiles, stampOf, studiosFolder } from '../files.mjs';
 import { readZip, solvedBy, writeWithOwn } from '../scfile.mjs';
-import { ENGINE, SOLVER } from '../solidcraft-bridge.mjs';
+import { ENGINE, SOLVER } from '../engine.mjs';
 import { TAB_CACHE_DIR, WARM_DIR, activeTab, isDrawing, links, makeTab, metaState, ownData, packTabMeta, tm, unpackTabMeta } from './base.mjs';
 import { syncPreviewFile, writeAhead, written } from './previews.mjs';
 import { known, restLater } from './steps.mjs';

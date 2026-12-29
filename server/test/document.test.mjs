@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { readZip } from '../src/scfile.mjs';
-import { SolidCraftBridge, findSolidCraftCli } from '../src/solidcraft-bridge.mjs';
+import { findEngine } from '../src/engine.mjs';
+import { SolidCraftBridge } from '../src/solidcraft-bridge.mjs';
 import { startServer } from './run.mjs';
 
 let s;
@@ -143,7 +144,7 @@ test('a document that SolidCraft saved keeps its tabs and dialogs', async () => 
   await s.feature('solid.box', { length: 6, width: 6, height: 6, corner: [30, 0, 0], operation: 'new' }, { name: 'Other', ui: { values: { note: 3 }, picks: {} } });
   const file = path.join(s.projects, 'Two.sc');
   await s.post('/api/library/close', { ids: [two] });
-  const away = new SolidCraftBridge(findSolidCraftCli(), [s.dir]);
+  const away = new SolidCraftBridge(findEngine(), [s.dir]);
   await away.start();
   await away.execute('doc.open', { path: file });
   await away.execute('timeline.edit', { feature: 'Other', set: { height: '9' } });

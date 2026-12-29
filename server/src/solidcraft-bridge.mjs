@@ -147,20 +147,6 @@ export const PARAMETERS = 'parameters.list{}';
 /** The question about the whole design. */
 export const WHOLE = ['document.inspect', { measure: false }];
 
-/** The engine every host runs. Shapes one version saved are worked out again by another. */
-export const ENGINE = '0.76.0';
-/** As the engine writes it into files with solved shapes, for `solvedBy`. */
-export const SOLVER = `${ENGINE} ${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-${{ win32: 'windows', darwin: 'macos' }[process.platform] ?? process.platform}`;
-
-/** As `setup.mjs` puts it there. */
-const SYSTEM = { win32: `windows-${process.arch}`, darwin: `macos-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}` }[process.platform] ?? `${process.platform}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`;
-const DEFAULT_CLI_CANDIDATES = [
-  process.env.SOLIDCRAFT_CLI,
-  path.resolve(import.meta.dirname, `../../bin/solidcraft-cli-${ENGINE}-${SYSTEM}/solidcraft-cli${process.platform === 'win32' ? '.exe' : ''}`),
-  path.resolve(import.meta.dirname, '../../bin/solidcraft-cli.exe'),
-  path.resolve(import.meta.dirname, '../../bin/solidcraft-cli'),
-].filter(Boolean);
-
 /** For whoever still wants something from an engine that was put away with its tab. */
 export const GONE = Object.assign(new Error('This tab was changed in the meantime. Try again.'), { status: 409 });
 
@@ -168,13 +154,6 @@ export const GONE = Object.assign(new Error('This tab was changed in the meantim
 const READ = /^(document\.(inspect|revision)|parameters\.list|appearance\.(list|library)|timeline\.(inspect|dependents)|model\.(mesh|edges|faces|threads|body_features)|sketch\.inspect|material\.list|assembly\.mass_properties|inspect\.(measure|isocurve)|engine\.\w+|(sketch|sheet)\.export_dxf|file\.(export|export_face_dxf|save_mesh|save_as)|canvas\.list|config\.table|component\.(list|links)|joint\.list|assembly\.bom|inspect\.interference|drawing\.(inspect|list|check|template\.list|view\.inspect|dimension\.inspect|note\.inspect|view\.projection_for|export))$/;
 /** Of those, the ones that are not worth remembering or write a file. */
 const ONCE = /^(file|sketch\.export|sheet|drawing\.(export|view\.projection_for))|isocurve/;
-
-export function findSolidCraftCli() {
-  for (const candidate of DEFAULT_CLI_CANDIDATES) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
 
 /**
  * Persistent stdio JSON-RPC bridge to `solidcraft-cli mcp --headless --structured`.

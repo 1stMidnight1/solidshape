@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { rowsFrom } from '../../web/src/rows.ts';
 import { Slots, encode } from '../src/cache.mjs';
-import { SolidCraftBridge, WHOLE, findSolidCraftCli } from '../src/solidcraft-bridge.mjs';
+import { findEngine } from '../src/engine.mjs';
+import { SolidCraftBridge, WHOLE } from '../src/solidcraft-bridge.mjs';
 
 const ALL = [WHOLE, ['parameters.list', {}], ['config.table', {}], ['timeline.inspect', { features: 'all' }], ['model.body_features', {}], ['model.threads', {}], ['appearance.list', {}]];
 
@@ -16,7 +17,7 @@ test('what is remembered after a change is what the engine says', async () => {
   const { many, each } = SolidCraftBridge;
   // As if every design were a large one.
   Object.assign(SolidCraftBridge, { many: 0, each: 0 });
-  const br = new SolidCraftBridge(findSolidCraftCli());
+  const br = new SolidCraftBridge(findEngine());
   const run = async (command, params = {}, times = 1) => {
     const result = await br.run(Array(times).fill([command, params]), { also: ALL });
     for (const q of ALL) assert.deepEqual(plain(q, (await br.ask([q]))[0]), plain(q, await br.call(...q)), `${command}: ${q[0]}`);

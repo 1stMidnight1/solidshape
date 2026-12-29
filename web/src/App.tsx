@@ -1672,7 +1672,38 @@ export const App: React.FC = () => {
       </button>
     </div>
   ) : null;
-  const banner = viewingBanner ?? fileBanner ?? sketchBanner;
+  // A tab that was changed on two hosts while they were apart.
+  const twin = state.tabs.find((t) => t.id === state.activeTabId && t.twin) ?? state.tabs.find((t) => t.twin);
+  const other = twin && state.tabs.find((t) => t.key === twin.twin!.of);
+  const goTab = (id: string) => void toTab(id);
+  const keepTab = (both: boolean) => void api.keepTab(twin!.id, both).then((r) => setState(r.state)).catch(fail);
+  const twinBanner =
+    !twin || !other ? null : twin.id === state.activeTabId ? (
+      <div className="ss-viewing" role="status">
+        <span>
+          Changed on two hosts. This is the <b>{twin.twin!.on}</b> version from {when(twin.twin!.t)}.
+        </span>
+        <button type="button" className="ss-secondary-btn" onClick={() => goTab(other.id)}>
+          Show other version
+        </button>
+        <button type="button" className="ss-secondary-btn" onClick={() => keepTab(true)}>
+          Keep both
+        </button>
+        <button type="button" className="ss-primary-btn" onClick={() => keepTab(false)}>
+          Keep this version
+        </button>
+      </div>
+    ) : (
+      <div className="ss-viewing" role="status">
+        <span>
+          <b>{twin.name}</b> was changed on two hosts.
+        </span>
+        <button type="button" className="ss-secondary-btn" onClick={() => goTab(twin.id)}>
+          Review
+        </button>
+      </div>
+    );
+  const banner = viewingBanner ?? fileBanner ?? sketchBanner ?? (state.activeSketch == null ? twinBanner : null);
   const bubble = notice ? (
     <div className={`ss-bubble ${notice.error ? 'error' : ''}`} role="status">
       <b>{notice.error ? '!' : 'i'}</b> {notice.text}

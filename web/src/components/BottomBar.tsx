@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { steady } from '../steady';
 import { Icon } from '../icons';
 import { AtTab } from '../account/Presence';
+import { when } from '../account/when';
 import type { MenuEntry, TabItem } from '../types';
 
 export const TAB_ICONS: Record<TabItem['type'], string> = { 'part-studio': 'part', assembly: 'assembly', 'variable-studio': 'variable', drawing: 'drawing' };
@@ -70,7 +71,7 @@ const BottomBarView: React.FC<BottomBarProps> = ({
         <button
           key={tab.id}
           type="button"
-          className={`ss-tab ${tab.id === activeTabId ? 'active' : ''}`}
+          className={`ss-tab ${tab.id === activeTabId ? 'active' : ''} ${tab.twin ? 'twin' : ''}`}
           onClick={() => onSelectTab(tab.id)}
           onDoubleClick={() => {
             setDraft(tab.name);
@@ -130,7 +131,7 @@ const BottomBarView: React.FC<BottomBarProps> = ({
               }}
             />
           ) : (
-            <span title={tab.name}>{tab.name}</span>
+            <span title={tab.twin ? `${tab.name}\nChanged on ${tab.twin.on}, ${when(tab.twin.t)}` : tab.name}>{tab.name}</span>
           )}
           <AtTab tab={tab.key} />
         </button>

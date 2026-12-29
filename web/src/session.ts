@@ -27,6 +27,19 @@ interface Answer {
   /** The host has no accounts yet, and they can be made on this device or not. */
   setup?: 'here' | 'elsewhere';
   atHost?: boolean;
+  /** The host with the accounts, if this is another one of somebody's. */
+  linked?: Linked | null;
+}
+export interface Linked {
+  name: string;
+  url: string;
+  online: boolean;
+  /** Why it cannot connect, if that does not mend itself. */
+  error: string | null;
+  /** Documents with changes that are not there yet. */
+  waiting: number;
+  last: number | null;
+  busy: boolean;
 }
 export interface Session extends Partial<Omit<Answer, 'me'>> {
   /** `unknown` until the host answered; somebody who was signed in here need not wait for that. */
@@ -114,7 +127,12 @@ function forget() {
 gate.out = () => now.state === 'in' && void refresh();
 export function startSession() {
   void refresh();
-  onHost((m) => (m.type === 'prefs' || m.type === 'people') && void refresh());
+  let late = 0;
+  onHost((m) => {
+    if (m.type === 'prefs' || m.type === 'people' || m.type === 'hosts') void refresh();
+    // What waits to be synced changes with the documents.
+    else if (m.type === 'library' && now.linked && !late) late = window.setTimeout(() => ((late = 0), void refresh()), 1500);
+  });
 }
 
 /* ---------------------------------------------------------------- what can be asked */
@@ -127,6 +145,7 @@ const enter = async (how: string, body: object, to = window.location.pathname + 
 export const account = {
   signIn: (name: string, password: string) => enter('signin', { name, password }),
   setUp: (who: { name: string; display: string; password: string }) => enter('setup', who, '/'),
+  join: (who: Record<string, string>) => enter('join', who, '/'),
   forgot: (password: string) => enter('forgot', { password }),
   link: (code: string) => call<{ kind: 'invite' | 'reset'; name?: string; by: string | null }>(`/api/account/link/${code}`),
   useLink: (code: string, who: { name?: string; display?: string; password: string }) => enter('link', { code, ...who }, '/'),

@@ -6,6 +6,8 @@ import { Devices } from '../components/Devices';
 import { Modal } from '../components/Modal';
 import { Icon } from '../icons';
 import { OPENS, downloadDoc, go, library, onHost, onMove, type Doc, type Folder, type Library } from '../library';
+import { hostsApi, useHosts } from '../host/host';
+import { syncing } from '../host/syncing';
 import { useSession } from '../session';
 import { useSettings } from '../settings';
 import { applyTheme } from '../themes';
@@ -81,7 +83,7 @@ const DRAG = 'application/x-solidshape-documents';
 
 export const Documents: React.FC = () => {
   const look = useSettings();
-  const { me } = useSession();
+  const { me, linked } = useSession();
   useEffect(() => void applyTheme(look), [look.theme, look.draft, look.saved]);
   useEffect(() => void (document.title = 'Documents - SolidShape'), []);
   const [lib, setLib] = useState<Library | null>(null);
@@ -107,6 +109,7 @@ export const Documents: React.FC = () => {
   }, []);
   const fail = useCallback((e: unknown) => say(e instanceof Error ? e.message : String(e), true), [say]);
   const load = useCallback(() => library.list().then(setLib, fail), [fail]);
+  const [hosts] = useHosts(fail);
   const act = (job: Promise<unknown>, then?: () => void) => void job.then(() => (then?.(), load()), fail);
 
   useEffect(() => {
@@ -223,6 +226,14 @@ export const Documents: React.FC = () => {
         ? [
             { label: 'Open', onClick: () => open(d.id) },
             { label: 'Open in new tab', onClick: () => void window.open(`/d/${d.id}`, '_blank') },
+            ...(hosts?.hosts.length
+              ? [
+                  {
+                    label: 'Open on',
+                    menu: [{ id: null, name: hosts.home, online: true }, ...hosts.hosts].map((h) => ({ label: h.online ? h.name : `${h.name} (offline)`, disabled: !h.online, onClick: () => void hostsApi.open(d.id, h.id).then(() => open(d.id), fail) })),
+                  },
+                ]
+              : []),
             { separator: true, label: '' },
             { label: 'Rename…', onClick: () => setAsk({ kind: 'rename', doc: d }) },
             { label: 'Share…', onClick: () => setAsk({ kind: 'share', id: d.id }) },
@@ -378,8 +389,8 @@ export const Documents: React.FC = () => {
         <Icon name="people" size={14} />
       </span>
     );
-  const live = (d: Doc) => (d.windows ? <i className="live" title="Open now" /> : null);
-  const flags = (d: Doc) => (d.missing ? <small className="gone" title="The file was deleted or moved. Opening the document creates it again.">File missing</small> : null);
+  const live = (d: Doc) => (d.windows || d.at ? <i className="live" title={d.at ? `Open on ${d.at}` : 'Open now'} /> : null);
+  const flags = (d: Doc) => (d.away && linked && !linked.online ? <small title={`This document isn’t on this computer yet. It can be opened when ${linked.name} is back.`}>Not available offline</small> : d.missing ? <small className="gone" title="The file was deleted or moved. Opening the document creates it again.">File missing</small> : null);
 
   return (
     <div
@@ -409,7 +420,7 @@ export const Documents: React.FC = () => {
           <input type="search" placeholder="Search documents" aria-label="Search documents" value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setFind('')} />
         </label>
         <div className="ss-topbar-right">
-          <Devices connected={online} open={host} onOpen={setHost} onSettings={() => setSetup({})} />
+          <Devices connected={online} open={host} onOpen={setHost} onSettings={() => setSetup({})} onError={fail} />
           <AccountButton onMenu={(x, y, entries) => setMenu({ x, y, entries })} onAccount={() => setSetup({ tab: 'account' })} onSettings={() => setSetup({})} onError={fail} />
         </div>
       </header>
@@ -449,6 +460,12 @@ export const Documents: React.FC = () => {
               </button>
             ))}
           </div>
+        ) : null}
+        {linked ? (
+          <button type="button" className={`section sync ${linked.online ? '' : 'off'}`} title={syncing(linked).long} onClick={() => setHost(true)}>
+            <Icon name="host" size={16} />
+            <span>{syncing(linked).short}</span>
+          </button>
         ) : null}
       </nav>
 

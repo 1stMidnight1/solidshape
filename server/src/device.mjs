@@ -1,5 +1,6 @@
 import os from 'node:os';
 import net from 'node:net';
+import { HOST_NAME } from './host.mjs';
 import { nameAt, owner } from './tailscale.mjs';
 
 /** Names of the devices that opened the studio, by address. */
@@ -31,9 +32,9 @@ export async function isHostUser(req) {
 /** The computer that does the work, and the one looking at it; its name is null when nothing tells it. */
 export async function devices(req) {
   const ip = addressOf(req);
-  if (own(ip)) return { host: os.hostname(), client: os.hostname(), same: true };
+  if (own(ip)) return { host: HOST_NAME, client: HOST_NAME, same: true };
   if (net.isIP(ip) && !names.get(ip)) names.set(ip, await nameAt(ip));
-  return { host: os.hostname(), client: names.get(ip) ?? null, same: false };
+  return { host: HOST_NAME, client: names.get(ip) ?? null, same: false };
 }
 
 const first = (ua, list) => list.find(([re]) => re.test(ua))?.[1];

@@ -22,8 +22,11 @@ import { Accounts, SIGNED_IN } from './accounts.mjs';
 import { addressOf, devices, isAtHost, isHostUser, isNear, signOf } from './device.mjs';
 import { DESIGN, SHAPES, copyFiles, fileName, nameOf, studiosFolder, unusedFile, within } from './files.mjs';
 import { Activity } from './activity.mjs';
+import { Home, lanes } from './home.mjs';
+import { Hosts, RemoteStudio, SYNC } from './hosts.mjs';
+import { packFor, receive, stateOf, unbundle } from './sync.mjs';
 import { backUp, backups, inBackup } from './backup.mjs';
-import { DATA, host, oldPrefs, saveHost } from './host.mjs';
+import { DATA, HOST_NAME, host, oldPrefs, saveHost } from './host.mjs';
 import { Library } from './library.mjs';
 import { FRAME } from './pack.mjs';
 import { Pool } from './pool.mjs';
@@ -47,14 +50,22 @@ const library = new Library(DATA, () => host.folders);
 library.isOpen = (id) => pool.open.has(id);
 const pool = new Pool(DATA, {
   told(id, { name, path: file, units, edited, by }) {
-    if (!library.docs.has(id)) return;
+    if (host.home) home.soon(id);
+    if (!library.docs.has(id)) return void (home.lent.has(id) && Object.assign(home.lent.get(id), { name, path: file, units }));
     library.set(id, { name, path: file, units, there: fs.existsSync(file), time: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? null, loose: undefined, ...(edited && { edited, editor: by ?? null }) });
   },
   async moved(id) {
     const file = await library.find(id);
     return { path: file };
   },
+  closed: (id, quiet) => (host.home ? home.closed(id, quiet) : waitingFiles.has(id) && writeFiles()),
 });
+/** Other computers that are linked to this one, or this one's own link to another. A host is one or the other. */
+const hosts = new Hosts(DATA);
+const inner = http.createServer((req, res) => void innerAnswer(req, res));
+inner.keepAliveTimeout = 0;
+const home = new Home({ library, accounts, pool, inner });
+const lane = lanes();
 
 /** Documents that were never saved to a file are in the history only. */
 function adoptLoose() {
@@ -69,17 +80,19 @@ function adoptLoose() {
 
 const keeps = (id) => fs.existsSync(path.join(DATA, id, 'now.json'));
 
-/** The process that has a document open; it is started if there is none. */
-async function studioOf(id, how = {}) {
+async function openHere(id, how = {}) {
+  const d = library.get(id);
+  if (!how.fresh && !fs.existsSync(d.path) && !(await library.find(id)) && !keeps(id)) throw Object.assign(new Error(`The file of this document is gone: ${d.path}`), { status: 404 });
+  return pool.get(id) ?? pool.take(id, { path: library.get(id).path, units: d.units, ...how });
+}
+/** The process that has a document open, on this host or another; it is started if there is none. */
+async function studioOf(id, how = {}, me = null) {
   let s = pool.get(id);
   if (s?.closed) await s.closed;
   s = pool.get(id);
   if (!s) {
-    const d = library.get(id);
-    if (d.trashed) throw Object.assign(new Error('This document is in the trash. Restore it to open it.'), { status: 410 });
-    if (!how.fresh && !fs.existsSync(d.path) && !(await library.find(id)) && !keeps(id)) throw Object.assign(new Error(`The file of this document is gone: ${d.path}`), { status: 404 });
-    // Someone else may have asked meanwhile.
-    s = pool.get(id) ?? pool.take(id, { path: library.get(id).path, units: d.units, ...how });
+    if (library.get(id).trashed) throw Object.assign(new Error('This document is in the trash. Restore it to open it.'), { status: 410 });
+    s = host.home ? await home.open(id, how) : await lane(id, async () => pool.get(id) ?? ((!how.fresh && (await openThere(id, me))) || openHere(id, how)));
   }
   s.used = Date.now();
   await s.ready;
@@ -117,10 +130,10 @@ const owned = (id, me) => {
 
 const headersFor = (req, me, studio) => {
   const { display, picture } = accounts.card(me);
-  const headers = { ...req.headers, 'x-solidshape-user': `${me} ${encodeURIComponent(display)} ${picture ?? ''}`, 'x-solidshape-key': studio.key };
+  const headers = { ...req.headers, 'x-solidshape-user': `${me} ${encodeURIComponent(display)} ${picture ?? ''}` };
   delete headers.cookie;
   delete headers['x-forwarded-for'];
-  if (!isNear(req)) headers['x-forwarded-for'] = addressOf(req);
+  if (!isNear(req) || studio.remote) headers['x-forwarded-for'] = addressOf(req);
   return headers;
 };
 /** The process of a document learns of a person before the first request of theirs, and again when something changed. */
@@ -133,7 +146,10 @@ function introduce(studio, me, again = false) {
 
 function pass(req, res, studio, to, me) {
   introduce(studio, me);
-  const out = http.request({ host: '127.0.0.1', port: studio.port, path: to, method: req.method, headers: headersFor(req, me, studio), agent: studio.agent }, (back) => {
+  passOn(req, res, studio, to, headersFor(req, me, studio));
+}
+function passOn(req, res, studio, to, headers) {
+  const out = studio.request({ path: to, method: req.method, headers }, (back) => {
     res.writeHead(back.statusCode, back.headers);
     back.pipe(res);
     back.on('error', () => res.destroy());
@@ -150,8 +166,11 @@ function pass(req, res, studio, to, me) {
 
 function passSocket(req, socket, head, studio, to, who) {
   introduce(studio, who.user);
+  passSocketOn(req, socket, head, studio, to, who, headersFor(req, who.user, studio));
+}
+function passSocketOn(req, socket, head, studio, to, who, headers) {
   socket.who = who;
-  const out = http.request({ host: '127.0.0.1', port: studio.port, path: to, headers: headersFor(req, who.user, studio), agent: false });
+  const out = studio.request({ path: to, headers, upgrade: true });
   out.on('upgrade', (back, far, rest) => {
     const lines = [`HTTP/1.1 101 Switching Protocols`];
     for (let i = 0; i < back.rawHeaders.length; i += 2) lines.push(`${back.rawHeaders[i]}: ${back.rawHeaders[i + 1]}`);
@@ -192,13 +211,17 @@ accounts.onEnd = (session) => {
   cutOff((who) => who.session === session);
   for (const ws of wss.clients) if (ws.who?.session === session) ws.terminate();
 };
-accounts.onChange = () => tellAll({ type: 'people' });
+accounts.onChange = () => {
+  tellAll({ type: 'people' });
+  hosts.tell({ type: 'people' });
+};
 let listTimer = null;
 /** Lists on screen are asked for again, not more often than people can follow. */
 function listChanged() {
   listTimer ??= setTimeout(() => {
     listTimer = null;
     tellAll({ type: 'library' });
+    hosts.tell({ type: 'library' });
   }, 150);
 }
 library.onChange = listChanged;
@@ -221,16 +244,299 @@ const shown = (id, d, me) => ({
   units: d.units ?? null,
   picture: d.pic ?? d.time ?? 0,
   place: d.owner === me ? d.path : null,
-  missing: !d.there && !d.loose,
+  // A copy may have the history only; its file is written when it is opened or closed elsewhere.
+  missing: !d.there && !d.loose && !host.home,
   windows: pool.get(id)?.windows.size ?? 0,
+  /** Where it is open, if not here, and whether this computer has no copy yet. */
+  at: (pool.get(id)?.remote && pool.get(id).name) || (pool.get(id) ? null : d.at) || null,
+  away: Boolean(d.away),
 });
 const list = (me) => ({
-  docs: [...library.docs].filter(([id, d]) => library.may(id, me) && (d.there || d.loose || keeps(id))).map(([id, d]) => shown(id, d, me)),
+  docs: [...library.docs].filter(([id, d]) => library.may(id, me) && (d.there || d.loose || d.away || keeps(id))).map(([id, d]) => shown(id, d, me)),
   folders: [...library.folders].filter(([, f]) => f.owner === me).map(([id, f]) => ({ id, name: f.name, parent: f.parent })),
 });
 
 /** What is only in the engine is written to the file first. */
 const settled = async (id) => void (await pool.get(id)?.job('settle'));
+
+/* ---------------------------------------------------------------- linked hosts */
+
+const dirOf = (id) => path.join(DATA, id);
+const stateHere = (id) => {
+  const s = pool.get(id);
+  return stateOf(dirOf(id), library.get(id).path, Boolean(s && !s.remote));
+};
+/** Document -> the host its next opening was asked for, null for this one. */
+const wishes = new Map();
+/** Opens a document on another host, if that is where it is wanted. */
+async function openThere(id, me) {
+  const asked = wishes.has(id);
+  const to = asked ? wishes.get(id) : accounts.users.get(me)?.runsOn;
+  wishes.delete(id);
+  const link = to && hosts.may(to, me) && hosts.live.get(to);
+  if (!link) {
+    if (asked && to) throw Object.assign(new Error('This host is offline.'), { status: 503 });
+    return null;
+  }
+  const d = library.get(id);
+  const { head } = stateHere(id);
+  if (!head) return null;
+  // Its owner cannot see the document; the host works on it all the same and keeps nothing.
+  const lent = !library.may(id, hosts.get(to).owner);
+  try {
+    if (lent) library.set(id, { lent: [...new Set([...(d.lent ?? []), to])] });
+    await link.ask('/open', { id, name: d.name, units: d.units, head, lent });
+    return lease(id, to);
+  } catch (e) {
+    if (lent) notLent(id, to);
+    if (asked) throw e;
+    console.warn('[Hosts]', e.message);
+    return null;
+  }
+}
+function notLent(id, to) {
+  const d = library.docs.get(id);
+  const left = d?.lent?.filter((h) => h !== to);
+  if (d?.lent) library.set(id, { lent: left.length ? left : undefined });
+}
+/** A document runs on another host from now on. */
+function lease(id, to) {
+  const link = hosts.live.get(to);
+  if (!link) throw Object.assign(new Error('This host is offline.'), { status: 503 });
+  const s = new RemoteStudio(id, {
+    host: to,
+    name: hosts.get(to).name,
+    request: (options, onAnswer) => link.request({ ...options, path: `/run/${id}${options.path}` }, onAnswer),
+    ask: (job, what) => link.ask(job === 'close' ? `/close/${id}` : `/job/${id}/${job}`, what),
+  });
+  pool.open.set(id, s);
+  listChanged();
+  return s;
+}
+function endLease(id, to) {
+  const s = pool.get(id);
+  if (s?.host !== to) return;
+  pool.open.delete(id);
+  s.end();
+  listChanged();
+}
+hosts.onGone = (to) => {
+  for (const [id, s] of [...pool.open]) if (s.host === to) endLease(id, to);
+};
+hosts.onChange = () => tellAll({ type: 'hosts' });
+
+/** Documents whose files are behind their history, because the changes came from elsewhere. */
+const waitingFiles = new Set();
+let writingFiles = null;
+/** Opens them for a moment, which writes them. */
+function writeFiles() {
+  writingFiles ??= (async () => {
+    await new Promise((r) => setTimeout(r, 5000));
+    for (const id of [...waitingFiles]) {
+      if (pool.get(id)) continue;
+      waitingFiles.delete(id);
+      if (library.docs.has(id) && !library.get(id).trashed) await lane(id, () => settleOnce(id)).catch((e) => console.warn('[Sync]', e.message));
+    }
+  })().finally(() => (writingFiles = null));
+}
+/** Opens a document and closes it again: what is only in its file is in the history then, and the other way round. */
+async function settleOnce(id) {
+  if (pool.get(id)) return;
+  const s = await openHere(id);
+  await s.ready;
+  await s.opened;
+  await pool.close(id, true);
+}
+
+/** Whether a linked host may have a document: its owner has access, or it was given it to work on. */
+const mayHave = (id, { host: from, user }) => library.docs.has(id) && (library.may(id, user) || library.isOf(id, user) || Boolean(library.get(id).lent?.includes(from)));
+const docFor = (id, linked) => {
+  if (!mayHave(id, linked)) throw noAccess();
+  return library.get(id);
+};
+
+/** What linked hosts ask. */
+const SYNCING = {
+  lacks: (id, linked, { marks }) => (library.docs.has(id) && docFor(id, linked), { lacks: marks.filter((m) => /^[0-9a-f]+$/.test(m) && !fs.existsSync(path.join(dirOf(id), `${m}.sc`))) }),
+  settle: async (id, linked) => (docFor(id, linked), await settled(id), {}),
+  /** May this host open the document itself? If it is open elsewhere, where somebody looks at it, the answer is no. */
+  claim: (id, linked, { has }) =>
+    lane(id, async () => {
+      const d = docFor(id, linked);
+      if (d.trashed) throw Object.assign(new Error('This document is in the trash. Restore it to open it.'), { status: 410 });
+      const to = linked.host;
+      let s = pool.get(id);
+      if (s?.closed) await s.closed;
+      s = pool.get(id);
+      if (s && s.host !== to) {
+        if (s.windows.size) return { at: s.remote ? s.name : HOST_NAME };
+        if (s.remote) {
+          if ((await s.job('close', { idle: true }).catch(() => ({}))).busy) return { at: s.name };
+          endLease(id, s.host);
+        } else await pool.close(id);
+      }
+      const { head } = stateHere(id);
+      if (has !== undefined && has !== head) return { at: HOST_NAME, changed: true };
+      if (pool.get(id)?.host !== to) lease(id, to);
+      library.set(id, { opened: { ...d.opened, [linked.user]: Date.now() } });
+      return { here: true, head };
+    }),
+  release: (id, { host: to }) => (endLease(id, to), notLent(id, to), {}),
+};
+/** Changes that were made on a linked host. */
+async function pushed(id, linked, data) {
+  const { about } = unbundle(data);
+  const { host: to, user } = linked;
+  const holds = pool.get(id)?.host === to;
+  const work = async () => {
+    if (!library.docs.has(id)) {
+      if (!about.fresh) throw noAccess();
+      library.add(id, { owner: user, path: unusedFile(homeOf(user), about.name), units: about.units, created: about.created, edited: about.edited, there: false, loose: true });
+    }
+    const d = docFor(id, linked);
+    const s = pool.get(id);
+    if (s && !holds) {
+      // It runs elsewhere: windows load it anew, when nobody is in the middle of something.
+      if (about.head === stateHere(id).head) return { head: about.head, merged: false };
+      if (!(await s.job('quiet').catch(() => true))) return { later: true };
+      s.remote ? (await s.close(), endLease(id, s.host)) : await pool.close(id, true);
+    }
+    let state = stateHere(id);
+    const both = state.head && state.head !== about.common?.head && state.head !== about.head;
+    if (both) {
+      if (about.running) return { close: true };
+      if (!about.now) return { note: true };
+      if (!state.now) await settleOnce(id);
+    }
+    const r = await receive(dirOf(id), d.path, data, { mine: HOST_NAME, theirs: hosts.get(to).name });
+    library.set(id, {
+      there: fs.existsSync(d.path),
+      loose: fs.existsSync(d.path) ? undefined : d.loose,
+      time: fs.statSync(d.path, { throwIfNoEntry: false })?.mtimeMs ?? null,
+      edited: Math.max(d.edited ?? 0, about.edited ?? 0),
+      ...(about.edited > (d.edited ?? 0) && { editor: about.editor ?? null }),
+      ...(about.opened > (d.opened[user] ?? 0) && { opened: { ...d.opened, [user]: about.opened } }),
+      pic: Date.now(),
+    });
+    if (r.open) waitingFiles.add(id), holds || writeFiles();
+    else waitingFiles.delete(id);
+    if (r.twins?.length) note(user, `Synced “${d.name}” from ${hosts.get(to).name}: ${r.twins.join(', ')} changed on both`);
+    return { head: r.head, merged: r.merged && !about.running, twins: r.twins };
+  };
+  return holds ? pushLane(id, work) : lane(id, work);
+}
+const pushLane = lanes();
+
+/** The library as a linked host shows it to its owner. */
+const listFor = ({ user }) => ({
+  people: [...accounts.users.keys()].map((id) => accounts.card(id)),
+  own: accounts.own(user),
+  folders: list(user).folders.map((f) => ({ ...f, owner: user })),
+  docs: [...library.docs]
+    .filter(([id, d]) => (library.may(id, user) || library.isOf(id, user)) && (d.there || d.loose || keeps(id)))
+    .map(([id, d]) => {
+      const { head, now } = stateHere(id);
+      const s = pool.get(id);
+      return { id, head, whole: !(s && !s.remote) && !now?.dirty && d.there, name: d.name, owner: d.owner, created: d.created, edited: d.edited, editor: d.editor, folder: d.owner === user ? d.folder : null, shared: d.shared, stars: d.stars.filter((u) => u === user), opened: d.opened[user] ? { [user]: d.opened[user] } : {}, trashed: d.trashed, units: d.units, pic: d.pic, at: s?.remote ? s.name : null };
+    }),
+});
+
+/** Hosts as somebody sees them: this one, their own, and those others let them use. */
+const hostsFor = (me) => ({
+  home: HOST_NAME,
+  runsOn: accounts.get(me).runsOn ?? null,
+  hosts: [...hosts.all].filter(([id]) => hosts.may(id, me)).map(([id, h]) => ({ id, name: h.name, system: h.system, online: hosts.live.has(id), seen: h.seen, mine: h.owner === me, owner: accounts.card(h.owner), shared: h.owner === me ? h.shared.map((u) => accounts.card(u)).filter(Boolean) : [], open: [...pool.open.values()].filter((s) => s.host === id).length })),
+});
+const ownHost = (id, me) => {
+  if (hosts.get(id).owner !== me) throw Object.assign(new Error('Only the owner of this host can do this.'), { status: 403 });
+};
+const HOSTS = {
+  share: async ({ id, users = [], on }, me) => {
+    ownHost(id, me);
+    for (const u of users) accounts.get(u);
+    await hosts.set(id, { shared: [...new Set([...hosts.get(id).shared.filter((u) => !users.includes(u)), ...(on ? users.filter((u) => u !== me) : [])])] });
+  },
+  rename: async ({ id, name }, me) => {
+    ownHost(id, me);
+    if (!String(name ?? '').trim()) throw wrong('Enter a name.');
+    await hosts.set(id, { name: String(name).trim().slice(0, 60) });
+  },
+  async drop({ id }, me) {
+    if (accounts.get(me).role === 'member') ownHost(id, me);
+    await hosts.drop(id);
+  },
+  /** Where the documents of somebody are opened, if they are not open yet. */
+  async use({ id = null }, me) {
+    if (id && !hosts.may(id, me)) throw noAccess();
+    accounts.get(me).runsOn = id ?? undefined;
+    await accounts.save();
+  },
+  /** Moves one document to a host. Windows that show it come along. */
+  async open({ doc, id = null }, me) {
+    usable(doc, me);
+    if (id && !hosts.may(id, me)) throw noAccess();
+    if (id && !hosts.live.has(id)) throw Object.assign(new Error('This host is offline.'), { status: 503 });
+    await lane(doc, async () => {
+      const s = pool.get(doc);
+      if ((s?.host ?? null) === id && s) return;
+      if (s && !(await s.job('quiet').catch(() => true))) throw Object.assign(new Error('Someone has a sketch or dialog open in this document. Try again when it’s closed.'), { status: 409 });
+      wishes.set(doc, id);
+      if (s) s.remote ? (await s.close(), endLease(doc, s.host)) : await pool.close(doc);
+    });
+  },
+};
+
+/** What the home host asks of this one, over a connection that this one opened. */
+async function innerAnswer(req, res) {
+  try {
+    const { pathname, search } = new URL(req.url || '/', 'http://localhost');
+    const [, what, id, rest] = /^\/(\w+)(?:\/([\w-]+)(\/.*)?)?$/.exec(pathname) ?? [];
+    if (what === 'run') {
+      const s = pool.get(id);
+      if (!s || s.remote) return sendJson(res, 503, { error: 'This document is being opened elsewhere.' });
+      if (req.method === 'POST') busy = Date.now();
+      s.used = Date.now();
+      return passOn(req, res, s, rest + search, req.headers);
+    }
+    const asked = await readJson(req);
+    if (what === 'open') return sendJson(res, 200, (await home.openFor(asked.id, asked), {}));
+    if (what === 'stats') {
+      const { studios, ...m } = await measure();
+      return sendJson(res, 200, m);
+    }
+    const s = pool.get(id);
+    const here = s && !s.remote;
+    if (what === 'close') {
+      if (here && asked.idle && [...s.windows].some((w) => !w.who?.far)) return sendJson(res, 200, { busy: true });
+      if (here) await pool.close(id);
+      await home.finishing.get(id);
+      return sendJson(res, 200, {});
+    }
+    if (what === 'job') {
+      if (!here) throw Object.assign(new Error('This document isn’t open here.'), { status: 404 });
+      const job = rest.slice(1);
+      if (!/^(settle|rename|quiet|bye|person|stats)$/.test(job)) throw Object.assign(new Error('Not found'), { status: 404 });
+      // Files of this computer are for its owner alone.
+      if (job === 'person') asked.folders = asked.user === host.home?.user ? [homeOf(asked.user), ...host.folders] : [];
+      const value = await s.job(job, asked);
+      if (job === 'settle') await home.sync(id, true);
+      return sendJson(res, 200, value ?? {});
+    }
+    return sendJson(res, 404, { error: 'Not found' });
+  } catch (e) {
+    if (!res.headersSent) sendJson(res, e.status || 500, { error: e?.message || String(e) });
+    else res.destroy();
+  }
+}
+inner.on('upgrade', (req, socket, head) => {
+  socket.on('error', () => socket.destroy());
+  const { pathname, search } = new URL(req.url || '/', 'http://localhost');
+  const id = /^\/run\/([\w-]+)\/ws$/.exec(pathname)?.[1];
+  const s = id && pool.get(id);
+  if (!s || s.remote) return socket.destroy();
+  busy = Date.now();
+  passSocketOn(req, socket, head, s, `/ws${search}`, { user: null, session: null, far: true }, req.headers);
+});
 
 /** A document from a file that was sent: a design, one with its other tabs in a zip, or shapes to start a new one from. */
 async function bring(name, data, folder, me) {
@@ -299,6 +605,7 @@ const LIBRARY = {
     const id = crypto.randomUUID();
     library.add(id, { owner: me, path: unusedFile(homeOf(me), String(name || '').trim() || 'Untitled document'), folder, units, there: true });
     // The window that opens it need not wait for the list.
+    if (host.home) library.set(id, { fresh: true });
     void studioOf(id, { fresh: true }).catch(() => {});
     return { id };
   },
@@ -306,7 +613,7 @@ const LIBRARY = {
     usable(id, me);
     const s = pool.get(id);
     if (s) await s.job('rename', { name });
-    else library.rename(id, name);
+    if (!s || s.remote) library.rename(id, name);
   },
   async duplicate({ id, name }, me) {
     const d = usable(id, me);
@@ -318,7 +625,7 @@ const LIBRARY = {
     await writeWithOwn(file, file, { ...readOwn(file), id: to });
     fs.mkdirSync(path.join(DATA, to), { recursive: true });
     for (const f of ['picture.webp', 'view.bin']) if (fs.existsSync(path.join(DATA, id, f))) fs.copyFileSync(path.join(DATA, id, f), path.join(DATA, to, f));
-    library.add(to, { owner: me, path: file, folder: d.owner === me ? d.folder : null, units: d.units, pic: d.pic, time: fs.statSync(file).mtimeMs });
+    library.add(to, { owner: me, path: file, folder: d.owner === me ? d.folder : null, units: d.units, pic: d.pic, time: fs.statSync(file).mtimeMs, ...(host.home && { fresh: true }) });
     return { id: to };
   },
   star: ({ ids, on }, me) => {
@@ -388,7 +695,26 @@ const adminOnly = (me) => {
 
 /** Before signing in. Each answers with the token of the new sign-in. */
 const ENTER = {
-  signin: async ({ name, password }, req) => accounts.signIn(name, password, await signOf(req)),
+  async signin({ name, password }, req) {
+    if (!host.home) return accounts.signIn(name, password, await signOf(req));
+    // The home host has the passwords.
+    if (!home.online) throw home.off();
+    const { user } = await home.ask('/api/sync/check', { name, password });
+    if (user !== host.home.user) throw Object.assign(new Error(`Only ${accounts.card(host.home.user)?.display} can sign in here. Open ${host.home.url} instead.`), { status: 403 });
+    host.home.password = await accounts.noted(password);
+    await saveHost();
+    const token = accounts.begin(user, await signOf(req));
+    await accounts.changed();
+    return { token, user };
+  },
+  /** Makes this host one that is linked to another. */
+  async join(who, req) {
+    if (!accounts.empty || !(await isHostUser(req))) throw Object.assign(new Error('Open SolidShape on the host computer to set it up.'), { status: 403 });
+    const user = await home.join(who);
+    const token = accounts.begin(user, await signOf(req));
+    await accounts.changed();
+    return { token, user };
+  },
   async setup(who, req) {
     if (!(await isHostUser(req))) throw Object.assign(new Error('Open SolidShape on the host computer to set it up.'), { status: 403 });
     const made = await accounts.setUp(who, await signOf(req));
@@ -415,6 +741,24 @@ const ACCOUNT = {
   nopicture: (_, { user }) => (fs.rmSync(accounts.pictureFile(user), { force: true }), accounts.profile(user, { picture: null })),
 };
 
+/** On a linked host these are for the home host to do; the results come back with its list. */
+const FOR_HOME = {
+  library: /^(rename|star|move|share|trash|restore|destroy|newfolder|folder|dropfolder)$/,
+  account: /^(profile|password|nopicture)$/,
+};
+async function atHome(to, what) {
+  if (!home.online) throw home.off();
+  // Documents it does not know yet.
+  for (const id of [what.id, ...(what.ids ?? [])]) if (library.docs.get(id)?.fresh) await home.sync(id);
+  const done = await home.ask(to, what);
+  if (to === '/api/account/password') {
+    host.home.password = await accounts.noted(what.password);
+    await saveHost();
+  }
+  await home.mirror();
+  return done;
+}
+
 /** How other devices reach this host; asked again now and then. */
 const address = () => {
   if (!(Date.now() - address.at < 5 * 60e3)) [address.at, address.is] = [Date.now(), addressFor(PORT)];
@@ -430,6 +774,7 @@ const USERS = {
   async remove({ id }, me) {
     const { display } = accounts.card(id) ?? accounts.get(id);
     await accounts.remove(me, id);
+    await hosts.forget(id);
     library.handOver(id, accounts.owner, `Documents of ${display}`);
   },
 };
@@ -444,6 +789,7 @@ const NOTES = {
   destroy: ({ ids }) => `Permanently deleted ${titles(ids)}`,
   signin: () => 'Signed in',
   setup: () => 'Created the owner account',
+  join: () => `Connected this host to ${host.home?.name}`,
   link: () => 'Used an invite or password link',
   forgot: () => 'Reset the owner’s password',
   password: () => 'Changed their password',
@@ -589,6 +935,7 @@ const hostState = async (req) => ({
   backup: { ...host.backup, busy: Boolean(backingUp), error: backupError?.text ?? null, list: host.backup.folder ? backups(host.backup.folder).map(({ name, t, bytes, docs }) => ({ name, t, bytes, docs })) : [] },
   remote: await remote(PORT),
   connected: connected(),
+  home: home.state(),
 });
 
 let measured = null;
@@ -596,7 +943,7 @@ let measured = null;
 function measure() {
   if (measured && Date.now() - measured.t < 1500) return measured.is;
   const is = (async () => {
-    const studios = await Promise.all([...pool.open].map(async ([id, s]) => ({ id, windows: s.windows.size, ...(await Promise.race([s.job('stats').catch(() => null), new Promise((r) => setTimeout(r, 800))])) })));
+    const studios = await Promise.all([...pool.open].filter(([, s]) => !s.remote).map(async ([id, s]) => ({ id, windows: s.windows.size, ...(await Promise.race([s.job('stats').catch(() => null), new Promise((r) => setTimeout(r, 800))])) })));
     const memory = await memoryOf(studios.flatMap((s) => s.pids ?? []));
     return {
       cpu: load(),
@@ -613,6 +960,11 @@ function measure() {
   measured = { t: Date.now(), is };
   return is;
 }
+/** The other host a document runs on, for somebody who can open it. */
+const placeOf = (id, me) => {
+  const s = id && library.docs.has(id) && library.may(id, me) ? pool.get(id) : null;
+  return s?.remote && (host.home || hosts.live.has(s.host)) ? s : null;
+};
 /** Names only of documents the one who asks can open. */
 const stats = async (me) => {
   const { studios, ...m } = await measure();
@@ -641,16 +993,17 @@ const server = http.createServer(async (req, res) => {
 
     if (!/^\/(d\/[^/]+\/)?api\//.test(pathname)) return await sendPage(res, pathname);
 
-    const token = tokenOf(req);
-    const who = accounts.session(token);
+    const linked = host.home ? null : hosts.who(req);
+    const token = linked ? null : tokenOf(req);
+    const who = linked ? { user: linked.user, id: `host-${linked.host}` } : accounts.session(token);
     const me = who?.user;
     if (who?.renew) keepToken(req, res, token);
 
     if (pathname === '/api/health') return sendJson(res, 200, { ok: true, engineConnected: Boolean(pool.spare || pool.open.size), open: pool.open.size, since: STARTED });
     if (pathname === '/api/me') {
       const { host: name } = await devices(req);
-      if (me) return sendJson(res, 200, { me: about(me), host: name, home: homeOf(me), address: await address(), ...accounts.own(me) });
-      return sendJson(res, 200, { me: null, host: name, ...(accounts.empty ? { setup: (await isHostUser(req)) ? 'here' : 'elsewhere' } : { atHost: isAtHost(req) }) });
+      if (me) return sendJson(res, 200, { me: about(me), host: name, home: homeOf(me), address: await address(), linked: home.state(), ...accounts.own(me) });
+      return sendJson(res, 200, { me: null, host: name, ...(accounts.empty ? { setup: (await isHostUser(req)) ? 'here' : 'elsewhere' } : { atHost: isAtHost(req) && !host.home, linked: home.state() }) });
     }
     if (pathname.startsWith('/api/account/link/')) return sendJson(res, 200, accounts.link(pathname.slice(18)));
     const enter = req.method === 'POST' && /^\/api\/account\/(\w+)$/.exec(pathname)?.[1];
@@ -667,16 +1020,62 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, { ok: true });
       return void stop();
     }
+    if (pathname === '/api/sync/join' && req.method === 'POST') {
+      const { name, password, host: called, system, engine, sync } = await readJson(req);
+      if (host.home) throw wrong(`This host is connected to ${host.home.name}. Use the address of ${host.home.name} instead.`);
+      const user = await accounts.check(name, password, await signOf(req));
+      sameMake({ engine, sync });
+      const made = await hosts.join(user, { name: called, system });
+      note(user, `Connected the host ${hosts.get(made.id).name}`);
+      return sendJson(res, 200, { ...made, user, name: HOST_NAME, card: accounts.card(user) });
+    }
     if (!me) return sendJson(res, 401, { error: 'Sign in to continue.' });
 
+    if (pathname.startsWith('/api/sync/')) {
+      if (!linked) return sendJson(res, 403, { error: 'This is for linked hosts.' });
+      const [, what, id] = /^\/api\/sync\/(\w+)(?:\/([\w-]{4,64}))?$/.exec(pathname) ?? [];
+      if (what === 'list') return sendJson(res, 200, listFor(linked));
+      if (what === 'check') {
+        const { name, password } = await readJson(req);
+        return sendJson(res, 200, { user: await accounts.check(name, password, await signOf(req)) });
+      }
+      if (what === 'push' && id) return sendJson(res, 200, await pushed(id, linked, await readBody(req, 1 << 30)));
+      if (what === 'pull' && id) {
+        const have = await readJson(req);
+        const d = docFor(id, linked);
+        const s = pool.get(id);
+        const data = await packFor(dirOf(id), d.path, have, Boolean(s && !s.remote));
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': data.length });
+        return void res.end(data);
+      }
+      if (id && Object.hasOwn(SYNCING, what)) return sendJson(res, 200, await SYNCING[what](id, linked, await readJson(req)));
+      return sendJson(res, 404, { error: 'Not found' });
+    }
+
+    if (pathname === '/api/hosts' || pathname.startsWith('/api/hosts/')) {
+      const what = pathname.slice(11);
+      if (host.home) {
+        if (!home.online) return sendJson(res, 200, { home: home.name, offline: true, hosts: [] });
+        return sendJson(res, 200, await home.ask(pathname, req.method === 'POST' ? await readJson(req) : {}, { method: req.method }));
+      }
+      if (req.method === 'POST' && Object.hasOwn(HOSTS, what)) await HOSTS[what](await readJson(req), me);
+      return sendJson(res, 200, hostsFor(me));
+    }
+
     if (enter && Object.hasOwn(ACCOUNT, enter)) {
-      const done = await ACCOUNT[enter](await readJson(req), { user: me, session: who.id }, req, res);
+      const done = await (host.home && FOR_HOME.account.test(enter) ? (what) => atHome(pathname, what) : ACCOUNT[enter])(await readJson(req), { user: me, session: who.id }, req, res);
       if (NOTES[enter]) note(me, NOTES[enter]({}));
       return sendJson(res, 200, { ok: true, ...done });
     }
     if (pathname === '/api/account/picture' && req.method === 'POST') {
       const data = await readBody(req, 1 << 18);
       if (data.toString('latin1', 8, 12) !== 'WEBP') return sendJson(res, 400, { error: 'This is no picture.' });
+      if (host.home) {
+        if (!home.online) throw home.off();
+        await home.ask(pathname, data);
+        await home.mirror();
+        return sendJson(res, 200, { ok: true });
+      }
       fs.mkdirSync(accounts.dir, { recursive: true });
       fs.writeFileSync(accounts.pictureFile(me), data);
       await accounts.profile(me, { picture: Date.now() });
@@ -689,6 +1088,7 @@ const server = http.createServer(async (req, res) => {
       return void fs.createReadStream(file).pipe(res);
     }
     if (pathname === '/api/people') return sendJson(res, 200, { people: [...accounts.users.keys()].map((id) => accounts.card(id)) });
+    if (host.home && /^\/api\/users(\/|$)/.test(pathname)) return sendJson(res, 403, { error: `Accounts are managed on ${home.name}.` });
     if (pathname === '/api/users' && req.method === 'GET') {
       adminOnly(me);
       return sendJson(res, 200, { users: accounts.list(me), invites: accounts.openLinks() });
@@ -703,7 +1103,12 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, ...done });
     }
 
-    if (pathname === '/api/host/stats') return sendJson(res, 200, await stats(me));
+    if (pathname === '/api/host/stats') {
+      const at = placeOf(url.searchParams.get('doc'), me);
+      if (!at) return sendJson(res, 200, await stats(me));
+      const there = await (host.home ? home.ask(`${pathname}${url.search}`, {}, { method: 'GET' }) : hosts.live.get(at.host).ask('/stats'));
+      return sendJson(res, 200, { ...there, documents: there.documents ?? [] });
+    }
     if (pathname === '/api/host/backup' && req.method === 'GET') {
       // Everybody can get their own documents back.
       const name = url.searchParams.get('name');
@@ -743,6 +1148,18 @@ const server = http.createServer(async (req, res) => {
           listChanged();
         }
         note(me, `Changed host settings: ${words.join(', ')}`);
+        return sendJson(res, 200, await hostState(req));
+      } else if (what === 'home') {
+        const { off, ...who } = await readJson(req);
+        if (off) {
+          if (host.home) await home.leave();
+        } else if (host.home) throw wrong(`This host is already connected to ${home.name}.`);
+        else if (hosts.all.size) throw wrong('Other hosts are connected to this one. Disconnect them first.');
+        else {
+          const user = await home.join(who);
+          note(user, NOTES.join());
+        }
+        listChanged();
         return sendJson(res, 200, await hostState(req));
       } else if (what === 'newfolder') {
         const { path: at, name } = await readJson(req);
@@ -787,17 +1204,27 @@ const server = http.createServer(async (req, res) => {
         fs.mkdirSync(path.join(DATA, doc), { recursive: true });
         fs.writeFileSync(path.join(DATA, doc, 'picture.webp'), data);
         library.set(doc, { pic: Date.now() });
+        if (host.home && !pool.get(doc)?.remote) home.soon(doc);
         return sendJson(res, 200, { ok: true });
       }
       if (req.method === 'POST') busy = Date.now();
-      return pass(req, res, await studioOf(doc), call + url.search, me);
+      return pass(req, res, await studioOf(doc, {}, me), call + url.search, me);
     }
 
-    if (pathname === '/api/devices') return sendJson(res, 200, await devices(req));
+    if (pathname === '/api/devices') {
+      const at = placeOf(url.searchParams.get('doc'), me);
+      return sendJson(res, 200, { ...(await devices(req)), at: at?.name ?? null });
+    }
 
     if (pathname === '/api/prefs') {
       if (req.method === 'POST') {
         await accounts.setOwn(me, await readJson(req));
+        if (host.home) {
+          // Sent now, or when the home host is back.
+          host.home.prefs = true;
+          await saveHost();
+          if (home.online) void home.ask('/api/prefs', accounts.own(me)).then(() => (delete host.home.prefs, saveHost())).catch(() => {});
+        } else hosts.tell({ type: 'prefs' }, me);
         for (const s of pool.open.values()) introduce(s, me, true);
         tellAll({ type: 'prefs' }, me);
       }
@@ -819,6 +1246,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith('/api/library/download/')) {
       const id = pathname.slice(22);
       const d = usable(id, me);
+      if (host.home && (pool.get(id)?.remote || d.away)) return passOn(req, res, { request: (o, done) => home.request({ ...o, path: pathname }, done) }, pathname, req.headers);
       await settled(id);
       const data = await fs.promises.readFile(d.path);
       const others = studiosFolder(d.path);
@@ -835,7 +1263,7 @@ const server = http.createServer(async (req, res) => {
       const what = await readJson(req);
       // Before it is done, while names are still known.
       const text = NOTES[act]?.(what);
-      const done = await LIBRARY[act](what, me);
+      const done = await (host.home && FOR_HOME.library.test(act) ? atHome(pathname, what) : LIBRARY[act](what, me));
       if (text) note(me, text);
       return sendJson(res, 200, { ok: true, ...done });
     }
@@ -851,9 +1279,19 @@ const server = http.createServer(async (req, res) => {
 server.on('upgrade', async (req, socket, head) => {
   socket.on('error', () => socket.destroy());
   if (isForeign(req)) return socket.destroy();
-  const { pathname, search } = new URL(req.url || '/', 'http://localhost');
+  const { pathname, search, searchParams } = new URL(req.url || '/', 'http://localhost');
   const doc = /^\/d\/([\w-]+)\/ws$/.exec(pathname)?.[1];
-  const s = accounts.session(tokenOf(req));
+  const linked = host.home ? null : hosts.who(req);
+  if (pathname.startsWith('/api/sync/')) {
+    if (!linked) return void socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+    if (pathname === '/api/sync/ws') return wss.handleUpgrade(req, socket, head, (ws) => welcome(ws, linked));
+    const link = hosts.live.get(linked.host);
+    if (pathname !== '/api/sync/dial' || !link) return socket.destroy();
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: solidshape\r\n\r\n');
+    if (head.length) socket.unshift(head);
+    return link.dialed(searchParams.get('n'), socket);
+  }
+  const s = linked ? { user: linked.user, id: `host-${linked.host}` } : accounts.session(tokenOf(req));
   // The browser does not tell a page why a socket is refused, so it is told here.
   if (!s)
     return wss.handleUpgrade(req, socket, head, (ws) => {
@@ -868,7 +1306,7 @@ server.on('upgrade', async (req, socket, head) => {
     });
   try {
     usable(doc, s.user);
-    const studio = await studioOf(doc);
+    const studio = await studioOf(doc, {}, s.user);
     library.set(doc, { opened: { ...library.get(doc).opened, [s.user]: Date.now() } });
     passSocket(req, socket, head, studio, `/ws${search}`, who);
     busy = Date.now();
@@ -881,12 +1319,34 @@ server.on('upgrade', async (req, socket, head) => {
   }
 });
 
+/** Hosts that belong together have to run the same engine, or shapes would differ from one to the other. */
+function sameMake({ engine, sync }) {
+  if (engine === ENGINE && sync === SYNC) return;
+  throw Object.assign(new Error(engine === ENGINE ? `${HOST_NAME} runs another version of SolidShape. Update both to the same one.` : `${HOST_NAME} runs SolidCraft ${ENGINE}, and this host ${engine}. Update both to the same version.`), { status: 409 });
+}
+/** A linked host has connected. */
+function welcome(ws, linked) {
+  ws.once('message', (data) => {
+    try {
+      const hello = JSON.parse(data.toString());
+      sameMake(hello);
+      hosts.attach(linked.host, ws, hello);
+      ws.send(JSON.stringify({ type: 'welcome', name: HOST_NAME }));
+      listChanged();
+    } catch (e) {
+      ws.send(JSON.stringify({ type: 'refused', text: e.message }));
+      ws.close();
+    }
+  });
+}
+
 let stopping = null;
 const stop = () =>
   (stopping ??= (async () => {
     server.close();
     for (const ws of wss.clients) ws.close();
     await pool.stop();
+    if (host.home) await home.stop();
     await Promise.all([library.save(), accounts.save()]);
     keepAwake(false);
     if (restarting) startAnew();
@@ -919,7 +1379,8 @@ function dropOldWarm() {
   for (const f of fs.readdirSync(dir)) if (Date.now() - fs.statSync(path.join(dir, f)).mtimeMs > 30 * DAY) fs.rmSync(path.join(dir, f), { force: true });
 }
 const daily = () => {
-  library.tidy();
+  // The trash of a linked host is that of its home.
+  if (!host.home) library.tidy();
   accounts.tidy();
   dropOldWarm();
 };
@@ -944,5 +1405,7 @@ await library.scan();
 adoptLoose();
 watchFolders();
 daily();
+home.onChange = () => tellAll({ type: 'hosts' });
+home.connect();
 setTimeout(backUpDaily, 60e3).unref();
 setInterval(daily, DAY / 4).unref();

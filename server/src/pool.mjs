@@ -46,6 +46,10 @@ class Studio {
       this.onGone?.();
     });
   }
+  /** A request to the process. One that is to become a socket of its own has no part in the kept connections. */
+  request({ headers, ...options }, onAnswer) {
+    return http.request({ ...options, host: '127.0.0.1', port: this.port, agent: options.upgrade ? false : this.agent, headers: { ...headers, 'x-solidshape-key': this.key } }, onAnswer);
+  }
   job(job, what = {}) {
     if (this.gone || !this.proc.connected) return Promise.reject(new Error('The process for this document stopped.'));
     return new Promise((ok, no) => {
@@ -95,8 +99,9 @@ export class Pool {
   /** Opens a document that is not open yet, with `what` for the process. */
   take(doc, what) {
     if (this.stopped) throw new Error('The host is shutting down.');
-    if (this.open.size >= this.limit) {
-      const [idle] = [...this.open.values()].filter((s) => !s.windows.size).sort((a, b) => a.used - b.used);
+    const here = [...this.open.values()].filter((s) => !s.remote);
+    if (here.length >= this.limit) {
+      const [idle] = here.filter((s) => !s.windows.size).sort((a, b) => a.used - b.used);
       if (!idle)
         throw Object.assign(new Error(`This host has ${this.limit} documents open, which is its limit. Close one of them first.`), { status: 503 });
       void this.close(idle.doc);
@@ -108,7 +113,10 @@ export class Pool {
     this.open.set(doc, s);
     s.onNews = (news) => this.host.told(doc, news);
     s.onAsk = (q) => (q.what === 'moved' ? this.host.moved(doc) : {});
-    s.onGone = () => this.open.get(doc) === s && this.open.delete(doc);
+    s.onGone = () => {
+      if (this.open.get(doc) === s) this.open.delete(doc);
+      this.host.closed?.(doc, s.quiet);
+    };
     s.opened = s.job('open', { doc, ...what }).then(() => (s.isOpen = true), (e) => {
       s.error = e.message;
       console.warn('[Open]', e.message);
@@ -124,15 +132,17 @@ export class Pool {
     return s;
   }
 
-  async close(doc) {
+  /** With `quiet` nobody is told that it was. */
+  async close(doc, quiet = false) {
     const s = this.open.get(doc);
     if (!s) return;
+    if (quiet) s.quiet = true;
     // Whoever wants it meanwhile waits until the file is written.
     s.closed ??= s.close().finally(() => this.open.get(doc) === s && this.open.delete(doc));
     await s.closed;
   }
   tidy() {
-    for (const [doc, s] of this.open) if (!s.windows.size && Date.now() - s.used > this.idle) void this.close(doc);
+    for (const [doc, s] of this.open) if (!s.windows.size && Date.now() - s.used > this.idle && !s.remote) void this.close(doc);
   }
   tell(job, what) {
     for (const s of [...this.open.values()]) void s.job(job, what).catch(() => {});
@@ -140,6 +150,6 @@ export class Pool {
   async stop() {
     this.stopped = true;
     clearInterval(this.timer);
-    await Promise.all([...this.open.keys()].map((d) => this.close(d)).concat(this.spare ? [this.spare.close()] : []));
+    await Promise.all([...this.open].map(([d, s]) => (s.remote ? s.end() : this.close(d))).concat(this.spare ? [this.spare.close()] : []));
   }
 }

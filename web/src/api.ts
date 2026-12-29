@@ -214,6 +214,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ id, name }),
     }),
+  /** Settles a tab that was changed on two hosts with this version, or keeps both. */
+  keepTab: (id: string, both: boolean) => requestJson<{ state: AppState }>('/api/tabs/keep', { method: 'POST', body: JSON.stringify({ id, both }) }),
   duplicateTab: (id: string) => requestJson<{ state: AppState }>('/api/tabs/duplicate', { method: 'POST', body: JSON.stringify({ id }) }),
   /** A STEP or mesh file, already sent with `upload`, as a new Part Studio. */
   importTab: (path: string, name: string, file: string) => requestJson<{ state: AppState }>('/api/tabs/import', { method: 'POST', body: JSON.stringify({ path, name, file }) }),

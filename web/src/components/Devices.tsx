@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { hostDevices } from '../library';
-import { size } from '../host/host';
+import { docId, hostDevices } from '../library';
+import { hostsApi, size, useHosts } from '../host/host';
+import { syncing } from '../host/syncing';
 import { usePulse } from '../host/usePulse';
 import { Icon } from '../icons';
 import { useSession } from '../session';
@@ -25,19 +26,24 @@ interface DevicesProps {
   /** The key that opens the settings, where there is one. */
   settingsKey?: string;
   onSettings: () => void;
+  onError: (e: unknown) => void;
 }
 
 /** The computer that does the work and the one in front of the user, each a way to its settings. */
-export const Devices: React.FC<DevicesProps> = ({ connected, engine = 'SolidCraft', open, onOpen, settingsKey, onSettings }) => {
-  const [found, setFound] = useState<{ host: string; client: string | null; same: boolean } | null>(null);
-  const [setup, setSetup] = useState(false);
-  const { me, host: named } = useSession();
-  const pulse = usePulse(open);
+export const Devices: React.FC<DevicesProps> = ({ connected, engine = 'SolidCraft', open, onOpen, settingsKey, onSettings, onError }) => {
+  const [found, setFound] = useState<Awaited<ReturnType<typeof hostDevices>> | null>(null);
+  const [setup, setSetup] = useState<'performance' | 'hosts' | null>(null);
+  const { me, host: named, linked } = useSession();
+  const doc = docId();
+  const pulse = usePulse(open, doc);
+  const [list, act] = useHosts(onError, open);
   const own = useSettings().deviceName.trim();
   useEffect(() => {
-    if (connected) hostDevices().then(setFound, () => {});
-  }, [connected]);
-  const host = found?.host ?? named ?? 'Host';
+    if (connected) hostDevices(doc).then(setFound, () => {});
+  }, [connected, doc]);
+  const here = found?.host ?? named ?? 'Host';
+  const host = found?.at ?? here;
+  const runs = list && (list.hosts.find((h) => h.name === host)?.id ?? '');
   const known = found?.client ?? guess();
   return (
     <div className="ss-devices">
@@ -64,20 +70,38 @@ export const Devices: React.FC<DevicesProps> = ({ connected, engine = 'SolidCraf
             <b>{host}</b>
             <small>Host: opens the files and runs SolidCraft</small>
           </header>
+          {linked ? <Row label="Sync">{syncing(linked).short}</Row> : null}
+          {doc && list?.hosts.length ? (
+            <label className="ss-panel-row">
+              <span className="grow">Open on</span>
+              <select className="ss-input" value={runs ?? ''} onChange={(e) => act(hostsApi.open(doc, e.target.value || null))}>
+                <option value="">{list.home}</option>
+                {list.hosts.map((h) => (
+                  <option key={h.id} value={h.id} disabled={!h.online}>
+                    {h.name}
+                    {h.online ? '' : ' (offline)'}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <Row label="Engine">{connected ? engine : 'Reconnecting…'}</Row>
           <Row label="Latency">{pulse.ping == null ? '–' : `${Math.round(pulse.ping)} ms`}</Row>
           <Row label="CPU">{pulse.stats?.cpu == null ? '–' : `${pulse.stats.cpu}%`}</Row>
           <Row label="Memory">{pulse.stats ? `${size(pulse.stats.used)} of ${size(pulse.stats.total)}` : '–'}</Row>
           <div className="ss-panel-row">
-            <button type="button" className="ss-secondary-btn" onClick={() => (onOpen(false), setSetup(true))}>
+            <button type="button" className="ss-secondary-btn" onClick={() => (onOpen(false), setSetup('performance'))}>
               {me?.role === 'member' ? 'Performance…' : 'Host settings…'}
+            </button>
+            <button type="button" className="ss-secondary-btn" onClick={() => (onOpen(false), setSetup('hosts'))}>
+              Hosts…
             </button>
           </div>
         </Popover>
       ) : null}
       {setup ? (
         <Suspense fallback={null}>
-          <HostSettings host={host} onClose={() => setSetup(false)} />
+          <HostSettings host={here} tab={setup === 'hosts' || me?.role === 'member' ? setup : undefined} onClose={() => setSetup(null)} />
         </Suspense>
       ) : null}
     </div>

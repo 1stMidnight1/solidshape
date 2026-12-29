@@ -1,7 +1,9 @@
 /** What the Tailscale program on this computer says. Without it everything here is empty. */
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
 
-const TAILSCALE = process.platform === 'win32' ? 'C:\\Program Files\\Tailscale\\tailscale.exe' : 'tailscale';
+/** Programs that start by themselves on a Mac have a short search path. */
+const TAILSCALE = process.platform === 'win32' ? 'C:\\Program Files\\Tailscale\\tailscale.exe' : ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/opt/homebrew/bin/tailscale', '/usr/local/bin/tailscale'].find((f) => fs.existsSync(f)) ?? 'tailscale';
 
 /** Runs it and reads its answer; null if that does not work. */
 export const ask = (...args) =>

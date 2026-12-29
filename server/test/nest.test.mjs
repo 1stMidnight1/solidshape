@@ -88,9 +88,12 @@ test('mixed parts keep apart and on the sheet, and come out the same every time'
 test('fifty different parts take well under a second', () => {
   const r = dice(7);
   const items = Array.from({ length: 50 }, (_, i) => ({ segs: i % 3 ? L(80 + 200 * r(), 80 + 200 * r(), 30) : circle(30 + 60 * r(), 64), count: 1 }));
-  const t0 = performance.now();
-  const { sheets } = check(items, { width: 1000, length: 2000, gap: 5, edge: 10 }, 4);
-  const took = performance.now() - t0;
-  assert.ok(sheets <= 2);
-  assert.ok(took < 4000, `${Math.round(took)} ms`);
+  const sheet = { width: 1000, length: 2000, gap: 5, edge: 10 };
+  // The time this program had: other tests run on the same computer.
+  const from = process.cpuUsage();
+  nest(items, sheet, 4);
+  const { user, system } = process.cpuUsage(from);
+  const took = (user + system) / 1000;
+  assert.ok(took < 2000, `${Math.round(took)} ms`);
+  assert.ok(check(items, sheet, 4).sheets <= 2);
 });

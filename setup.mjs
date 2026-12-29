@@ -84,7 +84,8 @@ const first = !fs.existsSync(path.join(ROOT, 'web/dist/index.html'));
 console.log('Installing…');
 npm('--prefix', 'server', 'install', '--no-fund', '--no-audit');
 npm('--prefix', 'web', 'install', '--no-fund', '--no-audit');
-npm('--prefix', 'web', 'run', 'build');
+console.log('Building…');
+npm('--silent', '--prefix', 'web', 'run', 'build', '--', '--logLevel', 'error');
 if (!ask.start) {
   console.log('\nSolidShape is ready. Start it with: node setup.mjs --start');
   process.exit(0);

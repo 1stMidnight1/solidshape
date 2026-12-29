@@ -2,14 +2,14 @@
 
 # solidshape
 
-An Onshape-inspired Part Studio web app (dark mode first, customizable CSS theme tokens) powered by the open-source [SolidCraft](https://github.com/tangency-labs/solidcraft) CAD backend (`v0.75.0`, MIT OR Apache-2.0) — built for localhost and remote laptop-to-desktop modeling over Tailscale, with **zero Onshape logos/trademarks** and **zero SolidCraft brand marks**.
+An Onshape-inspired Part Studio web app (dark and light themes, customizable shortcuts and mouse controls) powered by the open-source [SolidCraft](https://github.com/tangency-labs/solidcraft) CAD backend (`v0.75.0`, MIT OR Apache-2.0) — built for localhost and remote laptop-to-desktop modeling over Tailscale, with **zero Onshape logos/trademarks** and **zero SolidCraft brand marks**.
 
 ## What's Included in V1
 
 - **Full Onshape Part Studio Dark-Mode Audit** — measured exact colors, typography, layout geometry, toolbar buttons, split-button dropdowns, sketch tools/constraints, view cube menu, context menus, and 18 feature dialogs (local screenshots stored in `docs/screenshots/`, git-ignored).
 - **`solidshape-server`** (`server/`) — Node.js HTTP + WebSocket compute server wrapping a persistent headless **`solidcraft-cli mcp --headless --structured`** B-rep engine session (`v0.75.0`), serving the web app, live WebSocket state/mesh sync, `.sc` native save/open anywhere on disk (default `projects/`), and STEP/STL/3MF/OBJ export.
 - **SolidShape Web App** (`web/`) — Vite + React + TypeScript + Three.js + PWA:
-  - Semantic `--ss-*` CSS design tokens ready for post-V1 custom theme / color picker in Settings.
+  - Settings window with 36 themes, own colors, mouse schemes and keyboard shortcuts, built on semantic `--ss-*` CSS tokens.
   - Exact Part Studio shell: 40px document bar, 40px left rail, 36px feature/sketch toolbar with split-button dropdowns, `Alt+C` / `Ctrl+K` tool search, 200px resizable/collapsible Features tree + rollback bar + Parts list, 32px right rail, 30px tab bar, 3D ViewCube + display menu, bottom-right Measure / Section / Mass Properties pills.
   - Real 3D B-rep mesh viewport with crisp edge overlay, Top/Front/Right translucent planes, Origin triad, local face/edge/body picking, section clipping plane, and interactive 2D Sketch drawing (Line, Corner/Center Rect, Circle, 3-pt Arc, Point, Construction toggle).
   - Laptop-friendly navigation: Right-drag or `Alt`+Left-drag orbit, Middle-drag / `Shift`+Left-drag / two-finger horizontal scroll pan, wheel/pinch zoom.

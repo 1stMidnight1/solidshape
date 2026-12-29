@@ -23,10 +23,10 @@ Desktop Compute Host (This Windows PC)
    - Onshape is a web app; CSS layout, floating draggable feature dialogs, dropdowns, SVG icons, and keyboard shortcuts map cleanly and accurately without `egui` immediate-mode compromises.
    - Zero proprietary Onshape assets, logos, or trademarks; original geometric SVG icons organized to match Part Studio muscle memory.
 
-2. **Theme Token Architecture (Dark First, Custom Themes Post-V1)**
+2. **Theme Token Architecture**
    - All colors, borders, elevations, typography, and active/hover/error/preview states live in semantic CSS custom properties (e.g., `--ss-bg-canvas`, `--ss-bg-panel`, `--ss-bg-dialog`, `--ss-border`, `--ss-accent`, `--ss-selection-active`, `--ss-viewport-bg`, `--ss-preview-add`, `--ss-preview-remove`).
    - v1 ships with the dark theme matching the audited Onshape dark mode.
-   - Post-v1 Settings can add a live theme switcher and color picker simply by overriding those root variables and saving presets to `localStorage` / server config.
+   - `web/src/themes.ts` overrides those root variables. Most themes are made by `make()` from seven or eight colors (bars, panel, text, accent, fill, 3D view, part); it works out the rest and darkens or lightens a color until it can be read. A new theme is one line in `THEME_PRESETS`.
 
 3. **Networking & Security**
    - Server binds only to loopback (and Tailscale as configured), never publicly.
@@ -66,7 +66,7 @@ Desktop Compute Host (This Windows PC)
    - Unsupported audited controls hidden or grayed out with tooltips per the gap list.
    - Configure PWA manifest + `tailscale serve` runbook.
 4. **Phase 3 — Post-V1**
-   - Settings UI with custom theme / color picker + light theme preset.
+   - Settings UI with themes, own colors, mouse schemes and shortcuts (done).
    - Case-by-case decisions on unsupported Onshape features from the audit gap list.
    - Optional Tauri desktop wrapper & WASM sketch solver acceleration.
 
@@ -158,4 +158,11 @@ What is left for heavy parts is the engine's own time: cutting through a plate w
 
 ## Host and client
 
-The top bar shows the computer that runs the CAD engine (host) and the one with the browser (client), from `/api/devices`. The client's settings popup holds what belongs to this browser: colors, keyboard shortcuts, units and view. The host's popup is a placeholder.
+The top bar shows the computer that runs the CAD engine (host) and the one with the browser (client), from `/api/devices`. The host's popup holds what is the same for every device, for now only automatic saving.
+
+The client button (or Ctrl+,) opens the settings window (`web/src/components/Settings.tsx`): General, Appearance, 3D view, Mouse and touchpad, Sketching, Keyboard shortcuts. Every change holds at once.
+
+- **Kept in the browser:** everything but the shortcuts, in `localStorage` under `solidshape.settings`. `web/src/settings.ts` has the list, the defaults and a check for each value, used for stored settings and imported files alike.
+- **Kept on the host:** the keyboard shortcuts (`/api/prefs`), so they are the same on every device.
+- **View settings** are what a window opens with; the menu under the view cube changes them until the page is loaded again.
+- **Mouse schemes** are tables in `web/src/viewer/navigation.ts`, read by the 3D view. Drawing sheets take only the scroll settings from it.

@@ -49,7 +49,7 @@ export const history = (p: Shared): Row[] => [
   '|',
 ];
 /** For tools with a near equivalent, see docs/greyed-out-options.md. */
-const LATER = 'SolidCraft does this in another way; not built yet';
+const LATER = 'Not available yet';
 const gap = (label: string, tooltip = 'Not available in SolidCraft'): MenuEntry => ({ label, disabled: true, tooltip });
 
 export interface PartProps extends Shared {
@@ -148,7 +148,7 @@ export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern'): 
       gap('Corner', 'Set the corner relief in the sheet metal model'),
       gap('Bend relief', 'Set the bend relief in the sheet metal model'),
       go('Corner break', 'cornerBreak'),
-      gap('Finish sheet metal model', 'Not needed: the flat pattern is always up to date'),
+      gap('Finish sheet metal model', 'Not needed: the flat pattern updates automatically'),
     ]),
     { id: 'customFeature', name: 'Custom features', icon: 'customFeature', tip: 'Custom features (FeatureScript does not run in SolidCraft)', off: true },
   ];
@@ -198,7 +198,7 @@ export function drawingTools(p: DrawingProps): Row[] {
   const tool = (id: string, icon: string, name: string, as = id): Tool => ({ id, name, icon, active: p.tool === as, off: p.off, run: () => p.onTool(id) });
   // What the two ways of drawing cannot do: see server/src/drawing.mjs.
   const unless = (why: string | false, t: Tool): Tool => (why ? { ...t, tip: why, off: true } : t);
-  const parts = p.model && 'Balloons and parts lists are for drawings of an assembly';
+  const parts = p.model && 'Only available in assembly drawings';
   return [
     ...history(p),
     { ...tool('insertView', 'viewInsert', 'Insert view'), label: 'View' },
@@ -209,7 +209,7 @@ export function drawingTools(p: DrawingProps): Row[] {
     tool('detailView', 'viewDetail', 'Detail view'),
     '|',
     tool('drawDimension', 'dimension', 'Dimension', 'dimension'),
-    unless(!p.model && 'Model dimensions are for drawings of a Part Studio', tool('modelDimensions', 'modelDimension', 'Model dimensions')),
+    unless(!p.model && 'Only available in Part Studio drawings', tool('modelDimensions', 'modelDimension', 'Model dimensions')),
     tool('tolerance', 'tolerance', 'Dimension tolerance'),
     '|',
     tool('geometricTolerance', 'gdtFrame', 'Geometric tolerance', 'frame'),
@@ -358,7 +358,7 @@ export function sketchTools(p: SketchProps, last: Record<string, SketchTool> = {
       active: p.tool === 'image',
       run: () => p.onInsert('drawing'),
       menu: [
-        { id: 'insertDrawing', label: 'Insert DXF or SVG', icon: 'dxf', shortcut: keyOf('insertDrawing'), tooltip: 'SolidCraft does not read DWG', onClick: () => p.onInsert('drawing') },
+        { id: 'insertDrawing', label: 'Insert DXF or SVG', icon: 'dxf', shortcut: keyOf('insertDrawing'), tooltip: "DWG files aren't supported", onClick: () => p.onInsert('drawing') },
         { id: 'insertImage', label: 'Insert image', icon: 'image', shortcut: keyOf('insertImage'), onClick: () => p.onInsert('image') },
       ],
     },
@@ -454,7 +454,7 @@ export const layoutLabel = (s: Laid, name: string) => (name === s.layout && isCh
 /** Takes a layout, '' for the one everyone starts with. Asks first if something would be lost. */
 export function takeLayout(name: string) {
   const s = settings();
-  if (isChanged(s) && !window.confirm(`The changes to the toolbars are not saved. Take the layout “${name || DEFAULT_LAYOUT}” and lose them?`)) return;
+  if (isChanged(s) && !window.confirm(`You have unsaved toolbar changes. Switch to “${name || DEFAULT_LAYOUT}” and discard them?`)) return;
   setSettings({ layout: name, bars: kept({ ...s, layout: name }) });
 }
 export function saveLayout(name: string) {

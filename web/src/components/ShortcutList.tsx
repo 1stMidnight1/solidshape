@@ -71,7 +71,7 @@ const EditKey: React.FC<{ about: Shortcut; onKeys: (keys: string[] | null) => vo
             Confirm
           </button>
           {now.length && !now.includes(combo) ? (
-            <button type="button" className="ss-secondary-btn" title="Keeps the keys it has as well" disabled={!combo || Boolean(why)} onClick={() => done([...now, combo])}>
+            <button type="button" className="ss-secondary-btn" title="Keep the existing shortcut and add this one" disabled={!combo || Boolean(why)} onClick={() => done([...now, combo])}>
               Add
             </button>
           ) : null}
@@ -150,7 +150,7 @@ export const ShortcutList: React.FC<{ onError: (e: unknown) => void }> = ({ onEr
                         ) : null}
                       </span>
                       {s.fixed ? (
-                        <span className="lock" title="This one cannot be changed">
+                        <span className="lock" title="This shortcut can't be changed">
                           <Icon name="lock" size={13} />
                         </span>
                       ) : (
@@ -163,7 +163,7 @@ export const ShortcutList: React.FC<{ onError: (e: unknown) => void }> = ({ onEr
                 })}
             </section>
           ))}
-          {rows.length ? null : <p className="ss-panel-note">Nothing found.</p>}
+          {rows.length ? null : <p className="ss-panel-note">No matching shortcuts.</p>}
         </div>
         <footer>
           <span className="own ss-keys">
@@ -176,7 +176,7 @@ export const ShortcutList: React.FC<{ onError: (e: unknown) => void }> = ({ onEr
             <b className="clash">!</b> Has conflict
           </span>
           <span>Same on every device</span>
-          <button type="button" className="ss-secondary-btn" disabled={!Object.keys(own).length} onClick={() => window.confirm('Reset every keyboard shortcut to its default?') && save({})}>
+          <button type="button" className="ss-secondary-btn" disabled={!Object.keys(own).length} onClick={() => window.confirm('Reset all keyboard shortcuts to their defaults?') && save({})}>
             Restore defaults
           </button>
         </footer>

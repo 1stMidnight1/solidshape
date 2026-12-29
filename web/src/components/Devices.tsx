@@ -62,7 +62,7 @@ export const Devices: React.FC<DevicesProps> = ({ connected, engine, projectsDir
             <span title={projectsDir}>{projectsDir}</span>
           </Row>
           <AutoSave onError={onError} />
-          <p className="ss-panel-note">More host settings, such as remote access, will come here.</p>
+          <p className="ss-panel-note">More host settings are coming soon.</p>
         </Popover>
       ) : null}
 
@@ -86,7 +86,7 @@ const AutoSave: React.FC<{ onError: (m: string) => void }> = ({ onError }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return (
-    <label className="ss-panel-row" title="Changes are always kept in the history. This also brings the document's own file up to date.">
+    <label className="ss-panel-row" title="Automatically saves changes to the document's file. Version history is always kept.">
       <span className="grow">Save files automatically</span>
       <input type="checkbox" checked={on ?? false} disabled={on == null} onChange={(e) => void api.setPrefs({ autoSave: e.target.checked }).then((p) => setOn(p.autoSave), fail)} />
     </label>

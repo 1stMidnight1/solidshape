@@ -136,7 +136,7 @@ const General: React.FC<{ s: All } & Pick<SettingsProps, 'onHost' | 'onError' | 
       if (kept.keys && typeof kept.keys === 'object') setOwnKeys((await api.setPrefs({ keys: kept.keys })).keys);
       onNotice('Settings imported.');
     } catch {
-      onError(new Error(`The file ${file.name} does not hold solidshape settings.`));
+      onError(new Error(`${file.name} isn't a solidshape settings file.`));
     }
   };
   return (
@@ -144,18 +144,18 @@ const General: React.FC<{ s: All } & Pick<SettingsProps, 'onHost' | 'onError' | 
       <Line label="Device name" note="Shown at the top right of the window.">
         <input type="text" className="ss-input" aria-label="Device name" placeholder={known} value={s.deviceName} maxLength={40} onChange={(e) => setSettings({ deviceName: e.target.value })} onBlur={() => setSettings({ deviceName: s.deviceName.trim() })} />
       </Line>
-      <Line label="Units of new documents" note="The open document keeps its own units; the document menu changes them.">
-        <Choice label="Units of new documents" value={s.newUnits} list={[['same', 'As the open one'], ['mm', 'Millimeters'], ['in', 'Inches']]} onPick={(newUnits) => setSettings({ newUnits })} />
+      <Line label="Default units" note="Used for new documents. To change the units of the open document, use the document menu.">
+        <Choice label="Default units" value={s.newUnits} list={[['same', 'Same as open document'], ['mm', 'Millimeters'], ['in', 'Inches']]} onPick={(newUnits) => setSettings({ newUnits })} />
       </Line>
       <h3>Backup</h3>
-      <Line label="Settings file" note="Takes these settings and your keyboard shortcuts to another device.">
+      <Line label="Settings file" note="Transfer your settings and keyboard shortcuts to another device.">
         <button type="button" className="ss-secondary-btn" onClick={save}>
           Export…
         </button>
         <ImportButton onFile={load} />
       </Line>
       <h3>Host</h3>
-      <Line label="Saving and folders" note="These belong to the computer that runs SolidCraft and hold for every device.">
+      <Line label="Saving and folders" note="Set on the computer running SolidCraft. Applies to all devices.">
         <button type="button" className="ss-secondary-btn" onClick={onHost}>
           Host settings…
         </button>
@@ -182,27 +182,27 @@ const Appearance: React.FC<{ s: All } & Pick<SettingsProps, 'onError' | 'onNotic
       setSettings({ saved: [...s.saved, { ...got, name }], theme: savedId(name) });
       onNotice(`Theme ${name} imported.`);
     } catch {
-      onError(new Error(`The file ${file.name} does not hold a solidshape theme.`));
+      onError(new Error(`${file.name} isn't a solidshape theme file.`));
     }
   };
   return (
     <>
-      <Line label="Theme" note={s.draft ? 'Not saved: closing this window or choosing a theme takes the changes back.' : undefined}>
+      <Line label="Theme" note={s.draft ? 'Unsaved changes are discarded when you close this window or switch themes.' : undefined}>
         <ThemeList list={themesOf(s)} shown={shown} changed={Boolean(s.draft)} onPick={(theme) => setSettings({ theme })} />
       </Line>
       <SaveTheme key={id} s={s} theme={theme} mine={Boolean(mine)} />
-      <Line label="Theme file" note="Shares this theme or brings in another one.">
+      <Line label="Theme file" note="Export this theme or import one from a file.">
         <button type="button" className="ss-secondary-btn" onClick={() => keep(`${theme.name.replace('*', '').replace(/[^\p{L}\p{N}]+/gu, '-').toLowerCase()}-theme.json`, { theme })}>
           Export…
         </button>
         <ImportButton onFile={load} />
       </Line>
       <h3>Colors</h3>
-      {hardToRead(colors) ? <p className="lead warn">The text is hard to read on the bars or panels.</p> : null}
+      {hardToRead(colors) ? <p className="lead warn">Low contrast: text may be hard to read on the bars or panels.</p> : null}
       {PARTS.map(([k, label, note]) => (
         <Line key={k} label={label} note={note}>
           {colors[k] !== kept[k] ? (
-            <button type="button" className="ss-secondary-btn" title="Back to the color of the theme" onClick={() => edit({ ...colors, [k]: kept[k] })}>
+            <button type="button" className="ss-secondary-btn" title="Reset to theme color" onClick={() => edit({ ...colors, [k]: kept[k] })}>
               Reset
             </button>
           ) : null}
@@ -214,13 +214,13 @@ const Appearance: React.FC<{ s: All } & Pick<SettingsProps, 'onError' | 'onNotic
 };
 
 const PARTS: Array<[keyof ThemeColors, string, string]> = [
-  ['bars', 'Bars', 'Top bar, tabs and the bar on the left.'],
+  ['bars', 'Bars', 'Top bar, tab bar and left sidebar.'],
   ['panel', 'Panels', 'Feature list, dialogs and menus.'],
-  ['text', 'Text', 'Light text makes a dark theme, dark text a light one.'],
-  ['accent', 'Accent', 'Highlights in icons, focus and the open tab.'],
-  ['fill', 'Buttons and selected rows', 'Made darker if white letters cannot be read on it.'],
+  ['text', 'Text', 'Light text creates a dark theme; dark text creates a light theme.'],
+  ['accent', 'Accent', 'Icon highlights, focus outlines and the active tab.'],
+  ['fill', 'Buttons and selected rows', 'Darkened automatically if white text would be hard to read.'],
   ['view', '3D view background', ''],
-  ['part', 'New parts', 'Parts with a color of their own keep it.'],
+  ['part', 'New parts', 'Default color for parts without a custom appearance.'],
 ];
 /** Built-in themes are never replaced: saving always makes or changes one of the user's own. */
 const SaveTheme: React.FC<{ s: All; theme: OwnTheme; mine: boolean }> = ({ s, theme, mine }) => {
@@ -235,7 +235,7 @@ const SaveTheme: React.FC<{ s: All; theme: OwnTheme; mine: boolean }> = ({ s, th
     const next = { ...theme, name };
     setSettings({ saved: s.saved.some((t) => t.name === name) ? s.saved.map((t) => (t.name === name ? next : t)) : [...s.saved, next], theme: savedId(name) });
   };
-  const note = taken ? (text === null ? 'Change a color to make a theme of your own.' : 'A built-in theme has this name.') : other ? 'Replaces your theme of this name.' : mine ? 'Another name saves a copy.' : 'Saves a copy under Custom Themes.';
+  const note = taken ? (text === null ? 'Change a color to create a custom theme.' : 'This name is used by a built-in theme.') : other ? 'Replaces your existing theme with this name.' : mine ? 'Enter a new name to save a copy.' : 'Saves to Custom Themes.';
   return (
     <Line label="Name" note={note}>
       <input type="text" className="ss-input" aria-label="Theme name" placeholder="My theme" maxLength={40} value={text ?? theme.name} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
@@ -243,7 +243,7 @@ const SaveTheme: React.FC<{ s: All; theme: OwnTheme; mine: boolean }> = ({ s, th
         {other && !taken ? 'Replace' : 'Save'}
       </button>
       {s.draft ? (
-        <button type="button" className="ss-secondary-btn" title="Back to the colors of the theme" onClick={() => setSettings({ draft: null })}>
+        <button type="button" className="ss-secondary-btn" title="Discard changes" onClick={() => setSettings({ draft: null })}>
           Discard
         </button>
       ) : null}
@@ -254,7 +254,7 @@ const SaveTheme: React.FC<{ s: All; theme: OwnTheme; mine: boolean }> = ({ s, th
           onBlur={() => setSure(false)}
           onClick={() => (sure ? setSettings({ saved: s.saved.filter((t) => t.name !== theme.name), theme: theme.base ?? DEFAULTS.theme }) : setSure(true))}
         >
-          {sure ? 'Delete for good' : 'Delete'}
+          {sure ? 'Confirm delete' : 'Delete'}
         </button>
       ) : null}
     </Line>
@@ -263,7 +263,7 @@ const SaveTheme: React.FC<{ s: All; theme: OwnTheme; mine: boolean }> = ({ s, th
 
 const View: React.FC<{ s: All }> = ({ s }) => (
   <>
-    <p className="lead">The first four are what a window opens with. The menu under the view cube changes them until the page is loaded again.</p>
+    <p className="lead">Projection, display and edge settings are defaults. Changes made in the view cube menu last until you reload.</p>
     <Line label="Projection">
       <Choice label="Projection" value={s.perspective ? 'perspective' : 'flat'} list={[['flat', 'Orthographic'], ['perspective', 'Perspective']]} onPick={(v) => setSettings({ perspective: v === 'perspective' })} />
     </Line>
@@ -275,16 +275,16 @@ const View: React.FC<{ s: All }> = ({ s }) => (
         <option value="translucent">Translucent</option>
       </select>
     </Line>
-    <Line label="Hidden edges" note="Edges behind something show as faint lines.">
+    <Line label="Hidden edges" note="Show edges behind other faces as faint lines.">
       <Choice label="Hidden edges" value={s.hiddenEdges ? 'on' : 'off'} list={[['off', 'Removed'], ['on', 'Visible']]} onPick={(v) => setSettings({ hiddenEdges: v === 'on' })} />
     </Line>
-    <Line label="Tangent edges" note="Where a fillet or another smooth face begins. Phantom is dashed.">
+    <Line label="Tangent edges" note="Edges where faces meet smoothly, such as fillets. Phantom shows them dashed.">
       <Choice label="Tangent edges" value={s.tangentEdges} list={[['visible', 'Visible'], ['phantom', 'Phantom'], ['removed', 'Removed']]} onPick={(tangentEdges) => setSettings({ tangentEdges })} />
     </Line>
-    <Line label="Animate view changes" note="Off, the view jumps to its new position.">
+    <Line label="Animate view changes" note="Move smoothly between views.">
       <Switch label="Animate view changes" on={s.animate} onChange={(animate) => setSettings({ animate })} />
     </Line>
-    <Line label="Sharpness" note="Less is faster on high-resolution screens with a weak graphics card. On other screens it makes no difference.">
+    <Line label="Sharpness" note="Lower settings improve performance on high-resolution displays.">
       <Choice label="Sharpness" value={s.quality} list={[['sharp', 'Full'], ['balanced', 'Balanced'], ['fast', 'Fast']]} onPick={(quality) => setSettings({ quality })} />
     </Line>
   </>
@@ -292,7 +292,7 @@ const View: React.FC<{ s: All }> = ({ s }) => (
 
 const Mouse: React.FC<{ s: All }> = ({ s }) => (
   <>
-    <Line label="Mouse buttons" note="Works like the program you are used to.">
+    <Line label="Mouse buttons" note="Match the mouse controls of another CAD program.">
       <select className="ss-input" aria-label="Mouse buttons" value={s.mouse} onChange={(e) => setSettings({ mouse: e.target.value as All['mouse'] })}>
         {Object.entries(SCHEMES).map(([id, { label }]) => (
           <option key={id} value={id}>
@@ -309,10 +309,10 @@ const Mouse: React.FC<{ s: All }> = ({ s }) => (
         </React.Fragment>
       ))}
     </dl>
-    <Line label="Scrolling" note="Choose Pan for a touchpad: two fingers move the view and a pinch zooms.">
+    <Line label="Scrolling" note="For touchpads, choose Pan: scroll with two fingers to pan, pinch to zoom.">
       <Choice label="Scrolling" value={s.scroll} list={[['zoom', 'Zoom'], ['pan', 'Pan']]} onPick={(scroll) => setSettings({ scroll })} />
     </Line>
-    <Line label="Reverse zoom direction" note="Scrolling down zooms in.">
+    <Line label="Reverse zoom direction" note="Scroll down to zoom in.">
       <Switch label="Reverse zoom direction" on={s.reverseZoom} onChange={(reverseZoom) => setSettings({ reverseZoom })} />
     </Line>
     <Line label="Zoom speed">
@@ -327,16 +327,16 @@ const Mouse: React.FC<{ s: All }> = ({ s }) => (
 /** Placeholders so far: nothing reads the two features yet. */
 const Experimental: React.FC<{ s: All }> = ({ s }) => (
   <>
-    <Line label="Use experimental features" note="Unfinished tools that may change or go away.">
+    <Line label="Use experimental features" note="Early features that may change or be removed.">
       <Tick label="Use experimental features" on={s.experimental} onChange={(experimental) => setSettings({ experimental })} />
     </Line>
     {s.experimental ? (
       <>
         <h3>Features</h3>
-        <Line label="Fill Pattern" note="Not built yet.">
+        <Line label="Fill Pattern" note="Coming soon.">
           <Tick label="Fill Pattern" on={s.fillPattern} onChange={(fillPattern) => setSettings({ fillPattern })} />
         </Line>
-        <Line label="Advanced Threads" note="Not built yet.">
+        <Line label="Advanced Threads" note="Coming soon.">
           <Tick label="Advanced Threads" on={s.advancedThreads} onChange={(advancedThreads) => setSettings({ advancedThreads })} />
         </Line>
       </>

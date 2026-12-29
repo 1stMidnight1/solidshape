@@ -6,7 +6,6 @@ import type {
   AppState,
   BodySnapshot,
   Callout,
-  DialogKind,
   PreviewArrow,
   PreviewOp,
   SelectionItem,
@@ -14,9 +13,7 @@ import type {
   Vec2,
   Vec3,
 } from '../types';
-import * as THREE from 'three';
-import { bodyModel, splitTopLevel } from '../viewer/bodyModel';
-import { throughAll } from '../viewer/pick';
+import { splitTopLevel } from '../viewer/bodyModel';
 import { toCad } from '../viewer/rig';
 import { Basis, DEFAULT_FRAMES, frameNormal, linePair, ownRegions, sketchFrame, sketchRegions } from '../viewer/sketchGeom';
 

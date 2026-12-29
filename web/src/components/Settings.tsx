@@ -8,7 +8,7 @@ import { Icon } from '../icons';
 import { comboOf, keysOf } from '../keys';
 import { ownKeys, setOwnKeys } from '../ownkeys';
 import { DEFAULTS, DEVICE, ownTheme, sane, setSettings, useSettings, type Settings as All } from '../settings';
-import { builtIn, colorsOf, freeName, hardToRead, keptColors, savedId, themeOf, themesOf, type OwnTheme, type ThemeColors, type ThemePreset } from '../themes';
+import { builtIn, freeName, hardToRead, keptColors, savedId, themeOf, themesOf, type OwnTheme, type ThemeColors, type ThemePreset } from '../themes';
 import type { BarId } from '../toolbars';
 import { SCHEMES, gesturesOf } from '../viewer/navigation';
 import { guess } from './Devices';

@@ -183,11 +183,12 @@ export class Twin {
 
   /**
    * Runs something on the copy as the document is now. Call it from a job of the main engine, which need not wait
-   * for it: gives { done }, a promise. With `keep` what a preview left stays, for the
+   * for it: gives { done }, a promise. `first` is told of the design while that job goes on. With `keep` what a preview left stays, for the
    * next preview to deal with; with `aside` it is taken back and put there again afterwards. `reads` says that nothing is changed.
    */
-  async start(fn, { keep = false, reads = false, aside = false } = {}) {
+  async start(fn, { keep = false, reads = false, aside = false, first = null } = {}) {
     const design = await this.main.inspect();
+    first?.(design);
     this.seen(design);
     const load = !this.ok;
     if (load) {

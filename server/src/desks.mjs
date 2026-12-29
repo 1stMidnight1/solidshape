@@ -32,7 +32,15 @@ export class Desk {
     /** Where the design is written for the copy, and what the copy writes of its own. */
     this.syncFile = path.join(this.folder, 'sync.sc');
     this.wiresFile = path.join(this.folder, 'wires.sc');
+    /** The design without its solved shapes, and which state of it is in there. */
+    this.lightFile = path.join(this.folder, 'light.sc');
+    this.light = null;
     this.synced = null;
+    /** Where it is written while everybody goes on, and what is in there: { tab, load, revision, facts, list, marks }. */
+    this.aheadFile = path.join(this.folder, 'ahead.sc');
+    this.ahead = null;
+    /** Milliseconds the design took to be written with its shapes. */
+    this.saveTook = 0;
     /** The tab in the engines. */
     this.tab = null;
     /** When an older state of the document is looked at here: { tabs, id, name, t }. */
@@ -77,6 +85,8 @@ export class Desk {
     this.keepTimer = this.keepSince = null;
     this.keptAll = false;
     this.revived = 0;
+    /** When the last window went to another tab. */
+    this.leftAt = 0;
     this.closed = false;
   }
   /** Changes that wait are refused from now on; what is being read or written is finished first. With `now` nothing is waited for. */

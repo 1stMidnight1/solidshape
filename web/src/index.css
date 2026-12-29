@@ -1650,3 +1650,13 @@ button.ss-probe-row.on { background: var(--ss-accent-select); }
 .ss-settings .ss-password small { color: var(--ss-text-muted); }
 .ss-settings .ss-people .ss-input.fit { flex: none; width: auto; }
 .ss-modal p.note { margin: 10px 0 0; font-size: 12px; }
+@media (max-width: 680px) {
+  .ss-brand span, .ss-devices .to, .ss-branch-badge { display: none; }
+  .ss-topbar { gap: 6px; width: 100vw; min-width: 0; }
+  .ss-topbar-left { min-width: 0; }
+  .ss-topbar-right { flex: none; }
+  .ss-doc-title-btn { min-width: 0; flex: 0 1 auto; }
+  .ss-device { padding: 0 3px; }
+  .ss-account-btn { margin: 0; }
+  .ss-viewing { flex-wrap: wrap; width: calc(100% - 24px); max-width: none; }
+}

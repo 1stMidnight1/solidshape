@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { hostDevices } from '../library';
 import { api } from '../api';
 import { AccountSettings } from '../account/AccountSettings';
@@ -71,7 +72,7 @@ export const Settings: React.FC<SettingsProps> = ({ tab: first, bar, onError, on
     if (/^ctrl\+[sop]$/.test(combo)) e.preventDefault();
   };
 
-  return (
+  return createPortal(
     <div className="ss-modal-backdrop settings" onMouseDown={onClose}>
       <div ref={box} className="ss-settings" role="dialog" aria-label="Settings" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()} onKeyDown={key}>
         <nav role="tablist" aria-orientation="vertical">
@@ -116,7 +117,8 @@ export const Settings: React.FC<SettingsProps> = ({ tab: first, bar, onError, on
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 

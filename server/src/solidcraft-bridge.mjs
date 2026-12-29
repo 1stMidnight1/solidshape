@@ -147,20 +147,6 @@ export const PARAMETERS = 'parameters.list{}';
 /** The question about the whole design. */
 export const WHOLE = ['document.inspect', { measure: false }];
 
-/** The engine every host runs. Shapes one version saved are worked out again by another. */
-export const ENGINE = '0.76.0';
-/** As the engine writes it into files with solved shapes, for `solvedBy`. */
-export const SOLVER = `${ENGINE} ${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-${{ win32: 'windows', darwin: 'macos' }[process.platform] ?? process.platform}`;
-
-/** As `setup.mjs` puts it there. */
-const SYSTEM = { win32: `windows-${process.arch}`, darwin: `macos-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}` }[process.platform] ?? `${process.platform}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`;
-const DEFAULT_CLI_CANDIDATES = [
-  process.env.SOLIDCRAFT_CLI,
-  path.resolve(import.meta.dirname, `../../bin/solidcraft-cli-${ENGINE}-${SYSTEM}/solidcraft-cli${process.platform === 'win32' ? '.exe' : ''}`),
-  path.resolve(import.meta.dirname, '../../bin/solidcraft-cli.exe'),
-  path.resolve(import.meta.dirname, '../../bin/solidcraft-cli'),
-].filter(Boolean);
-
 /** For whoever still wants something from an engine that was put away with its tab. */
 export const GONE = Object.assign(new Error('This tab was changed in the meantime. Try again.'), { status: 409 });
 
@@ -169,12 +155,11 @@ const READ = /^(document\.(inspect|revision)|parameters\.list|appearance\.(list|
 /** Of those, the ones that are not worth remembering or write a file. */
 const ONCE = /^(file|sketch\.export|sheet|drawing\.(export|view\.projection_for))|isocurve/;
 
-export function findSolidCraftCli() {
-  for (const candidate of DEFAULT_CLI_CANDIDATES) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
+/** Every engine that runs. By itself one would only notice after what it is doing that nobody is there anymore. */
+const engines = new Set();
+process.on('exit', () => {
+  for (const proc of engines) proc.kill('SIGKILL');
+});
 
 /**
  * Persistent stdio JSON-RPC bridge to `solidcraft-cli mcp --headless --structured`.
@@ -256,7 +241,9 @@ export class SolidCraftBridge {
     });
 
     const proc = this.proc;
+    engines.add(proc);
     proc.on('exit', (code) => {
+      engines.delete(proc);
       if (proc.closing) return;
       this.ready = false;
       console.warn(`[Engine] exited with code ${code}${this.lastError ? `: ${this.lastError}` : ''}`);

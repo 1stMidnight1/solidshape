@@ -3,7 +3,7 @@ import { Shape, findShape, keepShape, nextId } from '../cache.mjs';
 import { apart, desk, thisDesk } from '../desks.mjs';
 import { drawingOf } from '../drawing.mjs';
 import { readImages, readWires } from '../images.mjs';
-import { ENGINE } from '../solidcraft-bridge.mjs';
+import { ENGINE } from '../engine.mjs';
 import { UPLOAD_DIR, activeTab, isDrawing, metaState, tabsHere, tm } from './base.mjs';
 import { markDrawn } from './build.mjs';
 import { boundsOf, placements, readShapes, refine, resolvePlaneFrames, snapshotBodiesFrom } from './shapes.mjs';

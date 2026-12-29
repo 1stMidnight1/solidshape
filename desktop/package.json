@@ -1,0 +1,86 @@
+{
+  "name": "solidshape",
+  "productName": "SolidShape",
+  "version": "0.1.0",
+  "description": "Parametric CAD with SolidCraft",
+  "homepage": "https://github.com/1stMidnight1/solidshape",
+  "author": {
+    "name": "SolidShape",
+    "email": "solidshape@users.noreply.github.com"
+  },
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "app.solidshape",
+    "electronLanguages": [
+      "en",
+      "en-US"
+    ],
+    "files": [
+      "main.mjs",
+      "start.html",
+      "tray.png"
+    ],
+    "extraResources": [
+      {
+        "from": "../server/src",
+        "to": "solidshape/server/src"
+      },
+      {
+        "from": "../server/package.json",
+        "to": "solidshape/server/package.json"
+      },
+      {
+        "from": "../server/node_modules",
+        "to": "solidshape/server/node_modules"
+      },
+      {
+        "from": "../web/dist",
+        "to": "solidshape/web/dist"
+      }
+    ],
+    "artifactName": "SolidShape-${os}-${arch}.${ext}",
+    "win": {
+      "target": "nsis",
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "buildUniversalInstaller": false,
+      "deleteAppDataOnUninstall": false,
+      "include": "installer.nsh"
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "iconMac.png",
+      "category": "public.app-category.graphics-design",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSDocumentsFolderUsageDescription": "SolidShape keeps your documents there.",
+        "NSDesktopFolderUsageDescription": "To open and save documents there.",
+        "NSDownloadsFolderUsageDescription": "To open and save documents there."
+      }
+    },
+    "linux": {
+      "target": [
+        "deb",
+        "rpm"
+      ],
+      "icon": "icon.png",
+      "category": "Graphics",
+      "synopsis": "Parametric CAD",
+      "executableName": "solidshape"
+    }
+  }
+}

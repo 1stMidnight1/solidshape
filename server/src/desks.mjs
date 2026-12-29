@@ -87,6 +87,8 @@ export class Desk {
     this.keepTimer = this.keepSince = null;
     this.keptAll = false;
     this.revived = 0;
+    /** How many requests from its windows are being answered. */
+    this.asked = 0;
     /** When the last window went to another tab. */
     this.leftAt = 0;
     this.closed = false;

@@ -1,0 +1,146 @@
+name: Apps
+# Makes the installers and uses each app on the system it is for. A tag like v0.2.0 also makes a draft of a release with them.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: ['desktop/**', 'server/src/engine.mjs', 'server/src/server.mjs', 'server/src/system.mjs', '.github/workflows/apps.yml']
+  workflow_dispatch:
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci --omit=dev
+        working-directory: server
+      - run: npm ci && npm run build
+        working-directory: web
+      - run: npm ci
+        working-directory: desktop
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y rpm
+      - run: npm run build -- --x64 --arm64
+        working-directory: desktop
+        env:
+          # The Mac app is signed without a certificate; with no signature at all a Mac calls it damaged.
+          CSC_FOR_PULL_REQUEST: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ runner.os }}
+          path: |
+            desktop/dist/SolidShape-*.exe
+            desktop/dist/SolidShape-*.dmg
+            desktop/dist/SolidShape-*.deb
+            desktop/dist/SolidShape-*.rpm
+          compression-level: 0
+          if-no-files-found: error
+
+  use:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: windows-latest, file: SolidShape-win-x64.exe }
+          - { on: windows-11-arm, file: SolidShape-win-arm64.exe }
+          - { on: macos-latest, file: SolidShape-mac-arm64.dmg }
+          # An Intel Mac without its 3D view, which GitHub's have no graphics for, and the same app in full on Apple silicon.
+          - { on: macos-15-intel, file: SolidShape-mac-x64.dmg, without: '1' }
+          - { on: macos-latest, file: SolidShape-mac-x64.dmg, how: rosetta, patience: 8 }
+          - { on: ubuntu-latest, file: SolidShape-linux-amd64.deb }
+          - { on: ubuntu-24.04-arm, file: SolidShape-linux-arm64.deb }
+          - { on: ubuntu-latest, file: SolidShape-linux-x86_64.rpm, container: 'fedora:latest' }
+    name: use ${{ matrix.file }} ${{ matrix.how }}
+    runs-on: ${{ matrix.on }}
+    container: ${{ matrix.container && fromJSON(format('{{"image":"{0}","options":"--privileged --shm-size=1g"}}', matrix.container)) || null }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: installers-${{ startsWith(matrix.on, 'win') && 'Windows' || startsWith(matrix.on, 'mac') && 'macOS' || 'Linux' }}
+          merge-multiple: true
+          path: installers
+
+      - name: Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process "installers\${{ matrix.file }}" -ArgumentList /S -Wait
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\SolidShape'
+          node desktop/test.mjs "$dir\SolidShape.exe" pictures
+          if ($LASTEXITCODE) { exit 1 }
+          # It goes, the documents stay.
+          Start-Process "$dir\Uninstall SolidShape.exe" -ArgumentList /S -Wait
+          foreach ($i in 1..60) { if (Test-Path "$dir\SolidShape.exe") { Start-Sleep 1 } }
+          if (Test-Path "$dir\SolidShape.exe") { throw 'The app is still there.' }
+          if (Test-Path "$env:LOCALAPPDATA\SolidShape\bin") { throw 'The engine is still there.' }
+          if (-not (Test-Path ([Environment]::GetFolderPath('MyDocuments') + '\SolidShape\Bracket.sc'))) { throw 'The document is gone.' }
+
+      - name: Mac
+        if: runner.os == 'macOS'
+        env:
+          WITHOUT_VIEW: ${{ matrix.without }}
+          PATIENCE: ${{ matrix.patience || 2 }}
+        run: |
+          if [ '${{ matrix.how }}' = rosetta ]; then sudo softwareupdate --install-rosetta --agree-to-license; fi
+          hdiutil attach "installers/${{ matrix.file }}" -mountpoint /tmp/solidshape -nobrowse -quiet
+          cp -R /tmp/solidshape/SolidShape.app /Applications/
+          hdiutil detach /tmp/solidshape -quiet
+          codesign --verify --deep --strict --verbose=2 /Applications/SolidShape.app
+          node desktop/test.mjs /Applications/SolidShape.app/Contents/MacOS/SolidShape pictures
+
+      - name: Ubuntu
+        if: runner.os == 'Linux' && !matrix.container
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y "./installers/${{ matrix.file }}" xvfb openbox wmctrl
+          XDG_CURRENT_DESKTOP=XFCE xvfb-run -s '-screen 0 1600x1000x24' sh -c 'openbox & sleep 1; node desktop/test.mjs /usr/bin/solidshape pictures'
+
+      - name: Fedora
+        if: matrix.container
+        run: |
+          dnf install -y "./installers/${{ matrix.file }}" xorg-x11-server-Xvfb xorg-x11-xauth openbox wmctrl procps-ng dbus-daemon
+          # The app does not run as root, and Ubuntu under this container would forbid it the sandbox.
+          sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          useradd -m tess && mkdir pictures && chown tess pictures
+          su tess -c "PATH='$PATH' XDG_CURRENT_DESKTOP=XFCE xvfb-run -s '-screen 0 1600x1000x24' sh -c 'openbox & sleep 1; node desktop/test.mjs /usr/bin/solidshape pictures'"
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-${{ matrix.file }}${{ matrix.how }}
+          path: pictures
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: use
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: installers-*
+          merge-multiple: true
+          path: installers
+      - run: gh release create "$GITHUB_REF_NAME" installers/* --draft --generate-notes --title "SolidShape ${GITHUB_REF_NAME#v}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

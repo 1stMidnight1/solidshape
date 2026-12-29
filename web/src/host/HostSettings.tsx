@@ -154,7 +154,7 @@ const General: React.FC<PartProps & { name: string }> = ({ host, set, onError, n
   return (
     <>
       {host.autostart === null ? null : (
-        <Line label="Start automatically" note={`Starts SolidShape in the background when you sign in to ${name}.`}>
+        <Line label="Start automatically" note={`Starts SolidShape in the background when you sign in to ${name}.${host.app ? ' It keeps running when you close the window.' : ''}`}>
           <Switch label="Start automatically" on={host.autostart} onChange={(autostart) => set({ autostart })} />
         </Line>
       )}

@@ -1255,6 +1255,7 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
   font-size: 13px;
   font-weight: 600;
   line-height: 18px;
+  overflow-wrap: anywhere;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
   pointer-events: none;
 }

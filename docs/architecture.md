@@ -29,6 +29,19 @@ Host (the computer SolidShape is installed on)
 | `web/src/app/` | What the window does: `usePicking` (selecting), `useCommands` (menus, toolbars, shortcuts), `useShown` (what the view gets), `Panels`, `Windows` and `banners` |
 | `web/src/features/` | The features and their dialog |
 | `web/src/viewer/` | The 3D view and sketching |
+| `server/src/engine.mjs` | Which SolidCraft it is, where it is, and getting it |
+| `desktop/` | The app |
+
+## The desktop app
+
+`desktop/main.mjs` (Electron) is a window for the page and looks after the server, which is the same as without the app.
+
+- **One server for each computer.** If SolidShape answers on port 4040 already, the app only shows it and leaves it running. Otherwise it starts `server.mjs` with its own Node.js (`ELECTRON_RUN_AS_NODE`), or on the next free port if another program has 4040.
+- **The engine** is not in the installer. `getEngine` puts it into `bin` in the data folder at the first start, and again when a new version of the app needs another one.
+- **Ending.** The server saves and ends when the channel to the app closes, so also when the app crashes. When it is restarted from Host settings it ends with code 75 and the app starts it again.
+- **Starting with the computer** opens no window (`--hidden`). The app then stays when its windows are closed, with an icon in the tray.
+- **Links** of the page open in a window of their own, all others in the browser.
+- **Checks.** `desktop/test.mjs` uses an installed app with mouse and keyboard. The `Apps` workflow does that for every installer except the `.rpm` for ARM.
 
 ## Features
 

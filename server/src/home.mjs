@@ -17,7 +17,7 @@ import { deleteFiles, fileName, nameOf, unusedFile } from './files.mjs';
 import { DATA, HOST_NAME, host, saveHost } from './host.mjs';
 import { RemoteStudio, SYNC, watch } from './hosts.mjs';
 import { writeWhole } from './scfile.mjs';
-import { ENGINE } from './solidcraft-bridge.mjs';
+import { ENGINE } from './engine.mjs';
 import { agree, commonOf, isAhead, nowOf, packChanges, take } from './sync.mjs';
 
 const fail = (status, text) => Object.assign(new Error(text), { status });

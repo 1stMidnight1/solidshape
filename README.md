@@ -2,11 +2,33 @@
 
 # solidshape
 
-Parametric CAD in the browser, laid out and working like Onshape's Part Studio, on the open-source [SolidCraft](https://github.com/tangency-labs/solidcraft) engine (0.76.0). It runs on your own computer. Use it there, or from any other device over Tailscale.
+Parametric CAD as a desktop app or in the browser, laid out and working like Onshape's Part Studio, on the open-source [SolidCraft](https://github.com/tangency-labs/solidcraft) engine (0.76.0). It runs on your own computer. Use it there, or from any other device over Tailscale.
 
 SolidShape is not made by or connected to Onshape or SolidCraft, and uses none of their logos or icons.
 
-## Install
+## Install the app
+
+Download the file for your computer from [Releases](https://github.com/1stMidnight1/solidshape/releases/latest) and open it:
+
+| | |
+| --- | --- |
+| Windows | `SolidShape-win-x64.exe`, or `-arm64` for Windows on ARM |
+| Mac | `SolidShape-mac-arm64.dmg` for Apple silicon, `-x64` for Intel. Drag SolidShape to Applications. |
+| Ubuntu, Debian | `SolidShape-linux-amd64.deb`, or `-arm64`: `sudo apt install ./SolidShape-linux-amd64.deb` |
+| Fedora | `SolidShape-linux-x86_64.rpm`, or `-aarch64`: `sudo dnf install ./SolidShape-linux-x86_64.rpm` |
+
+The apps are not signed yet, so the first time the system asks whether you trust them:
+
+- **Windows:** select **More info**, then **Run anyway**.
+- **Mac:** open SolidShape once and close the message. Then go to System Settings, Privacy & Security, and select **Open Anyway**.
+
+At its first start the app downloads the CAD engine (about 180 MB). Closing the last window saves everything and ends SolidShape; on a Mac, quit it. To keep it available for other devices, turn on **Start automatically** in Host settings, General.
+
+**To update**, install the new version over the old one. If you use more than one host, update them together. **To remove it**, uninstall it like any other app. Your documents stay.
+
+## Install without the app
+
+This runs SolidShape in the background and opens it in your browser, which also suits a computer without a screen. If it is there already, the app uses it, with the same documents and accounts.
 
 **Windows**, in PowerShell:
 
@@ -43,6 +65,7 @@ What Onshape has and SolidShape leaves out is listed in [`docs/left-out.md`](doc
 - `server/src/server.mjs` is what everybody connects to: the page, the library of documents, and the way to the open ones.
 - `server/src/studio.mjs` runs one open document in a process of its own, with two headless SolidCraft engines: one holds the document, the other makes previews and files.
 - `web/` is the page: the list of documents at `/`, a document at `/d/<id>`.
+- `desktop/` is the app: a window for that page, with the server inside.
 
 ## Accounts
 
@@ -77,9 +100,13 @@ node setup.mjs                  # gets the engine, installs and builds
 npm --prefix server start       # http://localhost:4040
 npm --prefix web run build      # after changes in web/
 npm --prefix server test
+
+npm --prefix desktop install
+npm --prefix desktop start      # the app, from this folder
+npm --prefix desktop run build  # an installer for this system, in desktop/dist
 ```
 
-GitHub runs the same setup and tests on Windows, macOS and Linux for every pull request.
+GitHub runs the same setup and tests on Windows, macOS and Linux for every pull request. It also makes the installers and uses each app on its system. For a release, set the version in `desktop/package.json` and `server/package.json` and push a tag such as `v0.1.0`; the installers are then in a draft under Releases.
 
 ## Docs
 

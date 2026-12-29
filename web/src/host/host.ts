@@ -10,6 +10,8 @@ export interface Host {
   atHost: boolean;
   /** Null where it cannot be set up. */
   autostart: boolean | null;
+  /** It runs in the desktop app. */
+  app?: boolean;
   awake: { on: boolean; minutes: number; now: boolean };
   limit: number;
   idle: number;

@@ -10,6 +10,7 @@ import { autoLayout } from './layout';
 import { fillGrid, hull, type Line, type P } from './fill';
 import { ISO, UNIFIED, inch, major } from './more';
 import { add, bodyOf, cross, dot, size, sub, unit, wallOf } from './shape';
+import { SPUR_GEAR } from './spurGear';
 
 /* ---------------------------------------------------------------- fill pattern */
 
@@ -133,11 +134,10 @@ function threadFit(v: Values, s: Sels, c: Ctx, touched: Set<string>): Values {
 
 /* ---------------------------------------------------------------- features */
 
-export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: FeatureDef } = {
+export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: FeatureDef; autoLayout: FeatureDef; spurGear: FeatureDef } = {
   belt: BELT,
-
-export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; autoLayout: FeatureDef } = {
   autoLayout,
+  spurGear: SPUR_GEAR,
   fillPattern: {
     title: 'Fill pattern',
     icon: 'patternFill',

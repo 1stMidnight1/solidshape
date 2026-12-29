@@ -504,6 +504,7 @@ export type DialogKind =
   | 'advancedThread'
   | 'belt'
   | 'autoLayout'
+  | 'spurGear'
   | 'wrap'
   | 'decal'
   | 'modifyFillet'

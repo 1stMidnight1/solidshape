@@ -27,7 +27,7 @@ const TABS: Array<{ id: SettingsTab; label: string; icon: string; holds: Array<k
   { id: 'mouse', label: 'Mouse and touchpad', icon: 'mouse', holds: ['mouse', 'scroll', 'reverseZoom', 'zoomSpeed', 'turnSpeed'] },
   { id: 'toolbars', label: 'Toolbars', icon: 'toolbar', holds: ['bars', 'layout'] },
   { id: 'keys', label: 'Keyboard shortcuts', icon: 'keyboard', holds: [] },
-  { id: 'experimental', label: 'Experimental features', icon: 'flask', holds: ['experimental', 'fillPattern', 'advancedThreads', 'belt'] },
+  { id: 'experimental', label: 'Experimental features', icon: 'flask', holds: ['experimental', 'fillPattern', 'advancedThreads', 'belt', 'autoLayout', 'spurGear'] },
 ];
 
 /** Where the window was left. */
@@ -347,6 +347,9 @@ const Experimental: React.FC<{ s: All }> = ({ s }) => (
         </Line>
         <Line label="Auto Layout" note="Lays copies of flat parts onto sheets for cutting. In the transform menu.">
           <Tick label="Auto Layout" on={s.autoLayout} onChange={(autoLayout) => setSettings({ autoLayout })} />
+        </Line>
+        <Line label="Spur Gear" note="Involute gears with bore, keyway, chamfer and helical teeth. In the thread menu.">
+          <Tick label="Spur Gear" on={s.spurGear} onChange={(spurGear) => setSettings({ spurGear })} />
         </Line>
       </>
     ) : null}

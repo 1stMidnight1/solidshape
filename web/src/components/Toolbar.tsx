@@ -148,7 +148,7 @@ export const FeatureToolbar = steady<ToolbarProps & PartProps>((p) => {
   React.useEffect(() => {
     if (p.active === 'linearPattern' || p.active === 'circularPattern') setPattern(p.active);
   }, [p.active]);
-  return <Toolbar {...p} name="Part Studio features" bar="part" tools={partTools(p, pattern, { fill: s.experimental && s.fillPattern, threads: s.experimental && s.advancedThreads, belt: s.experimental && s.belt })} />;
+  return <Toolbar {...p} name="Part Studio features" bar="part" tools={partTools(p, pattern, { fill: s.experimental && s.fillPattern, threads: s.experimental && s.advancedThreads, belt: s.experimental && s.belt, layout: s.experimental && s.autoLayout, gear: s.experimental && s.spurGear })} />;
 });
 
 export const AssemblyToolbar = steady<ToolbarProps & AssemblyProps>((p) => <Toolbar {...p} name="Assembly tools" bar="assembly" tools={assemblyTools(p)} />);

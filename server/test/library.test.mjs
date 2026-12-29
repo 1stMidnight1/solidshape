@@ -12,7 +12,7 @@ after(() => s?.stop());
 const lib = (what, body) => s.post(`/api/library/${what}`, body);
 const find = async (id) => (await s.list()).docs.find((d) => d.id === id);
 const box = (size = 10, more = {}) => s.feature('solid.box', { length: size, width: size, height: size, ...more }, { name: 'Box' });
-const until = async (what, ms = 15000) => {
+const until = async (what, ms = process.env.CI ? 90000 : 15000) => {
   for (const t0 = Date.now(); Date.now() - t0 < ms; await new Promise((r) => setTimeout(r, 200))) if (await what()) return;
   assert.fail(`not in time: ${what}`);
 };

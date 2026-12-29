@@ -22,7 +22,7 @@ export async function startServer({ dir = fs.mkdtempSync(path.join(inFull(os.tmp
   for (const s of [proc.stdout, proc.stderr]) s.on('data', (d) => (log = (log + d).slice(-400000)));
   for (let i = 0; ; i++) {
     if (await fetch(`${base}/api/health`).then((r) => r.ok, () => false)) break;
-    if (i > 200 || proc.exitCode != null) throw new Error(`The server did not start:\n${log}`);
+    if (i > 600 || proc.exitCode != null) throw new Error(`The server did not start:\n${log}`);
     await new Promise((r) => setTimeout(r, 100));
   }
   /** Everybody who is signed in, by username; `as` says who asks from now on. */
@@ -82,6 +82,7 @@ export async function startServer({ dir = fs.mkdtempSync(path.join(inFull(os.tmp
     /** What a dialog sends when it is accepted. */
     feature: (command, params, more = {}) => send('POST', '/api/feature/commit', { command, params, name: more.name ?? command, ui: { values: {}, picks: {} }, consumes: [], editing: null, ...more }),
     async stop({ keep = false } = {}) {
+      if (proc.exitCode != null || proc.signalCode != null) return keep || fs.rmSync(dir, { recursive: true, force: true });
       const gone = new Promise((r) => proc.once('exit', r));
       if (process.platform === 'win32') spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
       else proc.kill();

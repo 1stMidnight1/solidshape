@@ -26,8 +26,12 @@ jobs:
           path: bin
           key: engine-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/src/solidcraft-bridge.mjs') }}
           restore-keys: engine-${{ runner.os }}-${{ runner.arch }}-
+      # The virus scanner looks at every file the engine writes, which makes it many times slower.
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, ([IO.Path]::GetTempPath()), $env:RUNNER_TEMP
       # The same as on a new computer: gets the engine, installs, checks types, builds and starts it.
       - run: node setup.mjs --start
       - name: Tests
-        run: npm test
+        run: node --test --test-concurrency=2 --test-timeout=600000 "test/*.test.mjs"
         working-directory: server

@@ -3,6 +3,7 @@ import { steady } from '../steady';
 import { OnFeature } from '../account/Presence';
 import { Icon } from '../icons';
 import { FEATURES } from '../features/defs';
+import { isCurve, isPlane, isSketch, rowItem } from '../app/rows';
 import { readable } from '../wording';
 import type { BodySnapshot, CompositePart, ConfigTable, FolderItem, SelectionItem, TimelineItem } from '../types';
 import { bodyItem } from '../viewer/bodyModel';
@@ -71,11 +72,6 @@ interface LeftPanelProps {
   onFolderMenu: (f: FolderItem, x: number, y: number) => void;
 }
 
-/** Curve features are sketches in space for the engine, but have a dialog of their own. */
-export const isCurve = (t: TimelineItem) => t.kind === 'sketch' && Boolean(t.ui) && t.ui!.kind !== 'sketch' && t.ui!.kind !== 'decal';
-export const isSketch = (t: TimelineItem) => isCurve(t) || t.ui?.kind === 'decal' ? false : t.kind === 'sketch' || /sketch/i.test(String(t.type || t.command || ''));
-export const isPlane = (t: TimelineItem) => t.kind === 'construction_plane';
-
 function iconOf(t: TimelineItem): string {
   if (isSketch(t)) return 'sketch';
   if (isPlane(t)) return 'plane';
@@ -88,13 +84,6 @@ function iconOf(t: TimelineItem): string {
   if (k.includes('combine')) return 'boolean';
   if (k.includes('move')) return 'transform';
   return 'extrude';
-}
-
-/** What clicking a feature row selects. */
-export function rowItem(t: TimelineItem): SelectionItem {
-  if (isPlane(t)) return planeItem(t.name);
-  if (isSketch(t) || isCurve(t)) return { kind: 'sketch', id: String(t.id), label: t.name, sketch: t.id, feature: t.id, ...(isCurve(t) ? { space: true } : {}) };
-  return { kind: 'feature', id: t.name, label: t.name, feature: t.id };
 }
 
 /** Where dragged rows would land. */

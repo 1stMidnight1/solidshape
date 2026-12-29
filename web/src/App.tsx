@@ -14,7 +14,8 @@ import { AssemblyToolbar, FeatureToolbar, PlainToolbar, SketchToolbar } from './
 import type { ConstraintTool } from './toolbars';
 import { AssemblyPanel, jointItem } from './components/AssemblyPanel';
 import { JOINT_TYPES, jointType } from './features/joints';
-import { LeftPanel, isPlane, isSketch, rowItem } from './components/LeftPanel';
+import { LeftPanel } from './components/LeftPanel';
+import { isPlane, isSketch, rowItem } from './app/rows';
 import { BottomBar } from './components/BottomBar';
 import { followAll } from './features/follow';
 import { UtilityPanel } from './components/UtilityPanels';

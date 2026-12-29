@@ -3,7 +3,7 @@ import { go } from '../library';
 import { api, download } from '../api';
 import { CONSTRAINTS } from '../toolbars';
 import { jointItem } from '../components/AssemblyPanel';
-import { isPlane } from '../components/LeftPanel';
+import { isPlane } from './rows';
 import { NO_MODEL, SHORTCUTS, actionsOf, comboOf } from '../keys';
 import { allPlanes, allSketches, type Actions } from '../menus';
 import { FEATURES } from '../features/defs';

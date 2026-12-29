@@ -103,8 +103,9 @@ const lastPlace = () => {
 function open(url = null) {
   const { width = 1440, height = 900, full = true } = lastPlace();
   const w = new BrowserWindow({ width, height, minWidth: 800, minHeight: 560, show: false, backgroundColor: '#1c1c1c', title: 'SolidShape', autoHideMenuBar: true, ...(MAC || WINDOWS ? {} : { icon: path.join(import.meta.dirname, 'tray.png') }), webPreferences: { sandbox: true, contextIsolation: true, spellcheck: false } });
+  // Both show it. Waiting until there is something to see is no use: the first page may be gone before it was drawn.
   if (full) w.maximize();
-  w.once('ready-to-show', () => w.show());
+  else w.show();
   w.on('close', () => {
     const b = w.getNormalBounds();
     try {
@@ -208,8 +209,10 @@ else {
     void end().finally(() => app.quit());
   });
   process.on('SIGTERM', () => app.quit());
-  await app.whenReady();
-  // Elsewhere the page has its own keys for everything; a Mac needs the menu to copy and paste.
-  Menu.setApplicationMenu(MAC ? Menu.buildFromTemplate([{ role: 'appMenu' }, { label: 'File', submenu: [{ label: 'New Window', click: () => (ready ? open(ready) : show()) }, { role: 'close' }] }, { role: 'editMenu' }, { label: 'View', submenu: [{ role: 'togglefullscreen' }] }, { role: 'windowMenu' }]) : null);
-  void begin(process.argv.includes('--hidden'));
+  // Not awaited: it only gets ready once this file is through.
+  void app.whenReady().then(() => {
+    // Elsewhere the page has its own keys for everything; a Mac needs the menu to copy and paste.
+    Menu.setApplicationMenu(MAC ? Menu.buildFromTemplate([{ role: 'appMenu' }, { label: 'File', submenu: [{ label: 'New Window', click: () => (ready ? open(ready) : show()) }, { role: 'close' }] }, { role: 'editMenu' }, { label: 'View', submenu: [{ role: 'togglefullscreen' }] }, { role: 'windowMenu' }]) : null);
+    void begin(process.argv.includes('--hidden'));
+  });
 }

@@ -1,8 +1,6 @@
-export type ThemeGroup = 'SolidShape' | 'From other apps' | 'Keycaps';
 export interface ThemePreset {
   id: string;
   label: string;
-  group: ThemeGroup;
   light?: boolean;
   vars: Record<string, string>;
 }
@@ -88,7 +86,7 @@ interface Seed {
   view: string;
   part: string;
 }
-function make(group: ThemeGroup, label: string, { light, bars, panel, text, accent, fill, view, part }: Seed): ThemePreset {
+function make(label: string, { light, bars, panel, text, accent, fill, view, part }: Seed): ThemePreset {
   /** The panel, moved towards the letters. */
   const p = (amount: number) => mix(panel, text, amount);
   const vars: Record<string, string> = {
@@ -122,17 +120,15 @@ function make(group: ThemeGroup, label: string, { light, bars, panel, text, acce
     '--ss-edge-color': mix(light ? text : view, '#000000', 0.55),
     '--ss-plane-border': light ? mix(text, view, 0.3) : text,
   };
-  return { id: label.toLowerCase().replace('é', 'e').replace(/ /g, '-'), label, group, light, vars };
+  return { id: label.toLowerCase().replace('é', 'e').replace(/ /g, '-'), label, light, vars };
 }
 
 /* ---------------------------------------------------------------- themes */
 
-/** The first is what everyone starts with. */
-export const THEME_PRESETS: ThemePreset[] = [
+const THEMES: ThemePreset[] = [
   {
     id: 'mint-dark',
     label: 'Mint Dark',
-    group: 'SolidShape',
     vars: {
       '--ss-bg-topbar': '#1c1d1c',
       '--ss-bg-rail': '#262826',
@@ -168,7 +164,6 @@ export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'mint-sage',
     label: 'Mint Sage',
-    group: 'SolidShape',
     vars: {
       '--ss-bg-topbar': '#1f201f',
       '--ss-bg-rail': '#282a28',
@@ -204,7 +199,6 @@ export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'onshape-dark',
     label: 'Classic Blue',
-    group: 'SolidShape',
     vars: {
       '--ss-bg-topbar': '#1c1c1c',
       '--ss-bg-rail': '#2c2c2c',
@@ -240,7 +234,6 @@ export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'mint-light',
     label: 'Mint Light',
-    group: 'SolidShape',
     light: true,
     vars: {
       ...LIGHT,
@@ -286,39 +279,41 @@ export const THEME_PRESETS: ThemePreset[] = [
     },
   },
 
-  make('From other apps', 'Nord', { bars: '#272c36', panel: '#2e3440', text: '#eceff4', accent: '#88c0d0', fill: '#5e81ac', view: '#3b4252', part: '#a3be8c' }),
-  make('From other apps', 'Dracula', { bars: '#191a21', panel: '#282a36', text: '#f8f8f2', accent: '#ff79c6', fill: '#7d5bbe', view: '#2f3142', part: '#bd93f9' }),
-  make('From other apps', 'Gruvbox', { bars: '#1d2021', panel: '#282828', text: '#ebdbb2', accent: '#fabd2f', fill: '#af3a03', view: '#32302f', part: '#8ec07c' }),
-  make('From other apps', 'Catppuccin Mocha', { bars: '#11111b', panel: '#1e1e2e', text: '#cdd6f4', accent: '#cba6f7', view: '#262637', part: '#f5c2e7' }),
-  make('From other apps', 'Tokyo Night', { bars: '#13131a', panel: '#1a1b26', text: '#c8d3f5', accent: '#7aa2f7', fill: '#3d59a1', view: '#24283b', part: '#bb9af7' }),
-  make('From other apps', 'Rosé Pine', { bars: '#14121f', panel: '#1f1d2e', text: '#e0def4', accent: '#ebbcba', fill: '#31748f', view: '#26233a', part: '#c4a7e7' }),
-  make('From other apps', 'One Dark', { bars: '#1c1f24', panel: '#282c34', text: '#d7dae0', accent: '#61afef', view: '#2f343e', part: '#98c379' }),
-  make('From other apps', 'Monokai', { bars: '#1b1c18', panel: '#272822', text: '#f8f8f2', accent: '#a6e22e', fill: '#d01c5e', view: '#30312a', part: '#66d9ef' }),
-  make('From other apps', 'Everforest', { bars: '#232a2e', panel: '#2d353b', text: '#e4dcc4', accent: '#a7c080', view: '#343f44', part: '#7fbbb3' }),
-  make('From other apps', 'Solarized Dark', { bars: '#00212b', panel: '#073642', text: '#eee8d5', accent: '#2aa198', fill: '#268bd2', view: '#0b3f4d', part: '#b9a04c' }),
-  make('From other apps', 'Blurple', { bars: '#1e1f22', panel: '#2b2d31', text: '#f2f3f5', accent: '#949cf7', fill: '#5865f2', view: '#36393f', part: '#7fc4a2' }),
-  make('From other apps', 'Aubergine', { bars: '#350d36', panel: '#3f1a40', text: '#fbf2fb', accent: '#ecb22e', fill: '#1164a3', view: '#4a2a4c', part: '#5cc2a0' }),
-  make('From other apps', 'Night Radio', { bars: '#000000', panel: '#161616', text: '#ffffff', accent: '#1ed760', view: '#212121', part: '#9aa39c' }),
-  make('From other apps', 'Solarized Light', { light: true, bars: '#e6dfc8', panel: '#fdf6e3', text: '#3b525a', accent: '#cb4b16', fill: '#268bd2', view: '#eee8d5', part: '#6fb5ae' }),
-  make('From other apps', 'Catppuccin Latte', { light: true, bars: '#dce0e8', panel: '#eff1f5', text: '#3f425c', accent: '#8839ef', fill: '#1e66f5', view: '#e2e5ec', part: '#a9b6ee' }),
-  make('From other apps', 'Paper White', { light: true, bars: '#eaeef2', panel: '#ffffff', text: '#1f2328', accent: '#0969da', fill: '#1f883d', view: '#f3f5f8', part: '#a9bfd6' }),
-  make('Keycaps', 'Carbon', { bars: '#1f1f20', panel: '#2d2d2f', text: '#f1e9d6', accent: '#ff7f3f', fill: '#c24a12', view: '#38383a', part: '#d9cfb8' }),
-  make('Keycaps', 'Rose Gold', { bars: '#191718', panel: '#262324', text: '#f6e7e1', accent: '#eebfae', fill: '#a8604f', view: '#322d2e', part: '#d6cbc2' }),
-  make('Keycaps', 'Deep Sea', { bars: '#0c1a2e', panel: '#14263f', text: '#eef3f7', accent: '#ffc94d', fill: '#1b7a8c', view: '#1b3150', part: '#5fb3b3' }),
-  make('Keycaps', 'Pink Slate', { bars: '#2a2e3a', panel: '#363b4a', text: '#eef0f6', accent: '#ff85ab', fill: '#c93a6b', view: '#414759', part: '#a9b4cf' }),
-  make('Keycaps', 'Synthwave', { bars: '#1b1037', panel: '#261a4a', text: '#f6eeff', accent: '#ff5fb0', fill: '#b32a86', view: '#2e2159', part: '#3cc8dc' }),
-  make('Keycaps', 'Samurai', { bars: '#181516', panel: '#272223', text: '#f3e9d9', accent: '#d9b260', fill: '#a3262d', view: '#322b2c', part: '#c96a62' }),
-  make('Keycaps', 'Espresso', { bars: '#1f1713', panel: '#2f241e', text: '#f5e9da', accent: '#e0ac74', fill: '#8f5a30', view: '#3a2e27', part: '#cdb795' }),
-  make('Keycaps', 'Lagoon', { bars: '#0a2a2d', panel: '#123a3d', text: '#eaf7f4', accent: '#ff9478', fill: '#c04a35', view: '#1a484b', part: '#7fd1c0' }),
-  make('Keycaps', 'Grape Soda', { bars: '#20143a', panel: '#2e1f4f', text: '#f3edff', accent: '#bfe84f', fill: '#7a45d0', view: '#382860', part: '#b99aee' }),
-  make('Keycaps', 'Amber Terminal', { bars: '#0f0d09', panel: '#1b1710', text: '#ffd89a', accent: '#ffb000', fill: '#8f5b00', view: '#241f16', part: '#b7a079' }),
-  make('Keycaps', 'Greenhouse', { light: true, bars: '#b7cfb4', panel: '#f6f3e7', text: '#23382b', accent: '#a8741a', fill: '#3d7a55', view: '#e9ebdc', part: '#86b08c' }),
-  make('Keycaps', 'Bento', { light: true, bars: '#f4b3a5', panel: '#f7f5f2', text: '#2b3a46', accent: '#cf4f3a', fill: '#2b7a90', view: '#ece9e4', part: '#7fb6bf' }),
-  make('Keycaps', 'Miami', { light: true, bars: '#9fe1e2', panel: '#f4fbfb', text: '#1f3a47', accent: '#e0408c', fill: '#0f8a94', view: '#e2f3f3', part: '#f2a3c6' }),
-  make('Keycaps', 'Moon Landing', { light: true, bars: '#a9c5de', panel: '#f7f1e1', text: '#22344a', accent: '#c8502d', fill: '#2c5fa3', view: '#ebe5d3', part: '#dca93c' }),
-  make('Keycaps', 'Cherry Blossom', { light: true, bars: '#f6cbd5', panel: '#fff7f7', text: '#46303a', accent: '#c2476d', fill: '#5a8558', view: '#f8eaea', part: '#a8c5a0' }),
-  make('Keycaps', 'Retro Beige', { light: true, bars: '#cdc3ab', panel: '#ece6d6', text: '#35312a', accent: '#a4452f', fill: '#4d6273', view: '#dfd8c5', part: '#a9b3a8' }),
+  make('Nord', { bars: '#272c36', panel: '#2e3440', text: '#eceff4', accent: '#88c0d0', fill: '#5e81ac', view: '#3b4252', part: '#a3be8c' }),
+  make('Dracula', { bars: '#191a21', panel: '#282a36', text: '#f8f8f2', accent: '#ff79c6', fill: '#7d5bbe', view: '#2f3142', part: '#bd93f9' }),
+  make('Gruvbox', { bars: '#1d2021', panel: '#282828', text: '#ebdbb2', accent: '#fabd2f', fill: '#af3a03', view: '#32302f', part: '#8ec07c' }),
+  make('Catppuccin Mocha', { bars: '#11111b', panel: '#1e1e2e', text: '#cdd6f4', accent: '#cba6f7', view: '#262637', part: '#f5c2e7' }),
+  make('Tokyo Night', { bars: '#13131a', panel: '#1a1b26', text: '#c8d3f5', accent: '#7aa2f7', fill: '#3d59a1', view: '#24283b', part: '#bb9af7' }),
+  make('Rosé Pine', { bars: '#14121f', panel: '#1f1d2e', text: '#e0def4', accent: '#ebbcba', fill: '#31748f', view: '#26233a', part: '#c4a7e7' }),
+  make('One Dark', { bars: '#1c1f24', panel: '#282c34', text: '#d7dae0', accent: '#61afef', view: '#2f343e', part: '#98c379' }),
+  make('Monokai', { bars: '#1b1c18', panel: '#272822', text: '#f8f8f2', accent: '#a6e22e', fill: '#d01c5e', view: '#30312a', part: '#66d9ef' }),
+  make('Everforest', { bars: '#232a2e', panel: '#2d353b', text: '#e4dcc4', accent: '#a7c080', view: '#343f44', part: '#7fbbb3' }),
+  make('Solarized Dark', { bars: '#00212b', panel: '#073642', text: '#eee8d5', accent: '#2aa198', fill: '#268bd2', view: '#0b3f4d', part: '#b9a04c' }),
+  make('Blurple', { bars: '#1e1f22', panel: '#2b2d31', text: '#f2f3f5', accent: '#949cf7', fill: '#5865f2', view: '#36393f', part: '#7fc4a2' }),
+  make('Aubergine', { bars: '#350d36', panel: '#3f1a40', text: '#fbf2fb', accent: '#ecb22e', fill: '#1164a3', view: '#4a2a4c', part: '#5cc2a0' }),
+  make('Night Radio', { bars: '#000000', panel: '#161616', text: '#ffffff', accent: '#1ed760', view: '#212121', part: '#9aa39c' }),
+  make('Solarized Light', { light: true, bars: '#e6dfc8', panel: '#fdf6e3', text: '#3b525a', accent: '#cb4b16', fill: '#268bd2', view: '#eee8d5', part: '#6fb5ae' }),
+  make('Catppuccin Latte', { light: true, bars: '#dce0e8', panel: '#eff1f5', text: '#3f425c', accent: '#8839ef', fill: '#1e66f5', view: '#e2e5ec', part: '#a9b6ee' }),
+  make('Paper White', { light: true, bars: '#eaeef2', panel: '#ffffff', text: '#1f2328', accent: '#0969da', fill: '#1f883d', view: '#f3f5f8', part: '#a9bfd6' }),
+  make('Carbon', { bars: '#1f1f20', panel: '#2d2d2f', text: '#f1e9d6', accent: '#ff7f3f', fill: '#c24a12', view: '#38383a', part: '#d9cfb8' }),
+  make('Rose Gold', { bars: '#191718', panel: '#262324', text: '#f6e7e1', accent: '#eebfae', fill: '#a8604f', view: '#322d2e', part: '#d6cbc2' }),
+  make('Deep Sea', { bars: '#0c1a2e', panel: '#14263f', text: '#eef3f7', accent: '#ffc94d', fill: '#1b7a8c', view: '#1b3150', part: '#5fb3b3' }),
+  make('Pink Slate', { bars: '#2a2e3a', panel: '#363b4a', text: '#eef0f6', accent: '#ff85ab', fill: '#c93a6b', view: '#414759', part: '#a9b4cf' }),
+  make('Synthwave', { bars: '#1b1037', panel: '#261a4a', text: '#f6eeff', accent: '#ff5fb0', fill: '#b32a86', view: '#2e2159', part: '#3cc8dc' }),
+  make('Samurai', { bars: '#181516', panel: '#272223', text: '#f3e9d9', accent: '#d9b260', fill: '#a3262d', view: '#322b2c', part: '#c96a62' }),
+  make('Espresso', { bars: '#1f1713', panel: '#2f241e', text: '#f5e9da', accent: '#e0ac74', fill: '#8f5a30', view: '#3a2e27', part: '#cdb795' }),
+  make('Lagoon', { bars: '#0a2a2d', panel: '#123a3d', text: '#eaf7f4', accent: '#ff9478', fill: '#c04a35', view: '#1a484b', part: '#7fd1c0' }),
+  make('Grape Soda', { bars: '#20143a', panel: '#2e1f4f', text: '#f3edff', accent: '#bfe84f', fill: '#7a45d0', view: '#382860', part: '#b99aee' }),
+  make('Amber Terminal', { bars: '#0f0d09', panel: '#1b1710', text: '#ffd89a', accent: '#ffb000', fill: '#8f5b00', view: '#241f16', part: '#b7a079' }),
+  make('Greenhouse', { light: true, bars: '#b7cfb4', panel: '#f6f3e7', text: '#23382b', accent: '#a8741a', fill: '#3d7a55', view: '#e9ebdc', part: '#86b08c' }),
+  make('Bento', { light: true, bars: '#f4b3a5', panel: '#f7f5f2', text: '#2b3a46', accent: '#cf4f3a', fill: '#2b7a90', view: '#ece9e4', part: '#7fb6bf' }),
+  make('Miami', { light: true, bars: '#9fe1e2', panel: '#f4fbfb', text: '#1f3a47', accent: '#e0408c', fill: '#0f8a94', view: '#e2f3f3', part: '#f2a3c6' }),
+  make('Moon Landing', { light: true, bars: '#a9c5de', panel: '#f7f1e1', text: '#22344a', accent: '#c8502d', fill: '#2c5fa3', view: '#ebe5d3', part: '#dca93c' }),
+  make('Cherry Blossom', { light: true, bars: '#f6cbd5', panel: '#fff7f7', text: '#46303a', accent: '#c2476d', fill: '#5a8558', view: '#f8eaea', part: '#a8c5a0' }),
+  make('Retro Beige', { light: true, bars: '#cdc3ab', panel: '#ece6d6', text: '#35312a', accent: '#a4452f', fill: '#4d6273', view: '#dfd8c5', part: '#a9b3a8' }),
 ];
+/** As the settings list them: the dark ones, then the light ones. The first is what everyone starts with. */
+export const THEME_PRESETS = [...THEMES.filter((t) => !t.light), ...THEMES.filter((t) => t.light)];
 
 const NAMES = new Set(THEME_PRESETS.flatMap((p) => Object.keys(p.vars)));
 

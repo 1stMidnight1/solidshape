@@ -13,7 +13,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [windows-latest, macos-latest]
+        part: [1/4, 2/4, 3/4, 4/4]
+        include:
+          - { os: ubuntu-latest, part: 1/1 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -33,5 +36,5 @@ jobs:
       # The same as on a new computer: gets the engine, installs, checks types, builds and starts it.
       - run: node setup.mjs --start
       - name: Tests
-        run: node --test --test-concurrency=2 --test-timeout=600000 "test/*.test.mjs"
+        run: node --test --test-shard=${{ matrix.part }} --test-concurrency=2 --test-timeout=600000 "test/*.test.mjs"
         working-directory: server

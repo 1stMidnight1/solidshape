@@ -129,7 +129,7 @@ interface MassReading {
   rough: boolean;
 }
 
-/** With more faces than this, the engine can take minutes for the exact volume of a part. The same limit as in server/src/studio.mjs. */
+/** With more faces than this, the engine can take minutes for the exact volume of a part. The same limit as in server/src/studio/shapes.mjs. */
 const MANY_FACES = 500;
 
 function middleOf(b: BodySnapshot): Vec3 | null {

@@ -120,8 +120,8 @@ function threadFit(v: Values, s: Sels, c: Ctx, touched: Set<string>): Values {
   const out: Values = {};
   const ids = Object.keys(std.sizes);
   if (w && (!touched.has('size') || !ids.includes(v.size))) {
-    // A hole is drilled to the inner diameter, or drawn at the size itself.
-    const off = (id: string) => Math.min(Math.abs(std.major(id) - 2 * w.r), w.inside ? Math.abs(std.major(id) - 1.0825 * pitchOf(std, id, std.sizes![id][0]) - 2 * w.r) : Infinity);
+    // A hole is drilled to the inner diameter, or drawn at the size itself; a smaller thread does not reach its wall.
+    const off = (id: string) => (w.inside && std.major(id) < 2 * w.r - 0.05 ? 1e6 - std.major(id) : Math.min(Math.abs(std.major(id) - 2 * w.r), w.inside ? Math.abs(std.major(id) - 1.0825 * pitchOf(std, id, std.sizes![id][0]) - 2 * w.r) : Infinity));
     out.size = ids.reduce((a, b) => (off(b) < off(a) ? b : a));
   } else if (!ids.includes(v.size)) out.size = ids[Math.floor(ids.length / 4)];
   const pitches = std.sizes[out.size ?? v.size].map(String);
@@ -233,6 +233,8 @@ export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef } = {
       const modeled = v.type === 'modeled';
       const num = (x: unknown) => Number(approx(x, c).toFixed(6));
       if (!std.sizes && !(num(v.diameter) > 0 && num(v.customPitch) > 0)) return 'Diameter and pitch must be more than 0.';
+      const outside = std.sizes ? std.major(v.size) : num(v.diameter);
+      if (!std.taper && picks.some(({ w }) => w!.inside && outside < 2 * w!.r - 0.05)) return 'The hole is larger than the thread.';
       const custom = `Custom ${v.profile === 'v' ? '' : v.profile}${num(v.diameter)}x${num(v.customPitch)}${v.profile === 'v' ? `x${num(v.angle)}` : ''}`;
       const steps = picks.map(({ x, w }) => {
         const near = x.point ?? w!.ends[0];

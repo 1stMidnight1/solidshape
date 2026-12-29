@@ -198,6 +198,8 @@ function showTray() {
 // Without a graphics card, as in many virtual machines, the 3D view is drawn by the processor. Browsers no longer do
 // that for pages of strangers; here there are none.
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+// Laptops with two graphics chips give a program the slow one unless it asks.
+app.commandLine.appendSwitch('force_high_performance_gpu');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {

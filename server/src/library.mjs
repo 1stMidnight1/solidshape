@@ -181,7 +181,9 @@ export class Library {
     }
     for (const [key, id] of byPath) {
       const d = this.docs.get(id);
-      if (d.there && !seen.has(key) && !fs.existsSync(d.path)) {
+      // The file of a new one is still to be written.
+      const coming = d.time == null && (this.isOpen?.(id) || Date.now() - d.created < 60e3);
+      if (d.there && !coming && !seen.has(key) && !fs.existsSync(d.path)) {
         d.there = false;
         news = true;
       }

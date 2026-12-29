@@ -171,16 +171,20 @@ export class Home {
   async leave() {
     const { user, password } = this.is;
     await this.ask('/api/hosts/drop', { id: this.is.id }).catch(() => {});
+    // A list that is still on its way would bring back what goes now.
+    this.#stopped = true;
+    this.online = false;
+    this.#ws?.terminate();
+    await this.mirroring?.catch(() => {});
     for (const [id, d] of [...this.library.docs]) {
       if (d.owner === user) continue;
-      if (this.pool.get(id)) await this.pool.close(id);
-      this.#forget(id);
+      await this.#serial(id, async () => {
+        if (this.pool.get(id)) await this.pool.close(id);
+        this.#forget(id);
+      });
     }
     host.home = null;
     await saveHost();
-    this.#stopped = true;
-    this.#ws?.terminate();
-    this.online = false;
     for (const u of [...this.accounts.users.keys()]) if (u !== user) this.accounts.users.delete(u);
     // The one used here last goes on to work.
     this.accounts.get(user).password ??= password ?? null;
@@ -261,7 +265,7 @@ export class Home {
     return (this.mirroring = (this.mirroring ?? Promise.resolve()).catch(() => {}).then(() => this.#mirror()));
   }
   async #mirror() {
-    if (!this.is) return;
+    if (!this.is || this.#stopped) return;
     const { user } = this.is;
     if (this.is.prefs) {
       await this.ask('/api/prefs', this.accounts.own(user));
@@ -269,6 +273,7 @@ export class Home {
       await saveHost();
     }
     const { people, own, docs, folders } = await this.ask('/api/sync/list', {}, { method: 'GET' });
+    if (this.#stopped) return;
     await this.accounts.mirror(user, people, own);
     for (const p of people) {
       const file = this.accounts.pictureFile(p.id);

@@ -80,7 +80,8 @@ test('saves, opens and exports', async () => {
   await s.create('Other');
   assert.equal((await s.state()).bodies.length, 0);
   s.turn(bracket);
-  const back = await s.state();
+  // It opens at the tab that was changed last.
+  const back = (await s.post('/api/tabs/switch', { id: (await s.state()).tabs[0].id })).state;
   near(volume(back), was, 1e-9);
   assert.deepEqual(back.tabs.map((t) => t.name), tabs);
   await s.post('/api/file/export', { format: 'step', name: 'Bracket', bodies: [], folder: s.projects, quality: 'medium', unit: 'mm' });

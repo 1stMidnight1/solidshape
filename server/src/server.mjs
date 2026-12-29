@@ -166,12 +166,32 @@ const STUDIOS_METADATA_KEY = 'app.solidshape.studios';
 function packTabMeta({ partsWas, gestures, undoDepth, adopted, renames, ...meta }) {
   return { ...meta, hiddenBodies: [...meta.hiddenBodies], hiddenSketches: [...meta.hiddenSketches], hiddenPlanes: [...meta.hiddenPlanes] };
 }
-/** The studio's data in a file: { ui, studios }. */
+/** The studio's data in a file: { id, ui, studios }. SolidCraft drops it when it saves the file, but keeps the list of studios. */
 async function ownData(file) {
   const own = readOwn(file);
   if (own) return own;
   const saved = (await bridge.execute('document.metadata', {}).catch(() => null))?.metadata ?? {};
-  return { ui: saved[UI_METADATA_KEY], studios: saved[STUDIOS_METADATA_KEY]?.list };
+  const { id, list: studios } = saved[STUDIOS_METADATA_KEY] ?? {};
+  return { id, ui: saved[UI_METADATA_KEY] ?? (id && recalled(id, file, studios?.find((s) => s.file === null)?.key)), studios };
+}
+/**
+ * What the history knows of a studio whose file came back from SolidCraft: dialog values, names, what is hidden.
+ * Whatever belongs to features that are not as they were is left out.
+ */
+function recalled(id, file, key) {
+  try {
+    const dir = history.folder(id);
+    const { mark } = JSON.parse(fs.readFileSync(path.join(dir, 'now.json'), 'utf8')).studios.find((s) => s.key === key);
+    const kept = path.join(dir, `${mark}.sc`);
+    const { ui } = readOwn(kept);
+    const featuresOf = (f) => new Map(JSON.parse(readZip(f).get('document.json')().toString()).features.map((x) => [String(x.id), JSON.stringify(x)]));
+    const [was, now] = [featuresOf(kept), featuresOf(file)];
+    for (const map of ['featureUi', 'built', 'sig', 'renamed', 'hid', 'dimText', 'helpers', 'dropped', 'patterns', 'used'])
+      for (const f of Object.keys(ui[map] || {})) if (was.get(f) !== now.get(f)) delete ui[map][f];
+    return ui;
+  } catch {
+    return undefined;
+  }
 }
 function unpackTabMeta(saved) {
   const meta = freshTabMeta();
@@ -240,7 +260,8 @@ async function saveActiveTabSnapshot() {
 
 /** Writes the open studio with the data that belongs to it. */
 async function writeStudio(target, own) {
-  await syncPreviewFile();
+  // The list of studios goes into the design itself too, where other programs leave it alone.
+  await syncPreviewFile(undefined, own.studios?.length > 1 ? { id: own.id, list: own.studios.map(({ rev, ...is }) => is) } : null);
   await writeWithOwn(PREVIEW_SYNC_FILE, target, own);
   const marks = recallFile(PREVIEW_SYNC_FILE);
   if (marks) rememberFile(target, marks);
@@ -1003,7 +1024,7 @@ async function dropVariables(names, br = bridge) {
 async function readPendingMeta(tab) {
   if (!tab.metaPending) return;
   tab.metaPending = false;
-  tab.meta = unpackTabMeta((await ownData(tab.filePath)).ui);
+  tab.meta = unpackTabMeta(readOwn(tab.filePath)?.ui ?? recalled(metaState.docId, tab.filePath, tab.key));
 }
 
 /** A thread that is only noted stands on a face that is still round; a modelled one has replaced it. */
@@ -2185,13 +2206,24 @@ async function redraw(id, steps) {
 }
 
 /** Brings the sync file up to date with the document, from inside a job of the main engine. */
-async function syncPreviewFile(br = isDrawing() ? bridge : null) {
+async function syncPreviewFile(br = isDrawing() ? bridge : null, list = null) {
   const d = await bridge.inspect();
-  const revKey = `${metaState.activeTabId}:${d.revision}`;
-  if (revKey === syncedPreviewKey) return;
-  const write = (by) => by.execute('file.save_as', { path: PREVIEW_SYNC_FILE, overwrite: true });
-  if (br) await write(br);
-  else await twin.wait(() => write(previewBridge));
+  let revKey = `${metaState.activeTabId}:${d.revision};`;
+  const noted = br || !list || JSON.stringify(d.metadata?.[STUDIOS_METADATA_KEY]) === JSON.stringify(list) ? '' : JSON.stringify(list);
+  if (noted ? syncedPreviewKey === revKey + noted : syncedPreviewKey?.startsWith(revKey)) return;
+  revKey += noted;
+  const file = ['file.save_as', { path: PREVIEW_SYNC_FILE, overwrite: true }];
+  if (br) await br.execute(...file);
+  else
+    await twin.wait(async () => {
+      if (!noted) return previewBridge.execute(...file);
+      await previewBridge.run([['document.metadata.set', { key: STUDIOS_METADATA_KEY, value: list }]], { also: LOOK });
+      try {
+        await previewBridge.execute(...file);
+      } finally {
+        await previewBridge.run([['edit.undo', {}]], { also: LOOK });
+      }
+    });
   syncedPreviewKey = revKey;
   rememberFile(PREVIEW_SYNC_FILE, marksOf(bridge, d));
 }

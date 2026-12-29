@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { readZip } from '../src/scfile.mjs';
+import { SolidCraftBridge, findSolidCraftCli } from '../src/solidcraft-bridge.mjs';
 import { startServer } from './run.mjs';
 
 let s;
@@ -128,4 +129,31 @@ test('colors belong to the design', async () => {
   assert.deepEqual(await look(), ['#ff8800', 0.5, undefined]);
   await s.run('edit.undo');
   assert.deepEqual(await look(), [null, 1, undefined]);
+});
+
+test('a document that SolidCraft saved keeps its tabs and dialogs', async () => {
+  await s.post('/api/file/new', { name: 'Two' });
+  await s.feature('solid.box', { length: 10, width: 10, height: 10 }, { name: 'Base', ui: { values: { note: 1 }, picks: {} } });
+  await s.post('/api/tabs/create', { name: 'Second' });
+  await s.feature('solid.box', { length: 5, width: 5, height: 5 }, { name: 'Small', ui: { values: { note: 2 }, picks: {} } });
+  await s.feature('solid.box', { length: 6, width: 6, height: 6, corner: [30, 0, 0], operation: 'new' }, { name: 'Other', ui: { values: { note: 3 }, picks: {} } });
+  const file = path.join(s.projects, 'Two.sc');
+  await s.post('/api/file/save', { path: file });
+  await s.post('/api/file/new', {});
+  const away = new SolidCraftBridge(findSolidCraftCli(), [s.dir]);
+  await away.start();
+  await away.execute('doc.open', { path: file });
+  await away.execute('timeline.edit', { feature: 'Other', set: { height: '9' } });
+  await away.execute('file.save_as', { path: file, overwrite: true });
+  await away.close();
+  assert.equal(readZip(file).has('solidshape.json'), false);
+  const state = (await s.post('/api/file/open', { path: file })).state;
+  assert.deepEqual(state.tabs.map((t) => t.name), ['Part Studio 1', 'Second']);
+  const ui = Object.fromEntries(state.timeline.map((t) => [t.name, t.ui?.values?.note]));
+  assert.equal(ui.Small, 2);
+  assert.equal(ui.Other, undefined);
+  near(volume(state), 125 + 6 * 6 * 9);
+  const first = (await s.post('/api/tabs/switch', { id: state.tabs[0].id })).state;
+  near(volume(first), 1000);
+  assert.equal(first.timeline.find((t) => t.name === 'Base').ui?.values?.note, 1);
 });

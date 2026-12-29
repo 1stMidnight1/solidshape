@@ -164,6 +164,7 @@ The client button (or Ctrl+,) opens the settings window (`web/src/components/Set
 
 - **Kept in the browser:** everything but the shortcuts, in `localStorage` under `solidshape.settings`. `web/src/settings.ts` has the list, the defaults and a check for each value, used for stored settings and imported files alike.
 - **Kept on the host:** the keyboard shortcuts (`/api/prefs`), so they are the same on every device.
-- **View settings** are what a window opens with; the menu under the view cube changes them until the page is loaded again.
+- **View settings** are what a window opens with; the menu under the view cube changes them until the page is loaded again. Orient normal to sketch on edit is the exception, as in Onshape: it is remembered.
+- **Edges in the 3D view:** `partOutline` in `web/src/viewer/bodyModel.ts` splits the outline of a part into sharp and tangent edges, by the exact normals of the faces on both sides. It only runs when tangent edges are not simply shown. Onshape's Named views, Previous view, Graphics preferences, View in high quality, Highlight boundary edges and Show default planes are left out of the menu on purpose.
 - **Own themes** are kept as the seven colors of `ThemeColors` (`custom` is the one being made, `saved` the named ones) and go through the same `make()`. Dark letters on a lighter panel make a light theme. What is drawn over the 3D view follows its background instead. A theme file holds one name and its seven colors.
 - **Mouse schemes** are tables in `web/src/viewer/navigation.ts`, read by the 3D view. Drawing sheets take only the scroll settings from it.

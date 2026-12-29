@@ -38,7 +38,7 @@ function makersAfter(old, before, now, changed, made) {
   let list = old.bodies;
   if (built.length) {
     const { feature, created_bodies: created, changed_bodies: altered, removed_bodies: removed } = made ?? {};
-    // A piece that came off a part has the features of that part.
+    // A part that comes off another one may have the features of that one too.
     if (!created || !altered || removed?.length || (created.length && altered.length) || built.length !== 1 || built[0] !== feature || before.timeline.some((t) => t.id === feature)) return null;
     list = [...list.map((b) => (altered.includes(b.body) ? { ...b, features: [...b.features, { id: feature }] } : b)), ...created.map((body) => ({ body, features: [{ id: feature }] }))];
   }

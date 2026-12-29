@@ -28,8 +28,10 @@ test('what is remembered after a change is what the engine says', async () => {
     await run('file.new');
     await box('A', [0, 0, 0], [40, 10, 10], 'new_body', { body_name: 'Bar' });
     const cut = await box('B', [15, 0, 0], [5, 10, 10], 'cut');
-    // A piece that came off has the features of the whole part.
     assert.equal((await br.ask([WHOLE]))[0].bodies.length, 2);
+    // This one only touches along an edge, so it stays a part of its own, which goes by the features of both.
+    await box('Apart', [240, 220, 0], [15, 10, 14], 'new_body');
+    await box('Edge', [230, 230, 0], [10, 7, 14], 'join');
     await box('C', [0, 0, 20], [5, 5, 5], 'new_body');
     await run('body.rename', { body: 'Bar', name: 'Rod' });
     await run('timeline.edit', { feature: 'A', set: { height: '12' } });

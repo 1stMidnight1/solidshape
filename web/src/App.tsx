@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { docId, downloadDoc, go, library, onHost } from './library';
 import { NewDocument } from './documents/NewDocument';
+import { Share } from './documents/Share';
 import { api, chooseFiles, connectWebSocket, download, onServer, shapeOfImage } from './api';
 import { ExportDialog } from './components/ExportDialog';
 import { Properties } from './components/Properties';
@@ -26,7 +27,8 @@ import { UtilityPanel } from './components/UtilityPanels';
 import { Dependencies, MassPanel, MaterialPanel, MeasurePanel, NO_SECTION, SectionPanel, TimesPanel, type Section } from './components/Analysis';
 import { Settings, type SettingsTab } from './components/Settings';
 import { SelectOther, ShortcutBar, TabList } from './components/Popups';
-import { NO_MODEL, SHORTCUTS, actionsOf, comboOf, keyOf, setOwnKeys, tipOf, toolId, useKeys } from './keys';
+import { NO_MODEL, SHORTCUTS, actionsOf, comboOf, keyOf, tipOf, toolId } from './keys';
+import { setOwnKeys, useKeys } from './ownkeys';
 import { allPlanes, allSketches, bodyMenu, compositeMenu, canvasMenu, featureMenu, folderMenu, planeMenu, instanceMenu, jointMenu, type Actions } from './menus';
 import { isEmpty } from './mesh';
 import { FEATURES, planeFrame, planeRef } from './features/defs';
@@ -66,7 +68,7 @@ import { NO_CUT, type Cut, type SceneTheme } from './viewer/scene';
 const EMPTY: AppState = {
   seq: 0,
   engine: { connected: false, version: '', backend: 'solidcraft-cli' },
-  doc: { name: '', path: null, revision: 0, units: 'mm', undo: 0, redo: 0, canUndo: false, canRedo: false, marker: 0, defaultProjectsDir: '' },
+  doc: { name: '', path: null, revision: 0, units: 'mm', undo: 0, redo: 0, canUndo: false, canRedo: false, marker: 0 },
   tabs: [{ id: 'ps-1', key: '', name: 'Part Studio 1', type: 'part-studio', vars: [], from: [], configs: [], parts: [] }],
   activeTabId: 'ps-1',
   activeSketch: null,
@@ -178,6 +180,7 @@ export const App: React.FC = () => {
   const [describing, setDescribing] = useState<string | null>(null);
   /** The popup with the settings of the host. */
   const [host, setHost] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [utility, setUtility] = useState<DialogKind | null>(null);
   const [waiting, setWaiting] = useState<string | null>(null);
   /** An existing sketch that let go of its plane and waits for another one. */
@@ -396,9 +399,6 @@ export const App: React.FC = () => {
   const { session } = feature;
 
   useEffect(() => {
-    const loadPrefs = () => void api.prefs().then((p) => setOwnKeys(p.keys)).catch(() => {});
-    loadPrefs();
-    const offHost = onHost((m) => m.type === 'prefs' && loadPrefs());
     const off = onServer((m) => {
       if (m.type === 'notice' && m.text) notify(m.text, true);
       if (m.type === 'failed') setClosed({ title: 'This document can’t be opened', text: readable(new Error(m.text)), retry: true });
@@ -407,7 +407,7 @@ export const App: React.FC = () => {
     const close = connectWebSocket(setState, setOnline);
     // Quicker than the engine, so that there is something to see at once.
     api.lastView().then(({ name, state }) => setRawState((s) => (s === EMPTY ? state ?? { ...s, doc: { ...s.doc, name } } : s))).catch(() => {});
-    return () => (off(), offHost(), close());
+    return () => (off(), close());
   }, [setState, fail, notify]);
 
   const theme = useMemo<SceneTheme>(() => {
@@ -1677,6 +1677,9 @@ export const App: React.FC = () => {
         onHost={setHost}
         onSettings={() => openSettings()}
         onHelp={() => openSettings('keys')}
+        onAccount={() => openSettings('account')}
+        onShare={() => setSharing(true)}
+        onError={fail}
       />
 
       <div className="ss-body">
@@ -2196,15 +2199,12 @@ export const App: React.FC = () => {
           onAction={(id) => void perform(id)}
         />
       ) : null}
+      {sharing ? <Share id={docId()!} onError={fail} onNotice={notify} onClose={() => setSharing(false)} /> : null}
       {making ? <NewDocument onMade={(id) => go(`/d/${id}`)} onError={fail} onClose={() => setMaking(false)} /> : null}
       {popup?.kind === 'settings' ? (
         <Settings
           tab={popup.tab}
           bar={drawing ? 'drawing' : inSketch ? 'sketch' : assembly ? 'assembly' : 'part'}
-          onHost={() => {
-            setPopup(null);
-            setHost(true);
-          }}
           onError={fail}
           onNotice={notify}
           onClose={() => setPopup(null)}

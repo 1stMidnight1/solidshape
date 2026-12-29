@@ -404,12 +404,18 @@ const ACCOUNT = {
   nopicture: (_, { user }) => (fs.rmSync(accounts.pictureFile(user), { force: true }), accounts.profile(user, { picture: null })),
 };
 
+/** How other devices reach this host; asked again now and then. */
+const address = () => {
+  if (!(Date.now() - address.at < 5 * 60e3)) [address.at, address.is] = [Date.now(), addressFor(PORT)];
+  return address.is;
+};
+
 /** What admins do with the others. */
 const USERS = {
-  invite: async ({ role }, me) => ({ code: await accounts.invite(me, role), address: await addressFor(PORT) }),
+  invite: async ({ role }, me) => ({ code: await accounts.invite(me, role), address: await address() }),
   dropinvite: ({ id }) => accounts.dropLink(id),
   role: ({ id, role }, me) => accounts.setRole(me, id, role),
-  reset: async ({ id }, me) => ({ code: await accounts.reset(me, id), address: await addressFor(PORT) }),
+  reset: async ({ id }, me) => ({ code: await accounts.reset(me, id), address: await address() }),
   async remove({ id }, me) {
     const { display } = accounts.card(id) ?? accounts.get(id);
     await accounts.remove(me, id);
@@ -447,7 +453,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/health') return sendJson(res, 200, { ok: true, engineConnected: Boolean(pool.spare || pool.open.size), open: pool.open.size });
     if (pathname === '/api/me') {
       const { host: name } = await devices(req);
-      if (me) return sendJson(res, 200, { me: about(me), host: name, home: homeOf(me), ...accounts.own(me) });
+      if (me) return sendJson(res, 200, { me: about(me), host: name, home: homeOf(me), address: await address(), ...accounts.own(me) });
       return sendJson(res, 200, { me: null, host: name, ...(accounts.empty ? { setup: (await isHostUser(req)) ? 'here' : 'elsewhere' } : { atHost: isAtHost(req) }) });
     }
     if (pathname.startsWith('/api/account/link/')) return sendJson(res, 200, accounts.link(pathname.slice(18)));

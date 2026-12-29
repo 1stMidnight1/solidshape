@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { api, save, type ExportJob } from '../api';
+import { session } from '../session';
 import type { AppState } from '../types';
 import { Modal } from './Modal';
 
@@ -22,7 +23,7 @@ export const ExportDialog: React.FC<{ state: AppState; parts: string[]; onDone: 
   const studio = state.tabs.find((t) => t.id === state.activeTabId)?.name ?? 'Part Studio';
   const [name, setName] = useState(parts.length === 1 ? `${studio} - ${parts[0]}` : studio);
   const [o, setO] = useState<Choice>(() => {
-    const base: Choice = { format: 'step', yUp: false, ascii: false, unit: state.doc.units, quality: 'fine', chord: 0.1, separate: false, keep: false, folder: state.doc.defaultProjectsDir };
+    const base: Choice = { format: 'step', yUp: false, ascii: false, unit: state.doc.units, quality: 'fine', chord: 0.1, separate: false, keep: false, folder: session().home ?? '' };
     try {
       return { ...base, ...JSON.parse(localStorage.getItem(LAST) || '{}') };
     } catch {

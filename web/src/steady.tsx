@@ -1,5 +1,5 @@
 import React, { memo, useRef } from 'react';
-import { useKeys } from './keys';
+import { useKeys } from './ownkeys';
 
 /** The same, also when it was put together anew: lists, sets and plain objects of the same things. */
 function same(a: unknown, b: unknown, deep = 2): boolean {

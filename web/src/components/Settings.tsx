@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { hostDevices } from '../library';
 import { api } from '../api';
+import { AccountSettings } from '../account/AccountSettings';
+import '../account/account.css';
 import { Icon } from '../icons';
-import { comboOf, keysOf, ownKeys, setOwnKeys } from '../keys';
-import { DEFAULTS, ownTheme, sane, setSettings, useSettings, type Settings as All } from '../settings';
+import { comboOf, keysOf } from '../keys';
+import { ownKeys, setOwnKeys } from '../ownkeys';
+import { DEFAULTS, DEVICE, ownTheme, sane, setSettings, useSettings, type Settings as All } from '../settings';
 import { builtIn, colorsOf, freeName, hardToRead, keptColors, savedId, themeOf, themesOf, type OwnTheme, type ThemeColors, type ThemePreset } from '../themes';
 import type { BarId } from '../toolbars';
 import { SCHEMES, gesturesOf } from '../viewer/navigation';
@@ -12,10 +15,11 @@ import { Line } from './Line';
 import { ShortcutList } from './ShortcutList';
 import { ToolbarSettings } from './ToolbarSettings';
 
-export type SettingsTab = 'general' | 'appearance' | 'view' | 'mouse' | 'toolbars' | 'keys' | 'experimental';
+export type SettingsTab = 'account' | 'general' | 'appearance' | 'view' | 'mouse' | 'toolbars' | 'keys' | 'experimental';
 
 /** The tabs, with the settings that "Restore defaults" puts back in each. */
 const TABS: Array<{ id: SettingsTab; label: string; icon: string; holds: Array<keyof All> }> = [
+  { id: 'account', label: 'Account', icon: 'person', holds: [] },
   { id: 'general', label: 'General', icon: 'settings', holds: ['deviceName', 'newUnits'] },
   { id: 'appearance', label: 'Appearance', icon: 'appearance', holds: ['theme', 'draft'] },
   { id: 'view', label: '3D view', icon: 'cube', holds: ['perspective', 'visualStyle', 'hiddenEdges', 'tangentEdges', 'animate', 'quality'] },
@@ -33,14 +37,13 @@ interface SettingsProps {
   tab?: SettingsTab;
   /** The toolbar on screen. */
   bar: BarId;
-  onHost: () => void;
   onError: (e: unknown) => void;
   onNotice: (text: string) => void;
   onClose: () => void;
 }
 
-/** What each user can set up on their own device. Everything holds at once, so there is nothing to confirm. */
-export const Settings: React.FC<SettingsProps> = ({ tab: first, bar, onHost, onError, onNotice, onClose }) => {
+/** What each user can set up for themselves. Everything holds at once, so there is nothing to confirm. */
+export const Settings: React.FC<SettingsProps> = ({ tab: first, bar, onError, onNotice, onClose }) => {
   const s = useSettings();
   const [tab, setTab] = useState<SettingsTab>(first ?? lastTab);
   lastTab = tab;
@@ -89,10 +92,14 @@ export const Settings: React.FC<SettingsProps> = ({ tab: first, bar, onHost, onE
           </header>
           {tab === 'keys' ? (
             <ShortcutList onError={onError} />
+          ) : tab === 'account' ? (
+            <div className="body">
+              <AccountSettings onError={onError} onNotice={onNotice} />
+            </div>
           ) : (
             <>
               <div className="body" key={tab}>
-                {tab === 'general' ? <General s={s} onHost={onHost} onError={onError} onNotice={onNotice} /> : null}
+                {tab === 'general' ? <General s={s} onError={onError} onNotice={onNotice} /> : null}
                 {tab === 'appearance' ? <Appearance s={s} onError={onError} onNotice={onNotice} /> : null}
                 {tab === 'view' ? <View s={s} /> : null}
                 {tab === 'mouse' ? <Mouse s={s} /> : null}
@@ -100,7 +107,7 @@ export const Settings: React.FC<SettingsProps> = ({ tab: first, bar, onHost, onE
                 {tab === 'experimental' ? <Experimental s={s} /> : null}
               </div>
               <footer>
-                <span>Saved on this device</span>
+                <span>{tab === 'mouse' ? 'Saved on this device' : tab === 'view' ? 'Saved to your account. Rendering quality is saved on this device.' : 'Saved to your account'}</span>
                 <button type="button" className="ss-secondary-btn" disabled={!changed} onClick={() => setSettings(Object.fromEntries(holds.map((k) => [k, DEFAULTS[k]])))}>
                   Restore defaults
                 </button>
@@ -115,7 +122,7 @@ export const Settings: React.FC<SettingsProps> = ({ tab: first, bar, onHost, onE
 
 /* ---------------------------------------------------------------- tabs */
 
-const General: React.FC<{ s: All } & Pick<SettingsProps, 'onHost' | 'onError' | 'onNotice'>> = ({ s, onHost, onError, onNotice }) => {
+const General: React.FC<{ s: All } & Pick<SettingsProps, 'onError' | 'onNotice'>> = ({ s, onError, onNotice }) => {
   const [known, setKnown] = useState(guess);
   useEffect(() => {
     hostDevices().then((d) => d.client && setKnown(d.client), () => {});
@@ -133,7 +140,7 @@ const General: React.FC<{ s: All } & Pick<SettingsProps, 'onHost' | 'onError' | 
       // Themes and toolbar layouts saved here stay, unless the file has one of the same name.
       const saved = [...s.saved.filter((t) => !next.saved.some((n) => n.name === t.name)), ...next.saved];
       const layouts = [...s.layouts.filter((l) => !next.layouts.some((n) => n.name === l.name)), ...next.layouts];
-      setSettings({ ...next, saved, layouts, deviceName: s.deviceName });
+      setSettings({ ...next, saved, layouts, ...Object.fromEntries(DEVICE.filter((k) => !(k in kept.settings) || k === 'deviceName').map((k) => [k, s[k]])) });
       if (kept.keys && typeof kept.keys === 'object') setOwnKeys((await api.setPrefs({ keys: kept.keys })).keys);
       onNotice('Settings imported.');
     } catch {
@@ -149,17 +156,11 @@ const General: React.FC<{ s: All } & Pick<SettingsProps, 'onHost' | 'onError' | 
         <Choice label="Default units" value={s.newUnits} list={[['mm', 'Millimeters'], ['in', 'Inches']]} onPick={(newUnits) => setSettings({ newUnits })} />
       </Line>
       <h3>Backup</h3>
-      <Line label="Settings file" note="Transfer your settings and keyboard shortcuts to another device.">
+      <Line label="Settings file" note="Save your settings and keyboard shortcuts to a file, or import them.">
         <button type="button" className="ss-secondary-btn" onClick={save}>
           Export…
         </button>
         <ImportButton onFile={load} />
-      </Line>
-      <h3>Host</h3>
-      <Line label="Saving and folders" note="Set on the computer running SolidCraft. Applies to all devices.">
-        <button type="button" className="ss-secondary-btn" onClick={onHost}>
-          Host settings…
-        </button>
       </Line>
     </>
   );

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Icon } from '../icons';
 import { api } from '../api';
-import { SHORTCUTS, clashes, comboOf, keysOf, ownKeys, refused, setOwnKeys, useKeys, type OwnKeys, type Shortcut } from '../keys';
+import { SHORTCUTS, clashes, comboOf, keysOf, refused, type Shortcut } from '../keys';
+import { ownKeys, setOwnKeys, useKeys, type OwnKeys } from '../ownkeys';
 
 const KEY_NAMES: Record<string, string> = { left: '←', right: '→', up: '↑', down: '↓', esc: 'escape' };
 const Keys: React.FC<{ combo: string }> = ({ combo }) => (

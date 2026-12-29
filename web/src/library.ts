@@ -1,10 +1,18 @@
 /** The documents of the host, and the messages it has for every window. */
+import type { Person } from './session';
 
 export interface Doc {
   id: string;
   name: string;
   created: number;
   edited: number;
+  /** Who changed it last. */
+  editor: string | null;
+  owner: Person | null;
+  /** It belongs to who is signed in. */
+  mine: boolean;
+  /** Who else can edit it. */
+  shared: Person[];
   opened: number | null;
   starred: boolean;
   folder: string | null;
@@ -13,8 +21,8 @@ export interface Doc {
   units: string | null;
   /** Changes with the picture. */
   picture: number;
-  /** Its file on the host. */
-  place: string;
+  /** Its file on the host, for its owner. */
+  place: string | null;
   /** The file is gone; the history still has the document. */
   missing: boolean;
   /** How many windows show it now. */
@@ -30,12 +38,15 @@ export interface Library {
   folders: Folder[];
 }
 
-async function call<T = { ok: true }>(url: string, body?: unknown): Promise<T> {
+/** Told when the host no longer knows who is asking. */
+export const gate = { out: () => {} };
+export async function call<T = { ok: true }>(url: string, body?: unknown): Promise<T> {
   const file = body instanceof Blob;
   const res = await fetch(url, body === undefined ? undefined : { method: 'POST', body: file ? body : JSON.stringify(body), headers: { 'Content-Type': file ? 'application/octet-stream' : 'application/json' } }).catch(() => {
     throw new Error('The host is not answering.');
   });
   const data = await res.json().catch(() => null);
+  if (res.status === 401) gate.out();
   if (!res.ok) throw new Error(data?.error || `Request failed (${res.status})`);
   return data as T;
 }
@@ -49,6 +60,8 @@ export const library = {
   duplicate: (id: string, name?: string) => call<{ id: string }>('/api/library/duplicate', { id, name }),
   star: (ids: string[], on: boolean) => call('/api/library/star', { ids, on }),
   move: (ids: string[], folders: string[], to: string | null) => call('/api/library/move', { ids, folders, to }),
+  /** Gives people access to a document, or takes it back. */
+  share: (id: string, users: string[], on: boolean) => call('/api/library/share', { id, users, on }),
   trash: (ids: string[]) => call('/api/library/trash', { ids }),
   restore: (ids: string[]) => call('/api/library/restore', { ids }),
   destroy: (ids: string[]) => call('/api/library/destroy', { ids }),
@@ -118,7 +131,8 @@ function connect() {
   };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data) as HostMessage;
-    if (m.type === 'build') renew(m.text ?? null);
+    if (m.type === 'signin') gate.out();
+    else if (m.type === 'build') renew(m.text ?? null);
     else tell(m);
   };
   ws.onclose = () => {
@@ -128,7 +142,7 @@ function connect() {
     window.setTimeout(() => socket ?? connect(), 1800);
   };
 }
-/** `library`, `prefs`, `online` and `offline`. */
+/** `library`, `prefs`, `people`, `online` and `offline`. */
 export function onHost(fn: (m: HostMessage) => void): () => void {
   listeners.add(fn);
   if (!socket) connect();

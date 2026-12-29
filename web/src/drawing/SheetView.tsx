@@ -217,7 +217,7 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
   useLayoutEffect(fit, [d.id, d.sheet, W, H]);
   useEffect(() => {
     const el = box.current!;
-    const sees = new ResizeObserver(() => fit());
+    const sees = new ResizeObserver(() => box.current && fit());
     sees.observe(el);
     const wheel = (e: WheelEvent) => {
       e.preventDefault();

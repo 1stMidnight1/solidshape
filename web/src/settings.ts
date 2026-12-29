@@ -3,7 +3,7 @@ import { THEME_PRESETS, freeName, keptColors, savedId, themesOf, type OwnTheme, 
 import type { Bars, Layout } from './toolbars';
 import type { Look } from './types';
 
-/** What belongs to this browser. The keys are apart, in `keys.ts`: those are the same on every device. */
+/** What can be set up. Most of it belongs to the account and is the same on every device; the keys are apart, in `keys.ts`. */
 export interface Settings extends ThemeChoice, Look {
   /** Shown in the top bar; empty for what the network calls it. */
   deviceName: string;
@@ -60,6 +60,11 @@ export const DEFAULTS: Settings = {
   fillPattern: false,
   advancedThreads: false,
 };
+
+/** What depends on the device and stays on it. */
+export const DEVICE: Array<keyof Settings> = ['deviceName', 'quality', 'mouse', 'scroll', 'reverseZoom', 'zoomSpeed', 'turnSpeed'];
+const isCarried = (k: string) => k !== 'draft' && !DEVICE.includes(k as keyof Settings);
+const some = (s: Settings, which: (k: string) => boolean) => Object.fromEntries(Object.entries(s).filter(([k]) => which(k))) as Partial<Settings>;
 
 const oneOf = (...list: string[]) => (v: unknown) => list.includes(v as string);
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -143,14 +148,33 @@ const take = (next: Settings) => {
   now = next;
   for (const w of watchers) w();
 };
-export function setSettings(change: Partial<Settings>) {
-  take({ ...now, ...('theme' in change ? { draft: null } : {}), ...change });
+function keep() {
   try {
     localStorage.setItem(STORE, JSON.stringify({ ...now, draft: undefined }));
   } catch {
     // Private windows keep nothing.
   }
 }
+export function setSettings(change: Partial<Settings>) {
+  const before = JSON.stringify(carried());
+  take({ ...now, ...('theme' in change ? { draft: null } : {}), ...change });
+  keep();
+  if (JSON.stringify(carried()) !== before) changed();
+}
+
+/** What the account carries along. */
+export const carried = () => some(now, isCarried);
+let changed = () => {};
+/** Called when some of it was changed here. */
+export const onCarried = (fn: () => void) => void (changed = fn);
+/** Takes over what another device set up. Colors that are being tried out stay. */
+export function takeCarried(theirs: Partial<Settings>) {
+  const next = { ...sane(theirs), ...some(now, (k) => !isCarried(k)) };
+  take({ ...next, draft: next.theme === now.theme ? now.draft : null });
+  keep();
+}
+/** The next one at this device starts afresh. */
+export const forgetCarried = () => takeCarried({});
 // Another window of the same browser changed something.
 window.addEventListener('storage', (e) => {
   if (e.key !== STORE) return;

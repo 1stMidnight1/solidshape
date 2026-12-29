@@ -1,14 +1,18 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AccountButton } from '../account/AccountButton';
+import { ago, when } from '../account/when';
 import { ContextMenu } from '../components/ContextMenu';
 import { Devices } from '../components/Devices';
 import { Modal } from '../components/Modal';
 import { Icon } from '../icons';
 import { OPENS, downloadDoc, go, library, onHost, onMove, type Doc, type Folder, type Library } from '../library';
+import { useSession } from '../session';
 import { useSettings } from '../settings';
 import { applyTheme } from '../themes';
 import type { MenuEntry } from '../types';
 import type { SettingsTab } from '../components/Settings';
 import { FolderChoice, NewDocument, tree } from './NewDocument';
+import { Share } from './Share';
 import './documents.css';
 
 /** Shares much with the editor, which is not loaded for the list. */
@@ -43,19 +47,6 @@ const kept = (): Shown => {
   }
 };
 
-/** How long ago, in the words of other apps. */
-export function ago(t: number | null) {
-  if (!t) return '';
-  const min = Math.floor((Date.now() - t) / 60e3);
-  if (min < 1) return 'Just now';
-  if (min < 60) return `${min} min ago`;
-  if (min < 24 * 60) return `${Math.floor(min / 60)} hr ago`;
-  const d = new Date(t);
-  const days = Math.floor(min / 60 / 24);
-  if (days < 7) return days === 1 ? 'Yesterday' : `${days} days ago`;
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
-}
-
 /** Where the page is, from its address. */
 function place(): { section: Section; folder: string | null } {
   const q = new URLSearchParams(window.location.search);
@@ -76,6 +67,8 @@ const Picture: React.FC<{ doc: Doc }> = ({ doc }) => {
 type Ask =
   | { kind: 'new' }
   | { kind: 'rename'; doc: Doc }
+  | { kind: 'share'; id: string }
+  | { kind: 'leave'; docs: Doc[] }
   | { kind: 'renameFolder'; folder: Folder }
   | { kind: 'newFolder'; parent: string | null }
   | { kind: 'move'; docs: string[]; folders: string[] }
@@ -86,6 +79,7 @@ const DRAG = 'application/x-solidshape-documents';
 
 export const Documents: React.FC = () => {
   const look = useSettings();
+  const { me } = useSession();
   useEffect(() => void applyTheme(look), [look.theme, look.draft, look.saved]);
   useEffect(() => void (document.title = 'Documents - SolidShape'), []);
   const [lib, setLib] = useState<Library | null>(null);
@@ -145,7 +139,8 @@ export const Documents: React.FC = () => {
     const list = lib.docs.filter((d) => {
       if (Boolean(d.trashed) !== (section === 'trash')) return false;
       if (words) return d.name.toLowerCase().includes(words);
-      if (section === 'mine') return d.folder === folder;
+      if (section === 'mine') return d.mine && d.folder === folder;
+      if (section === 'shared') return !d.mine;
       if (section === 'starred') return d.starred;
       if (section === 'recent') return d.opened != null;
       return section === 'trash';
@@ -179,6 +174,7 @@ export const Documents: React.FC = () => {
   const open = (id: string) => go(`/d/${id}`);
 
   const trash = (list: Doc[]) => {
+    if (list.some((d) => !d.mine)) return say('Only the owner of a document can move it to the trash.', true);
     const ids = list.map((d) => d.id);
     const used = list.filter((d) => d.windows);
     if (used.length && !window.confirm(`${used.length === 1 ? `“${used[0].name}” is` : `${used.length} documents are`} open in another window. Move to trash anyway?`)) return;
@@ -219,6 +215,7 @@ export const Documents: React.FC = () => {
         { label: 'Delete permanently…', danger: true, onClick: () => setAsk({ kind: 'destroy', docs: list }) },
       ];
     const starred = list.every((x) => x.starred);
+    const mine = list.every((x) => x.mine);
     return [
       ...(one
         ? [
@@ -226,10 +223,11 @@ export const Documents: React.FC = () => {
             { label: 'Open in new tab', onClick: () => void window.open(`/d/${d.id}`, '_blank') },
             { separator: true, label: '' },
             { label: 'Rename…', onClick: () => setAsk({ kind: 'rename', doc: d }) },
+            { label: 'Share…', onClick: () => setAsk({ kind: 'share', id: d.id }) },
             { label: 'Duplicate', onClick: () => act(library.duplicate(d.id), () => say(`“${d.name}” duplicated.`)) },
           ]
         : []),
-      { label: 'Move to folder…', onClick: () => setAsk({ kind: 'move', docs: ids, folders: [] }) },
+      ...(mine ? [{ label: 'Move to folder…', onClick: () => setAsk({ kind: 'move', docs: ids, folders: [] }) }] : []),
       { label: starred ? 'Remove star' : 'Add star', onClick: () => act(library.star(ids, !starred)) },
       ...(one
         ? [
@@ -239,7 +237,8 @@ export const Documents: React.FC = () => {
           ]
         : []),
       { separator: true, label: '' },
-      { label: 'Move to trash', danger: true, onClick: () => trash(list) },
+      ...(mine ? [{ label: 'Move to trash', danger: true, onClick: () => trash(list) }] : []),
+      ...(list.some((x) => x.mine) ? [] : [{ label: 'Remove from my documents…', danger: true, onClick: () => setAsk({ kind: 'leave', docs: list }) }]),
     ];
   };
   const folderMenu = (f: Folder): MenuEntry[] => [
@@ -318,7 +317,7 @@ export const Documents: React.FC = () => {
   });
 
   const { label, empty } = SECTIONS.find((s) => s.id === section)!;
-  const placeOf = (d: Doc) => (d.folder ? lib?.folders.find((f) => f.id === d.folder)?.name : null) ?? 'My documents';
+  const placeOf = (d: Doc) => (!d.mine ? `Shared by ${d.owner?.display ?? 'the owner'}` : d.folder ? lib?.folders.find((f) => f.id === d.folder)?.name ?? 'My documents' : 'My documents');
   const star = (d: Doc) => (
     <button type="button" className={`star ${d.starred ? 'on' : ''}`} title={d.starred ? 'Remove star' : 'Add star'} onClick={(e) => (e.stopPropagation(), act(library.star([d.id], !d.starred)))}>
       <Icon name={d.starred ? 'starOn' : 'star'} size={16} />
@@ -346,7 +345,7 @@ export const Documents: React.FC = () => {
         className="name"
         href={`/d/${d.id}`}
         draggable={false}
-        title={d.place}
+        title={d.place ?? undefined}
         onClick={(e) => {
           e.stopPropagation();
           if (e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -359,16 +358,24 @@ export const Documents: React.FC = () => {
     );
   const about = (d: Doc) => {
     const [what, t] = section === 'trash' ? ['Deleted', d.trashed] : section === 'recent' && !words ? ['Opened', d.opened] : ['Modified', d.edited];
-    return `${what} ${ago(t).replace(/^(Just|Yesterday)/, (w) => w.toLowerCase())}`;
+    return `${what} ${when(t)}${what === 'Modified' ? by(d) : ''}`;
   };
+  /** Who it was, where it could have been somebody else. */
+  const by = (d: Doc) => (d.editor && (!d.mine || d.shared.length) ? ` by ${d.editor}` : '');
   const row = (d: Doc) => ({
     className: `doc ${picked.has(d.id) ? 'on' : ''}`,
-    draggable: section !== 'trash',
+    draggable: section !== 'trash' && d.mine,
     onDragStart: dragDocs(d),
     onClick: (e: React.MouseEvent) => (e.stopPropagation(), pick(d.id, e)),
     onDoubleClick: () => section !== 'trash' && open(d.id),
     onContextMenu: (e: React.MouseEvent) => onDocMenu(d, e),
   });
+  const shared = (d: Doc) =>
+    d.mine && !d.shared.length ? null : (
+      <span className="shared" title={d.mine ? `Shared with ${d.shared.map((p) => p.display).join(', ')}` : placeOf(d)}>
+        <Icon name="people" size={14} />
+      </span>
+    );
   const live = (d: Doc) => (d.windows ? <i className="live" title="Open now" /> : null);
   const flags = (d: Doc) => (d.missing ? <small className="gone" title="The file was deleted or moved. Opening the document creates it again.">File missing</small> : null);
 
@@ -399,7 +406,10 @@ export const Documents: React.FC = () => {
           <Icon name="search" size={15} />
           <input type="search" placeholder="Search documents" aria-label="Search documents" value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setFind('')} />
         </label>
-        <Devices connected={online} open={host} onOpen={setHost} onSettings={() => setSetup({})} />
+        <div className="ss-topbar-right">
+          <Devices connected={online} open={host} onOpen={setHost} onSettings={() => setSetup({})} />
+          <AccountButton onMenu={(x, y, entries) => setMenu({ x, y, entries })} onAccount={() => setSetup({ tab: 'account' })} onSettings={() => setSetup({})} onError={fail} />
+        </div>
       </header>
 
       <nav aria-label="Sections">
@@ -550,6 +560,7 @@ export const Documents: React.FC = () => {
                     {nameOf(d)}
                     <small>
                       {live(d)}
+                      {shared(d)}
                       {about(d)} {flags(d)}
                     </small>
                   </div>
@@ -563,7 +574,7 @@ export const Documents: React.FC = () => {
               <thead>
                 <tr>
                   <th>Name</th>
-                  <th className="where">Folder</th>
+                  <th className="where">Location</th>
                   <th>{section === 'trash' ? 'Deleted' : 'Modified'}</th>
                   <th className="opened">Opened</th>
                   <th aria-label="Actions" />
@@ -577,11 +588,15 @@ export const Documents: React.FC = () => {
                         <Picture doc={d} />
                         {nameOf(d)}
                         {live(d)}
+                        {shared(d)}
                         {flags(d)}
                       </div>
                     </td>
                     <td className="where">{placeOf(d)}</td>
-                    <td>{ago(section === 'trash' ? d.trashed : d.edited)}</td>
+                    <td>
+                      {ago(section === 'trash' ? d.trashed : d.edited)}
+                      {section === 'trash' ? '' : by(d)}
+                    </td>
                     <td className="opened">{ago(d.opened) || 'Never'}</td>
                     <td className="acts">
                       {section === 'trash' ? null : star(d)}
@@ -616,6 +631,17 @@ export const Documents: React.FC = () => {
 
       {ask?.kind === 'new' ? <NewDocument folder={section === 'mine' ? folder : null} onMade={open} onError={fail} onClose={() => setAsk(null)} /> : null}
       {ask?.kind === 'rename' ? <NameDialog title="Rename document" action="Rename" value={ask.doc.name} onDone={(name) => act(library.rename(ask.doc.id, name))} onClose={() => setAsk(null)} /> : null}
+      {ask?.kind === 'share' ? <Share id={ask.id} onError={fail} onNotice={say} onClose={() => setAsk(null)} /> : null}
+      {ask?.kind === 'leave' ? (
+        <Modal
+          title={ask.docs.length === 1 ? `Remove “${ask.docs[0].name}”?` : `Remove ${ask.docs.length} documents?`}
+          action="Remove"
+          onAction={() => (act(Promise.all(ask.docs.map((d) => library.share(d.id, [me!.id], false)))), setAsk(null))}
+          onClose={() => setAsk(null)}
+        >
+          <p>You will lose access until the owner shares it with you again. The document itself isn't deleted.</p>
+        </Modal>
+      ) : null}
       {ask?.kind === 'renameFolder' ? <NameDialog title="Rename folder" action="Rename" value={ask.folder.name} onDone={(name) => act(library.renameFolder(ask.folder.id, name))} onClose={() => setAsk(null)} /> : null}
       {ask?.kind === 'newFolder' ? <NameDialog title="New folder" action="Create" value="New folder" onDone={(name) => act(library.addFolder(name, ask.parent), () => section !== 'mine' && goTo('mine', ask.parent))} onClose={() => setAsk(null)} /> : null}
       {ask?.kind === 'move' && lib ? <MoveDialog folders={lib.folders} moving={ask.folders} onDone={(to) => act(library.move(ask.docs, ask.folders, to), () => setPicked(new Set()))} onClose={() => setAsk(null)} /> : null}
@@ -637,7 +663,7 @@ export const Documents: React.FC = () => {
       {menu ? <ContextMenu {...menu} onClose={() => setMenu(null)} /> : null}
       {setup ? (
         <Suspense fallback={null}>
-          <Settings tab={setup.tab} bar="part" onHost={() => (setSetup(null), setHost(true))} onError={fail} onNotice={say} onClose={() => setSetup(null)} />
+          <Settings tab={setup.tab} bar="part" onError={fail} onNotice={say} onClose={() => setSetup(null)} />
         </Suspense>
       ) : null}
     </div>

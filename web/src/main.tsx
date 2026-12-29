@@ -6,8 +6,10 @@ import '@fontsource/roboto/latin-500.css';
 import '@fontsource/roboto/latin-600.css';
 import '@fontsource/roboto/latin-700.css';
 import './index.css';
+import { Gate } from './account/Gate';
 import { Documents } from './documents/Documents';
 import { docId, onMove } from './library';
+import { startSession } from './session';
 import { CrashGuard } from './components/CrashGuard';
 import { Tooltips } from './components/Tooltips';
 
@@ -37,10 +39,13 @@ onMove(() => {
   was = docId();
 });
 
+startSession();
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <CrashGuard>
-      <Page />
+      <Gate>
+        <Page />
+      </Gate>
       <Tooltips />
     </CrashGuard>
   </StrictMode>

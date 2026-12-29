@@ -1639,3 +1639,13 @@ button.ss-probe-row.on { background: var(--ss-accent-select); }
 .ss-closed h1 { margin: 0; font-size: 20px; font-weight: 500; }
 .ss-closed p { max-width: 520px; margin: 0; color: var(--ss-text-secondary); line-height: 1.5; user-select: text; }
 .ss-closed div { display: flex; gap: 8px; margin-top: 4px; }
+.ss-topbar-right { display: flex; align-items: center; min-width: 0; }
+.ss-share-btn { margin-right: 6px; }
+@media (max-width: 900px) { .ss-share-btn span { display: none; } }
+.ss-history .row .name small { display: block; color: var(--ss-text-muted); font-size: 11px; font-weight: 400; }
+.ss-settings .ss-password { display: grid; gap: 10px; margin: 10px 0 14px; padding: 12px 14px; background: var(--ss-bg-elevated); border-radius: 4px; }
+.ss-settings .ss-password label { display: grid; grid-template-columns: 1fr 200px; align-items: center; color: var(--ss-text-secondary); }
+.ss-settings .ss-password div { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.ss-settings .ss-password small { color: var(--ss-text-muted); }
+.ss-settings .ss-people .ss-input.fit { flex: none; width: auto; }
+.ss-modal p.note { margin: 10px 0 0; font-size: 12px; }

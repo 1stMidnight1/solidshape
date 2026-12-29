@@ -10,7 +10,13 @@ An Onshape-inspired Part Studio web app (dark and light themes, customizable sho
 - `server/src/studio.mjs` runs one open document in a process of its own, with two headless SolidCraft engines: one holds the document, the other makes previews and files.
 - `web/` is the page: the list of documents at `/`, a document at `/d/<id>`.
 
-Documents are ordinary `.sc` files that SolidCraft opens too. New ones go to `Documents\SolidShape`; the history, settings and the list itself are in the data folder (`%LOCALAPPDATA%\SolidShape`, or `projects/.history` where that exists).
+## Accounts
+
+The first time, SolidShape asks for an owner account; this works on the host computer, or on a device signed in to the same Tailscale account. The owner and admins invite others with one-time links (Host settings, Users). Documents belong to accounts and are shared with other accounts, who can then edit them. Accounts, hashed passwords and sign-ins are only on the host, in `accounts.json` of the data folder. If the owner forgets the password: open SolidShape on the host at `http://localhost:4040` and choose "Forgot password?".
+
+## Files
+
+Documents are ordinary `.sc` files that SolidCraft opens too. New ones go to `Documents\SolidShape`, those of other accounts to a folder of theirs in it; the history, settings and the list itself are in the data folder (`%LOCALAPPDATA%\SolidShape`, or `projects/.history` where that exists).
 
 ## What's Included in V1
 

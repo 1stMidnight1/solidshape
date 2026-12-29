@@ -34,7 +34,7 @@ class Studio {
       if (m.done != null) {
         const job = this.#jobs.get(m.done);
         this.#jobs.delete(m.done);
-        m.error ? job?.no(new Error(m.error)) : job?.ok();
+        m.error ? job?.no(new Error(m.error)) : job?.ok(m.value);
       } else if (m.news) this.onNews?.(m.news);
       else if (m.ask) void Promise.resolve(this.onAsk?.(m)).then((a) => this.proc.connected && this.proc.send({ answer: m.ask, ...a }));
     });

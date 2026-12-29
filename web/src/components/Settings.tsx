@@ -4,11 +4,14 @@ import { Icon } from '../icons';
 import { comboOf, keysOf, ownKeys, setOwnKeys } from '../keys';
 import { DEFAULTS, ownTheme, sane, setSettings, useSettings, type Settings as All } from '../settings';
 import { builtIn, colorsOf, freeName, hardToRead, keptColors, savedId, themeOf, themesOf, type OwnTheme, type ThemeColors, type ThemePreset } from '../themes';
+import type { BarId } from '../toolbars';
 import { SCHEMES, gesturesOf } from '../viewer/navigation';
 import { guess } from './Devices';
+import { Line } from './Line';
 import { ShortcutList } from './ShortcutList';
+import { ToolbarSettings } from './ToolbarSettings';
 
-export type SettingsTab = 'general' | 'appearance' | 'view' | 'mouse' | 'keys' | 'experimental';
+export type SettingsTab = 'general' | 'appearance' | 'view' | 'mouse' | 'toolbars' | 'keys' | 'experimental';
 
 /** The tabs, with the settings that "Restore defaults" puts back in each. */
 const TABS: Array<{ id: SettingsTab; label: string; icon: string; holds: Array<keyof All> }> = [
@@ -16,6 +19,7 @@ const TABS: Array<{ id: SettingsTab; label: string; icon: string; holds: Array<k
   { id: 'appearance', label: 'Appearance', icon: 'appearance', holds: ['theme', 'draft'] },
   { id: 'view', label: '3D view', icon: 'cube', holds: ['perspective', 'visualStyle', 'hiddenEdges', 'tangentEdges', 'animate', 'quality'] },
   { id: 'mouse', label: 'Mouse and touchpad', icon: 'mouse', holds: ['mouse', 'scroll', 'reverseZoom', 'zoomSpeed', 'turnSpeed'] },
+  { id: 'toolbars', label: 'Toolbars', icon: 'toolbar', holds: ['bars', 'layout'] },
   { id: 'keys', label: 'Keyboard shortcuts', icon: 'keyboard', holds: [] },
   { id: 'experimental', label: 'Experimental features', icon: 'flask', holds: ['experimental', 'fillPattern', 'advancedThreads'] },
 ];
@@ -26,6 +30,8 @@ let lastTab: SettingsTab = 'general';
 interface SettingsProps {
   /** The tab to open with; the last one if none is asked for. */
   tab?: SettingsTab;
+  /** The toolbar on screen. */
+  bar: BarId;
   onHost: () => void;
   onError: (e: unknown) => void;
   onNotice: (text: string) => void;
@@ -33,7 +39,7 @@ interface SettingsProps {
 }
 
 /** What each user can set up on their own device. Everything holds at once, so there is nothing to confirm. */
-export const Settings: React.FC<SettingsProps> = ({ tab: first, onHost, onError, onNotice, onClose }) => {
+export const Settings: React.FC<SettingsProps> = ({ tab: first, bar, onHost, onError, onNotice, onClose }) => {
   const s = useSettings();
   const [tab, setTab] = useState<SettingsTab>(first ?? lastTab);
   lastTab = tab;
@@ -89,6 +95,7 @@ export const Settings: React.FC<SettingsProps> = ({ tab: first, onHost, onError,
                 {tab === 'appearance' ? <Appearance s={s} onError={onError} onNotice={onNotice} /> : null}
                 {tab === 'view' ? <View s={s} /> : null}
                 {tab === 'mouse' ? <Mouse s={s} /> : null}
+                {tab === 'toolbars' ? <ToolbarSettings s={s} first={bar} /> : null}
                 {tab === 'experimental' ? <Experimental s={s} /> : null}
               </div>
               <footer>
@@ -122,9 +129,10 @@ const General: React.FC<{ s: All } & Pick<SettingsProps, 'onHost' | 'onError' | 
       const kept = await read(file);
       if (!kept.settings) throw new Error();
       const next = sane(kept.settings);
-      // Themes saved here stay, unless the file has one of the same name.
+      // Themes and toolbar layouts saved here stay, unless the file has one of the same name.
       const saved = [...s.saved.filter((t) => !next.saved.some((n) => n.name === t.name)), ...next.saved];
-      setSettings({ ...next, saved, deviceName: s.deviceName });
+      const layouts = [...s.layouts.filter((l) => !next.layouts.some((n) => n.name === l.name)), ...next.layouts];
+      setSettings({ ...next, saved, layouts, deviceName: s.deviceName });
       if (kept.keys && typeof kept.keys === 'object') setOwnKeys((await api.setPrefs({ keys: kept.keys })).keys);
       onNotice('Settings imported.');
     } catch {
@@ -337,16 +345,6 @@ const Experimental: React.FC<{ s: All }> = ({ s }) => (
 );
 
 /* ---------------------------------------------------------------- parts of the tabs */
-
-const Line: React.FC<React.PropsWithChildren<{ label: string; note?: string }>> = ({ label, note, children }) => (
-  <div className="line">
-    <span className="what">
-      {label}
-      {note ? <small>{note}</small> : null}
-    </span>
-    <span className="set">{children}</span>
-  </div>
-);
 
 const Switch: React.FC<{ label: string; on: boolean; onChange: (on: boolean) => void }> = ({ label, on, onChange }) => (
   <label className="ss-probe-switch">

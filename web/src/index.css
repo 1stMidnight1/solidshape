@@ -449,6 +449,32 @@ input[type="text"], input[type="number"] {
   font: 11px var(--ss-font-ui);
 }
 
+/* Runs on over the 3D view where one row is not enough. */
+.ss-tools.arranging { align-self: start; min-height: 100%; padding-left: 2px; overflow: visible; background: var(--ss-bg-tint-primary); }
+.ss-tools.arranging .ss-arrange { flex: 1; flex-wrap: wrap; min-width: 0; }
+.ss-tools.arranging .search { margin-right: 0; font-size: 13px; }
+.ss-tools.arranging .done { margin-right: 10px; border-color: transparent; background: var(--ss-accent-solid); color: #fff; }
+.ss-tools.arranging .done:hover { background: var(--ss-accent-solid-hover); }
+
+/* Tools to move around: in the toolbar itself and in the settings. */
+.ss-arrange { position: relative; display: flex; flex: none; align-items: center; user-select: none; }
+.ss-arrange .place { position: relative; display: flex; flex: none; align-items: center; justify-content: center; min-width: 38px; height: 34px; border-radius: var(--ss-radius-sm); outline-offset: -2px; cursor: grab; touch-action: none; }
+.ss-arrange .place:hover { background: var(--ss-bg-control); }
+.ss-arrange .place.held { z-index: 2; background: var(--ss-bg-control-hover); box-shadow: var(--ss-shadow-menu); cursor: grabbing; }
+.ss-arrange .place.wide .face { padding-right: 15px; }
+.ss-arrange .place.divider { min-width: 22px; }
+.ss-arrange .face { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px 0 5px; font-size: 14px; pointer-events: none; }
+.ss-arrange .face > i { width: 2px; height: 24px; margin-left: 1px; background: var(--ss-text-muted); }
+.ss-arrange .face > b { width: 5px; height: 5px; margin: -3px 0 0 1px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.ss-arrange .place .x { position: absolute; top: 0; right: 0; display: flex; align-items: center; justify-content: center; width: 14px; height: 14px; padding: 0; background: var(--ss-bg-elevated); border: 1px solid var(--ss-text-muted); border-radius: 50%; color: var(--ss-text-primary); cursor: pointer; }
+.ss-arrange .place .x:hover { background: #c94444; border-color: #c94444; color: #fff; }
+@media (prefers-reduced-motion: no-preference) {
+  .ss-tools .ss-arrange .place:not(.held) .face { animation: ss-wiggle 0.28s ease-in-out infinite alternate; }
+  .ss-tools .ss-arrange .place:nth-child(2n) .face { animation-delay: -0.14s; }
+  .ss-tools .ss-arrange .place:nth-child(3n) .face { animation-delay: -0.21s; }
+}
+@keyframes ss-wiggle { from { transform: rotate(-2.2deg); } to { transform: rotate(2.2deg); } }
+
 /* ==================== Stage ==================== */
 .ss-stage {
   position: relative;
@@ -1563,6 +1589,18 @@ button.ss-probe-row.on { background: var(--ss-accent-select); }
 .ss-settings button:disabled { opacity: 0.45; cursor: default; }
 .ss-settings .ss-probe-switch input:checked + i { background: var(--ss-accent-solid-hover); }
 .ss-settings .ss-probe-switch i::after { background: #fff; }
+.ss-settings .bars { margin-top: 14px; }
+.ss-settings .ss-arrange { flex-wrap: wrap; gap: 3px 0; margin-top: 8px; padding: 6px; background: var(--ss-bg-toolbar); border: 1px solid var(--ss-border); border-radius: 5px; min-height: 48px; }
+.ss-arrange-more { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.ss-arrange-more input { width: 200px; margin-left: auto; }
+.ss-tool-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0 18px; }
+.ss-tool-list label { display: flex; align-items: center; gap: 9px; min-width: 0; height: 30px; border-bottom: 1px solid var(--ss-border-subtle); cursor: pointer; }
+.ss-tool-list label:hover { background: var(--ss-bg-control); }
+.ss-tool-list label > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-tool-list small { color: var(--ss-text-muted); font-size: 11.5px; }
+.ss-tool-list svg { flex: none; }
+.ss-tool-list input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--ss-accent-solid); cursor: pointer; }
+.ss-tool-list kbd { padding: 0 5px; color: var(--ss-text-muted); font: 11px var(--ss-font-ui); }
 .ss-choice { display: inline-flex; padding: 2px; background: var(--ss-bg-control); border-radius: 5px; }
 .ss-choice button { height: 24px; padding: 0 10px; background: none; border: none; border-radius: 3px; color: var(--ss-text-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .ss-choice button:hover { color: var(--ss-text-primary); }

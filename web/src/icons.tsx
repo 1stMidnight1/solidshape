@@ -6,12 +6,32 @@ interface IconProps {
   className?: string;
 }
 
+/** The signs of the constraints, drawn around 0, 0. */
+export const GLYPHS: Record<string, string> = {
+  coincident: 'M-4 4L4 -4M0 0L4 4M-0.9 -0.9h1.8v1.8h-1.8Z',
+  horizontal: 'M-4 0H4',
+  vertical: 'M0 -4V4',
+  parallel: 'M-4.5 -2.5L2 4M-2 -4L4.5 2.5',
+  perpendicular: 'M-4 4H4M0 4V-4',
+  equal: 'M-3.5 -1.6H3.5M-3.5 1.6H3.5',
+  tangent: 'M-4 -3.5H4M-3 0.5a3 3 0 1 0 6 0a3 3 0 1 0 -6 0',
+  midpoint: 'M-4 3H4L0 -3Z',
+  concentric: 'M-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M-1.6 0a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0',
+  symmetric: 'M0 -4V4M-3.6 -2V2M3.6 -2V2',
+  fix: 'M-3 -3H3M0 -3V1M-3 4L0 1L3 4',
+  normal: 'M-4.5 2.5C-2 -0.5 2 -0.5 4.5 2.5M0 0.2V-4.5M0 -2.2H2.2V0.4',
+  pierce: 'M-4.5 1.5L-1 -2H4.5L1 1.5ZM0 -4.5V-0.4M0 1.8V4.5',
+  curvature: 'M-4.5 3.5C-4.5 -1 -1.5 -3 4.5 -3M-4.5 0.5L-2.8 1.4M-1.5 -3.6L-0.9 -1.6M3 -4.5V-2.2',
+};
+export const glyphPath = (name: string) => GLYPHS[Object.keys(GLYPHS).find((k) => name.toLowerCase().startsWith(k.slice(0, 6))) ?? 'coincident'];
+
 /**
  * Original geometric SVG icons for solidshape (zero Onshape or SolidCraft artwork).
  */
 export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
   const s = { width: size, height: size, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, className };
 
+  if (name.startsWith('c.')) return <svg {...s} viewBox="-6.6 -6.6 13.2 13.2" strokeWidth={1}><path d={glyphPath(name.slice(2))} /></svg>;
   switch (name) {
     case 'brand':
       return (
@@ -37,6 +57,8 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><rect x="3" y="3.5" width="14" height="5.6" rx="1" /><rect x="3" y="11" width="14" height="5.6" rx="1" /><path d="M6 6.3h.01M6 13.8h.01M9.5 6.3h4.5M9.5 13.8h4.5" /></svg>;
     case 'mouse':
       return <svg {...s}><rect x="5.5" y="2.5" width="9" height="15" rx="4.5" /><path d="M10 5.5v3" /></svg>;
+    case 'toolbar':
+      return <svg {...s}><rect x="2" y="6" width="16" height="8" rx="1.5" /><path d="M5.2 9h2v2h-2zM9 9h2v2H9zM12.8 9h2v2h-2z" /></svg>;
     case 'flask':
       return <svg {...s}><path d="M7.5 2.5h5M8.5 2.5v5l-4.6 8a1.3 1.3 0 0 0 1.1 2h10a1.3 1.3 0 0 0 1.1-2l-4.6-8v-5M6.2 12.5h7.6" /></svg>;
     case 'keyboard':

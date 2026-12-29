@@ -10,7 +10,8 @@ import { DrawingSpace } from './drawing/DrawingSpace';
 import { CreateDrawing, ExportDrawing } from './drawing/dialogs';
 import { HistoryPanel, VersionDialog, when, type VersionForm } from './components/HistoryPanel';
 import { RightRail } from './components/RightRail';
-import { AssemblyToolbar, CONSTRAINTS, FeatureToolbar, PlainToolbar, SketchToolbar, type ConstraintTool } from './components/Toolbar';
+import { AssemblyToolbar, FeatureToolbar, PlainToolbar, SketchToolbar } from './components/Toolbar';
+import { CONSTRAINTS, type ConstraintTool } from './toolbars';
 import { AssemblyPanel, jointItem } from './components/AssemblyPanel';
 import { BillOfMaterials, InsertParts, Interference, JointValues, Relation } from './components/AssemblyDialogs';
 import { JOINT_TYPES, jointType } from './features/joints';
@@ -813,6 +814,10 @@ export const App: React.FC = () => {
     /** The selected rows of the feature list. */
     const rows = () => selection.filter((s) => s.kind === 'feature' || s.kind === 'sketch' || s.kind === 'plane').flatMap((s) => state.timeline.find((t) => (s.kind === 'plane' ? isPlane(t) && t.name === s.id : t.id === s.feature)) ?? []);
     const row = rows()[0];
+    if (id.startsWith('j.')) {
+      void open('joint', undefined, { type: id.slice(2) });
+      return true;
+    }
     if (FEATURES[id as DialogKind]) {
       void open(id as DialogKind);
       return true;
@@ -1517,6 +1522,7 @@ export const App: React.FC = () => {
     onRedo: () => void run('edit.redo').catch(fail),
     onOpenMenu: openMenu,
     onSearch: () => setSearching(true),
+    onCustomize: () => openSettings('toolbars'),
   };
   const quick = (icon: string, tip: string, go: () => void, id = '') => ({ icon, tip: tipOf(tip, id), run: go });
   const quickTools = assembly
@@ -2111,6 +2117,7 @@ export const App: React.FC = () => {
       {popup?.kind === 'settings' ? (
         <Settings
           tab={popup.tab}
+          bar={drawing ? 'drawing' : inSketch ? 'sketch' : assembly ? 'assembly' : 'part'}
           onHost={() => {
             setPopup(null);
             setHost(true);

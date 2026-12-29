@@ -326,8 +326,9 @@ export const App: React.FC = () => {
   const sketch = sketchRef.current;
   useEffect(() => sketch.setTool(tool), [sketch, tool]);
   const lettering = useSyncExternalStore(sketch.subscribe, () => sketch.lettering);
-  /** What is selected goes to the tool: Offset and Sketch fillet start with it. */
+  /** What is selected goes to the tool: Offset and Sketch fillet start with it. The key or button of the tool that is on leads back to the pointer. */
   const chooseTool = (t: SketchTool) => {
+    if (t === tool) return setTool('select');
     const own = selection.filter((s) => s.sketch === state.activeSketch);
     if (brings(t) && selection.length) {
       setSelection([]);
@@ -706,11 +707,12 @@ export const App: React.FC = () => {
 
   const chooseConstraint = useCallback(
     (c: ConstraintTool) => {
+      if (tool === 'constraint' && constraint?.command === c.command) return setTool('select');
       setConstraint(c);
       if (applyConstraint(c, selection)) return;
       setTool('constraint');
     },
-    [applyConstraint, selection]
+    [applyConstraint, selection, tool, constraint]
   );
 
   const accept = useMemo<Accept | null>(() => {

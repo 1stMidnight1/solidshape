@@ -8,8 +8,8 @@ import { readMesh } from '../../web/src/mesh.ts';
 const freePort = () => new Promise((done) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
 
 /** Starts a server of its own with empty folders, away from the user's documents. */
-export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-test-')), env = {}, setup = true } = {}) {
-  const port = await freePort();
+export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-test-')), env = {}, setup = true, port = null } = {}) {
+  port ??= await freePort();
   const base = `http://127.0.0.1:${port}`;
   const projects = path.join(dir, 'projects');
   const proc = spawn(process.execPath, ['src/server.mjs'], {
@@ -38,7 +38,7 @@ export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 
   if (setup) await enter((await (await fetch(`${base}/api/me`)).json()).setup ? 'setup' : 'signin', { name: 'owner', password: 'correct horse' });
   /** The document that is worked on; its addresses are given without it. */
   let doc = null;
-  const at = (url) => (/^\/(d|api\/(library|host|prefs|devices|health|me|account|users|people))\b/.test(url) ? url : `/d/${doc}${url}`);
+  const at = (url) => (/^\/(d|api\/(library|hosts?|sync|prefs|devices|health|me|account|users|people))\b/.test(url) ? url : `/d/${doc}${url}`);
   const send = async (method, url, body) => {
     const r = await fetch(base + at(url), { method, headers: { 'content-type': 'application/json', cookie: cookies[who] ?? '' }, body: body && JSON.stringify(body) });
     let bytes = Buffer.from(await r.arrayBuffer());
@@ -59,8 +59,8 @@ export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 
     return json;
   };
   return {
-    base, dir, projects, log: () => log,
-    enter, as: (name) => (who = name), cookie: () => cookies[who] ?? '',
+    base, port, dir, projects, log: () => log,
+    enter, as: (name) => (who = name), cookie: () => cookies[who] ?? '', remember: (name, cookie) => ((cookies[name] = cookie), (who = name)),
     get: (url) => send('GET', url),
     post: (url, body = {}) => send('POST', url, body),
     run: (command, params = {}) => send('POST', '/api/execute', { command, params }),

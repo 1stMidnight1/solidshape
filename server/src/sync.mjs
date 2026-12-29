@@ -91,7 +91,7 @@ async function signOf(dir, s) {
     contents.set(s.mark, [await gist(file), JSON.stringify([props, composites, bodyColors, bodyOpacity])].join());
     if (contents.size > 2000) contents.delete(contents.keys().next().value);
   }
-  return sha([contents.get(s.mark), JSON.stringify([s.vars, s.configs])].join());
+  return sha([contents.get(s.mark), JSON.stringify([s.vars?.length ? s.vars : null, s.configs?.length ? s.configs : null])].join());
 }
 const marksIn = (list) => [...new Set(list.flatMap((e) => (e?.studios ?? []).map((s) => s.mark)))].filter((m) => MARK.test(m ?? ''));
 
@@ -265,7 +265,7 @@ async function joinTabs(dir, mine, theirs, common, names) {
     if (b && st.get(x.key) === b.sign) continue;
     // Where it was: behind the one before it.
     const before = theirs.slice(0, i).findLast((s) => studios.some((y) => y.key === s.key));
-    studios.splice(before ? studios.findIndex((y) => y.key === before.key) + 1 : 0, 0, x);
+    studios.splice(before ? studios.findLastIndex((y) => y.key === before.key || y.twin?.of === before.key) + 1 : 0, 0, x);
   }
   return { studios: studios.length ? studios : mine, twins };
 }

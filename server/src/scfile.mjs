@@ -4,6 +4,8 @@ import zlib from 'node:zlib';
 
 /** A .sc file is a zip. The studio keeps its own data in it as one more entry, which the engine leaves alone. */
 const OWN = 'solidshape.json';
+/** Where a design notes the tabs of its document. */
+export const STUDIOS_KEY = 'app.solidshape.studios';
 
 function directory(buf) {
   let end = buf.length - 22;
@@ -89,8 +91,8 @@ export async function gist(file) {
     if (e.name.startsWith('cache/') || e.name === OWN) continue;
     let sum = e.head.readUInt32LE(16);
     if (e.name === 'document.json') {
-      const { name, ...rest } = JSON.parse(unpack(e).toString('utf8'));
-      sum = zlib.crc32(JSON.stringify(rest));
+      const { name, metadata: { [STUDIOS_KEY]: _, ...metadata } = {}, ...rest } = JSON.parse(unpack(e).toString('utf8'));
+      sum = zlib.crc32(JSON.stringify({ ...rest, metadata }));
     }
     mark.update(`${e.name}:${sum};`);
   }

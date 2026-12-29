@@ -11,11 +11,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
-import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { deleteFiles, fileName, nameOf, unusedFile } from './files.mjs';
-import { DATA, host, saveHost } from './host.mjs';
+import { DATA, HOST_NAME, host, saveHost } from './host.mjs';
 import { RemoteStudio, SYNC, watch } from './hosts.mjs';
 import { writeWhole } from './scfile.mjs';
 import { ENGINE } from './solidcraft-bridge.mjs';
@@ -152,7 +151,7 @@ export class Home {
     this.agent = null;
     let made;
     try {
-      made = await this.ask('/api/sync/join', { name, password, host: os.hostname().replace(/\.local$/, ''), system: SYSTEM, engine: ENGINE, sync: SYNC }, { ms: 15000 });
+      made = await this.ask('/api/sync/join', { name, password, host: HOST_NAME, system: SYSTEM, engine: ENGINE, sync: SYNC }, { ms: 15000 });
       if (!made.token) throw fail(400, 'There is no SolidShape host at this address.');
     } catch (e) {
       host.home = was;
@@ -365,7 +364,11 @@ export class Home {
     const d = this.doc(id);
     if (!d || !this.online) return;
     const s = this.pool.get(id);
-    if (s?.remote) return;
+    if (s?.remote) {
+      if (!s.windows.size && Date.now() - s.used > 5000) this.pool.open.delete(id);
+      // The copy follows, so that work can go on here if the home host goes away.
+      return this.#pull(id);
+    }
     const running = Boolean(s);
     if (running) {
       if (this.ahead(id) && !(await this.#push(id, final))) return;

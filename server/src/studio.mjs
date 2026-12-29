@@ -12,7 +12,7 @@ import { execFile } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { ENGINE, PARAMETERS, WHOLE, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
-import { gist, readOwn, readZip, writeWhole, writeWithDrawings, writeWithOwn } from './scfile.mjs';
+import { STUDIOS_KEY as STUDIOS_METADATA_KEY, gist, readOwn, readZip, writeWhole, writeWithDrawings, writeWithOwn } from './scfile.mjs';
 import { Shape, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, renumber, rememberFile, shapesBy } from './cache.mjs';
 import { classifyBodyGeometry, guessGeometry, readStl, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
@@ -159,7 +159,6 @@ function tm() {
 
 /** Files saved before the studio's data had a place of its own keep it in the engine's design properties. */
 const UI_METADATA_KEY = 'app.solidshape.ui';
-const STUDIOS_METADATA_KEY = 'app.solidshape.studios';
 
 /** What a file keeps of a studio. Undo steps are not part of the file, so neither is how they are grouped. */
 function packTabMeta({ partsWas, gestures, undoDepth, adopted, renames, ...meta }) {
@@ -3402,7 +3401,7 @@ async function answer(req, res, url, pathname, person) {
         let d = deskOf(seat);
         if (other && !both) {
           const { key, name } = other;
-          if (deskWith(other) === d) d = await goTo(seat, tab);
+          await goTo(seat, tab);
           d = await removeTab(seat, other.id);
           // What takes parts from the first one takes them from this one now.
           if (twin.copy) Object.assign(tab, { key, name, rev: crypto.randomUUID().slice(0, 12) });

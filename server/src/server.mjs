@@ -26,7 +26,7 @@ import { Home, lanes } from './home.mjs';
 import { Hosts, RemoteStudio, SYNC } from './hosts.mjs';
 import { packFor, receive, stateOf, unbundle } from './sync.mjs';
 import { backUp, backups, inBackup } from './backup.mjs';
-import { DATA, host, oldPrefs, saveHost } from './host.mjs';
+import { DATA, HOST_NAME, host, oldPrefs, saveHost } from './host.mjs';
 import { Library } from './library.mjs';
 import { FRAME } from './pack.mjs';
 import { Pool } from './pool.mjs';
@@ -368,14 +368,14 @@ const SYNCING = {
       if (s?.closed) await s.closed;
       s = pool.get(id);
       if (s && s.host !== to) {
-        if (s.windows.size) return { at: s.remote ? s.name : os.hostname() };
+        if (s.windows.size) return { at: s.remote ? s.name : HOST_NAME };
         if (s.remote) {
           if ((await s.job('close', { idle: true }).catch(() => ({}))).busy) return { at: s.name };
           endLease(id, s.host);
         } else await pool.close(id);
       }
       const { head } = stateHere(id);
-      if (has !== undefined && has !== head) return { at: os.hostname(), changed: true };
+      if (has !== undefined && has !== head) return { at: HOST_NAME, changed: true };
       if (pool.get(id)?.host !== to) lease(id, to);
       library.set(id, { opened: { ...d.opened, [linked.user]: Date.now() } });
       return { here: true, head };
@@ -407,7 +407,7 @@ async function pushed(id, linked, data) {
       if (!about.now) return { note: true };
       if (!state.now) await settleOnce(id);
     }
-    const r = await receive(dirOf(id), d.path, data, { mine: os.hostname(), theirs: hosts.get(to).name });
+    const r = await receive(dirOf(id), d.path, data, { mine: HOST_NAME, theirs: hosts.get(to).name });
     library.set(id, {
       there: fs.existsSync(d.path),
       loose: fs.existsSync(d.path) ? undefined : d.loose,
@@ -442,7 +442,7 @@ const listFor = ({ user }) => ({
 
 /** Hosts as somebody sees them: this one, their own, and those others let them use. */
 const hostsFor = (me) => ({
-  home: os.hostname(),
+  home: HOST_NAME,
   runsOn: accounts.get(me).runsOn ?? null,
   hosts: [...hosts.all].filter(([id]) => hosts.may(id, me)).map(([id, h]) => ({ id, name: h.name, system: h.system, online: hosts.live.has(id), seen: h.seen, mine: h.owner === me, owner: accounts.card(h.owner), shared: h.owner === me ? h.shared.map((u) => accounts.card(u)).filter(Boolean) : [], open: [...pool.open.values()].filter((s) => s.host === id).length })),
 });
@@ -1011,7 +1011,7 @@ const server = http.createServer(async (req, res) => {
       sameMake({ engine, sync });
       const made = await hosts.join(user, { name: called, system });
       note(user, `Connected the host ${hosts.get(made.id).name}`);
-      return sendJson(res, 200, { ...made, user, name: os.hostname(), card: accounts.card(user) });
+      return sendJson(res, 200, { ...made, user, name: HOST_NAME, card: accounts.card(user) });
     }
     if (!me) return sendJson(res, 401, { error: 'Sign in to continue.' });
 
@@ -1298,7 +1298,7 @@ server.on('upgrade', async (req, socket, head) => {
 /** Hosts that belong together have to run the same engine, or shapes would differ from one to the other. */
 function sameMake({ engine, sync }) {
   if (engine === ENGINE && sync === SYNC) return;
-  throw Object.assign(new Error(engine === ENGINE ? `${os.hostname()} runs another version of SolidShape. Update both to the same one.` : `${os.hostname()} runs SolidCraft ${ENGINE}, and this host ${engine}. Update both to the same version.`), { status: 409 });
+  throw Object.assign(new Error(engine === ENGINE ? `${HOST_NAME} runs another version of SolidShape. Update both to the same one.` : `${HOST_NAME} runs SolidCraft ${ENGINE}, and this host ${engine}. Update both to the same version.`), { status: 409 });
 }
 /** A linked host has connected. */
 function welcome(ws, linked) {
@@ -1307,7 +1307,7 @@ function welcome(ws, linked) {
       const hello = JSON.parse(data.toString());
       sameMake(hello);
       hosts.attach(linked.host, ws, hello);
-      ws.send(JSON.stringify({ type: 'welcome', name: os.hostname() }));
+      ws.send(JSON.stringify({ type: 'welcome', name: HOST_NAME }));
       listChanged();
     } catch (e) {
       ws.send(JSON.stringify({ type: 'refused', text: e.message }));

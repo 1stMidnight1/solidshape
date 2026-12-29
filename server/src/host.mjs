@@ -5,6 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { writeWhole } from './scfile.mjs';
 
+/** What this computer is called. */
+export const HOST_NAME = process.env.SOLIDSHAPE_NAME || os.hostname().replace(/\.local$/, '');
+
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const read = (file) => {
   try {

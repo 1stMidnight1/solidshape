@@ -1,0 +1,26 @@
+.ss-settings .set .ss-input.number { width: 72px; }
+.ss-settings .set .unit { color: var(--ss-text-muted); }
+.ss-settings .set progress { width: 150px; height: 6px; appearance: none; border: none; border-radius: 3px; background: var(--ss-bg-control); overflow: hidden; }
+.ss-settings .set progress::-webkit-progress-bar { background: var(--ss-bg-control); }
+.ss-settings .set progress::-webkit-progress-value { background: var(--ss-accent-solid); }
+.ss-settings .set progress::-moz-progress-bar { background: var(--ss-accent-solid); }
+.ss-settings .set progress + output { width: auto; min-width: 40px; }
+.ss-settings .what { overflow-wrap: anywhere; }
+.ss-settings a.ss-secondary-btn { text-decoration: none; }
+.ss-qr { display: block; width: 168px; margin: 12px 0 4px; border-radius: 4px; }
+.ss-stats { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ss-stats th { height: 28px; padding: 0 8px; border-bottom: 1px solid var(--ss-border); color: var(--ss-text-muted); font-weight: 500; text-align: right; }
+.ss-stats td { height: 32px; padding: 4px 8px; border-bottom: 1px solid var(--ss-border-subtle); text-align: right; font-variant-numeric: tabular-nums; }
+.ss-stats :is(th, td):first-child { padding-left: 0; text-align: left; }
+.ss-stats i { color: var(--ss-text-muted); }
+.ss-stats.activity td { text-align: left; vertical-align: top; line-height: 1.4; }
+.ss-stats.activity td:not(:last-child) { width: 1%; color: var(--ss-text-secondary); white-space: nowrap; }
+.ss-folder-path { display: flex; align-items: center; gap: 5px; margin-bottom: 8px; }
+.ss-folder-path .ss-icon-btn:disabled { opacity: 0.35; }
+.ss-folder-list { height: 260px; overflow-y: auto; border: 1px solid var(--ss-border); border-radius: var(--ss-radius-sm); padding: 4px; }
+.ss-folder-list > button { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; background: none; border: none; border-radius: 3px; color: var(--ss-text-primary); text-align: left; cursor: pointer; }
+.ss-folder-list > button:hover { background: var(--ss-bg-control); }
+.ss-folder-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-folder-list .new { display: flex; align-items: center; gap: 8px; padding: 2px 8px 6px; }
+.ss-folder-list p { margin: 10px 8px; }
+.ss-modal p.error { color: var(--ss-error-text); }

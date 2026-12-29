@@ -14,6 +14,12 @@ An Onshape-inspired Part Studio web app (dark and light themes, customizable sho
 
 The first time, SolidShape asks for an owner account; this works on the host computer, or on a device signed in to the same Tailscale account. The owner and admins invite others with one-time links (Host settings, Users). Documents belong to accounts and are shared with other accounts, who can then edit them. Accounts, hashed passwords and sign-ins are only on the host, in `accounts.json` of the data folder. If the owner forgets the password: open SolidShape on the host at `http://localhost:4040` and choose "Forgot password?".
 
+## Host settings
+
+Click the host name at the top right, then **Host settings…** (owner and admins): start with the computer, keep it awake, folders, how many documents stay open, Tailscale access with a QR code, users, performance, daily backups and recent activity. Members see the performance page.
+
+A backup is a folder `SolidShape backup <date>` with `Documents` (every file as it is) and `Data` (version histories, accounts and settings). Everybody can restore their own documents from the Trash page. To restore a whole host, stop SolidShape and copy both folders back.
+
 ## Files
 
 Documents are ordinary `.sc` files that SolidCraft opens too. New ones go to `Documents\SolidShape`, those of other accounts to a folder of theirs in it; the history, settings and the list itself are in the data folder (`%LOCALAPPDATA%\SolidShape`, or `projects/.history` where that exists).

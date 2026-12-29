@@ -64,12 +64,16 @@ export class Library {
     return d;
   }
   /** Whether a document belongs to somebody, or is shared with them. */
+  /** Its folder was not taken away from the host. */
+  inReach(d) {
+    return Boolean(d.loose) || within(d.path, this.roots());
+  }
   isOf(id, user) {
     return this.get(id).owner === user;
   }
   may(id, user) {
     const d = this.get(id);
-    return d.owner === user || (d.shared.includes(user) && !d.trashed);
+    return this.inReach(d) && (d.owner === user || (d.shared.includes(user) && !d.trashed));
   }
   /** What was here before there were accounts belongs to the first one. */
   adopt(user) {
@@ -135,7 +139,7 @@ export class Library {
         const at = path.join(dir, e.name);
         if (e.isDirectory()) {
           // The app's own files.
-          if (same(at, this.dir)) continue;
+          if (same(at, this.dir) || e.name.startsWith('SolidShape backup ')) continue;
           // The other tabs of a document.
           const of = / studios$/i.test(e.name) && e.name.slice(0, -8).toLowerCase();
           if (of && ['.sc', '.solidcraft', '.scprt'].some((x) => names.has(of + x))) continue;

@@ -12,6 +12,7 @@ import { applyTheme } from '../themes';
 import type { MenuEntry } from '../types';
 import type { SettingsTab } from '../components/Settings';
 import { FolderChoice, NewDocument, tree } from './NewDocument';
+import { RestoreBackup } from './RestoreBackup';
 import { Share } from './Share';
 import './documents.css';
 
@@ -68,6 +69,7 @@ type Ask =
   | { kind: 'new' }
   | { kind: 'rename'; doc: Doc }
   | { kind: 'share'; id: string }
+  | { kind: 'backup' }
   | { kind: 'leave'; docs: Doc[] }
   | { kind: 'renameFolder'; folder: Folder }
   | { kind: 'newFolder'; parent: string | null }
@@ -478,6 +480,11 @@ export const Documents: React.FC = () => {
             )}
           </h1>
           {section === 'trash' ? <small className="note">Documents are deleted after 30 days in the trash.</small> : null}
+          {section === 'trash' && !words ? (
+            <button type="button" className="ss-secondary-btn" onClick={() => setAsk({ kind: 'backup' })}>
+              Restore from backup…
+            </button>
+          ) : null}
           {chosen.length > 1 ? (
             <button type="button" className="ss-secondary-btn" onClick={(e) => (e.stopPropagation(), setMenu({ x: e.currentTarget.getBoundingClientRect().left, y: e.currentTarget.getBoundingClientRect().bottom + 3, entries: docMenu(chosen) }))}>
               {chosen.length} selected
@@ -632,6 +639,7 @@ export const Documents: React.FC = () => {
       {ask?.kind === 'new' ? <NewDocument folder={section === 'mine' ? folder : null} onMade={open} onError={fail} onClose={() => setAsk(null)} /> : null}
       {ask?.kind === 'rename' ? <NameDialog title="Rename document" action="Rename" value={ask.doc.name} onDone={(name) => act(library.rename(ask.doc.id, name))} onClose={() => setAsk(null)} /> : null}
       {ask?.kind === 'share' ? <Share id={ask.id} onError={fail} onNotice={say} onClose={() => setAsk(null)} /> : null}
+      {ask?.kind === 'backup' ? <RestoreBackup onDone={say} onError={fail} onClose={() => setAsk(null)} /> : null}
       {ask?.kind === 'leave' ? (
         <Modal
           title={ask.docs.length === 1 ? `Remove “${ask.docs[0].name}”?` : `Remove ${ask.docs.length} documents?`}

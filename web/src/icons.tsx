@@ -327,6 +327,10 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M4 6h12M7 6V4h6v2M6 6l1 11h6l1-11" /></svg>;
     case 'recent':
       return <svg {...s}><circle cx="10" cy="10" r="6.8" /><path d="M10 6v4.300l2.800 1.700" /></svg>;
+    case 'gauge':
+      return <svg {...s}><path d="M3.500 14.500a7 7 0 1 1 13 0M10 12l3.200-4" /><circle cx="10" cy="12.500" r="1.200" /></svg>;
+    case 'backup':
+      return <svg {...s}><path d="M3.500 6.500c0-1.400 2.900-2.500 6.500-2.500s6.500 1.100 6.500 2.500S13.600 9 10 9 3.500 7.900 3.500 6.500ZM3.500 6.500v7c0 1.400 2.900 2.500 6.500 2.500s6.500-1.100 6.500-2.500v-7M3.500 10c0 1.400 2.900 2.500 6.500 2.500s6.500-1.100 6.500-2.500" /></svg>;
     case 'person':
       return <svg {...s}><circle cx="10" cy="7" r="3.100" /><path d="M4 16.500c0-3.300 2.700-5 6-5s6 1.700 6 5" /></svg>;
     case 'people':

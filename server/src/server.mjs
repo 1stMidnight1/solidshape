@@ -15,23 +15,33 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { Accounts, SIGNED_IN } from './accounts.mjs';
 import { addressOf, devices, isAtHost, isHostUser, isNear, signOf } from './device.mjs';
 import { DESIGN, SHAPES, copyFiles, fileName, nameOf, studiosFolder, unusedFile, within } from './files.mjs';
-import { DATA, host, oldPrefs } from './host.mjs';
+import { Activity } from './activity.mjs';
+import { backUp, backups, inBackup } from './backup.mjs';
+import { DATA, host, oldPrefs, saveHost } from './host.mjs';
 import { Library } from './library.mjs';
 import { FRAME } from './pack.mjs';
 import { Pool } from './pool.mjs';
 import { readOwn, readZip, writeWithOwn, zip } from './scfile.mjs';
-import { addressFor } from './tailscale.mjs';
+import { folders, isKeptAwake, keepAwake, load, makeFolder, memoryOf, startAnew, startItself, startsItself } from './system.mjs';
+import { addressFor, remote, setRemote } from './tailscale.mjs';
+import { ENGINE } from './solidcraft-bridge.mjs';
 import { builtScript, readBody, readJson, sendFile, sendJson, sendPage } from './web.mjs';
 
 const PORT = Number(process.env.PORT || 4040);
 const HOST = process.env.HOST || '127.0.0.1';
 const DAY = 24 * 3600e3;
+const STARTED = Date.now();
+/** When somebody last changed something. */
+let busy = Date.now();
+const VERSION = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../package.json'), 'utf8')).version;
 
+const activity = new Activity(DATA);
 const accounts = new Accounts(DATA);
 const library = new Library(DATA, () => host.folders);
 library.isOpen = (id) => pool.open.has(id);
@@ -423,6 +433,191 @@ const USERS = {
   },
 };
 
+/** Puts into words what somebody did. */
+const note = (user, what) => activity.note(user ? accounts.card(user)?.display ?? null : null, what);
+const titles = (ids) => (ids.length === 1 ? `“${library.docs.get(ids[0])?.name ?? 'a document'}”` : `${ids.length} documents`);
+const NOTES = {
+  share: ({ id, users: list = [], on }) => `${on ? 'Shared' : 'Stopped sharing'} ${titles([id])} with ${list.map((u) => accounts.card(u)?.display).join(', ')}`,
+  trash: ({ ids }) => `Moved ${titles(ids)} to trash`,
+  restore: ({ ids }) => `Restored ${titles(ids)} from trash`,
+  destroy: ({ ids }) => `Permanently deleted ${titles(ids)}`,
+  signin: () => 'Signed in',
+  setup: () => 'Created the owner account',
+  link: () => 'Used an invite or password link',
+  forgot: () => 'Reset the owner’s password',
+  password: () => 'Changed their password',
+  invite: ({ role }) => `Created an invite link (${role ?? 'member'})`,
+  role: ({ id, role }) => `Changed the role of ${accounts.card(id)?.display} to ${role}`,
+  reset: ({ id }) => `Created a password reset link for ${accounts.card(id)?.display}`,
+  remove: ({ id }) => `Removed the account of ${accounts.card(id)?.display}`,
+};
+
+/* ---------------------------------------------------------------- the host */
+
+let restarting = false;
+let backupError = null;
+let backingUp = null;
+/** Copies everything to the backup folder. */
+const backUpNow = () =>
+  (backingUp ??= (async () => {
+    try {
+      const docs = [...library.docs].filter(([, d]) => d.there && library.inReach(d)).map(([id, d]) => ({ id, name: d.name, owner: d.owner, path: d.path }));
+      // What is open is written first; one that cannot be must not keep the others from being copied.
+      await Promise.all([...pool.open.keys()].map((id) => settled(id).catch(() => {})));
+      await Promise.all([library.save(), accounts.save()]);
+      const { folder, keep } = host.backup;
+      await fs.promises.mkdir(folder, { recursive: true }).catch(() => {
+        throw new Error('The backup folder can’t be reached.');
+      });
+      const made = await backUp({ folder, keep, docs, data: DATA });
+      backupError = null;
+      return made;
+    } catch (e) {
+      backupError = { t: Date.now(), text: e.message };
+      throw e;
+    } finally {
+      backingUp = null;
+    }
+  })());
+const saved = (b) => `Backed up ${b.docs} document${b.docs === 1 ? '' : 's'}`;
+/** Once a day, best while nobody is working. */
+function backUpDaily() {
+  if (!host.backup.folder || backingUp || (backupError && Date.now() - backupError.t < 3600e3)) return;
+  const age = Date.now() - (backups(host.backup.folder)[0]?.t ?? 0);
+  if (age > 36 * 3600e3 || (age > DAY && Date.now() - busy > 5 * 60e3)) backUpNow().then((b) => note(null, saved(b)), (e) => (note(null, `Backup failed: ${e.message}`), console.warn('[Backup]', e.message)));
+}
+const stayAwake = () => {
+  const { on, minutes } = host.awake;
+  keepAwake(on && [...pool.open.values()].some((s) => s.windows.size) && (!minutes || Date.now() - busy < minutes * 60e3));
+};
+setInterval(stayAwake, 20e3).unref();
+setInterval(backUpDaily, 10 * 60e3).unref();
+
+const wrong = (text) => Object.assign(new Error(text), { status: 400 });
+/** A folder somebody typed or chose. */
+function goodFolder(dir) {
+  const at = path.resolve(String(dir || '').trim() || '.');
+  if (!path.isAbsolute(String(dir || '').trim())) throw wrong('Enter the full path of the folder.');
+  if (path.dirname(at) === at) throw wrong('Choose a folder instead of a whole drive.');
+  if (within(at, [DATA])) throw wrong('This folder holds SolidShape’s own files. Choose another one.');
+  return at;
+}
+const number = (v, least, most) => {
+  const n = Math.round(Number(v));
+  if (!(n >= least && n <= most)) throw wrong(`Enter a number from ${least} to ${most}.`);
+  return n;
+};
+/** What admins can change; each gives a word for the activity list. */
+const SETTERS = {
+  async autostart(on) {
+    await startItself(Boolean(on));
+    return 'start with the computer';
+  },
+  awake({ on = host.awake.on, minutes = host.awake.minutes }) {
+    host.awake = { on: Boolean(on), minutes: number(minutes, 0, 1440) };
+    stayAwake();
+    return 'keep awake';
+  },
+  limit(n) {
+    host.limit = pool.limit = number(n, 1, 32);
+    return 'open documents';
+  },
+  idle(n) {
+    host.idle = number(n, 1, 1440);
+    pool.idle = host.idle * 60e3;
+    return 'closing unused documents';
+  },
+  async folder(dir) {
+    const at = goodFolder(dir);
+    await fs.promises.mkdir(at, { recursive: true }).catch(() => {
+      throw wrong('This folder can’t be created.');
+    });
+    host.folder = at;
+    if (!within(at, host.folders)) host.folders = [...host.folders, at];
+    return 'documents folder';
+  },
+  async addfolder(dir) {
+    const at = goodFolder(dir);
+    if (!fs.statSync(at, { throwIfNoEntry: false })?.isDirectory()) throw wrong('This folder doesn’t exist.');
+    if (within(at, host.folders)) throw wrong('This folder is already included.');
+    host.folders = [...host.folders.filter((f) => !within(f, [at]) || f === host.folder), at];
+    return 'folders';
+  },
+  async dropfolder(dir) {
+    if (within(host.folder, [dir])) throw wrong('New documents are saved here. Choose another folder for them first.');
+    const left = host.folders.filter((f) => f !== dir);
+    for (const [id] of pool.open) if (!within(library.get(id).path, left)) await pool.close(id);
+    host.folders = left;
+    return 'folders';
+  },
+  async backupfolder(dir) {
+    host.backup.folder = dir ? goodFolder(dir) : null;
+    if (dir)
+      await fs.promises.mkdir(host.backup.folder, { recursive: true }).catch(() => {
+        host.backup.folder = null;
+        throw wrong('This folder can’t be used.');
+      });
+    backupError = null;
+    if (dir) setTimeout(backUpDaily, 1000);
+    return 'backup folder';
+  },
+  keep(n) {
+    host.backup.keep = number(n, 1, 365);
+    return 'number of backups';
+  },
+};
+/** People with a window open now, each device once. */
+const connected = () => {
+  const seen = new Map();
+  for (const ws of wss.clients) if (ws.who) seen.set(ws.who.session, ws.who);
+  for (const s of pool.open.values()) for (const { who } of s.windows) seen.set(who.session, who);
+  return [...seen].map(([session, { user }]) => ({ person: accounts.card(user), device: accounts.sessions.get(session)?.device ?? '' })).filter((c) => c.person);
+};
+const inFolder = (dir) => [...library.docs.values()].filter((d) => d.there && !d.trashed && within(d.path, [dir])).length;
+const hostState = async (req) => ({
+  version: VERSION,
+  engine: ENGINE,
+  atHost: isAtHost(req),
+  autostart: await startsItself(),
+  awake: { ...host.awake, now: isKeptAwake() },
+  limit: host.limit,
+  idle: host.idle,
+  folder: host.folder,
+  folders: host.folders.map((f) => ({ path: f, docs: inFolder(f), missing: !fs.existsSync(f), fixed: within(host.folder, [f]) })),
+  data: DATA,
+  backup: { ...host.backup, busy: Boolean(backingUp), error: backupError?.text ?? null, list: host.backup.folder ? backups(host.backup.folder).map(({ name, t, bytes, docs }) => ({ name, t, bytes, docs })) : [] },
+  remote: await remote(PORT),
+  connected: connected(),
+});
+
+let measured = null;
+/** How busy the host is. Several who look at once get the same answer. */
+function measure() {
+  if (measured && Date.now() - measured.t < 1500) return measured.is;
+  const is = (async () => {
+    const studios = await Promise.all([...pool.open].map(async ([id, s]) => ({ id, windows: s.windows.size, ...(await Promise.race([s.job('stats').catch(() => null), new Promise((r) => setTimeout(r, 800))])) })));
+    const memory = await memoryOf(studios.flatMap((s) => s.pids ?? []));
+    return {
+      cpu: load(),
+      cores: os.cpus().length,
+      processor: os.cpus()[0]?.model.trim() ?? '',
+      total: os.totalmem(),
+      used: os.totalmem() - os.freemem(),
+      own: process.memoryUsage.rss() + [...memory.values()].reduce((a, b) => a + b, 0) + studios.reduce((a, s) => a + (s.memory ?? 0), 0),
+      since: STARTED,
+      limit: pool.limit,
+      studios: studios.map(({ id, windows, memory: own = 0, pids = [], changes = [] }) => ({ id, windows, memory: own + pids.reduce((a, p) => a + (memory.get(p) ?? 0), 0), last: changes.at(-1) ?? null, average: changes.length ? Math.round(changes.reduce((a, b) => a + b, 0) / changes.length) : null })),
+    };
+  })();
+  measured = { t: Date.now(), is };
+  return is;
+}
+/** Names only of documents the one who asks can open. */
+const stats = async (me) => {
+  const { studios, ...m } = await measure();
+  return { ...m, documents: studios.map(({ id, ...s }) => ({ ...s, name: library.docs.has(id) && library.may(id, me) ? library.get(id).name : null })) };
+};
+
 /* ---------------------------------------------------------------- requests */
 
 /** Pages of other origins cannot make a browser change anything here. */
@@ -450,7 +645,7 @@ const server = http.createServer(async (req, res) => {
     const me = who?.user;
     if (who?.renew) keepToken(req, res, token);
 
-    if (pathname === '/api/health') return sendJson(res, 200, { ok: true, engineConnected: Boolean(pool.spare || pool.open.size), open: pool.open.size });
+    if (pathname === '/api/health') return sendJson(res, 200, { ok: true, engineConnected: Boolean(pool.spare || pool.open.size), open: pool.open.size, since: STARTED });
     if (pathname === '/api/me') {
       const { host: name } = await devices(req);
       if (me) return sendJson(res, 200, { me: about(me), host: name, home: homeOf(me), address: await address(), ...accounts.own(me) });
@@ -461,6 +656,7 @@ const server = http.createServer(async (req, res) => {
     if (enter && Object.hasOwn(ENTER, enter)) {
       const { token, user, made } = await ENTER[enter](await readJson(req), req);
       if (made) homeOf(user);
+      note(user, NOTES[enter]({}));
       if (who) await accounts.signOut(who.id);
       keepToken(req, res, token);
       return sendJson(res, 200, { me: about(user) });
@@ -472,7 +668,11 @@ const server = http.createServer(async (req, res) => {
     }
     if (!me) return sendJson(res, 401, { error: 'Sign in to continue.' });
 
-    if (enter && Object.hasOwn(ACCOUNT, enter)) return sendJson(res, 200, { ok: true, ...(await ACCOUNT[enter](await readJson(req), { user: me, session: who.id }, req, res)) });
+    if (enter && Object.hasOwn(ACCOUNT, enter)) {
+      const done = await ACCOUNT[enter](await readJson(req), { user: me, session: who.id }, req, res);
+      if (NOTES[enter]) note(me, NOTES[enter]({}));
+      return sendJson(res, 200, { ok: true, ...done });
+    }
     if (pathname === '/api/account/picture' && req.method === 'POST') {
       const data = await readBody(req, 1 << 18);
       if (data.toString('latin1', 8, 12) !== 'WEBP') return sendJson(res, 400, { error: 'This is no picture.' });
@@ -495,7 +695,77 @@ const server = http.createServer(async (req, res) => {
     const manage = req.method === 'POST' && /^\/api\/users\/(\w+)$/.exec(pathname)?.[1];
     if (manage && Object.hasOwn(USERS, manage)) {
       adminOnly(me);
-      return sendJson(res, 200, { ok: true, ...(await USERS[manage](await readJson(req), me)) });
+      const what = await readJson(req);
+      const text = NOTES[manage]?.(what);
+      const done = await USERS[manage](what, me);
+      if (text) note(me, text);
+      return sendJson(res, 200, { ok: true, ...done });
+    }
+
+    if (pathname === '/api/host/stats') return sendJson(res, 200, await stats(me));
+    if (pathname === '/api/host/backup' && req.method === 'GET') {
+      // Everybody can get their own documents back.
+      const name = url.searchParams.get('name');
+      return sendJson(res, 200, { docs: host.backup.folder && name ? inBackup(host.backup.folder, name, me).map(({ id, name }) => ({ id, name })) : [], list: host.backup.folder ? backups(host.backup.folder).map(({ name, t }) => ({ name, t })) : [] });
+    }
+    if (pathname === '/api/host/fetch' && req.method === 'POST') {
+      const { name, id } = await readJson(req);
+      const from = host.backup.folder && inBackup(host.backup.folder, name, me).find((d) => d.id === id);
+      if (!from) throw wrong('This document isn’t in the backup.');
+      const file = unusedFile(homeOf(me), `${from.name} (restored)`);
+      copyFiles(from.file, file);
+      const to = crypto.randomUUID();
+      await writeWithOwn(file, file, { ...readOwn(file), id: to });
+      library.add(to, { owner: me, path: file, time: fs.statSync(file).mtimeMs });
+      note(me, `Restored “${from.name}” from a backup`);
+      return sendJson(res, 200, { id: to });
+    }
+    if (pathname === '/api/host' || pathname.startsWith('/api/host/')) {
+      adminOnly(me);
+      const what = pathname.slice(10);
+      if (req.method === 'GET') {
+        if (!what) return sendJson(res, 200, await hostState(req));
+        if (what === 'folders') return sendJson(res, 200, await folders(url.searchParams.get('path') || ''));
+        if (what === 'activity') return sendJson(res, 200, { lines: activity.list() });
+      } else if (what === 'set') {
+        const changes = Object.entries(await readJson(req)).filter(([k]) => Object.hasOwn(SETTERS, k));
+        const words = [];
+        try {
+          for (const [k, v] of changes) words.push(await SETTERS[k](v));
+        } finally {
+          await saveHost();
+        }
+        if (changes.some(([k]) => /folder$/.test(k) && k !== 'backupfolder')) {
+          watchFolders();
+          for (const s of pool.open.values()) for (const u of [...s.knows]) accounts.users.has(u) && introduce(s, u, true);
+          await library.scan();
+          listChanged();
+        }
+        note(me, `Changed host settings: ${words.join(', ')}`);
+        return sendJson(res, 200, await hostState(req));
+      } else if (what === 'newfolder') {
+        const { path: at, name } = await readJson(req);
+        return sendJson(res, 200, { path: await makeFolder(at, name) });
+      } else if (what === 'remote') {
+        const { on } = await readJson(req);
+        note(me, `Turned remote access ${on ? 'on' : 'off'}`);
+        // Whoever switches it off from afar still gets the answer.
+        if (!on && !isNear(req)) setTimeout(() => void setRemote(PORT, false).catch(() => {}), 500);
+        else await setRemote(PORT, on);
+        address.at = 0;
+        return sendJson(res, 200, await hostState(req));
+      } else if (what === 'backup') {
+        if (!host.backup.folder) throw wrong('Choose a backup folder first.');
+        const b = await backUpNow();
+        note(me, saved(b));
+        return sendJson(res, 200, await hostState(req));
+      } else if (what === 'restart' || what === 'stop') {
+        if (what === 'stop' && !isAtHost(req)) throw Object.assign(new Error('SolidShape can only be stopped on the host computer.'), { status: 403 });
+        note(me, what === 'stop' ? 'Stopped SolidShape' : 'Restarted SolidShape');
+        sendJson(res, 200, { ok: true });
+        restarting = what === 'restart';
+        return void stop();
+      }
     }
 
     const [, doc, call] = /^\/d\/([\w-]+)(\/api\/.*)$/.exec(pathname) ?? [];
@@ -518,6 +788,7 @@ const server = http.createServer(async (req, res) => {
         library.set(doc, { pic: Date.now() });
         return sendJson(res, 200, { ok: true });
       }
+      if (req.method === 'POST') busy = Date.now();
       return pass(req, res, await studioOf(doc), call + url.search, me);
     }
 
@@ -559,7 +830,14 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { id: await bring(path.basename(url.searchParams.get('name') || ''), await readBody(req, 1 << 30), folder, me) });
     }
     const act = req.method === 'POST' && /^\/api\/library\/(\w+)$/.exec(pathname)?.[1];
-    if (act && Object.hasOwn(LIBRARY, act)) return sendJson(res, 200, { ok: true, ...(await LIBRARY[act](await readJson(req), me)) });
+    if (act && Object.hasOwn(LIBRARY, act)) {
+      const what = await readJson(req);
+      // Before it is done, while names are still known.
+      const text = NOTES[act]?.(what);
+      const done = await LIBRARY[act](what, me);
+      if (text) note(me, text);
+      return sendJson(res, 200, { ok: true, ...done });
+    }
 
     return sendJson(res, 404, { error: 'Not found' });
   } catch (e) {
@@ -592,6 +870,8 @@ server.on('upgrade', async (req, socket, head) => {
     const studio = await studioOf(doc);
     library.set(doc, { opened: { ...library.get(doc).opened, [s.user]: Date.now() } });
     passSocket(req, socket, head, studio, `/ws${search}`, who);
+    busy = Date.now();
+    stayAwake();
   } catch (e) {
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.send(JSON.stringify({ type: 'failed', text: e.message }));
@@ -607,21 +887,27 @@ const stop = () =>
     for (const ws of wss.clients) ws.close();
     await pool.stop();
     await Promise.all([library.save(), accounts.save()]);
+    keepAwake(false);
+    if (restarting) startAnew();
     process.exit(0);
   })());
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
 
+let watchers = [];
 /** Files that come and go show up by themselves. */
 function watchFolders() {
+  for (const w of watchers) w.close();
+  watchers = [];
   let timer = null;
   for (const dir of host.folders) {
     try {
-      fs.watch(dir, { recursive: true }, (_, name) => {
+      const w = fs.watch(dir, { recursive: true }, (_, name) => {
         if (!name || /(^|[\\/])\./.test(name) || !/\.(sc|scprt|solidcraft)$/i.test(name) && path.extname(name)) return;
         clearTimeout(timer);
         timer = setTimeout(() => void library.scan(), 800);
-      }).on('error', () => {});
+      });
+      watchers.push(w.on('error', () => {}));
     } catch {}
   }
 }
@@ -637,10 +923,25 @@ const daily = () => {
   dropOldWarm();
 };
 
-server.listen(PORT, HOST, () => console.log(`SolidShape is running at http://${HOST}:${PORT}`));
+// Another one that runs already keeps the files to itself. After a restart the old one may take a moment to go.
+for (let i = 0; ; i++) {
+  const e = await new Promise((done) => {
+    server.once('error', done);
+    server.listen(PORT, HOST, () => (server.off('error', done), done(null)));
+  });
+  if (!e) break;
+  if (e.code !== 'EADDRINUSE' || !process.env.SOLIDSHAPE_AGAIN || i > 60) {
+    console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is in use. SolidShape may be running already.` : e.message);
+    process.exit(1);
+  }
+  await new Promise((r) => setTimeout(r, 500));
+}
+console.log(`SolidShape is running at http://${HOST}:${PORT}`);
+Object.assign(pool, { limit: host.limit, idle: host.idle * 60e3 });
 pool.warm();
 await library.scan();
 adoptLoose();
 watchFolders();
 daily();
+setTimeout(backUpDaily, 60e3).unref();
 setInterval(daily, DAY / 4).unref();

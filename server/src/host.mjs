@@ -39,6 +39,11 @@ if (process.env.SOLIDSHAPE_PROJECTS_DIR) Object.assign(host, { folder: path.reso
 host.folder ??= path.join(documentsFolder(), 'SolidShape');
 host.folders ??= [host.folder, ...(fs.existsSync(OLD) ? [OLD] : [])];
 fs.mkdirSync(host.folder, { recursive: true });
+/** Documents open at once, minutes one stays open unused, whether the computer stays awake for how many minutes without a change (0: as long as a document is open), and the backups. */
+host.limit ??= 8;
+host.idle ??= 30;
+host.awake = { on: true, minutes: 30, ...host.awake };
+host.backup = { folder: null, keep: 14, ...host.backup };
 
 export const saveHost = () => writeWhole(HOST_FILE, JSON.stringify(host, null, 2));
 if (!fs.existsSync(HOST_FILE)) await saveHost();

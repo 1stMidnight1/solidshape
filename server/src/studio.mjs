@@ -137,6 +137,7 @@ const personOf = (req) => {
   const [id, name] = String(req.headers['x-solidshape-user'] ?? '').split(' ');
   return id ? { id, name: decodeURIComponent(name ?? '') } : null;
 };
+const took = [];
 /** Who changed the document since the last line of the history: id -> name. */
 const doers = new Map();
 
@@ -2451,6 +2452,13 @@ const server = http.createServer(async (req, res) => {
   try {
     const person = personOf(req);
     if (person && CHANGING.test(pathname)) doers.set(person.id, person.name);
+    if (CHANGING.test(pathname)) {
+      const t0 = performance.now();
+      res.on('finish', () => {
+        took.push(Math.round(performance.now() - t0));
+        if (took.length > 20) took.shift();
+      });
+    }
     if (metaState.viewing && req.method === 'POST' && CHANGING.test(pathname)) return sendJson(res, 423, { error: 'This is an older state of the document. Restore it to change it.' });
 
     await opened;
@@ -3370,6 +3378,8 @@ const watchFile = () => {
   watching.unref();
 };
 
+/** A document was asked for. */
+let openAsked = false;
 let hasOpened;
 /** What the windows ask waits for this. */
 const opened = new Promise((ok, no) => (hasOpened = { ok, no }));
@@ -3377,6 +3387,7 @@ opened.catch(() => {});
 
 const JOBS = {
   async open(what) {
+    openAsked = true;
     await started;
     try {
       const state = await bridge.runSerial(async () => {
@@ -3395,9 +3406,11 @@ const JOBS = {
     }
   },
   /** Everything is in the file afterwards. */
-  settle: () => opened.then(() => bridge.runSerial(settle)),
+  settle: () => opened.then(() => bridge.runSerial(settle)).then(() => {}),
+  /** For the performance page. `changes`: milliseconds the last ones took. */
+  stats: () => ({ memory: process.memoryUsage.rss(), pids: [bridge, previewBridge].map((b) => b.proc?.pid).filter(Boolean), changes: took }),
   /** A last word before this document closes. */
-  bye: ({ text }) => broadcast({ type: 'bye', text }),
+  bye: ({ text }) => void broadcast({ type: 'bye', text }),
   async rename({ name }) {
     await opened;
     await bridge.runSerial(async () => {
@@ -3411,7 +3424,8 @@ const JOBS = {
   person: ({ user, ...is }) => void people.set(user, is),
   async close() {
     clearInterval(watching);
-    await opened.then(async () => {
+    // A process that waited for a document in vain has nothing to write.
+    if (openAsked) await opened.then(async () => {
       await bridge.runSerial(settle);
       await writeView();
     }).catch(() => {});
@@ -3421,8 +3435,8 @@ const JOBS = {
 process.on('message', async ({ n, job, answer, ...what }) => {
   if (answer != null) return asked.get(answer)?.(what), asked.delete(answer);
   try {
-    await JOBS[job](what);
-    process.connected && process.send({ done: n });
+    const value = await JOBS[job](what);
+    process.connected && process.send({ done: n, value });
   } catch (e) {
     process.connected && process.send({ done: n, error: withNamesOfTabs(e?.message || String(e)) });
   }

@@ -38,3 +38,26 @@ export async function addressFor(port) {
   });
   return (ways.find((w) => w.p === String(port)) ?? ways[0])?.url ?? null;
 }
+
+const run = (...args) =>
+  new Promise((done, fail) => {
+    execFile(TAILSCALE, args, { timeout: 20000, windowsHide: true }, (err, out, text) => (err ? fail(new Error(String(text || err.message).trim().split('\n')[0])) : done()));
+  });
+
+/** Whether Tailscale is there and running, and what it passes on to a port of this computer. */
+export async function remote(port) {
+  const s = await ask('status', '--json');
+  if (!s) return { state: 'missing', address: null };
+  if (s.BackendState !== 'Running') return { state: 'stopped', address: null };
+  return { state: 'running', address: await addressFor(port) };
+}
+/** Lets the devices of the tailnet reach a port of this computer, or no longer. */
+export async function setRemote(port, on) {
+  if (on) return void (await run('serve', '--bg', `--http=${port}`, `http://127.0.0.1:${port}`));
+  const s = await ask('serve', 'status', '--json');
+  for (const [at, w] of Object.entries(s?.Web ?? {})) {
+    if (!new RegExp(`:${port}/?$`).test(w.Handlers?.['/']?.Proxy ?? '')) continue;
+    const p = at.split(':').pop();
+    await run('serve', `--${s.TCP?.[p]?.HTTPS ? 'https' : 'http'}=${p}`, 'off');
+  }
+}

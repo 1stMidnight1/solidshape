@@ -3,6 +3,7 @@ import { steady } from '../steady';
 import { Icon } from '../icons';
 import { keyOf, tipOf } from '../keys';
 import type { MenuEntry } from '../types';
+import { AccountButton } from '../account/AccountButton';
 import { Devices } from './Devices';
 
 interface TopBarProps {
@@ -24,6 +25,9 @@ interface TopBarProps {
   host: boolean;
   onHost: (open: boolean) => void;
   onSettings: () => void;
+  onAccount: () => void;
+  onShare: () => void;
+  onError: (e: unknown) => void;
 }
 
 const TopBarView: React.FC<TopBarProps> = ({
@@ -45,6 +49,9 @@ const TopBarView: React.FC<TopBarProps> = ({
   host,
   onHost,
   onSettings,
+  onAccount,
+  onShare,
+  onError,
 }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(docName);
@@ -66,6 +73,7 @@ const TopBarView: React.FC<TopBarProps> = ({
       { separator: true, label: '' },
       { label: 'Rename document', onClick: () => { setDraft(docName); setEditing(true); } },
       { label: 'Duplicate document', onClick: onCopy },
+      { label: 'Share…', onClick: onShare },
       { label: 'Document details…', shortcut: keyOf('docDetails'), onClick: onDocDetails },
       { label: `Workspace units: ${units.toUpperCase()}`, shortcut: keyOf('units'), onClick: onToggleUnits },
       { separator: true, label: '' },
@@ -129,7 +137,14 @@ const TopBarView: React.FC<TopBarProps> = ({
         <span className="ss-branch-badge" title="Active workspace">Main</span>
       </div>
 
-      <Devices connected={connected} engine={`SolidCraft ${engineVersion}`} open={host} onOpen={onHost} settingsKey={keyOf('settings')} onSettings={onSettings} />
+      <div className="ss-topbar-right">
+        <button type="button" className="ss-secondary-btn ss-share-btn" title="Share document" onClick={onShare}>
+          <Icon name="people" size={15} />
+          <span>Share</span>
+        </button>
+        <Devices connected={connected} engine={`SolidCraft ${engineVersion}`} open={host} onOpen={onHost} settingsKey={keyOf('settings')} onSettings={onSettings} />
+        <AccountButton onMenu={onOpenMenu} onAccount={onAccount} onSettings={onSettings} onError={onError} />
+      </div>
     </header>
   );
 };

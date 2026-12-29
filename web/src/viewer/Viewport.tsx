@@ -281,7 +281,9 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     Object.assign(canvasRef.current!, { locate: (p: Vec3) => rig.project(toThree(p)), hovered: () => live.current.hover });
     sceneRef.current = scene;
     const size = () => {
-      const r = wrapRef.current!.getBoundingClientRect();
+      // It may be told once more while the page goes away.
+      const r = wrapRef.current?.getBoundingClientRect();
+      if (!r) return;
       scene.resize(r.width, r.height);
       rig.resize(r.width, r.height);
     };

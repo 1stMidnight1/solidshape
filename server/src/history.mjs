@@ -88,15 +88,15 @@ export class History {
   }
 
   /** The state to carry on from; with `what`, a line in the history too. */
-  async write(now, what) {
+  async write(now, what, by) {
     await fs.promises.mkdir(this.folder(), { recursive: true });
     this.now = now;
     await writeWhole(path.join(this.folder(), 'now.json'), JSON.stringify(now));
-    if (what) await this.add(what);
+    if (what) await this.add(what, by);
   }
-  async add(what) {
+  async add(what, by = []) {
     const { studios, active, units, undo } = this.now;
-    const entry = { id: (this.entries.at(-1)?.id ?? 0) + 1, t: Date.now(), what, studios, active, units, undo };
+    const entry = { id: (this.entries.at(-1)?.id ?? 0) + 1, t: Date.now(), what, ...(by.length ? { by } : {}), studios, active, units, undo };
     this.entries.push(entry);
     await this.append(entry);
     if (entry.id % 100 === 0) await this.thin();

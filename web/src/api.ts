@@ -1,4 +1,4 @@
-import { docId } from './library';
+import { docId, gate } from './library';
 import { readMesh } from './mesh';
 import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, TabItem, Vec2 } from './types';
 
@@ -71,6 +71,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       ...(init?.headers || {}),
     },
   });
+  if (res.status === 401) gate.out();
   const answer = await read(res).catch(() => null);
   // Half an answer must not take the place of the model on the screen.
   if (!answer && res.ok) throw new Error('The answer of the server was cut off.');
@@ -296,6 +297,7 @@ export function connectWebSocket(
       try {
         const msg = await unpack(open(ev.data));
         if (msg.type === 'state' && msg.state) onState(msg.state);
+        else if (msg.type === 'signin') gate.out();
         else {
           // It would only be told the same again.
           if (msg.type === 'failed' || msg.type === 'bye') closed = true;

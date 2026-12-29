@@ -11,6 +11,8 @@ class Studio {
   doc = null;
   /** Windows that show it. */
   windows = new Set();
+  /** People it was told about. */
+  knows = new Set();
   used = Date.now();
   gone = false;
   /** Why the document could not be opened. */
@@ -72,7 +74,7 @@ export class Pool {
   /** Milliseconds a document that nobody looks at stays open. */
   idle = 30 * 60e3;
 
-  /** `host` has prefs(), told(doc, news) and moved(doc) for what the processes ask and tell. */
+  /** `host` has told(doc, news) and moved(doc) for what the processes ask and tell. */
   constructor(dir, host) {
     this.dir = dir;
     this.host = host;
@@ -107,7 +109,6 @@ export class Pool {
     s.onNews = (news) => this.host.told(doc, news);
     s.onAsk = (q) => (q.what === 'moved' ? this.host.moved(doc) : {});
     s.onGone = () => this.open.get(doc) === s && this.open.delete(doc);
-    void s.job('prefs', { prefs: this.host.prefs() }).catch(() => {});
     s.opened = s.job('open', { doc, ...what }).then(() => (s.isOpen = true), (e) => {
       s.error = e.message;
       console.warn('[Open]', e.message);

@@ -130,7 +130,34 @@ const history = new History(DATA_DIR);
 /** Files of the studios others take parts from; set when the document is opened. */
 let links = null;
 /** What the host allows and holds for every document: the user's own materials, { name, density }, and the folders that can be reached. */
-const prefs = { materials: [], folders: [], folder: '' };
+/** Person -> their own materials, and the folders of the host that are open to them; the first one is theirs. */
+const people = new Map();
+/** Who asks, as the front server says it. */
+const personOf = (req) => {
+  const [id, name] = String(req.headers['x-solidshape-user'] ?? '').split(' ');
+  return id ? { id, name: decodeURIComponent(name ?? '') } : null;
+};
+/** Who changed the document since the last line of the history: id -> name. */
+const doers = new Map();
+
+/** Commands that reach beyond the document: files of the host, other programs, the engine itself. They are not for browsers. */
+const FAMILIES = /^(sketch|solid|surface|sheet|timeline|edit|body|occurrence|component|joint|assembly|drawing|canvas|material|appearance|config|selection|parameters|face|inspect|model|plane|axis|point|construct|pattern|section|frame)\./;
+/** Refuses such commands, and paths to what the app keeps about other documents, wherever in a request they stand. */
+function checkAsked(what) {
+  if (typeof what === 'string') {
+    if (/^\\\\[?.]\\/.test(what)) throw Object.assign(new Error('This file is not available.'), { status: 403 });
+    if (!/^([a-z]:|[\\/](?![\\/])|\.)/i.test(what)) return;
+    let file = path.resolve(what);
+    try {
+      file = fs.realpathSync.native(file);
+    } catch {}
+    if (within(file, [DATA_DIR]) && !within(file, [path.join(history.folder(), 'links')])) throw Object.assign(new Error('This file is not available.'), { status: 403 });
+  } else if (what && typeof what === 'object') {
+    const { command } = what;
+    if (typeof command === 'string' && !FAMILIES.test(command) && command !== 'document.units') throw Object.assign(new Error(`Not available: ${command}`), { status: 403 });
+    for (const v of Object.values(what)) checkAsked(v);
+  }
+}
 
 function activeTab() {
   return metaState.tabs.find((t) => t.id === metaState.activeTabId) || metaState.tabs[0];
@@ -401,8 +428,8 @@ async function openDocument(filePath) {
 const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|appearance|parameters|tabs\/(create|import|duplicate|rename|close)|drawing\/(create|model))$/;
 
 /** A design knows only the materials that came with the engine; one of the user's own is defined in it before it is used. */
-async function bringMaterial(name) {
-  const own = prefs.materials.find((m) => m.name === name);
+async function bringMaterial(name, person) {
+  const own = people.get(person?.id)?.materials.find((m) => m.name === name);
   if (!own) return;
   const here = (await bridge.execute('material.list', {})).materials.find((m) => m.name.toLowerCase() === name.toLowerCase());
   if (!here) await bridge.execute('material.create', { name, density_g_cm3: own.density });
@@ -510,6 +537,8 @@ async function noteState() {
   const tab = activeTab();
   noteRev(tab, design);
   const what = design?.active_sketch == null ? describe(design) : '';
+  const [by, last] = [[...doers.values()], [...doers.keys()].at(-1)];
+  if (what) doers.clear();
   const copy = path.join(TAB_CACHE_DIR, `_keep-${++keepSeq}.sc`);
   // The preview engine writes it, so nobody waits.
   const { done } = isDrawing() ? { done: bridge.execute('file.save_as', { path: copy, overwrite: true }) } : await twin.start(() => previewBridge.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
@@ -541,11 +570,11 @@ async function noteState() {
     }
     if (warm) await fs.promises.mkdir(WARM_DIR, { recursive: true }).then(() => fs.promises.rename(copy, warm)).catch((e) => console.warn('[Warm]', e.message));
     await fs.promises.rm(copy, { force: true });
-    await history.write(now, what);
+    await history.write(now, what, by);
     if (!keepTimer) keptAll = true;
     if (what) {
       broadcast({ type: 'history' });
-      report({ edited: now.t });
+      report({ edited: now.t, by: last });
     }
     revived = 0;
   };
@@ -1717,7 +1746,6 @@ async function collectFullState(exact = false) {
       canUndo: Boolean(design?.undo) || canTravel(-1, design),
       canRedo: Boolean(design?.redo) || canTravel(1, design),
       marker: design?.marker ?? 0,
-      defaultProjectsDir: prefs.folder,
       viewing: metaState.viewing,
     },
     tabs: metaState.tabs.map((t) => ({
@@ -2385,10 +2413,17 @@ function readJsonBody(req) {
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
       if (!chunks.length) return resolve({});
+      let asked;
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        asked = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       } catch {
-        reject(new Error('Invalid JSON body'));
+        return reject(new Error('Invalid JSON body'));
+      }
+      try {
+        checkAsked(asked);
+        resolve(asked);
+      } catch (e) {
+        reject(e);
       }
     });
     req.on('error', reject);
@@ -2414,6 +2449,8 @@ const server = http.createServer(async (req, res) => {
   res.packed = !isNear(req) && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
 
   try {
+    const person = personOf(req);
+    if (person && CHANGING.test(pathname)) doers.set(person.id, person.name);
     if (metaState.viewing && req.method === 'POST' && CHANGING.test(pathname)) return sendJson(res, 423, { error: 'This is an older state of the document. Restore it to change it.' });
 
     await opened;
@@ -2649,7 +2686,7 @@ const server = http.createServer(async (req, res) => {
         }
         tellOf(command, params);
         if (command === 'material.assign') {
-          await bringMaterial(params.material);
+          await bringMaterial(params.material, personOf(req));
           body.gesture ||= `material-${Date.now()}`;
         }
         const adopted = command === 'edit.undo' && tm().adopted.at(-1)?.[0] === depth ? tm().adopted.pop() : null;
@@ -3165,8 +3202,9 @@ const server = http.createServer(async (req, res) => {
       );
       let file = await onLoan(() => exportModel(previewBridge, EXPORT_DIR, { ...body, looks }));
       if (body.folder) {
-        const folder = path.resolve(prefs.folder, String(body.folder));
-        if (!within(folder, prefs.folders)) return sendJson(res, 403, { error: 'This folder is not available on the host. Add it to the host’s folders first.' });
+        const [home, ...others] = people.get(person?.id)?.folders ?? [];
+        const folder = path.resolve(home ?? '', String(body.folder));
+        if (!home || !within(folder, [home, ...others])) return sendJson(res, 403, { error: 'This folder is not available on the host. Add it to the host’s folders first.' });
         fs.mkdirSync(folder, { recursive: true });
         const target = path.join(folder, path.basename(file));
         if (fs.existsSync(target) && !body.overwrite) return sendJson(res, 409, { error: `${path.basename(target)} already exists in ${folder}.`, exists: true });
@@ -3193,7 +3231,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/history' && req.method === 'GET') {
       return sendJson(res, 200, {
-        entries: history.entries.map(({ id, t, what, version }) => ({ id, t, what, version })),
+        entries: history.entries.map(({ id, t, what, by, version }) => ({ id, t, what, by, version })),
       });
     }
 
@@ -3207,7 +3245,7 @@ const server = http.createServer(async (req, res) => {
         let id = body.id ?? history.entries.at(-1)?.id;
         const last = history.entries.at(-1);
         if (body.id == null && (!last || last.version || JSON.stringify(last.studios) !== JSON.stringify(history.now.studios))) id = (await history.add('')).id;
-        return history.name(id, body.name == null ? null : { name: String(body.name).trim().slice(0, 120) || 'Version', description: String(body.description || '').slice(0, 10000) });
+        return history.name(id, body.name == null ? null : { name: String(body.name).trim().slice(0, 120) || 'Version', description: String(body.description || '').slice(0, 10000), ...(person && { by: person.name }) });
       });
       broadcast({ type: 'history' });
       return sendJson(res, 200, { id: entry.id });
@@ -3258,7 +3296,7 @@ const server = http.createServer(async (req, res) => {
     sendJson(res, 404, { error: 'Not found' });
   } catch (err) {
     if (process.env.SOLIDSHAPE_DEBUG) console.error(err);
-    sendJson(res, 500, { error: withNamesOfTabs(err?.message || String(err)) });
+    sendJson(res, err.status || 500, { error: withNamesOfTabs(err?.message || String(err)) });
   }
 });
 
@@ -3370,7 +3408,7 @@ const JOBS = {
     });
     report({});
   },
-  prefs: ({ prefs: now }) => void Object.assign(prefs, now),
+  person: ({ user, ...is }) => void people.set(user, is),
   async close() {
     clearInterval(watching);
     await opened.then(async () => {

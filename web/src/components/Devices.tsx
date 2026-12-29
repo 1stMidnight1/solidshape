@@ -1,7 +1,10 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { hostDevices } from '../library';
 import { Icon } from '../icons';
+import { useSession } from '../session';
 import { useSettings } from '../settings';
+
+const HostSettings = lazy(() => import('./HostSettings').then((m) => ({ default: m.HostSettings })));
 
 /** What the browser gives away about the device, for when nothing better is known. */
 export function guess(): string {
@@ -25,11 +28,13 @@ interface DevicesProps {
 /** The computer that does the work and the one in front of the user, each a way to its settings. */
 export const Devices: React.FC<DevicesProps> = ({ connected, engine = 'SolidCraft', open, onOpen, settingsKey, onSettings }) => {
   const [found, setFound] = useState<{ host: string; client: string | null; same: boolean } | null>(null);
+  const [setup, setSetup] = useState(false);
+  const { me, host: named } = useSession();
   const own = useSettings().deviceName.trim();
   useEffect(() => {
     if (connected) hostDevices().then(setFound, () => {});
   }, [connected]);
-  const host = found?.host ?? 'Host';
+  const host = found?.host ?? named ?? 'Host';
   const known = found?.client ?? guess();
   return (
     <div className="ss-devices">
@@ -57,10 +62,20 @@ export const Devices: React.FC<DevicesProps> = ({ connected, engine = 'SolidCraf
             <small>Host: opens the files and runs SolidCraft</small>
           </header>
           <Row label="Engine">{connected ? engine : 'Reconnecting…'}</Row>
-          <p className="ss-panel-note">More host settings are coming soon.</p>
+          {me && me.role !== 'member' ? (
+            <div className="ss-panel-row">
+              <button type="button" className="ss-secondary-btn" onClick={() => (onOpen(false), setSetup(true))}>
+                Host settings…
+              </button>
+            </div>
+          ) : null}
         </Popover>
       ) : null}
-
+      {setup ? (
+        <Suspense fallback={null}>
+          <HostSettings host={host} onClose={() => setSetup(false)} />
+        </Suspense>
+      ) : null}
     </div>
   );
 };

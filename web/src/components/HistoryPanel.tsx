@@ -101,6 +101,9 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ viewing, onVersion, 
   }, [list, q, count]);
   const changes = list?.entries.filter((e) => !e.version).length ?? 0;
 
+  /** Names are only of interest where there is more than one. */
+  const several = useMemo(() => new Set(list?.entries.flatMap((e) => e.by ?? [])).size > 1, [list]);
+
   const show = (id: number | null) => void api.showHistory(id).then((r) => onState(r.state)).catch(onError);
   const menuOf = (e: HistoryEntry): MenuEntry[] => [
     { label: 'Open', onClick: () => show(e.id) },
@@ -162,7 +165,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ viewing, onVersion, 
           <div
             key={e.id}
             className={`row ${e.version ? 'version' : ''} ${viewing?.id === e.id ? 'on' : ''}`}
-            title={e.version?.description || (e.version ? e.what : undefined)}
+            title={[e.version?.description || (e.version ? e.what : ''), (e.version?.by ?? e.by?.join(', ')) && `By ${e.version?.by ?? e.by!.join(', ')}`].filter(Boolean).join('\n') || undefined}
             onDoubleClick={() => show(e.id)}
             onContextMenu={(ev) => {
               ev.preventDefault();
@@ -170,7 +173,10 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ viewing, onVersion, 
             }}
           >
             <i />
-            <span className="name">{e.version?.name ?? (e.what || 'Change')}</span>
+            <span className="name">
+              {e.version?.name ?? (e.what || 'Change')}
+              {several && (e.version?.by || e.by) ? <small>{e.version?.by ?? e.by!.join(', ')}</small> : null}
+            </span>
             <time>{when(e.version?.t ?? e.t)}</time>
           </div>
         ))}

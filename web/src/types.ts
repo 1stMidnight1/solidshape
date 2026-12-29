@@ -249,7 +249,9 @@ export interface HistoryEntry {
   id: number;
   t: number;
   what: string;
-  version?: { name: string; description: string; t: number };
+  /** Names of who did it. */
+  by?: string[];
+  version?: { name: string; description: string; t: number; by?: string };
 }
 export interface HistoryList {
   entries: HistoryEntry[];
@@ -276,7 +278,6 @@ export interface AppState {
     canUndo: boolean;
     canRedo: boolean;
     marker: number;
-    defaultProjectsDir: string;
     /** The older state on screen, if it is not the current one. */
     viewing?: { id: number; name: string; t: number } | null;
   };

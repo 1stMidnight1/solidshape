@@ -8,7 +8,7 @@ import { readMesh } from '../../web/src/mesh.ts';
 const freePort = () => new Promise((done) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
 
 /** Starts a server of its own with empty folders, away from the user's documents. */
-export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-test-')), env = {} } = {}) {
+export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-test-')), env = {}, setup = true } = {}) {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const projects = path.join(dir, 'projects');
@@ -24,11 +24,23 @@ export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 
     if (i > 200 || proc.exitCode != null) throw new Error(`The server did not start:\n${log}`);
     await new Promise((r) => setTimeout(r, 100));
   }
+  /** Everybody who is signed in, by username; `as` says who asks from now on. */
+  const cookies = {};
+  let who = null;
+  const enter = async (how, body) => {
+    const r = await fetch(`${base}/api/account/${how}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok) throw Object.assign(new Error(j.error), { status: r.status });
+    who = j.me.name;
+    cookies[who] = r.headers.get('set-cookie').split(';')[0];
+    return j.me;
+  };
+  if (setup) await enter((await (await fetch(`${base}/api/me`)).json()).setup ? 'setup' : 'signin', { name: 'owner', password: 'correct horse' });
   /** The document that is worked on; its addresses are given without it. */
   let doc = null;
-  const at = (url) => (/^\/(d|api\/(library|host|prefs|devices|health))\b/.test(url) ? url : `/d/${doc}${url}`);
+  const at = (url) => (/^\/(d|api\/(library|host|prefs|devices|health|me|account|users|people))\b/.test(url) ? url : `/d/${doc}${url}`);
   const send = async (method, url, body) => {
-    const r = await fetch(base + at(url), { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+    const r = await fetch(base + at(url), { method, headers: { 'content-type': 'application/json', cookie: cookies[who] ?? '' }, body: body && JSON.stringify(body) });
     let bytes = Buffer.from(await r.arrayBuffer());
     let parts = null;
     // A frame: the length of the JSON, the JSON, and the shapes of the parts.
@@ -48,6 +60,7 @@ export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 
   };
   return {
     base, dir, projects, log: () => log,
+    enter, as: (name) => (who = name), cookie: () => cookies[who] ?? '',
     get: (url) => send('GET', url),
     post: (url, body = {}) => send('POST', url, body),
     run: (command, params = {}) => send('POST', '/api/execute', { command, params }),
@@ -59,7 +72,7 @@ export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 
       return doc;
     },
     async bring(name, data) {
-      const r = await fetch(`${base}/api/library/import?name=${encodeURIComponent(name)}`, { method: 'POST', body: data });
+      const r = await fetch(`${base}/api/library/import?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { cookie: cookies[who] ?? '' }, body: data });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error);
       return (doc = j.id);

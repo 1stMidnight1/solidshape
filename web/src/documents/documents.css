@@ -42,6 +42,7 @@
 .ss-docs .name { overflow: hidden; color: var(--ss-text-primary); font-size: 13.5px; font-weight: 500; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
 .ss-docs a.name:hover { text-decoration: underline; }
 .ss-docs .doc small { overflow: hidden; color: var(--ss-text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.ss-docs .shared { display: inline-flex; flex: none; margin-right: 5px; color: var(--ss-text-muted); vertical-align: -2px; }
 .ss-docs .doc small.gone { color: var(--ss-error-text); }
 .ss-docs .live { display: inline-block; flex: none; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--ss-success-hover); }
 .ss-docs .star, .ss-docs .more { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; background: none; border: none; border-radius: var(--ss-radius-sm); color: var(--ss-text-secondary); cursor: pointer; }

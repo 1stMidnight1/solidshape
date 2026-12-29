@@ -1,5 +1,6 @@
 import { docId, gate } from './library';
 import { readMesh } from './mesh';
+import { rowsFrom } from './rows';
 import { setPresent, type Open, type Present } from './present';
 import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, TabItem, Vec2 } from './types';
 
@@ -35,7 +36,11 @@ const read = async (res: Response) => open(res.headers.get('Content-Type') === '
 async function unpack(msg: any): Promise<any> {
   if (!msg?.shapes) return msg;
   tick++;
-  for (const [id, data] of Object.entries(msg.shapes)) shapes.set(Number(id), { data, tick });
+  for (const [id, sent] of Object.entries(msg.shapes) as [string, any][]) {
+    // One that builds on what did not get here yet is asked for in whole below.
+    const data = sent?.$from ? rowsFrom(shapes.get(sent.$from)?.data, sent.$rows) : sent;
+    if (data) shapes.set(Number(id), { data, tick });
+  }
   delete msg.shapes;
   // A state comes by itself or along with an answer.
   const state = msg.state ?? (msg.timeline && msg.doc ? msg : null);

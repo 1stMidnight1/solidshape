@@ -133,7 +133,8 @@ const keepList = <T extends object>(prev: T[], next: T[], id: (x: T) => unknown)
 function mergeState(prev: AppState, next: AppState): AppState {
   // An answer and a message can overtake each other.
   if (next.seq < prev.seq) return prev;
-  const keep = <T,>(a: T | undefined, b: T): T => (a === b || (a !== undefined && JSON.stringify(a) === JSON.stringify(b)) ? (a as T) : b);
+  const equal = (a: unknown, b: unknown): boolean => a === b || (Array.isArray(a) && Array.isArray(b) ? a.length === b.length && a.every((x, i) => x === b[i] || JSON.stringify(x) === JSON.stringify(b[i])) : a !== undefined && JSON.stringify(a) === JSON.stringify(b));
+  const keep = <T,>(a: T | undefined, b: T): T => (equal(a, b) ? (a as T) : b);
   const activeSketchDetail = keep(prev.activeSketchDetail, next.activeSketchDetail);
   const sketches = next.sketches.map((s) => (s.detail && s.detail === next.activeSketchDetail ? { ...s, detail: activeSketchDetail } : s));
   return {

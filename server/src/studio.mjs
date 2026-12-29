@@ -2528,7 +2528,7 @@ async function runFeature(br, { command, params = {}, before = [], or, steps, se
   const parts = [];
   try {
     await runParts(br, before, parts);
-    const run = (s) => br.execute(s.command, { ...fillParts(s.params, parts), ...(name ? { name } : {}) }, { also: LOOK });
+    const run = (s) => br.execute(s.command, { ...fillParts(s.params, parts), ...(name ? { name } : {}) }, { also: br === desk.bridge ? lookAfter('feature') : LOOK });
     const r = await run({ command, params }).catch((e) => (or ? run(or).catch(() => Promise.reject(e)) : Promise.reject(e)));
     return { ...r, parts: parts.map((p) => p.feature), filled: fillParts(params, parts) };
   } catch (e) {
@@ -2682,7 +2682,7 @@ async function changeFeature(id, job) {
   const redefine = async (parts = []) => {
     const run = async (s) => {
       const job = { command: s.command, params: fillParts(s.params, parts) };
-      return desk.bridge.execute('timeline.redefine', { feature: id, ...job }).catch((e) => (/is not an? \S+ feature/.test(e.message) ? replaceFeature(id, job) : Promise.reject(e)));
+      return desk.bridge.execute('timeline.redefine', { feature: id, ...job }, { also: lookAfter('feature') }).catch((e) => (/is not an? \S+ feature/.test(e.message) ? replaceFeature(id, job) : Promise.reject(e)));
     };
     const r = await run({ command, params }).catch((e) => (or ? run(or).catch(() => Promise.reject(e)) : Promise.reject(e)));
     return { ...r, filled: fillParts(params, parts) };
@@ -3082,7 +3082,7 @@ async function answer(req, res, url, pathname, person) {
     if (pathname === '/api/shapes' && req.method === 'POST') {
       const { ids } = await readJsonBody(req);
       res.browser = null;
-      return sendJson(res, 200, { bodies: shapesBy(ids || [], desks.flatMap((d) => [...d.slots.slots.values()])).map((shape) => ({ shape })) });
+      return sendJson(res, 200, { bodies: shapesBy(ids || [], desks.flatMap((d) => d.slots.all())).map((shape) => ({ shape })) });
     }
 
     if (pathname === '/api/commands' && req.method === 'GET') {
@@ -3149,7 +3149,8 @@ async function answer(req, res, url, pathname, person) {
             delete tm().built[id];
             id = result.feature;
           }
-          if (body.name) await (result.joint != null ? desk.bridge.execute('joint.edit', { joint: id, name: body.name }) : desk.bridge.execute('timeline.rename', { feature: id, name: body.name })).catch(() => {});
+          const same = result.joint == null && (await desk.bridge.inspect()).timeline.some((t) => t.id === id && t.name === body.name);
+          if (body.name && !same) await (result.joint != null ? desk.bridge.execute('joint.edit', { joint: id, name: body.name }) : desk.bridge.execute('timeline.rename', { feature: id, name: body.name })).catch(() => {});
         } else {
           result = await runFeature(desk.bridge, body, body.name);
           desk.built = true;
@@ -3189,7 +3190,7 @@ async function answer(req, res, url, pathname, person) {
         const result = await desk.bridge.execute('timeline.edit', {
           feature: body.feature,
           set: body.set || {},
-        });
+        }, { also: lookAfter('feature') });
         const state = await collectFullState();
         return { result, state };
       });

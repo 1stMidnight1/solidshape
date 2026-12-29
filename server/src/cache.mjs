@@ -17,9 +17,9 @@ export const renumber = () => (last = Math.max(last, Date.now()));
 
 /** Something large that is written once and sent once. In JSON it is only its number. The triangles of a part come as `mesh` (see pack.mjs). */
 export class Shape {
-  constructor(data, mesh = null) {
+  constructor(data, mesh = null, json = JSON.stringify(data)) {
     this.id = nextId();
-    this.json = JSON.stringify(data);
+    this.json = json;
     this.mesh = mesh && packMesh(mesh);
     this.faces = data?.faces;
     this.size = this.json.length + (this.mesh?.length ?? 0);
@@ -140,16 +140,45 @@ const roughs = new Kept(80e6);
 export const findRough = (key) => roughs.find(key);
 export const keepRough = (key, item) => roughs.keep(key, item);
 
-/** A shape for `data` that stays the same one for as long as the content does. */
+/** What turns one list into another: rows as they are, and [from, count] for rows that stand in the old one. Null when that is hardly shorter. */
+function difference(was, now, whole) {
+  const at = new Map(was.map((row, i) => [row, i]));
+  const out = [];
+  let run = null;
+  let size = 0;
+  for (const row of now) {
+    if (run && was[run[0] + run[1]] === row) {
+      run[1]++;
+      continue;
+    }
+    run = null;
+    const i = at.get(row);
+    if (i != null) out.push((run = [i, 1]));
+    // A row that is a list itself could be taken for a run.
+    else if (row[0] === '[') return null;
+    else out.push(row);
+    size += i != null ? 10 : row.length + 1;
+    if (size > whole / 2) return null;
+  }
+  return `[${out.map((x) => (typeof x === 'string' ? x : `[${x}]`)).join(',')}]`;
+}
+
+/** A shape for `data` that stays the same one for as long as the content does. Of a long list it knows what is new since the one before. */
 export class Slots {
   slots = new Map();
   get(slot, data) {
     const was = this.slots.get(slot);
-    const json = JSON.stringify(data);
-    if (was?.json === json) return was;
-    const shape = new Shape(data);
-    this.slots.set(slot, shape);
+    const rows = Array.isArray(data) ? data.map((d) => JSON.stringify(d)) : null;
+    const json = rows ? `[${rows.join(',')}]` : JSON.stringify(data);
+    if (was?.shape.json === json) return was.shape;
+    const shape = new Shape(data, null, json);
+    const changes = rows && was?.rows && json.length > 2000 ? difference(was.rows, rows, json.length) : null;
+    if (changes) shape.since = { id: was.shape.id, json: `{"$from":${was.shape.id},"$rows":${changes}}` };
+    this.slots.set(slot, { shape, rows });
     return shape;
+  }
+  all() {
+    return [...this.slots.values()].map((s) => s.shape);
   }
 }
 
@@ -208,7 +237,7 @@ export function encode(data, browser = null) {
         send.push(`"${s.id}":${s.json.slice(0, -1)},"mesh":[${bytes},${s.mesh.length}]}`);
         blobs.push(s.mesh);
         bytes += s.mesh.length;
-      } else send.push(`"${s.id}":${s.json}`);
+      } else send.push(`"${s.id}":${known?.has.has(s.since?.id) ? s.since.json : s.json}`);
     }
     known?.has.set(s.id, known.tick);
   }

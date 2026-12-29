@@ -6,27 +6,46 @@ import { loaded, noteWrite } from './cache.mjs';
 import { Trail } from './trail.mjs';
 
 /** Only these are known now; everything before is out of date. */
+/** Changes that show in the feature list wherever they change a feature. */
+const PARTLY = /^((solid|surface|sheet|sketch)\.|timeline\.(add|edit|redefine|rename|suppress)$)/;
 /** The question about every feature. */
 const FEATURES = ['timeline.inspect', { features: 'all' }];
 const MAKERS = ['model.body_features', {}];
 const keyOf = ([command, params = {}]) => command + JSON.stringify(params);
 
-/** Ids of the features that are not as they were. */
+/** Features that are not as they were: id -> whether more than the name is new. */
 function changedIn(before, now) {
   const was = new Map(before.timeline.map((t) => [t.id, t]));
-  return now.timeline.filter((t) => {
+  const changed = new Map();
+  for (const t of now.timeline) {
     const o = was.get(t.id);
-    return !o || o.ms !== t.ms || o.name !== t.name || o.suppressed !== t.suppressed || o.rolled_back !== t.rolled_back || JSON.stringify([o.error, o.warning]) !== JSON.stringify([t.error, t.warning]);
-  }).map((t) => t.id);
+    const more = !o || o.ms !== t.ms || o.suppressed !== t.suppressed || o.rolled_back !== t.rolled_back || JSON.stringify([o.error, o.warning]) !== JSON.stringify([t.error, t.warning]);
+    if (more || o.name !== t.name) changed.set(t.id, more);
+  }
+  return changed;
 }
-/** Part -> features after a new feature that says itself which parts it made and changed; null when that does not tell. */
+/** Whether parts have other names than before. Features name the parts they make, so those that did not change may read differently then. */
+function renamedParts(before, now, changed) {
+  const was = new Map(before.bodies.map((b) => [b.name, b.feature]));
+  const names = new Set(now.bodies.map((b) => b.name));
+  return before.bodies.some((b) => !names.has(b.name)) || now.bodies.some((b) => was.get(b.name) !== b.feature && !changed.has(b.feature));
+}
+/** Part -> features after a change, from those before it; null when it takes the engine to tell. `made` is what a new feature says of itself. */
 function makersAfter(old, before, now, changed, made) {
-  const { feature, name, created_bodies: created, changed_bodies: altered, removed_bodies: removed } = made ?? {};
-  if (!old || !created || !altered || removed?.length || changed.length !== 1 || changed[0] !== feature || now.timeline.length !== before.timeline.length + 1) return null;
-  const own = { id: feature, name };
-  const list = old.bodies.map((b) => (altered.includes(b.body) ? { ...b, features: [...b.features, own] } : b));
-  for (const body of created) list.push({ body, features: [own] });
-  return list.length === now.bodies.length ? { bodies: list } : null;
+  if (!old) return null;
+  const line = new Map(now.timeline.map((t) => [t.id, t]));
+  const built = [...changed].filter(([id, more]) => more && line.get(id).type !== 'SketchFeature').map(([id]) => id);
+  let list = old.bodies;
+  if (built.length) {
+    const { feature, created_bodies: created, changed_bodies: altered, removed_bodies: removed } = made ?? {};
+    // A piece that came off a part has the features of that part.
+    if (!created || !altered || removed?.length || (created.length && altered.length) || built.length !== 1 || built[0] !== feature || before.timeline.some((t) => t.id === feature)) return null;
+    list = [...list.map((b) => (altered.includes(b.body) ? { ...b, features: [...b.features, { id: feature }] } : b)), ...created.map((body) => ({ body, features: [{ id: feature }] }))];
+  }
+  if (before.timeline.some((t) => !line.has(t.id) && t.type !== 'SketchFeature')) return null;
+  const names = new Set(now.bodies.map((b) => b.name));
+  if (list.length !== now.bodies.length || !list.every((b) => names.has(b.body) && b.features.every((f) => line.has(f.id)))) return null;
+  return { bodies: list.map((b) => ({ ...b, features: b.features.map(({ id }) => ({ id, name: line.get(id).name })) })) };
 }
 
 /** Where the answer about the design's parameters is kept. */
@@ -328,7 +347,7 @@ export class SolidCraftBridge {
       if (steps.length + also.length > 1) {
         // What may be known already, or for the most part, is not asked before the design tells.
         const whole = also[0] === WHOLE;
-        const partly = whole && !travels && before && this.size > SolidCraftBridge.many && steps.length === 1 && /^(solid\.|timeline\.(add|edit|redefine)$)/.test(steps[0][0]);
+        const partly = whole && !travels && before && this.size > SolidCraftBridge.many && steps.length === 1 && PARTLY.test(steps[0][0]);
         const later = !whole ? [] : travels ? also.slice(1) : partly ? also.filter((q) => [FEATURES, MAKERS].some((k) => keyOf(k) === keyOf(q) && known.get(keyOf(k)))) : [];
         const first = also.filter((q) => !later.includes(q));
         let looks;
@@ -388,11 +407,11 @@ export class SolidCraftBridge {
     if (travels) for (const [k, a] of this.trail.recall(now)) have.set(k, a);
     else {
       const changed = changedIn(before, now);
-      const makers = makersAfter(known.get(keyOf(MAKERS)), before, now, changed, /^solid\./.test(step[0]) ? result : null);
+      const makers = makersAfter(known.get(keyOf(MAKERS)), before, now, changed, /^(solid|surface|sheet)\./.test(step[0]) ? result : null);
       if (makers) have.set(keyOf(MAKERS), makers);
-      const named = [step[1]?.feature, result?.feature].map((f) => now.timeline.find((t) => t.id === f || t.name === f)?.id);
-      const ids = [...new Set([...changed, ...named])].filter((id) => id != null);
-      if (ids.length < now.timeline.length / 2) some = ids;
+      const named = [step[1]?.feature, step[1]?.sketch, before.active_sketch, now.active_sketch, result?.feature, ...(step[1]?.features || [])].map((f) => now.timeline.find((t) => t.id === f || t.name === f)?.id);
+      const ids = [...new Set([...changed.keys(), ...named])].filter((id) => id != null);
+      if (ids.length < now.timeline.length / 2 && !renamedParts(before, now, changed)) some = ids;
     }
     const open = questions.filter((q) => !have.has(keyOf(q)));
     const asked = await this.read(open.map((q) => (some && keyOf(q) === keyOf(FEATURES) ? ['timeline.inspect', { features: some }] : q)));

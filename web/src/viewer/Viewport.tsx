@@ -43,6 +43,8 @@ export interface ViewportHandle {
   normalTo(item?: SelectionItem): void;
   /** Zooms to these things only. */
   zoomTo(items: SelectionItem[]): void;
+  /** The parts alone, small, for lists of documents. */
+  picture(): HTMLCanvasElement | null;
   /** The next drag draws the box to zoom to. */
   zoomWindow(): void;
   /** Everything under a point of the window, what is hidden behind something else included. */
@@ -188,11 +190,11 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
 
   /* ------------------------------------------------------------ camera */
 
-  const corners = () => {
+  const corners = (parts = false) => {
     const box = new THREE.Box3();
     for (const m of models) box.union(m.box);
-    if (planes.length) box.union(new THREE.Box3(new THREE.Vector3(-half, -half, -half), new THREE.Vector3(half, half, half)));
-    for (const s of [...sketches, ...(active ? [active] : [])]) {
+    if (!parts && planes.length) box.union(new THREE.Box3(new THREE.Vector3(-half, -half, -half), new THREE.Vector3(half, half, half)));
+    for (const s of parts ? [] : [...sketches, ...(active ? [active] : [])]) {
       for (const c of s.detail.curves || []) for (const p of curvePoints(c)) box.expandByPoint(s.basis.to3(p));
       for (const w of wiresOf(s)) for (const p of w.pts) box.expandByPoint(p);
     }
@@ -232,6 +234,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       const small = pts.every((p) => p.distanceTo(pts[0]) < 1e-6);
       rig.animateTo({ ...pose, ppm: small ? rig.pose.ppm : pose.ppm * 0.8 });
     },
+    picture: () => (models.length ? sceneRef.current?.picture(corners(true)) ?? null : null),
     zoomWindow: () => {
       framing.current = true;
       canvasRef.current!.style.cursor = 'zoom-in';

@@ -10,7 +10,7 @@ interface LeftRailProps {
   still: boolean;
   onHistory: () => void;
   onVersion: () => void;
-  onOpenFiles: () => void;
+  onDocuments: () => void;
   onDocDetails: () => void;
   onTimes: () => void;
   onTabs: () => void;
@@ -22,7 +22,7 @@ const LeftRailView: React.FC<LeftRailProps> = ({
   still,
   onHistory,
   onVersion,
-  onOpenFiles,
+  onDocuments,
   onDocDetails,
   onTimes,
   onTabs,
@@ -57,8 +57,8 @@ const LeftRailView: React.FC<LeftRailProps> = ({
       <button
         type="button"
         className="ss-rail-btn"
-        title={tipOf('Open and save', 'openFile')}
-        onClick={onOpenFiles}
+        title={tipOf('Documents', 'openFile')}
+        onClick={onDocuments}
       >
         <Icon name="folder" size={16} />
       </button>

@@ -7,7 +7,7 @@ import type { Callout, Frame, PictureItem, SelectionItem, SketchCurve, SketchDet
 import { arrange, lineGeometry, TURN, turnGeometry, type Batch, type Part } from './batch';
 import { RUN, findEdge, findFace, ownerFeature, type BodyModel } from './bodyModel';
 import { definedCurves } from './defined';
-import { toThree, type CameraRig } from './rig';
+import { CameraRig, VIEWS, toThree } from './rig';
 import { Basis, curvePoints, hiddenPoints, isDrawn, isImprint, ownRegions, regionGeometry, sketchRegions } from './sketchGeom';
 
 export interface SceneTheme {
@@ -494,7 +494,7 @@ export class StudioScene {
   cut: Cut = NO_CUT;
 
   constructor(canvas: HTMLCanvasElement, private rig: CameraRig) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.localClippingEnabled = true;
     this.renderer.setPixelRatio(density());
     for (const name of ['bodies', 'images', 'ghosts', 'planes', 'sketches', 'wires', 'active', 'marks', 'hover', 'callout']) {
@@ -888,6 +888,46 @@ export class StudioScene {
     return n;
   }
 
+  /** A picture of the model alone, seen from the front corner, without a background. Null while there is nothing to see. */
+  picture(points: THREE.Vector3[], width = 480): HTMLCanvasElement | null {
+    const { bodies, images } = this.layers;
+    if (!points.length || !bodies.children.length || this.cut.planes.length) return null;
+    const { width: w, height: h } = this.rig;
+    const cw = Math.min(w, h * 1.6);
+    const cam = new CameraRig();
+    cam.resize(cw, cw / 1.6);
+    const pose = cam.fitPose(points, VIEWS.initial());
+    cam.resize(w, h);
+    cam.jump(pose);
+    const hidden = Object.values(this.layers).filter((g) => g !== bodies && g !== images && g.visible);
+    for (const g of hidden) g.visible = false;
+    const { background } = this.scene;
+    this.scene.background = null;
+    this.renderer.setClearColor(0, 0);
+    this.lift(cam, [bodies]);
+    this.renderer.render(this.scene, cam.camera);
+    const out = document.createElement('canvas');
+    Object.assign(out, { width, height: width / 1.6 });
+    const k = this.renderer.domElement.width / w;
+    const pen = out.getContext('2d')!;
+    pen.imageSmoothingQuality = 'high';
+    pen.drawImage(this.renderer.domElement, ((w - cw) / 2) * k, ((h - cw / 1.6) / 2) * k, cw * k, (cw / 1.6) * k, 0, 0, out.width, out.height);
+    for (const g of hidden) g.visible = true;
+    this.scene.background = background;
+    // The window shows none of this: it is drawn again before the browser gets to it.
+    this.seen = -1;
+    this.frame();
+    return out;
+  }
+
+  /** Holds lines a little in front of the faces they lie on. */
+  private lift(rig: CameraRig, layers: THREE.Group[]) {
+    const px = 1 / rig.pose.ppm;
+    GRAIN.value = 2 ** Math.round(Math.log2(11 * px));
+    const toward = rig.viewDir().multiplyScalar(1.6 * px + 0.03);
+    for (const g of layers) for (const o of g.children) if (o.userData.lift) o.position.copy(toward);
+  }
+
   /** Call every animation frame; draws only when something changed. */
   frame() {
     const rig = this.rig;
@@ -895,11 +935,7 @@ export class StudioScene {
       this.seen = rig.version;
       this.dirty = true;
       const px = 1 / rig.pose.ppm;
-      GRAIN.value = 2 ** Math.round(Math.log2(11 * px));
-      const toward = rig.viewDir().multiplyScalar(1.6 * px + 0.03);
-      for (const g of [this.layers.bodies, this.layers.ghosts, this.layers.sketches]) {
-        for (const o of g.children) if (o.userData.lift) o.position.copy(toward);
-      }
+      this.lift(rig, [this.layers.bodies, this.layers.ghosts, this.layers.sketches]);
       for (const l of this.labels) {
         const k = Math.min(px, l.most ?? px);
         l.mesh.position.copy(l.anchor).addScaledVector(l.x, l.dx * k).addScaledVector(l.y, l.dy * k);

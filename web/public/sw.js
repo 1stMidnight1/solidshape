@@ -1,4 +1,4 @@
-const CACHE = 'solidshape-v1';
+const CACHE = 'solidshape-v2';
 const ASSETS = ['/', '/index.html', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -17,7 +17,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/ws')) return;
+  if (/\/(api\/|ws$)/.test(url.pathname)) return;
   event.respondWith(
     fetch(event.request)
       .then((res) => {
@@ -27,6 +27,7 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(event.request))
+      // Every address that is no file is the page.
+      .catch(() => (event.request.mode === 'navigate' ? caches.match('/') : caches.match(event.request)))
   );
 });

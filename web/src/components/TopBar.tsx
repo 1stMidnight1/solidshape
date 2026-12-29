@@ -1,52 +1,50 @@
 import React, { useRef, useState } from 'react';
 import { steady } from '../steady';
 import { Icon } from '../icons';
-import { keyOf } from '../keys';
+import { keyOf, tipOf } from '../keys';
 import type { MenuEntry } from '../types';
 import { Devices } from './Devices';
 
 interface TopBarProps {
   docName: string;
-  dirty: boolean;
   units: string;
   connected: boolean;
   engineVersion: string;
   onRename: (name: string) => void;
   onOpenMenu: (x: number, y: number, entries: MenuEntry[]) => void;
   onNew: () => void;
-  onOpenSave: () => void;
-  onSaveQuick: () => void;
+  onDocuments: () => void;
+  onCopy: () => void;
+  onDownload: () => void;
+  onTrash: () => void;
   onExport: () => void;
   onDocDetails: () => void;
   onToggleUnits: () => void;
   onHelp: () => void;
-  projectsDir: string;
   host: boolean;
   onHost: (open: boolean) => void;
   onSettings: () => void;
-  onError: (m: string) => void;
 }
 
 const TopBarView: React.FC<TopBarProps> = ({
   docName,
-  dirty,
   units,
   connected,
   engineVersion,
   onRename,
   onOpenMenu,
   onNew,
-  onOpenSave,
-  onSaveQuick,
+  onDocuments,
+  onCopy,
+  onDownload,
+  onTrash,
   onExport,
   onDocDetails,
   onToggleUnits,
   onHelp,
-  projectsDir,
   host,
   onHost,
   onSettings,
-  onError,
 }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(docName);
@@ -63,17 +61,19 @@ const TopBarView: React.FC<TopBarProps> = ({
   const openHamburger = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     onOpenMenu(r.left, r.bottom + 2, [
-      { label: 'New document', shortcut: keyOf('newDoc'), onClick: onNew },
-      { label: 'Open / Save As…', shortcut: keyOf('openFile'), onClick: onOpenSave },
-      { label: 'Save', shortcut: keyOf('save'), onClick: onSaveQuick },
+      { label: 'New document…', shortcut: keyOf('newDoc'), onClick: onNew },
+      { label: 'Documents', shortcut: keyOf('openFile'), onClick: onDocuments },
       { separator: true, label: '' },
       { label: 'Rename document', onClick: () => { setDraft(docName); setEditing(true); } },
+      { label: 'Duplicate document', onClick: onCopy },
       { label: 'Document details…', shortcut: keyOf('docDetails'), onClick: onDocDetails },
       { label: `Workspace units: ${units.toUpperCase()}`, shortcut: keyOf('units'), onClick: onToggleUnits },
       { separator: true, label: '' },
       { label: 'Export…', shortcut: keyOf('export'), onClick: onExport },
-      { label: 'Copy workspace…', tooltip: 'Save it under another name', onClick: onOpenSave },
+      { label: 'Download document', onClick: onDownload },
       { label: 'Switch to view only mode', disabled: true, tooltip: 'Not available' },
+      { separator: true, label: '' },
+      { label: 'Move to trash', danger: true, onClick: onTrash },
       { separator: true, label: '' },
       { label: 'Settings…', shortcut: keyOf('settings'), onClick: onSettings },
       { label: 'Keyboard shortcuts', shortcut: keyOf('help'), onClick: onHelp },
@@ -83,10 +83,14 @@ const TopBarView: React.FC<TopBarProps> = ({
   return (
     <header className="ss-topbar">
       <div className="ss-topbar-left">
-        <div className="ss-brand" title="solidshape — Part Studio">
+        <a
+          className="ss-brand"
+          href="/"
+          title={tipOf('Documents', 'openFile')}
+        >
           <Icon name="brand" size={22} />
           <span>solidshape</span>
-        </div>
+        </a>
         <button type="button" className="ss-icon-btn" title="Document menu" onClick={openHamburger}>
           <Icon name="menu" size={18} />
         </button>
@@ -119,14 +123,13 @@ const TopBarView: React.FC<TopBarProps> = ({
             onClick={() => { setDraft(docName); setEditing(true); }}
           >
             {docName}
-            {dirty ? ' *' : ''}
           </button>
         )}
 
         <span className="ss-branch-badge" title="Active workspace">Main</span>
       </div>
 
-      <Devices connected={connected} engine={`SolidCraft ${engineVersion}`} projectsDir={projectsDir} open={host} onOpen={onHost} onSettings={onSettings} onError={onError} />
+      <Devices connected={connected} engine={`SolidCraft ${engineVersion}`} open={host} onOpen={onHost} settingsKey={keyOf('settings')} onSettings={onSettings} />
     </header>
   );
 };

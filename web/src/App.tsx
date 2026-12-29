@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { docId, downloadDoc, go, library, onHost } from './library';
+import { NewDocument } from './documents/NewDocument';
 import { api, chooseFiles, connectWebSocket, download, onServer, shapeOfImage } from './api';
 import { ExportDialog } from './components/ExportDialog';
 import { Properties } from './components/Properties';
@@ -64,7 +66,7 @@ import { NO_CUT, type Cut, type SceneTheme } from './viewer/scene';
 const EMPTY: AppState = {
   seq: 0,
   engine: { connected: false, version: '', backend: 'solidcraft-cli' },
-  doc: { name: 'Untitled document', path: null, dirty: false, revision: 0, units: 'mm', undo: 0, redo: 0, canUndo: false, canRedo: false, marker: 0, defaultProjectsDir: '' },
+  doc: { name: '', path: null, revision: 0, units: 'mm', undo: 0, redo: 0, canUndo: false, canRedo: false, marker: 0, defaultProjectsDir: '' },
   tabs: [{ id: 'ps-1', key: '', name: 'Part Studio 1', type: 'part-studio', vars: [], from: [], configs: [], parts: [] }],
   activeTabId: 'ps-1',
   activeSketch: null,
@@ -87,12 +89,12 @@ const EMPTY: AppState = {
 
 /** Groups of shortcuts that also mean something in a table. */
 const TABLE_KEYS = /^(Commands|Document|Tabs)$/;
-const UTILITY: DialogKind[] = ['measure', 'massProps', 'openSave', 'docDetails', 'appearances', 'variables', 'configurations', 'sectionView', 'times', 'insertParts', 'jointValues', 'gear', 'rackPinion', 'screw', 'motionLink', 'bom', 'interference'];
+const UTILITY: DialogKind[] = ['measure', 'massProps', 'docDetails', 'appearances', 'variables', 'configurations', 'sectionView', 'times', 'insertParts', 'jointValues', 'gear', 'rackPinion', 'screw', 'motionLink', 'bom', 'interference'];
 const RELATIONS: DialogKind[] = ['gear', 'rackPinion', 'screw', 'motionLink'];
 /** Of the shortcuts for the feature list, those that mean something in an assembly too. */
 const BOTH = /^(edit|suppress|list)$/;
 /** Panels that belong to the document and so open over a drawing too. */
-const OF_DOCUMENT: DialogKind[] = ['openSave', 'docDetails'];
+const OF_DOCUMENT: DialogKind[] = ['docDetails'];
 const WHOLE_PARTS: Accept = { kinds: ['body'] };
 /** Panels that let the model be clicked while they are open. */
 const CORNER: DialogKind[] = ['measure', 'massProps'];
@@ -158,6 +160,11 @@ function mergeState(prev: AppState, next: AppState): AppState {
 export const App: React.FC = () => {
   const [state, setRawState] = useState<AppState>(EMPTY);
   const [online, setOnline] = useState(false);
+  /** Until the host has the document open, the window shows how it was seen last. */
+  const [opening, setOpening] = useState(true);
+  /** Why the document is not or no longer there. */
+  const [closed, setClosed] = useState<{ title: string; text: string; retry: boolean } | null>(null);
+  const [making, setMaking] = useState(false);
   const prefs = useSettings();
   const [selection, setSelection] = useState<SelectionItem[]>([]);
   const [listHover, setListHover] = useState<SelectionItem | null>(null);
@@ -217,7 +224,10 @@ export const App: React.FC = () => {
   selected.current = selection;
   const view = useRef<ViewportHandle | null>(null);
   const rig = useMemo(() => new CameraRig(), []);
-  const setState = useCallback((next: AppState) => setRawState((prev) => mergeState(prev, next)), []);
+  const setState = useCallback((next: AppState) => {
+    setOpening(false);
+    setRawState((prev) => mergeState(prev, next));
+  }, []);
 
   // Menus and tooltips name the keys, so they are drawn again when those change.
   useKeys();
@@ -386,16 +396,18 @@ export const App: React.FC = () => {
   const { session } = feature;
 
   useEffect(() => {
-    api.getState().then(setState).catch(fail);
     const loadPrefs = () => void api.prefs().then((p) => setOwnKeys(p.keys)).catch(() => {});
     loadPrefs();
+    const offHost = onHost((m) => m.type === 'prefs' && loadPrefs());
     const off = onServer((m) => {
-      if (m.type === 'prefs') loadPrefs();
-      if (m.type === 'saved') setRawState((s) => ({ ...s, doc: { ...s.doc, dirty: false } }));
       if (m.type === 'notice' && m.text) notify(m.text, true);
+      if (m.type === 'failed') setClosed({ title: 'This document can’t be opened', text: readable(new Error(m.text)), retry: true });
+      if (m.type === 'bye') setClosed({ title: 'This document was closed', text: m.text ?? '', retry: false });
     });
     const close = connectWebSocket(setState, setOnline);
-    return () => (off(), close());
+    // Quicker than the engine, so that there is something to see at once.
+    api.lastView().then(({ name, state }) => setRawState((s) => (s === EMPTY ? state ?? { ...s, doc: { ...s.doc, name } } : s))).catch(() => {});
+    return () => (off(), offHost(), close());
   }, [setState, fail, notify]);
 
   const theme = useMemo<SceneTheme>(() => {
@@ -409,13 +421,38 @@ export const App: React.FC = () => {
   const poses = useRef(new Map<string, CameraRig['pose']>());
   const tab = useRef<string | null>(null);
   useEffect(() => {
-    if (state === EMPTY || tab.current === state.activeTabId) return;
+    // Its key stays the same when the document is opened again.
+    const key = state.tabs.find((t) => t.id === state.activeTabId)?.key;
+    if (state === EMPTY || !key || tab.current === key) return;
     if (tab.current) poses.current.set(tab.current, rig.pose);
-    tab.current = state.activeTabId;
-    const was = poses.current.get(state.activeTabId);
+    tab.current = key;
+    const was = poses.current.get(key);
     rig.jump(was ?? new CameraRig().pose);
     if (!was && state.bodies.length) view.current?.fit(true);
   }, [state, rig]);
+
+  useEffect(() => {
+    if (!opening) document.title = `${state.doc.name} - SolidShape`;
+  }, [opening, state.doc.name]);
+  // The history can be asked for from the list of documents.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has('history')) {
+      setPast(true);
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, []);
+  // Lists show the parts as they are now, once they stay so for a moment.
+  const pictured = useRef<unknown>(null);
+  useEffect(() => {
+    if (opening || viewing || state.activeSketch != null || !state.bodies.length || pictured.current === state.bodies) return;
+    const t = window.setTimeout(() => {
+      const picture = view.current?.picture();
+      if (!picture) return;
+      pictured.current = state.bodies;
+      picture.toBlob((b) => b && void api.setPicture(b).catch(() => {}), 'image/webp', 0.85);
+    }, 2500);
+    return () => window.clearTimeout(t);
+  }, [opening, viewing, state.bodies, state.activeSketch, section]);
 
   /* ------------------------------------------------------------ sketches */
 
@@ -786,13 +823,18 @@ export const App: React.FC = () => {
       .catch(fail);
   };
   const openSettings = (tab?: SettingsTab) => setPopup({ kind: 'settings', x: 0, y: 0, tab });
-  const newDoc = () => {
-    resetDialogs();
-    api.newFile('Untitled document', prefs.newUnits === 'same' ? state.doc.units : prefs.newUnits).then((r) => setState(r.state)).catch(fail);
-    if (state.doc.dirty) notify(`“${state.doc.name}” is kept under Open and save.`);
+  const duplicate = () =>
+    library.duplicate(docId()!).then((r) => {
+      notify(`“${state.doc.name}” duplicated.`, false, 7000);
+      setNotice((n) => n && { ...n, action: { label: 'Open', run: () => go(`/d/${r.id}`) } });
+    }, fail);
+  const trash = () => {
+    if (window.confirm(`Move “${state.doc.name}” to trash?`)) library.trash([docId()!]).then(() => go('/'), fail);
   };
 
   const perform = (id: string): boolean => {
+    // The model cannot be changed yet, but looked at.
+    if (opening && !/^(openFile|settings|help|cancel|front|back|left|right|top|bottom|iso|dimetric|trimetric|turn|coarse|fine|pan|fit|zoom)/.test(id)) return false;
     const known = SHORTCUTS.find((s) => s.id === id);
     if (drawing) {
       const over = menu || popup || searching || utility;
@@ -914,7 +956,7 @@ export const App: React.FC = () => {
         void save();
         return true;
       case 'openFile':
-        void open('openSave');
+        go('/');
         return true;
       case 'help':
         openSettings('keys');
@@ -1010,7 +1052,7 @@ export const App: React.FC = () => {
         setInspector((v) => (v === 'constraints' ? null : 'constraints'));
         return true;
       case 'newDoc':
-        newDoc();
+        setMaking(true);
         return true;
       case 'history':
         setPast((v) => !v);
@@ -1138,15 +1180,7 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', on);
   }, [sketch, holdKeys]);
 
-  const save = () =>
-    api
-      .saveFile()
-      .then((r) => {
-        if (!r) return;
-        setState(r.state);
-        notify(`Saved ${r.path}`);
-      })
-      .catch(fail);
+  const save = () => api.saveFile().then(() => notify('All changes saved.')).catch(fail);
 
   const toggleConstruction = () => {
     const curves = selection.filter((s) => s.kind === 'sketchCurve' && s.ref).map((s) => s.ref);
@@ -1568,6 +1602,27 @@ export const App: React.FC = () => {
       </button>
     </div>
   ) : null;
+  const { outside } = state.doc;
+  const settleFile = (keep: boolean) => void api.settleFile(keep).then((r) => setState(r.state)).catch(fail);
+  const fileBanner = opening ? (
+    <div className="ss-viewing ss-opening" role="status">
+      <i className="ss-spin" />
+      Opening…
+    </div>
+  ) : outside ? (
+    <div className="ss-viewing" role="alert">
+      <span>{outside === 'damaged' ? 'This document’s file is damaged. You’re seeing the last version that was saved here.' : 'This document’s file was changed in another program.'}</span>
+      {outside === 'changed' ? (
+        <button type="button" className="ss-secondary-btn" onClick={() => settleFile(false)}>
+          Load the changes
+        </button>
+      ) : null}
+      <button type="button" className="ss-secondary-btn" onClick={() => settleFile(true)}>
+        {outside === 'damaged' ? 'Repair file' : 'Keep this version'}
+      </button>
+    </div>
+  ) : null;
+  const banner = viewingBanner ?? fileBanner;
   const bubble = notice ? (
     <div className={`ss-bubble ${notice.error ? 'error' : ''}`} role="status">
       <b>{notice.error ? '!' : 'i'}</b> {notice.text}
@@ -1583,32 +1638,49 @@ export const App: React.FC = () => {
   ) : null;
   const utilityPanel = (kind: DialogKind) => <UtilityPanel key={kind} kind={kind} state={state} selection={selection} onState={setState} onNotice={notify} onClose={() => setUtility(null)} />;
 
+  if (closed)
+    return (
+      <div className="ss-closed" role="alert">
+        <h1>{closed.title}</h1>
+        <p>{closed.text}</p>
+        <div>
+          <button type="button" className="ss-primary-btn" onClick={() => go('/')}>
+            Documents
+          </button>
+          {closed.retry ? (
+            <button type="button" className="ss-secondary-btn" onClick={() => window.location.reload()}>
+              Try again
+            </button>
+          ) : null}
+        </div>
+      </div>
+    );
+
   return (
-    <div className="ss-app">
+    <div className={`ss-app ${opening ? 'opening' : ''}`}>
       <TopBar
         docName={state.doc.name}
-        dirty={state.doc.dirty}
         units={state.doc.units}
         connected={online && state.engine.connected}
         engineVersion={state.engine.version}
         onRename={(name) => void meta({ displayName: name })}
         onOpenMenu={openMenu}
-        onNew={newDoc}
-        onOpenSave={() => void open('openSave')}
-        onSaveQuick={() => void save()}
+        onNew={() => setMaking(true)}
+        onDocuments={() => go('/')}
+        onCopy={() => void duplicate()}
+        onDownload={() => downloadDoc(docId()!)}
+        onTrash={trash}
         onExport={() => setExporting([])}
         onDocDetails={() => void open('docDetails')}
         onToggleUnits={() => void perform('units')}
-        projectsDir={state.doc.defaultProjectsDir}
         host={host}
         onHost={setHost}
         onSettings={() => openSettings()}
-        onError={(m) => notify(m, true)}
         onHelp={() => openSettings('keys')}
       />
 
       <div className="ss-body">
-        <LeftRail still={Boolean(drawing)} historyOpen={past} viewing={Boolean(viewing)} onHistory={() => setPast((v) => !v)} onVersion={() => setVersionForm({})} onOpenFiles={() => void open('openSave')} onDocDetails={() => void open('docDetails')} onTimes={() => void open('times')} onTabs={() => setPopup({ kind: 'tabs', x: 0, y: 0 })} />
+        <LeftRail still={Boolean(drawing)} historyOpen={past} viewing={Boolean(viewing)} onHistory={() => setPast((v) => !v)} onVersion={() => setVersionForm({})} onDocuments={() => go('/')} onDocDetails={() => void open('docDetails')} onTimes={() => void open('times')} onTabs={() => setPopup({ kind: 'tabs', x: 0, y: 0 })} />
 
         <div className={`ss-main-col ${viewing ? 'viewing' : ''}`}>
           {drawing ? (
@@ -1627,7 +1699,7 @@ export const App: React.FC = () => {
               onInfo={(text) => notify(text, false, 8000)}
               before={pastPanel}
             >
-              {viewingBanner}
+              {banner}
               {bubble}
               {utility && OF_DOCUMENT.includes(utility) ? utilityPanel(utility) : null}
             </DrawingSpace>
@@ -1781,7 +1853,7 @@ export const App: React.FC = () => {
             )}
 
             <div className="ss-canvas">
-              {drawing ? null : viewingBanner}
+              {drawing ? null : banner}
               <Viewport
                 handle={view}
                 rig={rig}
@@ -2124,6 +2196,7 @@ export const App: React.FC = () => {
           onAction={(id) => void perform(id)}
         />
       ) : null}
+      {making ? <NewDocument onMade={(id) => go(`/d/${id}`)} onError={fail} onClose={() => setMaking(false)} /> : null}
       {popup?.kind === 'settings' ? (
         <Settings
           tab={popup.tab}

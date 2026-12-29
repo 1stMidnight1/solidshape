@@ -21,7 +21,7 @@ async function plate(width = 40) {
 }
 
 test('models, edits and undoes', async () => {
-  await s.post('/api/file/new', { name: 'Bracket', units: 'mm' });
+  await s.create('Bracket');
   const made = await plate();
   near(volume(made.state), 40 * 20 * 5);
   const hole = await s.feature('solid.hole', { position: [10, 10, 5], diameter: '4 mm' }, { name: 'Hole 1' });
@@ -73,13 +73,15 @@ test('saves, opens and exports', async () => {
   const tabs = (await s.state()).tabs.map((t) => t.name);
   await s.post('/api/tabs/switch', { id: (await s.state()).tabs[0].id });
   const was = volume(await s.state());
-  await s.post('/api/file/save', { path: file });
+  const bracket = (await s.list()).docs[0].id;
+  await s.post('/api/library/close', { ids: [bracket] });
   assert.ok(fs.existsSync(file));
-  await s.post('/api/file/new', { name: 'Other' });
+  await s.create('Other');
   assert.equal((await s.state()).bodies.length, 0);
-  const back = await s.post('/api/file/open', { path: file });
-  near(volume(back.state), was, 1e-9);
-  assert.deepEqual(back.state.tabs.map((t) => t.name), tabs);
+  s.turn(bracket);
+  const back = await s.state();
+  near(volume(back), was, 1e-9);
+  assert.deepEqual(back.tabs.map((t) => t.name), tabs);
   await s.post('/api/file/export', { format: 'step', name: 'Bracket', bodies: [], folder: s.projects, quality: 'medium', unit: 'mm' });
   assert.ok(fs.existsSync(path.join(s.projects, 'Bracket.step')));
 });
@@ -97,28 +99,30 @@ test('the history brings an earlier state back', async () => {
 
 test('refuses damaged files and keeps what is open', async () => {
   const was = await s.state();
-  const bad = path.join(s.projects, 'Damaged.sc');
-  fs.writeFileSync(bad, 'this is no design');
-  await assert.rejects(s.post('/api/file/open', { path: bad }));
+  await assert.rejects(s.bring('Damaged.sc', 'this is no design'), /not a SolidCraft file/);
+  await assert.rejects(s.bring('Damaged.step', 'this is no design'), /could not be read/);
+  assert.ok(!(await s.list()).docs.some((d) => d.name.startsWith('Damaged')));
   const now = await s.state();
   assert.equal(now.doc.name, was.doc.name);
   near(volume(now), volume(was), 1e-9);
 });
 
 test('opens STEP files as new documents', async () => {
-  const r = await s.post('/api/file/open', { path: path.join(s.projects, 'Bracket.step') });
-  assert.ok(r.state.bodies.length >= 1);
+  await s.bring('Bracket.step', fs.readFileSync(path.join(s.projects, 'Bracket.step')));
+  const state = await s.state();
+  assert.ok(state.bodies.length >= 1);
+  assert.equal(state.doc.name, 'Bracket (2)');
 });
 
 test('colors belong to the design', async () => {
-  await s.post('/api/file/new', {});
+  await s.create('Colored');
   await s.run('solid.box', { length: 10, width: 10, height: 10, name: 'Box' });
   const [part] = (await s.state()).bodies.map((b) => b.name);
   const look = async () => { const b = (await s.state()).bodies.find((b) => b.name === part); return [b.color, b.opacity, b.faceColors]; };
   await s.post('/api/appearance', { bodies: [part], color: '#ff8800', opacity: 0.5 });
   assert.deepEqual(await look(), ['#ff8800', 0.5, undefined]);
   const file = path.join(s.projects, 'Colored.sc');
-  await s.post('/api/file/save', { path: file });
+  await s.post('/api/file/save');
   assert.deepEqual(JSON.parse(readZip(file).get('document.json')().toString()).appearances.bodies[part].color, [255, 136, 0]);
   await s.run('appearance.assign', { body: part, faces: [[5, 5, 10]], color: '#00ff00' });
   assert.deepEqual(Object.values((await look())[2]), ['#00ff00']);
@@ -132,14 +136,13 @@ test('colors belong to the design', async () => {
 });
 
 test('a document that SolidCraft saved keeps its tabs and dialogs', async () => {
-  await s.post('/api/file/new', { name: 'Two' });
+  const two = await s.create('Two');
   await s.feature('solid.box', { length: 10, width: 10, height: 10 }, { name: 'Base', ui: { values: { note: 1 }, picks: {} } });
   await s.post('/api/tabs/create', { name: 'Second' });
   await s.feature('solid.box', { length: 5, width: 5, height: 5 }, { name: 'Small', ui: { values: { note: 2 }, picks: {} } });
   await s.feature('solid.box', { length: 6, width: 6, height: 6, corner: [30, 0, 0], operation: 'new' }, { name: 'Other', ui: { values: { note: 3 }, picks: {} } });
   const file = path.join(s.projects, 'Two.sc');
-  await s.post('/api/file/save', { path: file });
-  await s.post('/api/file/new', {});
+  await s.post('/api/library/close', { ids: [two] });
   const away = new SolidCraftBridge(findSolidCraftCli(), [s.dir]);
   await away.start();
   await away.execute('doc.open', { path: file });
@@ -147,7 +150,7 @@ test('a document that SolidCraft saved keeps its tabs and dialogs', async () => 
   await away.execute('file.save_as', { path: file, overwrite: true });
   await away.close();
   assert.equal(readZip(file).has('solidshape.json'), false);
-  const state = (await s.post('/api/file/open', { path: file })).state;
+  const state = await s.state();
   assert.deepEqual(state.tabs.map((t) => t.name), ['Part Studio 1', 'Second']);
   const ui = Object.fromEntries(state.timeline.map((t) => [t.name, t.ui?.values?.note]));
   assert.equal(ui.Small, 2);

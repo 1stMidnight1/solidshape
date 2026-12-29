@@ -9,10 +9,12 @@ export default defineConfig({
     proxy: {
       '/api': 'http://127.0.0.1:4040',
       '/ws': { target: 'ws://127.0.0.1:4040', ws: true },
+      '^/d/[^/]+/(api/|ws)': { target: 'http://127.0.0.1:4040', ws: true },
     },
   },
   build: {
-    outDir: 'dist',
+    // Another folder leaves the page alone that a running host shows.
+    outDir: process.env.SOLIDSHAPE_DIST || 'dist',
     emptyOutDir: true,
   },
 });

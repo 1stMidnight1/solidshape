@@ -253,8 +253,6 @@ export interface HistoryEntry {
 }
 export interface HistoryList {
   entries: HistoryEntry[];
-  /** Other documents with work that is in no file. */
-  loose: Array<{ doc: string; name: string; path: string | null; t: number }>;
 }
 
 export interface AppState {
@@ -268,7 +266,8 @@ export interface AppState {
   doc: {
     name: string;
     path: string | null;
-    dirty: boolean;
+    /** Another program wrote the file, or it cannot be read. */
+    outside?: 'changed' | 'damaged' | null;
     revision: number;
     units: string;
     undo: number;
@@ -538,7 +537,6 @@ export type DialogKind =
   | 'material'
   | 'dependencies'
   | 'export'
-  | 'openSave'
   | 'docDetails'
   | 'appearances'
   | 'variables'

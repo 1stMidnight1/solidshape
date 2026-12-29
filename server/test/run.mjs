@@ -24,8 +24,11 @@ export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 
     if (i > 200 || proc.exitCode != null) throw new Error(`The server did not start:\n${log}`);
     await new Promise((r) => setTimeout(r, 100));
   }
+  /** The document that is worked on; its addresses are given without it. */
+  let doc = null;
+  const at = (url) => (/^\/(d|api\/(library|host|prefs|devices|health))\b/.test(url) ? url : `/d/${doc}${url}`);
   const send = async (method, url, body) => {
-    const r = await fetch(base + url, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+    const r = await fetch(base + at(url), { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
     let bytes = Buffer.from(await r.arrayBuffer());
     let parts = null;
     // A frame: the length of the JSON, the JSON, and the shapes of the parts.
@@ -49,6 +52,19 @@ export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 
     post: (url, body = {}) => send('POST', url, body),
     run: (command, params = {}) => send('POST', '/api/execute', { command, params }),
     state: () => send('GET', '/api/state'),
+    /** Goes over to a document. */
+    turn: (id) => (doc = id),
+    async create(name, more = {}) {
+      doc = (await send('POST', '/api/library/new', { name, units: 'mm', ...more })).id;
+      return doc;
+    },
+    async bring(name, data) {
+      const r = await fetch(`${base}/api/library/import?name=${encodeURIComponent(name)}`, { method: 'POST', body: data });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error);
+      return (doc = j.id);
+    },
+    list: () => send('GET', '/api/library'),
     /** What a dialog sends when it is accepted. */
     feature: (command, params, more = {}) => send('POST', '/api/feature/commit', { command, params, name: more.name ?? command, ui: { values: {}, picks: {} }, consumes: [], editing: null, ...more }),
     async stop({ keep = false } = {}) {

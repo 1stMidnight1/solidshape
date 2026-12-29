@@ -51,7 +51,7 @@ export const SHORTCUTS: Shortcut[] = [
   ]),
   ...S('General', 'Document', [
     ['save', 'Save', 'ctrl+s'],
-    ['openFile', 'Open or save as', 'ctrl+o'],
+    ['openFile', 'Go to documents', 'ctrl+o'],
     ['newDoc', 'New document'],
     ['history', 'Versions and history'],
     ['version', 'Create version'],

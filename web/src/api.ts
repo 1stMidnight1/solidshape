@@ -1,8 +1,12 @@
+import { docId } from './library';
 import { readMesh } from './mesh';
 import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, TabItem, Vec2 } from './types';
 
 /** Names this window to the server, which then sends only what the window does not have yet. */
 const BROWSER = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+/** Requests about the document go to the process that has it open; a few are for the host. */
+const at = (url: string) => (/^\/api\/prefs\b/.test(url) ? url : `/d/${docId()}${url}`);
 
 /** Large things the server sends once and then calls by number: parts and sketches. Those not named for a while go, except what the last state is made of. */
 const shapes = new Map<number, { data: any; tick: number }>();
@@ -39,7 +43,7 @@ async function unpack(msg: any): Promise<any> {
   if (state) held = new Set(ids);
   const missing = ids.filter((id) => !shapes.has(id));
   if (missing.length) {
-    const more = await fetch('/api/shapes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: missing }) }).then(read);
+    const more = await fetch(at('/api/shapes'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: missing }) }).then(read);
     for (const [id, data] of Object.entries(more.shapes || {})) shapes.set(Number(id), { data, tick });
   }
   const take = (id: number) => {
@@ -59,7 +63,7 @@ async function unpack(msg: any): Promise<any> {
 let deliver: ((state: AppState) => void) | null = null;
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetch(at(url), {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -103,7 +107,13 @@ async function replacing<T>(send: (overwrite: boolean) => Promise<T>): Promise<T
 }
 
 export const api = {
-  getState: () => requestJson<AppState>('/api/state'),
+  /** The document as it was seen last, to look at while it is being opened. */
+  lastView: async (): Promise<{ name: string; state: AppState | null }> => {
+    const res = await fetch(at('/api/view'));
+    return { name: decodeURIComponent(res.headers.get('X-Name') ?? ''), state: res.status === 200 ? (await unpack(await read(res))).state : null };
+  },
+  /** Sends the picture that stands for the document in lists. */
+  setPicture: (picture: Blob) => fetch(at('/api/picture'), { method: 'POST', body: picture }),
   execute: <R = Record<string, any>>(command: string, params: Record<string, unknown> = {}, ui?: FeatureUi, gesture?: string) =>
     requestJson<{ result: R; state: AppState }>('/api/execute', {
       method: 'POST',
@@ -219,40 +229,13 @@ export const api = {
   /** Shows an older state; null goes back to the current one. */
   showHistory: (id: number | null) => requestJson<{ state: AppState }>('/api/history/show', { method: 'POST', body: JSON.stringify({ id }) }),
   restoreHistory: (id: number) => requestJson<{ state: AppState }>('/api/history/restore', { method: 'POST', body: JSON.stringify({ id }) }),
-  /** Opens a document that was left with work that is in no file. */
-  recover: (doc: string) => requestJson<{ state: AppState }>('/api/history/recover', { method: 'POST', body: JSON.stringify({ doc }) }),
-  /** Drops such a document for good. */
-  forget: (doc: string) => requestJson<Pick<HistoryList, 'loose'>>('/api/history/forget', { method: 'POST', body: JSON.stringify({ doc }) }),
-  /** What holds for every window and computer: saving by itself, and the keys that were changed. */
-  /** Names of the computer the server runs on and of the one asking. */
-  devices: () => requestJson<{ host: string; client: string | null; same: boolean }>('/api/devices'),
+  /** What holds for every window and computer. */
   prefs: () => requestJson<Prefs>('/api/prefs'),
   setPrefs: (prefs: Partial<Prefs>) => requestJson<Prefs>('/api/prefs', { method: 'POST', body: JSON.stringify(prefs) }),
-  newFile: (name = 'Untitled document', units = 'mm') =>
-    requestJson<{ state: AppState }>('/api/file/new', {
-      method: 'POST',
-      body: JSON.stringify({ name, units }),
-    }),
-  listProjects: (dir?: string) =>
-    requestJson<{
-      dir: string;
-      defaultDir: string;
-      exists: boolean;
-      files: Array<{ name: string; path: string; size: number; modifiedAt: string; ext: string }>;
-    }>(`/api/projects${dir ? `?dir=${encodeURIComponent(dir)}` : ''}`),
-  openFile: (filePath: string) =>
-    requestJson<{ state: AppState }>('/api/file/open', {
-      method: 'POST',
-      body: JSON.stringify({ path: filePath }),
-    }),
-  /** Asks before it writes over another file; null when the answer was no. */
-  saveFile: (filePath?: string) =>
-    replacing((overwrite) =>
-      requestJson<{ path: string; state: AppState }>('/api/file/save', {
-        method: 'POST',
-        body: JSON.stringify({ path: filePath, overwrite }),
-      })
-    ),
+  /** Writes what is not in the file yet. */
+  saveFile: () => requestJson<{ ok: true }>('/api/file/save', { method: 'POST', body: '{}' }),
+  /** Something else wrote the file: what is here replaces it, or it is read again. */
+  settleFile: (keep: boolean) => requestJson<{ state: AppState }>('/api/file/outside', { method: 'POST', body: JSON.stringify({ keep }) }),
   exportFile: (job: ExportJob) => replacing((overwrite) => requestJson<{ path: string; name: string }>('/api/file/export', { method: 'POST', body: JSON.stringify({ ...job, overwrite }) })),
   /** Sends a file chosen in the browser to where the model is computed. */
   upload: (file: File) => requestJson<{ path: string }>(`/api/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }).then((r) => r.path),
@@ -280,11 +263,10 @@ export interface OwnMaterial {
   density: number;
 }
 interface Prefs {
-  autoSave: boolean;
   materials: OwnMaterial[];
   keys: Record<string, string[]>;
 }
-/** Short messages from the server besides the state: `saved`, `history`, `notice`, `prefs`. */
+/** Short messages from the server besides the state: `history`, `notice`, and `failed` or `bye` when the document cannot be opened or is closed. */
 interface ServerMessage {
   type: string;
   text?: string;
@@ -293,13 +275,6 @@ const listeners = new Set<(m: ServerMessage) => void>();
 export function onServer(fn: (m: ServerMessage) => void): () => void {
   listeners.add(fn);
   return () => void listeners.delete(fn);
-}
-
-/** After an update the host may no longer understand an old page, so the page loads itself again, once. */
-function renew(script: string | null) {
-  if (!import.meta.env.PROD || !script || import.meta.url.endsWith(script) || sessionStorage.getItem('solidshape.renewed') === script) return;
-  sessionStorage.setItem('solidshape.renewed', script);
-  window.location.reload();
 }
 
 export function connectWebSocket(
@@ -314,15 +289,18 @@ export function connectWebSocket(
   const connect = () => {
     if (closed) return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${window.location.host}/ws?browser=${BROWSER}`);
+    ws = new WebSocket(`${proto}//${window.location.host}${at('/ws')}?browser=${BROWSER}`);
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => onStatus(true);
     ws.onmessage = async (ev) => {
       try {
         const msg = await unpack(open(ev.data));
         if (msg.type === 'state' && msg.state) onState(msg.state);
-        else if (msg.type === 'build') renew(msg.text);
-        else for (const fn of listeners) fn(msg);
+        else {
+          // It would only be told the same again.
+          if (msg.type === 'failed' || msg.type === 'bye') closed = true;
+          for (const fn of listeners) fn(msg);
+        }
       } catch {
         // ignore malformed frame
       }
@@ -365,7 +343,7 @@ export function download(name: string, text: string) {
 /** Brings a file that the server wrote to the computer the browser runs on. */
 export function save(file: { path: string; name: string }) {
   const a = document.createElement('a');
-  a.href = `/api/file/download?path=${encodeURIComponent(file.path)}`;
+  a.href = `${at('/api/file/download')}?path=${encodeURIComponent(file.path)}`;
   a.download = file.name;
   a.click();
 }

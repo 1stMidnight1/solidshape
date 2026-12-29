@@ -3,8 +3,7 @@ import { Icon } from '../icons';
 import { api } from '../api';
 import { followAll } from '../features/follow';
 import { DialogFrame } from '../features/FeatureDialog';
-import type { AppState, DialogKind, HistoryList, SelectionItem } from '../types';
-import { when } from './HistoryPanel';
+import type { AppState, DialogKind, SelectionItem } from '../types';
 import { Configurations } from './Configurations';
 import { ownVariables, resultOf } from './VariableStudio';
 
@@ -28,8 +27,6 @@ export const UtilityPanel: React.FC<UtilityPanelProps> = (props) => {
       return <Configurations state={props.state} run={(command, params) => api.execute(command, params).catch((e) => (props.onNotice(e instanceof Error ? e.message : String(e), true), Promise.reject(e)))} onClose={props.onClose} />;
     case 'appearances':
       return <Appearances {...props} />;
-    case 'openSave':
-      return <Projects {...props} />;
     case 'docDetails':
       return <Details {...props} />;
     default:
@@ -195,120 +192,13 @@ const Appearances: React.FC<UtilityPanelProps> = ({ state, selection, onState, o
   );
 };
 
-const Projects: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onClose }) => {
-  const [dir, setDir] = useState('');
-  const [path, setPath] = useState(state.doc.path || `${state.doc.name}.sc`);
-  const [files, setFiles] = useState<Array<{ name: string; path: string; size: number }>>([]);
-  const { run } = useRun(onNotice);
-  const [loose, setLoose] = useState<HistoryList['loose']>([]);
-  const kept = () => {
-    if (state.doc.dirty) onNotice(`“${state.doc.name}” is kept under Open and save.`);
-  };
-  const list = async (d: string) => {
-    const r = await api.listProjects(d || undefined);
-    setDir(r.dir);
-    setFiles(r.files);
-  };
-  useEffect(() => {
-    void run(() => list(''));
-    void run(async () => setLoose((await api.history()).loose));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return (
-    <DialogFrame title="Open and save" wide onCancel={onClose}>
-      <div className="ss-panel-row">
-        <input className="ss-input" title="Save as: a file name, or a full path anywhere" value={path} onChange={(e) => setPath(e.target.value)} />
-        <button
-          type="button"
-          className="ss-secondary-btn"
-          onClick={() =>
-            void run(async () => {
-              const r = await api.saveFile(path);
-              if (!r) return;
-              onState(r.state);
-              onNotice(`Saved ${r.path}`);
-              await list(dir);
-            })
-          }
-        >
-          Save as
-        </button>
-      </div>
-      <div className="ss-panel-row">
-        <input className="ss-input" title="Folder" value={dir} onChange={(e) => setDir(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void run(() => list(dir))} />
-        <button type="button" className="ss-secondary-btn" onClick={() => void run(() => list(dir))}>
-          Browse
-        </button>
-      </div>
-      {loose.length ? (
-        <>
-          <div className="ss-panel-head">Not saved</div>
-          <div className="ss-file-list">
-            {loose.map((d) => (
-              <div key={d.doc}>
-              <button
-                type="button"
-                title={d.path ?? 'Never saved to a file'}
-                onClick={() =>
-                  void run(async () => {
-                    onState((await api.recover(d.doc)).state);
-                    onClose();
-                    kept();
-                  })
-                }
-              >
-                <Icon name="history" size={14} />
-                <span>{d.name}</span>
-                <small>{when(d.t)}</small>
-              </button>
-              <button
-                type="button"
-                className="drop"
-                title="Delete for good"
-                onClick={() => {
-                  if (window.confirm(`Delete the unsaved work in “${d.name}” from ${when(d.t)}? This cannot be undone.`)) void run(async () => setLoose((await api.forget(d.doc)).loose));
-                }}
-              >
-                <Icon name="x" size={12} />
-              </button>
-              </div>
-            ))}
-          </div>
-          <div className="ss-panel-head">Files</div>
-        </>
-      ) : null}
-      <div className="ss-file-list">
-        {files.map((f) => (
-          <button
-            key={f.path}
-            type="button"
-            onClick={() =>
-              void run(async () => {
-                onState((await api.openFile(f.path)).state);
-                onClose();
-                kept();
-              })
-            }
-          >
-            <Icon name="part" size={14} />
-            <span>{f.name}</span>
-            <small>{Math.max(1, Math.round(f.size / 1024))} KB</small>
-          </button>
-        ))}
-        {files.length ? null : <p className="ss-panel-note">No CAD files in this folder.</p>}
-      </div>
-    </DialogFrame>
-  );
-};
-
 const Details: React.FC<UtilityPanelProps> = ({ state, onClose }) => (
   <DialogFrame title="Document details" wide onCancel={onClose}>
     {(
       [
         ['Name', state.doc.name],
         ['Units', state.doc.units],
-        ['File', state.doc.path || 'Not saved yet'],
-        ['Default folder', state.doc.defaultProjectsDir],
+        ['File', state.doc.path ?? ''],
         ['Engine', `${state.engine.backend} ${state.engine.version}`],
       ] as Array<[string, string]>
     ).map(([k, v]) => (

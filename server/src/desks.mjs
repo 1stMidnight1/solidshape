@@ -1,0 +1,111 @@
+/**
+ * Places to work at within one document.
+ *
+ * A desk has two engines and one tab of the document in them, and remembers what belongs to that tab while it is
+ * loaded. People who look at the same tab share a desk; whoever goes to another tab gets a desk of their own.
+ *
+ * `desk` is always the one the running job is about, so the code that works on "the open tab" need not be told which.
+ * Two rules keep jobs from waiting for each other for ever: what concerns more than one tab takes the document first
+ * (`withDocument`), and only such a job may wait for a second desk (`at`).
+ */
+import { AsyncLocalStorage } from 'node:async_hooks';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Slots } from './cache.mjs';
+import { SolidCraftBridge } from './solidcraft-bridge.mjs';
+
+/** { desk, held: desks whose engine this job has, whole: whether it has the document } */
+const running = new AsyncLocalStorage();
+
+export const desks = [];
+let count = 0;
+
+export class Desk {
+  constructor(cli, folder, allowed) {
+    this.n = ++count;
+    this.folder = path.join(folder, `desk-${this.n}`);
+    fs.mkdirSync(this.folder, { recursive: true });
+    /** The design is in the first; the second is for previews, see `Twin`. */
+    this.bridge = new SolidCraftBridge(cli, allowed);
+    this.copy = new SolidCraftBridge(cli, allowed);
+    this.twin = null;
+    /** Where the design is written for the copy, and what the copy writes of its own. */
+    this.syncFile = path.join(this.folder, 'sync.sc');
+    this.wiresFile = path.join(this.folder, 'wires.sc');
+    this.synced = null;
+    /** The tab in the engines. */
+    this.tab = null;
+    /** When an older state of the document is looked at here: { tabs, id, name, t }. */
+    this.old = null;
+    /** The sketch that is being drawn, as of the last look at the model, and the windows that draw in it. */
+    this.sketch = null;
+    this.drawers = new Set();
+    /** Someone else changes the model meanwhile: this sketch is closed for a moment. */
+    this.reopen = null;
+    /** Whether that happened since the sketch was opened. */
+    this.interrupted = false;
+    this.slots = new Slots();
+    /** What was done since the last line of the history, as far as the features themselves do not tell, and who did it: id -> name. */
+    this.told = new Set();
+    this.doers = new Map();
+    /** What the assembly calls its instances, joints and relations. */
+    this.calls = { instances: new Map(), joints: new Map(), links: [] };
+    /** Part -> its volume when it was last read, null for surfaces. */
+    this.volumes = new Map();
+    /** Part -> how many faces it had when it was last read, which tells how long reading it takes. */
+    this.faceCount = new Map();
+    /** Parts the engine did not hand over directly. */
+    this.tooLarge = new Set();
+    /** Plane -> { key, frame }; the key names every feature up to the plane, so later ones do not matter. */
+    this.planeFrames = new Map();
+    /** Feature -> steps the engine needs for it that the feature list leaves out, as of the last look at the model. */
+    this.helpersOf = new Map();
+    /** Feature -> its definition. While a sketch is drawn only its own can change. */
+    this.defined = { design: null, map: new Map() };
+    this.pictures = { key: null, list: [] };
+    /** Command -> parts its last preview made or changed. The next one very likely has the same, so they are asked for along with it. */
+    this.likely = new Map();
+    /** The reading of the standing preview's parts, while it goes on. */
+    this.reading = null;
+    this.refining = this.wanted = false;
+    /** Noting the state for the history: whether nothing happened since, and when something first did. */
+    this.keepTimer = this.keepSince = null;
+    this.keptAll = false;
+    this.revived = 0;
+  }
+  async close() {
+    clearTimeout(this.keepTimer);
+    const at = desks.indexOf(this);
+    if (at >= 0) desks.splice(at, 1);
+    await Promise.all([this.bridge.close(), this.copy.close()]);
+    fs.rm(this.folder, { recursive: true, force: true, maxRetries: 3 }, () => {});
+  }
+}
+
+const here = () => running.getStore()?.desk ?? desks[0];
+/** The desk the running job is about. */
+export const desk = new Proxy({}, { get: (_, k) => here()[k], set: (_, k, v) => ((here()[k] = v), true) });
+export const thisDesk = here;
+
+/** Runs something about a desk that does not belong to the job that starts it. */
+export const apart = (d, fn) => running.run({ desk: d, held: [], whole: false }, fn);
+
+/** Runs a job with the engine of a desk. From inside such a job it goes on at once; another desk may be asked for only by a job that has the document. */
+export function at(d, fn) {
+  const now = running.getStore() ?? { held: [], whole: false };
+  if (now.held.includes(d)) return now.desk === d ? fn() : running.run({ ...now, desk: d }, fn);
+  return running.run({ ...now, desk: d, held: [...now.held, d] }, () => d.bridge.runSerial(fn));
+}
+
+let line = Promise.resolve();
+/** Runs a job that concerns the document as a whole, one after the other. It must not be started by a job that has an engine. */
+export function withDocument(fn) {
+  const now = running.getStore() ?? { desk: undefined, held: [], whole: false };
+  if (now.whole) return fn();
+  const next = line.then(() => running.run({ ...now, whole: true }, fn));
+  line = next.catch(() => {});
+  return next;
+}
+export const hasDocument = () => Boolean(running.getStore()?.whole);
+/** For what the engines of a desk call back while a job of theirs is running. */
+export const inside = (d, fn) => running.run({ ...(running.getStore() ?? { whole: false }), desk: d, held: [...(running.getStore()?.held ?? []), d] }, fn);

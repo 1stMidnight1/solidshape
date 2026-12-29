@@ -10,12 +10,13 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { WebSocketServer } from 'ws';
-import { ENGINE, PARAMETERS, WHOLE, SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
+import { ENGINE, PARAMETERS, WHOLE, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
 import { gist, readOwn, readZip, writeWhole, writeWithDrawings, writeWithOwn } from './scfile.mjs';
-import { Shape, Slots, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, renumber, rememberFile, shapesBy } from './cache.mjs';
+import { Shape, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, renumber, rememberFile, shapesBy } from './cache.mjs';
 import { classifyBodyGeometry, guessGeometry, readStl, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
+import { Desk, apart, at, desk, desks, thisDesk, withDocument, hasDocument, inside } from './desks.mjs';
 import { drawingOf, holdAt, measure, openDrawing, pickLine } from './drawing.mjs';
 import { modelDimensions } from './model-dimensions.mjs';
 import { Links, stateOf } from './links.mjs';
@@ -30,18 +31,11 @@ const TAB_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-tabs-'))
 /** Files chosen in the browser, and pictures read back from designs. */
 const UPLOAD_DIR = path.join(TAB_CACHE_DIR, 'uploads');
 const EXPORT_DIR = path.join(TAB_CACHE_DIR, 'exports');
-const PREVIEW_SYNC_FILE = path.join(TAB_CACHE_DIR, '_preview_sync.sc');
-const PREVIEW_WIRES_FILE = path.join(TAB_CACHE_DIR, '_preview_wires.sc');
 
 const cliPath = findSolidCraftCli();
 // The engines work on copies, so they need no other folders.
 const allowPaths = [TAB_CACHE_DIR, DATA_DIR];
 
-// Primary authoritative session + isolated warm preview worker
-const bridge = new SolidCraftBridge(cliPath, allowPaths);
-const previewBridge = new SolidCraftBridge(cliPath, allowPaths);
-let syncedPreviewKey = null;
-let previewSeq = 0;
 
 /** Everything the studio remembers that the SolidCraft document does not. Kept per tab. */
 function freshTabMeta() {
@@ -112,14 +106,11 @@ const metaState = {
   displayName: 'Untitled document',
   units: 'mm',
   tabs: [makeTab({ id: 'ps-1' })],
-  activeTabId: 'ps-1',
   currentFilePath: null,
   /** Names the document in the history, whatever it or its file is called. */
   docId: crypto.randomUUID(),
   /** What `stampOf` said when this program last wrote or read the document's files. */
   fileTime: null,
-  /** The old state on screen, { id, name }; nothing can be changed then. */
-  viewing: null,
   /** Something else wrote the file (`changed`), or it cannot be read (`damaged`): the user says what counts. */
   outside: null,
   /** Names of the files the other tabs have in the document's folder. */
@@ -138,8 +129,6 @@ const personOf = (req) => {
   return id ? { id, name: decodeURIComponent(name ?? '') } : null;
 };
 const took = [];
-/** Who changed the document since the last line of the history: id -> name. */
-const doers = new Map();
 
 /** Commands that reach beyond the document: files of the host, other programs, the engine itself. They are not for browsers. */
 const FAMILIES = /^(sketch|solid|surface|sheet|timeline|edit|body|occurrence|component|joint|assembly|drawing|canvas|material|appearance|config|selection|parameters|face|inspect|model|plane|axis|point|construct|pattern|section|frame)\./;
@@ -160,10 +149,10 @@ function checkAsked(what) {
   }
 }
 
-function activeTab() {
-  return metaState.tabs.find((t) => t.id === metaState.activeTabId) || metaState.tabs[0];
-}
-const isDrawing = (tab = activeTab()) => tab.type === 'drawing';
+/** The tab the running job is about, and those that belong with it: the document's, or those of an older state of it. */
+const activeTab = () => desk.tab;
+const tabsHere = () => desk.old?.tabs ?? metaState.tabs;
+const isDrawing = (tab = activeTab()) => tab?.type === 'drawing';
 function tm() {
   return activeTab().meta;
 }
@@ -180,7 +169,7 @@ function packTabMeta({ partsWas, gestures, undoDepth, adopted, renames, ...meta 
 async function ownData(file) {
   const own = readOwn(file);
   if (own) return own;
-  const saved = (await bridge.execute('document.metadata', {}).catch(() => null))?.metadata ?? {};
+  const saved = (await desk.bridge.execute('document.metadata', {}).catch(() => null))?.metadata ?? {};
   const { id, list: studios } = saved[STUDIOS_METADATA_KEY] ?? {};
   return { id, ui: saved[UI_METADATA_KEY] ?? (id && recalled(id, file, studios?.find((s) => s.file === null)?.key)), studios };
 }
@@ -222,17 +211,61 @@ function unpackTabMeta(saved) {
   }
 }
 
-const wsClients = new Set();
+/* ---------------------------------------------------------------- who is there */
 
-/** Tells every browser. The one that asked for a change gets the state with its answer. */
+/** Window -> { browser, desk, person, sockets, open: the dialog on its screen, before: its tab before it went to an older state }. */
+const seats = new Map();
+function seatOf(browser) {
+  const name = browser ?? '';
+  if (!seats.has(name)) seats.set(name, { browser: name, desk: null, person: null, sockets: new Set(), open: null, before: null, preview: 0 });
+  return seats.get(name);
+}
+/** The windows at a desk. */
+const present = (d) => [...seats.values()].filter((s) => s.desk === d && s.sockets.size);
+const deskOf = (seat) => (desks.includes(seat.desk) ? seat.desk : lead());
+/** The desk with the tab that is written into the document's own file; the others are written next to it. */
+let leading = null;
+function lead() {
+  if (!desks.includes(leading) || leading.old) leading = desks.find((d) => !d.old) ?? desks[0];
+  return leading;
+}
+
+const send = (ws, payload) => ws.readyState === 1 && ws.send(encode(payload, ws.browser), { compress: !ws.near });
+/** Tells the windows of a seat, or all of them. */
+const tell = (payload, to = [...seats.values()]) => {
+  for (const s of to) for (const ws of s.sockets) send(ws, payload);
+};
+/** What the windows at every desk show of the document. */
+const common = () => ({ tabs: listTabs(metaState.tabs), name: metaState.displayName, path: metaState.currentFilePath, outside: metaState.outside });
+let toldCommon = null;
+/** Tells the windows at the other desks, if any of it changed. */
+function tellCommon(everyone = false) {
+  const now = common();
+  const json = JSON.stringify(now);
+  if (json === toldCommon && !everyone) return;
+  toldCommon = json;
+  tell({ type: 'doc', ...now }, [...seats.values()].filter((s) => s.desk && !s.desk.old && (everyone || s.desk !== thisDesk())));
+}
+
+/** Tells the windows that look at this tab its new state. The one that asked for a change gets it with its answer. */
 function broadcast(payload, answer = null) {
-  if (payload.type === 'state') {
-    touch();
-    keepView(payload.state);
-  }
-  for (const ws of wsClients) {
-    if (ws.readyState === 1 && !(answer?.browser && answer.browser === ws.browser)) ws.send(encode(payload, ws.browser), { compress: !ws.near });
-  }
+  if (payload.type !== 'state') return tell(payload);
+  touch();
+  keepView(payload.state);
+  tell(payload, present(thisDesk()).filter((s) => !answer?.browser || answer.browser !== s.browser));
+  tellCommon();
+}
+/** Reads the state at a desk and shows it to everyone there. */
+const refresh = (d) => apart(d, async () => broadcast({ type: 'state', state: await at(d, () => collectFullState()) }));
+
+let peopleTimer = null;
+/** Tells every window who is there, at which tab and with what open. */
+function tellPeople() {
+  peopleTimer ??= setTimeout(() => {
+    peopleTimer = null;
+    const people = [...seats.values()].filter((s) => s.sockets.size && s.desk && s.person).map((s) => ({ window: s.browser, ...s.person, tab: s.desk.old ? null : s.desk.tab?.key ?? null, open: s.open }));
+    tell({ type: 'present', people });
+  }, 30);
 }
 
 /** Whether a request comes from this very computer. */
@@ -253,30 +286,32 @@ function noteRev(tab, design) {
   tab.revAt = design.revision;
 }
 
+/** Writes the tab at this desk as it is now, for whoever needs it as a file. */
 async function saveActiveTabSnapshot() {
-  const snap = tabSnapshotPath(metaState.activeTabId);
   const tab = activeTab();
-  const design = await bridge.inspect();
+  const snap = tabSnapshotPath(tab.id);
+  const design = await desk.bridge.inspect();
   tab.unsaved ||= isChanged(tab, design);
   noteRev(tab, design);
   const own = { ui: packTabMeta(tab.meta) };
   // A studio that was only looked at is still what its file says.
   const from = tab.loaded?.revision === design.revision && recallFile(tab.loaded.file) ? tab.loaded.file : null;
   if (from) {
-    const marks = marksOf(bridge, design);
+    const marks = marksOf(desk.bridge, design);
     await writeWithOwn(from, snap, own);
     rememberFile(snap, marks);
   } else await writeStudio(snap, own);
   tab.filePath = snap;
   tab.mark = null;
+  return design.revision;
 }
 
 /** Writes the open studio with the data that belongs to it. */
 async function writeStudio(target, own) {
   // The list of studios goes into the design itself too, where other programs leave it alone.
   await syncPreviewFile(undefined, own.studios?.length > 1 ? { id: own.id, list: own.studios.map(({ rev, ...is }) => is) } : null);
-  await writeWithOwn(PREVIEW_SYNC_FILE, target, own);
-  const marks = recallFile(PREVIEW_SYNC_FILE);
+  await writeWithOwn(desk.syncFile, target, own);
+  const marks = recallFile(desk.syncFile);
   if (marks) rememberFile(target, marks);
 }
 
@@ -288,17 +323,20 @@ function touchDocument() {
 function isChanged(tab, design) {
   return (design?.revision ?? 0) !== tab.savedRevision;
 }
+/** The desks with a tab of the document as it is now, and whether something there is not in the file. */
+const working = () => desks.filter((d) => !d.old && metaState.tabs.includes(d.tab));
+const isDirty = () => metaState.tabs.some((t) => t.unsaved) || working().some((d) => d.bridge.revision !== d.tab.savedRevision);
 
 /** Loads a studio into the engine. Its revision then counts as unchanged. */
 async function loadTab(tab) {
   if (tab.filePath && fs.existsSync(tab.filePath)) {
     await openWarm(tab, tab.filePath);
-    if (isDrawing(tab)) await openDrawing(bridge);
+    if (isDrawing(tab)) await openDrawing(desk.bridge);
   } else {
-    await bridge.execute('file.new', {});
-    await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
+    await desk.bridge.execute('file.new', {});
+    await desk.bridge.execute('document.units', { units: metaState.units }).catch(() => {});
   }
-  const design = await bridge.inspect();
+  const design = await desk.bridge.inspect();
   tab.load = crypto.randomUUID().slice(0, 8);
   tab.to = null;
   tab.savedRevision = tab.revAt = tab.warmAt = design?.revision ?? null;
@@ -311,12 +349,33 @@ async function loadTab(tab) {
  * lists them in order, so opening it brings the whole document back.
  */
 async function saveDocument(target) {
-  noteRev(activeTab(), await bridge.inspect());
+  noteRev(activeTab(), await desk.bridge.inspect());
+  for (const d of working()) {
+    if (d === thisDesk() || !(d.tab.unsaved || d.bridge.revision !== d.tab.savedRevision)) continue;
+    await at(d, async () => {
+      d.tab.savedRevision = await saveActiveTabSnapshot();
+      d.tab.unsaved = true;
+    });
+  }
+  const unsaved = metaState.tabs.filter((t) => t.unsaved);
+  // What is changed from here on is not in the file.
+  for (const t of unsaved) t.unsaved = false;
+  try {
+    await writeDocument(target);
+  } catch (e) {
+    for (const t of unsaved) t.unsaved = true;
+    throw e;
+  }
+  metaState.fileTime = stampOf(target);
+  metaState.outside = null;
+  lead().keptAll = false;
+}
+async function writeDocument(target) {
   const folder = studiosFolder(target);
   const taken = new Set();
   const studios = metaState.tabs.map((t) => {
     const is = factsOf(t);
-    if (t.id === metaState.activeTabId) return { ...is, file: null };
+    if (t === activeTab()) return { ...is, file: null };
     const base = t.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'Part Studio';
     let file = `${base}.sc`;
     for (let i = 2; taken.has(file.toLowerCase()); i++) file = `${base} (${i}).sc`;
@@ -331,15 +390,12 @@ async function saveDocument(target) {
     else s.file = '';
     delete s.copy;
   }
+  const { revision } = await desk.bridge.inspect();
   await writeStudio(target, { id: metaState.docId, ui: packTabMeta(tm()), studios });
+  activeTab().savedRevision = revision;
   // Tabs that were renamed or deleted leave no files behind.
   for (const f of metaState.files) if (!taken.has(f.toLowerCase())) fs.rmSync(path.join(folder, f), { force: true });
   metaState.files = studios.map((s) => s.file).filter(Boolean);
-  metaState.fileTime = stampOf(target);
-  metaState.outside = null;
-  for (const t of metaState.tabs) t.unsaved = false;
-  activeTab().savedRevision = (await bridge.inspect())?.revision ?? null;
-  keptAll = false;
 }
 
 function renameDocument(name) {
@@ -354,14 +410,14 @@ const WARM_DIR = path.join(DATA_DIR, 'warm');
 async function openWarm(tab, file) {
   tab.warm = null;
   // Written by this process, or known to it.
-  if (recallFile(file)) return bridge.execute('doc.open', { path: file });
+  if (recallFile(file)) return desk.bridge.execute('doc.open', { path: file });
   const warm = path.join(WARM_DIR, `${ENGINE}-${crypto.createHash('sha1').update(await fs.promises.readFile(file)).digest('hex')}.sc`);
   if (fs.existsSync(warm)) {
     fs.utimesSync(warm, new Date(), new Date());
-    return bridge.execute('doc.open', { path: warm });
+    return desk.bridge.execute('doc.open', { path: warm });
   }
   const t0 = performance.now();
-  const res = await bridge.execute('doc.open', { path: file });
+  const res = await desk.bridge.execute('doc.open', { path: file });
   if (performance.now() - t0 > 1500) tab.warm = warm;
   return res;
 }
@@ -392,7 +448,10 @@ async function openDocument(filePath) {
     tabs.push(tab);
     if (s.file === null) {
       tab.meta = unpackTabMeta(saved.ui);
-      metaState.activeTabId = tab.id;
+      desk.tab = tab;
+      // To have it should the engine stop.
+      tab.filePath = tabSnapshotPath(tab.id);
+      await fs.promises.copyFile(filePath, tab.filePath);
     } else if (s.file) {
       const from = path.join(studiosFolder(filePath), path.basename(s.file));
       if (!fs.existsSync(from)) continue;
@@ -414,8 +473,8 @@ async function openDocument(filePath) {
   metaState.fileTime = stamp0;
   metaState.files = studios.map((s) => s.file && path.basename(s.file)).filter(Boolean);
   metaState.outside = null;
-  if (isDrawing()) await openDrawing(bridge);
-  const design = await bridge.inspect();
+  if (isDrawing()) await openDrawing(desk.bridge);
+  const design = await desk.bridge.inspect();
   if (design?.units) metaState.units = design.units;
   activeTab().savedRevision = activeTab().revAt = design?.revision ?? null;
   activeTab().known = known(design);
@@ -432,13 +491,11 @@ const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|appearance|parameters|
 async function bringMaterial(name, person) {
   const own = people.get(person?.id)?.materials.find((m) => m.name === name);
   if (!own) return;
-  const here = (await bridge.execute('material.list', {})).materials.find((m) => m.name.toLowerCase() === name.toLowerCase());
-  if (!here) await bridge.execute('material.create', { name, density_g_cm3: own.density });
-  else if (here.user && here.density_g_cm3 !== own.density) await bridge.execute('material.edit', { material: name, density_g_cm3: own.density });
+  const here = (await desk.bridge.execute('material.list', {})).materials.find((m) => m.name.toLowerCase() === name.toLowerCase());
+  if (!here) await desk.bridge.execute('material.create', { name, density_g_cm3: own.density });
+  else if (here.user && here.density_g_cm3 !== own.density) await desk.bridge.execute('material.edit', { material: name, density_g_cm3: own.density });
 }
 
-/** What was done since the last line of the history, as far as the features themselves do not tell. */
-const told = new Set();
 const edited = (id) => (activeTab().edited ??= new Set()).add(Number(id));
 /** The same for what is done to a drawing. */
 const DRAWING_LINES = [
@@ -468,32 +525,30 @@ const DRAWING_LINES = [
   [/sheet\.set/, 'Edit sheet'],
   [/sheet\.delete/, 'Delete sheet'],
 ];
-/** What the open assembly calls its instances, joints and relations. */
-let calls = { instances: new Map(), joints: new Map(), links: [] };
 function tellOf(command, params) {
-  const [part, joint] = [calls.instances.get(params?.occurrence) ?? 'instance', calls.joints.get(params?.joint) ?? 'joint'];
-  if (/^edit\.(undo|redo)$/.test(command)) told.add(command === 'edit.undo' ? 'Undo' : 'Redo');
-  else if (command.startsWith('drawing.') || params?.items) told.add(DRAWING_LINES.find(([re]) => re.test(command))?.[1] ?? 'Edit drawing');
-  else if (command === 'body.rename') told.add(`Rename : ${params.body} to ${params.name}`);
-  else if (command === 'material.assign') told.add('Assign material');
-  else if (command === 'appearance.assign') told.add('Edit appearance');
-  else if (command === 'document.units') told.add('Edit : Units');
-  else if (command === 'occurrence.drag' || command === 'occurrence.move' || command === 'joint.reach') told.add(`Move : ${part}`);
-  else if (command === 'joint.drive') told.add(`Move : ${joint}`);
-  else if (command === 'occurrence.ground') told.add(`${params.grounded ? 'Ground' : 'Unground'} : ${part}`);
-  else if (command === 'joint.edit') told.add(params.suppressed == null ? `Edit : ${joint}` : `${params.suppressed ? 'Suppress' : 'Unsuppress'} : ${joint}`);
-  else if (/^joint\.(gear|rack_pinion|screw|motion_link)$/.test(command)) told.add(`Insert relation : ${[params.joint, params.a, params.b].map((id) => calls.joints.get(id)).filter(Boolean).join(', ')}`);
-  else if (command === 'joint.rigid_group') told.add('Insert rigid group');
-  else if (command === 'joint.delete') told.add(`Delete relation : ${calls.links[params.link] ?? ''}`);
+  const [part, joint] = [desk.calls.instances.get(params?.occurrence) ?? 'instance', desk.calls.joints.get(params?.joint) ?? 'joint'];
+  if (/^edit\.(undo|redo)$/.test(command)) desk.told.add(command === 'edit.undo' ? 'Undo' : 'Redo');
+  else if (command.startsWith('drawing.') || params?.items) desk.told.add(DRAWING_LINES.find(([re]) => re.test(command))?.[1] ?? 'Edit drawing');
+  else if (command === 'body.rename') desk.told.add(`Rename : ${params.body} to ${params.name}`);
+  else if (command === 'material.assign') desk.told.add('Assign material');
+  else if (command === 'appearance.assign') desk.told.add('Edit appearance');
+  else if (command === 'document.units') desk.told.add('Edit : Units');
+  else if (command === 'occurrence.drag' || command === 'occurrence.move' || command === 'joint.reach') desk.told.add(`Move : ${part}`);
+  else if (command === 'joint.drive') desk.told.add(`Move : ${joint}`);
+  else if (command === 'occurrence.ground') desk.told.add(`${params.grounded ? 'Ground' : 'Unground'} : ${part}`);
+  else if (command === 'joint.edit') desk.told.add(params.suppressed == null ? `Edit : ${joint}` : `${params.suppressed ? 'Suppress' : 'Unsuppress'} : ${joint}`);
+  else if (/^joint\.(gear|rack_pinion|screw|motion_link)$/.test(command)) desk.told.add(`Insert relation : ${[params.joint, params.a, params.b].map((id) => desk.calls.joints.get(id)).filter(Boolean).join(', ')}`);
+  else if (command === 'joint.rigid_group') desk.told.add('Insert rigid group');
+  else if (command === 'joint.delete') desk.told.add(`Delete relation : ${desk.calls.links[params.link] ?? ''}`);
   else if (command === 'selection.delete')
-    for (const name of [...(params.occurrences || []).map((id) => calls.instances.get(id)), ...(params.joints || []).map((id) => calls.joints.get(id))]) told.add(`Delete : ${name}`);
-  else if (command === 'component.rename') told.add(`Rename : ${params.name}`);
-  else if (command === 'config.activate') told.add(`Show configuration : ${params.row}`);
-  else if (command.startsWith('config.')) told.add('Edit : Configurations');
-  else if (command === 'timeline.group') told.add('Insert folder');
-  else if (command === 'timeline.move_many') told.add('Move features');
-  else if (/^timeline\.(ungroup|rename_group)$/.test(command)) told.add('Edit : Folder');
-  else if (/^sketch\./.test(command) && !/^sketch\.(create|finish|edit|open|cancel|export)/.test(command) && openSketch != null) edited(openSketch);
+    for (const name of [...(params.occurrences || []).map((id) => desk.calls.instances.get(id)), ...(params.joints || []).map((id) => desk.calls.joints.get(id))]) desk.told.add(`Delete : ${name}`);
+  else if (command === 'component.rename') desk.told.add(`Rename : ${params.name}`);
+  else if (command === 'config.activate') desk.told.add(`Show configuration : ${params.row}`);
+  else if (command.startsWith('config.')) desk.told.add('Edit : Configurations');
+  else if (command === 'timeline.group') desk.told.add('Insert folder');
+  else if (command === 'timeline.move_many') desk.told.add('Move features');
+  else if (/^timeline\.(ungroup|rename_group)$/.test(command)) desk.told.add('Edit : Folder');
+  else if (/^sketch\./.test(command) && !/^sketch\.(create|finish|edit|open|cancel|export)/.test(command) && desk.sketch != null) edited(desk.sketch);
 }
 
 /** The features of a design by id, to see later what became of them. */
@@ -503,23 +558,23 @@ function describe(design) {
   const tab = activeTab();
   const was = tab.known ?? new Map();
   const now = known(design);
-  const steps = new Set([...helpersOf.values()].flat());
+  const steps = new Set([...desk.helpersOf.values()].flat());
   tab.helpers = new Set([...(tab.helpers || []), ...steps]);
   const lines = [];
-  if (!told.has('Undo') && !told.has('Redo')) {
+  if (!desk.told.has('Undo') && !desk.told.has('Redo')) {
     for (const [id, f] of now) {
       const old = was.get(id);
       if (steps.has(id)) continue;
-      if (!old) !told.has(`Insert : ${f.name}`) && lines.push(`Insert feature : ${f.name}`);
+      if (!old) !desk.told.has(`Insert : ${f.name}`) && lines.push(`Insert feature : ${f.name}`);
       else if (old.name !== f.name) lines.push(`Rename : ${old.name} to ${f.name}`);
       else if (old.off !== f.off) lines.push(`${f.off ? 'Suppress' : 'Unsuppress'} : ${f.name}`);
       else if (tab.edited?.has(id)) lines.push(`Edit : ${f.name}`);
     }
     for (const [id, f] of was) if (!now.has(id) && !tab.helpers.has(id)) lines.push(`Delete : ${f.name}`);
   }
-  const tabs = [...told].filter((t) => /tab|file|^(Import|Copy|Restore)/.test(t));
-  lines.push(...[...told].filter((t) => !tabs.includes(t)));
-  told.clear();
+  const tabs = [...desk.told].filter((t) => /tab|file|^(Import|Copy|Restore)/.test(t));
+  lines.push(...[...desk.told].filter((t) => !tabs.includes(t)));
+  desk.told.clear();
   tab.known = now;
   tab.edited = null;
   const few = lines.length > 3 ? [...lines.slice(0, 2), `${lines.length - 2} more`] : lines;
@@ -531,96 +586,143 @@ function describe(design) {
  * has to wait for.
  */
 async function noteState() {
-  clearTimeout(keepTimer);
-  keepTimer = keepSince = null;
-  if (metaState.viewing || keptAll) return null;
-  const design = await bridge.inspect();
+  clearTimeout(desk.keepTimer);
+  desk.keepTimer = desk.keepSince = null;
+  const d = thisDesk();
+  if (d.old || d.keptAll || !metaState.tabs.includes(d.tab)) return null;
+  const design = await desk.bridge.inspect();
   const tab = activeTab();
   noteRev(tab, design);
   const what = design?.active_sketch == null ? describe(design) : '';
-  const [by, last] = [[...doers.values()], [...doers.keys()].at(-1)];
-  if (what) doers.clear();
+  const [by, last] = [[...desk.doers.values()], [...desk.doers.keys()].at(-1)];
+  if (what) desk.doers.clear();
   const copy = path.join(TAB_CACHE_DIR, `_keep-${++keepSeq}.sc`);
   // The preview engine writes it, so nobody waits.
-  const { done } = isDrawing() ? { done: bridge.execute('file.save_as', { path: copy, overwrite: true }) } : await twin.start(() => previewBridge.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
-  const written = done.catch(() => bridge.runSerial(() => bridge.execute('file.save_as', { path: copy, overwrite: true })));
+  const { done } = isDrawing() ? { done: desk.bridge.execute('file.save_as', { path: copy, overwrite: true }) } : await desk.twin.start(() => desk.copy.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
+  const written = done.catch(() => desk.bridge.runSerial(() => desk.bridge.execute('file.save_as', { path: copy, overwrite: true })));
   const own = { ui: JSON.parse(JSON.stringify(packTabMeta(tab.meta))) };
   const warm = tab.warmAt === design?.revision ? tab.warm : null;
   tab.warm = null;
-  const tabs = metaState.tabs.map((t) => ({ t, facts: factsOf(t), mark: t.mark, file: t === tab ? copy : t.filePath }));
-  const now = {
-    t: Date.now(),
-    name: metaState.displayName,
-    path: metaState.currentFilePath,
-    fileTime: metaState.fileTime,
-    units: metaState.units,
-    dirty: Boolean(metaState.outside) || isChanged(tab, await bridge.inspect()) || metaState.tabs.some((t) => t.unsaved),
-    active: metaState.tabs.indexOf(tab),
-    undo: { load: tab.load, depth: depthOf(design), ...(tab.to != null ? { to: tab.to } : {}) },
-  };
+  const facts = factsOf(tab);
+  const undo = { load: tab.load, depth: depthOf(design), ...(tab.to != null ? { to: tab.to } : {}) };
+  // Changes from here on are for the next time.
+  d.keptAll = true;
   return async () => {
     // If this fails, the next time does it all again.
-    keptAll = false;
+    const all = d.keptAll;
+    d.keptAll = false;
     await written;
-    now.studios = [];
-    for (const s of tabs) {
-      let mark = s.t === tab ? null : s.mark;
-      if (!mark && s.file && fs.existsSync(s.file)) mark = await history.keep(s.file, s.t === tab ? own : null);
-      if (s.t !== tab && s.t.filePath === s.file) s.t.mark = mark;
-      now.studios.push({ ...s.facts, mark: mark ?? null });
+    // The other tabs are as they were noted or left last; those at other desks note themselves.
+    const { tabs } = metaState;
+    const studios = [];
+    for (const t of tabs) {
+      if (t === tab) {
+        t.mark = await history.keep(copy, own);
+        studios.push({ ...facts, mark: t.mark });
+        continue;
+      }
+      const file = t.filePath;
+      if (!t.mark && file && fs.existsSync(file)) {
+        const mark = await history.keep(file, null);
+        if (t.filePath === file) t.mark = mark;
+        studios.push({ ...factsOf(t), mark });
+      } else studios.push({ ...factsOf(t), mark: t.mark ?? null });
     }
+    const now = {
+      t: Date.now(),
+      name: metaState.displayName,
+      path: metaState.currentFilePath,
+      fileTime: metaState.fileTime,
+      units: metaState.units,
+      dirty: Boolean(metaState.outside) || isDirty(),
+      active: Math.max(0, tabs.indexOf(tab)),
+      undo,
+      studios,
+    };
     if (warm) await fs.promises.mkdir(WARM_DIR, { recursive: true }).then(() => fs.promises.rename(copy, warm)).catch((e) => console.warn('[Warm]', e.message));
     await fs.promises.rm(copy, { force: true });
     await history.write(now, what, by);
-    if (!keepTimer) keptAll = true;
+    d.keptAll = all && !d.keepTimer;
     if (what) {
-      broadcast({ type: 'history' });
+      tell({ type: 'history' });
       report({ edited: now.t, by: last });
     }
-    revived = 0;
+    d.revived = 0;
   };
 }
-let keepTimer = null;
-/** Nothing happened since the state was noted. */
-let keptAll = false;
-let keepSince = null;
 let keepSeq = 0;
 /** Something may have changed: note it once things have been quiet for a moment, at the latest after ten seconds. */
 function touch() {
-  keptAll = false;
-  if (metaState.viewing) return;
-  clearTimeout(keepTimer);
-  keepSince ??= Date.now();
-  keepTimer = setTimeout(() => void keepNow().catch((e) => console.warn('[History]', e.message)), Math.max(0, Math.min(1000, keepSince + 10000 - Date.now())));
+  const d = thisDesk();
+  d.keptAll = false;
+  if (d.old) return;
+  clearTimeout(d.keepTimer);
+  d.keepSince ??= Date.now();
+  d.keepTimer = setTimeout(() => apart(d, () => void keepNow().catch((e) => console.warn('[History]', e.message))), Math.max(0, Math.min(1000, d.keepSince + 10000 - Date.now())));
   clearTimeout(fileTimer);
-  if (metaState.currentFilePath) fileTimer = setTimeout(() => void saveFileNow().catch((e) => broadcast({ type: 'notice', text: `The document could not be saved to its file: ${e.message}` })), 6000);
+  if (!metaState.currentFilePath) return;
+  // While several people work there may never be a quiet moment.
+  fileSince ??= Date.now();
+  const wait = [...seats.values()].filter((s) => s.sockets.size).length > 1 ? Math.max(0, Math.min(6000, fileSince + 60000 - Date.now())) : 6000;
+  fileTimer = setTimeout(() => void saveFileNow().catch((e) => tell({ type: 'notice', text: `The document could not be saved to its file: ${e.message}` })), wait);
 }
+/** Notes the state of the tab at this desk. */
 async function keepNow() {
-  const write = await bridge.runSerial(noteState);
-  if (write) await history.then(write);
-  else await history.queue;
+  const write = await at(thisDesk(), noteState);
+  await (write ? history.then(write) : history.queue);
+  void bringOthers();
 }
-/** The same from inside an engine job, before the document gives way to another one. */
+/** Everything is in the file and in the history afterwards. It needs the document. */
 async function settle() {
   clearTimeout(fileTimer);
-  await autoSave().catch((e) => console.warn('[Autosave]', e.message));
-  const write = await noteState();
-  if (write) await history.then(write);
-  else await history.queue;
+  await at(lead(), autoSave).catch((e) => console.warn('[Autosave]', e.message));
+  for (const d of working()) {
+    const write = await at(d, noteState);
+    if (write) await history.then(write);
+  }
+  await history.queue;
 }
 
 let fileTimer = null;
-/** Brings the document's own file up to date, inside an engine job. */
+let fileSince = null;
+/** Brings the document's own file up to date. It needs the document and the desk that leads. */
 async function autoSave() {
   const file = metaState.currentFilePath;
-  if (!file || metaState.viewing || metaState.outside || openSketch != null) return false;
-  if (!isChanged(activeTab(), await bridge.inspect()) && !metaState.tabs.some((t) => t.unsaved)) return false;
+  if (!file || desk.old || metaState.outside || desk.sketch != null || !isDirty()) return false;
   if (await lookOutside()) return false;
   await saveDocument(file);
   return true;
 }
 async function saveFileNow() {
-  if (await bridge.runSerial(autoSave)) await keepNow();
+  fileSince = null;
+  // Nobody has to wait for a tab because another one is being built.
+  await Promise.all(desks.map((d) => d.bridge.queue));
+  if (await withDocument(() => at(lead(), autoSave))) await apart(lead(), keepNow);
+}
+
+/**
+ * Brings the tabs at the other desks up to date with what they take from tabs that changed. Where a dialog or a
+ * sketch is open this waits until it is closed.
+ */
+async function bringOthers() {
+  for (const d of working()) {
+    const rests = () => d.sketch == null && !present(d).some((s) => s.open);
+    if (!isStale(d.tab) || !present(d).length || !rests() || d.bringing) continue;
+    d.bringing = true;
+    await apart(d, async () => {
+      const state = await withDocument(() =>
+        at(d, async () => {
+          if (d.old || !metaState.tabs.includes(d.tab) || !isStale(d.tab) || !rests()) return null;
+          await saveActiveTabSnapshot();
+          await showTab(d.tab);
+          return collectFullState();
+        })
+      );
+      if (state) broadcast({ type: 'state', state });
+    })
+      .catch((e) => console.warn('[Links]', e.message))
+      .finally(() => (d.bringing = false));
+  }
 }
 
 /** Whether the file is no longer what was read or written here last. The windows then ask what should count. */
@@ -633,20 +735,19 @@ async function lookOutside() {
     const { path: now } = await ask({ what: 'moved', path: metaState.currentFilePath });
     if (now) {
       Object.assign(metaState, { currentFilePath: now, displayName: nameOf(now), fileTime: stampOf(now) });
-      broadcast({ type: 'state', state: await collectFullState() });
+      tellCommon(true);
     }
     return false;
   }
   metaState.outside = 'changed';
-  broadcast({ type: 'state', state: await collectFullState() });
+  tellCommon(true);
   return true;
 }
 
-/** Puts the studios of a noted state on screen. */
-async function loadStudios(entry) {
-  const was = { ...metaState };
-  const stamp = Date.now();
-  const tabs = entry.studios.map((s, i) => {
+/** The tabs of a noted state. */
+function tabsOf(entry) {
+  const stamp = nextId();
+  return entry.studios.map((s, i) => {
     const tab = makeTab({ id: `ps-${stamp}-${i}`, name: s.name, ...isTab(s), mark: s.mark });
     if (s.mark && fs.existsSync(history.file(s.mark))) {
       tab.filePath = tabSnapshotPath(tab.id);
@@ -655,18 +756,47 @@ async function loadStudios(entry) {
     }
     return tab;
   });
+}
+/** Makes a noted state the present one, at this desk. The others have to `follow`. */
+async function loadStudios(entry, key = null) {
+  const was = { tabs: metaState.tabs, units: metaState.units, tab: desk.tab, old: desk.old };
+  const tabs = tabsOf(entry);
   metaState.tabs = tabs;
-  metaState.activeTabId = (tabs[entry.active] ?? tabs[0]).id;
   metaState.units = entry.units || metaState.units;
+  desk.old = null;
+  desk.tab = tabs.find((t) => t.key === key) ?? tabs[entry.active] ?? tabs[0];
   try {
     await loadTab(activeTab());
     await readPendingMeta(activeTab());
   } catch (e) {
-    Object.assign(metaState, was);
+    Object.assign(metaState, { tabs: was.tabs, units: was.units });
+    Object.assign(thisDesk(), { tab: was.tab, old: was.old });
     await loadTab(activeTab());
     throw e;
   }
   dropSnapshots(was.tabs);
+  if (was.old) dropSnapshots(was.old.tabs);
+}
+/** The tabs of the document are new ones: every other desk goes to the one that took the place of its own. */
+async function follow(main) {
+  const taken = new Map([[main.tab, main]]);
+  for (const d of [...desks]) {
+    if (d === main || d.old) continue;
+    const tab = metaState.tabs.find((t) => t.key === d.tab?.key) ?? main.tab;
+    if (taken.has(tab)) {
+      for (const s of seats.values()) if (s.desk === d) s.desk = taken.get(tab);
+      await d.close();
+      continue;
+    }
+    taken.set(tab, d);
+    await at(d, async () => {
+      d.tab = tab;
+      await loadTab(tab);
+      await readPendingMeta(tab);
+    });
+  }
+  await Promise.all([...taken.values()].map(refresh));
+  tellPeople();
 }
 
 /** The engine takes back no more steps than this, and its own count stops there. */
@@ -687,7 +817,7 @@ function depthOf(design) {
 /** Whether there are states before the present one. Right after an undo the history does not have the present one yet. */
 const hasPast = (tab) => (tab.past?.load === tab.load ? tab.past.more : history.trail(tab).length > 1);
 /** Whether undo or redo can go on through the history where the engine knows no further. */
-const canTravel = (way, design) => !metaState.viewing && openSketch == null && !(way < 0 ? design?.undo : design?.undo || design?.redo) && (way < 0 ? hasPast(activeTab()) : Boolean(activeTab().ahead?.length));
+const canTravel = (way, design) => !desk.old && desk.sketch == null && !(way < 0 ? design?.undo : design?.undo || design?.redo) && (way < 0 ? hasPast(activeTab()) : Boolean(activeTab().ahead?.length));
 /** What of the studio's own data belongs to the model rather than to how it is looked at. */
 const looksOf = ({ props, composites, bodyColors, bodyOpacity }) => JSON.stringify([props, composites, bodyColors, bodyOpacity]);
 /** Undo and redo by means of the history: the open studio goes to the state before or after, with the others as they are. */
@@ -698,7 +828,7 @@ async function travel(way) {
   const ahead = tab.ahead || [];
   // The present state is the last of the trail.
   const list = way < 0 ? trail.slice(0, -1).reverse() : ahead.map((id) => history.entries.find((e) => e.id === id)).filter(Boolean);
-  const design = await bridge.inspect();
+  const design = await desk.bridge.inspect();
   const undone = history.undone(tab.load, depthOf(design), design?.redo ?? 0).map((e) => e.id);
   await saveActiveTabSnapshot();
   const was = { file: tab.filePath, meta: tab.meta, facts: factsOf(tab) };
@@ -741,7 +871,7 @@ async function travel(way) {
   }
 }
 
-/** Shows the last state in the history. */
+/** Goes on from the last state in the history. */
 async function carryOn() {
   await loadStudios(history.now);
   for (const t of metaState.tabs) t.unsaved = true;
@@ -756,7 +886,7 @@ async function begin({ doc, path: file, units, shape, called }) {
   metaState.displayName = nameOf(file);
   history.use(doc);
   links = new Links(path.join(history.folder(), 'links'));
-  await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
+  await desk.bridge.execute('document.units', { units: metaState.units }).catch(() => {});
   const { now } = history;
   const stamp = stampOf(file);
   // Notes from before the folder of studios counted have the time of the file alone.
@@ -777,10 +907,11 @@ async function begin({ doc, path: file, units, shape, called }) {
     metaState.fileTime = stamp;
     await carryOn();
   } else {
-    await loadTab(metaState.tabs[0]);
+    desk.tab = metaState.tabs[0];
+    await loadTab(desk.tab);
     if (shape) {
       await insertShape(shape, called);
-      told.add(`Import : ${called}`);
+      desk.told.add(`Import : ${called}`);
     }
   }
   if (stamp == null) {
@@ -789,33 +920,207 @@ async function begin({ doc, path: file, units, shape, called }) {
   }
 }
 
-let revived = 0;
-/** The engine went down with the document in it. Its last noted state is loaded again, or an earlier one if that keeps failing. */
-bridge.onLost = async () => {
-  await bridge.start();
-  twin.forget();
-  await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
-  openSketch = null;
-  const back = revived++;
-  const entry = back === 0 ? history.now : history.entries.at(-1 - back);
-  if (entry) {
-    const unsaved = metaState.tabs.some((t) => t.unsaved) || history.now.dirty;
-    await loadStudios(entry);
-    for (const t of metaState.tabs) t.unsaved = unsaved;
+/** The engine of this desk went down with its tab. The tab is loaded again as it was noted last, or as it was before if that keeps failing. */
+async function revive() {
+  await desk.bridge.start();
+  desk.twin.forget();
+  desk.sketch = desk.reopen = null;
+  const back = desk.revived++;
+  const tab = desk.tab;
+  if (!tab) return;
+  if (!desk.old) {
+    const marks = [...new Set([history.now, ...history.entries.toReversed()].map((e) => e && history.studioIn(e, tab)?.mark))].filter((m) => m && fs.existsSync(history.file(m)));
+    const mark = marks[Math.min(back, marks.length - 1)];
+    if (mark) {
+      fs.copyFileSync(history.file(mark), tabSnapshotPath(tab.id));
+      Object.assign(tab, { filePath: tabSnapshotPath(tab.id), metaPending: true, mark, unsaved: true });
+    }
   }
+  await loadTab(tab);
+  await readPendingMeta(tab);
   broadcast({ type: 'state', state: await collectFullState() });
-  broadcast({ type: 'notice', text: 'The CAD engine stopped and was started again. Your document is back; only the very last change may be missing.' });
-};
-previewBridge.onLost = async () => twin.forget();
+  tell({ type: 'notice', text: 'The CAD engine stopped and was started again. Your document is back; only the very last change may be missing.' }, present(thisDesk()));
+}
+
+/* ---------------------------------------------------------------- desks */
+
+/** Sets up a desk with engines that hold nothing yet. */
+async function openDesk(warm = false) {
+  const d = new Desk(cliPath, TAB_CACHE_DIR, allowPaths);
+  d.twin = new Twin(d.bridge, d.copy, d.syncFile, () => syncPreviewFile(d.bridge), () => isDrawing(d.tab));
+  d.bridge.onLost = () => inside(d, revive);
+  d.copy.onLost = async () => d.twin.forget();
+  await Promise.all([d.bridge, d.copy].map((br) => (warm ? warmUp(br, d.folder) : br.start())));
+  desks.push(d);
+  return d;
+}
+
+/** Where a tab is open now, if it is. */
+const deskWith = (tab) => desks.find((d) => !d.old && d.tab === tab);
+/** A desk that can be had for another tab: the window's own if nobody else is there, or one that everybody has left. */
+const spareDesk = (seat) => (present(deskOf(seat)).every((s) => s === seat) ? deskOf(seat) : desks.find((d) => !present(d).length));
+
+/** The window leaves the sketch it draws in. If nobody else does, the sketch is closed for those who stay. */
+async function leaveSketch(seat, d) {
+  d.drawers.delete(seat.browser);
+  if (d.sketch == null || d.drawers.size || !present(d).some((s) => s !== seat)) return;
+  await at(d, () => desk.bridge.execute('sketch.finish', {}));
+  await refresh(d);
+}
+
+/**
+ * Takes a window to a tab: to the desk that has it open, or to one that is opened for it. With `old` the tab is one
+ * of an older state of the document. `first` is done with the tab before anyone sees it; if that fails, all stays as it was.
+ * It needs the document.
+ */
+async function goTo(seat, tab, { old = null, first = null } = {}) {
+  const from = desks.includes(seat.desk) ? seat.desk : null;
+  let d = old ? null : deskWith(tab);
+  if (!d) {
+    const made = !(d = spareDesk(seat)) && (d = await openDesk());
+    await at(d, async () => {
+      const was = { tab: d.tab, old: d.old };
+      if (was.tab && !was.old && metaState.tabs.includes(was.tab)) {
+        const write = await noteState();
+        if (write) void history.then(write);
+        await saveActiveTabSnapshot();
+      }
+      d.drawers.clear();
+      d.old = old;
+      try {
+        await showTab(tab);
+        await first?.();
+      } catch (e) {
+        Object.assign(d, was);
+        if (was.tab) await loadTab(was.tab);
+        throw e;
+      }
+      if (was.old && was.old !== old) dropSnapshots(was.old.tabs);
+    }).catch(async (e) => {
+      if (made) await d.close();
+      throw e;
+    });
+  }
+  if (from && from !== d) await leaveSketch(seat, from).catch((e) => console.warn('[Sketch]', e.message));
+  seat.desk = d;
+  seat.open = null;
+  tidy();
+  tellPeople();
+  return d;
+}
+
+let tidying = null;
+/** Desks that nobody has been at for a while are cleared. */
+function tidy() {
+  tidying ??= setTimeout(() => {
+    tidying = null;
+    const idle = desks.filter((d) => !present(d).length);
+    if (desks.length < 2 || !idle.length) return;
+    void withDocument(async () => {
+      for (const d of idle) {
+        if (desks.length < 2 || present(d).length) continue;
+        if (!d.old && metaState.tabs.includes(d.tab)) {
+          await at(d, async () => {
+            const write = await noteState();
+            if (write) void history.then(write);
+            await saveActiveTabSnapshot();
+          });
+          if (present(d).length) continue;
+        } else if (d.old) dropSnapshots(d.old.tabs);
+        await d.close();
+      }
+    }).catch((e) => console.warn('[Desks]', e.message));
+  }, 30000);
+  tidying.unref();
+}
+
+/** Names a person for a message to the others. */
+const callOf = (seat) => seat?.person?.name || 'Someone';
+/** The windows that draw in the sketch at this desk, as far as they are still there. */
+const sketchers = (d = thisDesk()) => (d.sketch == null ? [] : present(d).filter((s) => d.drawers.has(s.browser)));
+const refuse = (text, status = 409) => Object.assign(new Error(text), { status });
+/** What someone else does while a sketch is drawn goes in between: the sketch is closed for that moment, which is no step to undo. */
+async function stepIn(seat) {
+  const others = sketchers();
+  if (!others.length || others.includes(seat)) return;
+  const id = desk.sketch;
+  await desk.bridge.execute('sketch.finish', {});
+  desk.reopen = id;
+  desk.sketch = null;
+}
+async function stepOut() {
+  const id = desk.reopen;
+  desk.reopen = null;
+  if (id == null || !(await desk.bridge.inspect()).timeline.some((t) => t.id === id)) return;
+  await desk.bridge.execute('sketch.edit', { sketch: id });
+  desk.interrupted = true;
+}
+/** What only those who draw in the open sketch can do, or nobody while it is open. */
+function checkSketch(seat, command) {
+  const others = sketchers();
+  if (!others.length || others.includes(seat) || !/^(sketch|edit)\./.test(command)) return;
+  const [who, what] = [callOf(others[0]), activeTab().known?.get(desk.sketch)?.name ?? 'a sketch'];
+  throw refuse(/^edit/.test(command) ? `Undo and redo are available again when ${who} finishes ${what}.` : `${who} is editing ${what}. Only one sketch can be open in a tab at a time.`);
+}
+
+/** Puts a new tab behind another one and takes the window there. `first` fills it. It needs the document. */
+async function addTab(seat, tab, after, first) {
+  metaState.tabs.splice(metaState.tabs.indexOf(after) + 1, 0, tab);
+  try {
+    return await goTo(seat, tab, {
+      first: async () => {
+        await first();
+        touchDocument();
+      },
+    });
+  } catch (e) {
+    metaState.tabs.splice(metaState.tabs.indexOf(tab), 1);
+    throw e;
+  }
+}
+
+/** Answers a request that changes the open tab: does it, shows it to everyone at the desk and gives the one who asked the new state. `whole`: it concerns other tabs too. */
+async function change(req, res, work, whole = false) {
+  const { seat } = req;
+  const job = () =>
+    at(thisDesk(), async () => {
+      const seen = req.headers['x-tab'];
+      if (seen && seen !== activeTab().id) throw refuse('This tab was changed in the meantime. Try again.');
+      desk.by = seat;
+      try {
+        await stepIn(seat);
+        return await work();
+      } catch (e) {
+        await stepOut().catch(() => {});
+        throw e;
+      } finally {
+        desk.by = null;
+      }
+    });
+  const outcome = await (whole ? withDocument(job) : job());
+  broadcast({ type: 'state', state: outcome.state }, res);
+  return sendJson(res, 200, outcome);
+}
+/** The same for one that takes the window to another tab: `work` gives the desk it is at then. */
+async function moving(req, res, work) {
+  const outcome = await withDocument(async () => {
+    const d = await work();
+    return { d, state: await at(d, () => collectFullState()) };
+  });
+  return apart(outcome.d, () => {
+    broadcast({ type: 'state', state: outcome.state }, res);
+    return sendJson(res, 200, { state: outcome.state });
+  });
+}
 
 /** Brings the parts of a STEP or mesh file into the open studio, as one feature. */
 async function insertShape(file, called = path.basename(file)) {
-  const r = await bridge.execute(/\.st(e?)p$/i.test(file) ? 'file.insert_step' : 'file.insert_mesh', { path: file }, { timeout: 600000 }).catch((e) => {
+  const r = await desk.bridge.execute(/\.st(e?)p$/i.test(file) ? 'file.insert_step' : 'file.insert_mesh', { path: file }, { timeout: 600000 }).catch((e) => {
     const why = String(e.message).replaceAll(file, '').replace(/^[\s:]*(invalid input[\s:]*)?/i, '');
     throw new Error(`${called} could not be read: ${why}`);
   });
-  const n = ((await bridge.inspect())?.timeline || []).filter((t) => /^Import \d+$/.test(t.name)).length + 1;
-  await bridge.execute('timeline.rename', { feature: r.feature, name: `Import ${n}` }).catch(() => {});
+  const n = ((await desk.bridge.inspect())?.timeline || []).filter((t) => /^Import \d+$/.test(t.name)).length + 1;
+  await desk.bridge.execute('timeline.rename', { feature: r.feature, name: `Import ${n}` }).catch(() => {});
 }
 
 /** Working copies of the studios that are not on screen. */
@@ -836,7 +1141,7 @@ async function syncVariables(br, tab) {
   const now = new Map((await br.execute('parameters.list', { filter: 'user' })).parameters.map((p) => [p.name, p]));
   const change = [];
   for (const [key, names] of Object.entries(uses)) {
-    const from = metaState.tabs.find((t) => t.key === key)?.vars ?? [];
+    const from = tabOf(key)?.vars ?? [];
     // Renamed ones keep their uses.
     for (const v of from) {
       const was = now.has(v.name) ? null : names.find((n) => v.was?.includes(n) && now.has(n) && !from.some((x) => x.name === n));
@@ -855,12 +1160,12 @@ async function syncVariables(br, tab) {
     const gone = names.filter((n) => !from.some((v) => v.name === n) && now.has(n));
     uses[key] = from.filter((v) => !now.has(v.name) || names.includes(v.name)).map((v) => v.name);
     await dropVariables(gone, br);
-    if (!metaState.tabs.some((t) => t.key === key)) delete uses[key];
+    if (!tabOf(key)) delete uses[key];
   }
   if (change.length) await br.execute('parameters.import', { text: JSON.stringify(change) });
 }
 
-const tabOf = (key) => metaState.tabs.find((t) => t.key === key);
+const tabOf = (key) => tabsHere().find((t) => t.key === key);
 /** The engine knows a studio by its file only. */
 const withNamesOfTabs = (text) => metaState.tabs.reduce((t, { key, name }) => t.replaceAll(path.resolve(links.file(key)), name), String(text));
 /** Whether something this studio takes from others has changed there. */
@@ -880,7 +1185,7 @@ function pickFor(tab, { key, parts = null, configuration = null }) {
 async function cutPick(id, { key, parts, configuration }) {
   const source = tabOf(key);
   if (links.has(source, id)) return links.file(key, id);
-  const br = previewBridge;
+  const br = desk.copy;
   await br.execute('doc.open', { path: links.bring(source) });
   if (configuration != null) await br.execute('config.activate', { row: configuration });
   if (parts) {
@@ -890,17 +1195,17 @@ async function cutPick(id, { key, parts, configuration }) {
     const rest = names.filter((n) => !parts.includes(n));
     if (rest.length) await br.execute('solid.remove', { bodies: rest });
   }
-  await br.execute('file.save_as', { path: PREVIEW_WIRES_FILE, overwrite: true });
-  return links.keep(source, id, PREVIEW_WIRES_FILE);
+  await br.execute('file.save_as', { path: desk.wiresFile, overwrite: true });
+  return links.keep(source, id, desk.wiresFile);
 }
 /** The same from a job of the main engine. */
 async function bringPick(id, pick) {
   if (links.has(tabOf(pick.key), id)) return links.file(pick.key, id);
-  return twin.wait(async () => {
+  return desk.twin.wait(async () => {
     try {
       return await cutPick(id, pick);
     } finally {
-      twin.drop('it held another studio');
+      desk.twin.drop('it held another studio');
     }
   });
 }
@@ -916,9 +1221,9 @@ async function syncPicks(br, tab) {
   const ids = (await br.execute('component.links', {})).links.map((l) => links.pickOf(l.file ?? l.path)).filter((id) => tab.picks[id] && tabOf(tab.picks[id].key));
   for (const id of ids) {
     if (links.has(tabOf(tab.picks[id].key), id)) continue;
-    await (br === bridge ? bringPick : cutPick)(id, tab.picks[id]).catch((e) => broadcast({ type: 'notice', text: `${tab.name} keeps the part it had: ${withNamesOfTabs(e.message)}` }));
+    await (br === desk.bridge ? bringPick : cutPick)(id, tab.picks[id]).catch((e) => broadcast({ type: 'notice', text: `${tab.name} keeps the part it had: ${withNamesOfTabs(e.message)}` }));
   }
-  if (br !== bridge && ids.length) await br.execute('doc.open', { path: tab.filePath });
+  if (br !== desk.bridge && ids.length) await br.execute('doc.open', { path: tab.filePath });
 }
 
 /** Brings the parts of other studios up to date in a studio that `br` has open. */
@@ -955,19 +1260,25 @@ async function syncTab(br, tab) {
 async function freshen(tab, seen = new Set()) {
   if (seen.has(tab)) return;
   seen.add(tab);
+  const there = desk.old ? null : deskWith(tab);
+  if (there && there !== thisDesk()) {
+    // Someone works on it; it is taken as it is at this moment.
+    if (tab.unsaved || there.bridge.revision !== tab.loaded?.revision) await at(there, saveActiveTabSnapshot);
+    return;
+  }
   for (const key of Object.keys(tab.from || {})) if (tabOf(key) && tabOf(key) !== activeTab()) await freshen(tabOf(key), seen);
   if (!isStale(tab) || !tab.filePath) return;
   await readPendingMeta(tab);
-  await twin.wait(async () => {
+  await desk.twin.wait(async () => {
     try {
       const next = `${tabSnapshotPath(tab.id)}.next`;
-      await previewBridge.execute('doc.open', { path: tab.filePath });
-      await syncTab(previewBridge, tab);
-      await previewBridge.execute('file.save_as', { path: PREVIEW_WIRES_FILE, overwrite: true });
-      await writeWithOwn(PREVIEW_WIRES_FILE, next, { ui: packTabMeta(tab.meta) });
+      await desk.copy.execute('doc.open', { path: tab.filePath });
+      await syncTab(desk.copy, tab);
+      await desk.copy.execute('file.save_as', { path: desk.wiresFile, overwrite: true });
+      await writeWithOwn(desk.wiresFile, next, { ui: packTabMeta(tab.meta) });
       fs.renameSync(next, tabSnapshotPath(tab.id));
     } finally {
-      twin.drop('it held another studio');
+      desk.twin.drop('it held another studio');
     }
   });
   Object.assign(tab, { filePath: tabSnapshotPath(tab.id), mark: null, unsaved: true, rev: crypto.randomUUID().slice(0, 12) });
@@ -988,18 +1299,18 @@ async function updateDrawing(tab) {
 
 /** Opens a studio of the document, with everything it takes from others as it is there now. */
 async function showTab(tab) {
-  metaState.activeTabId = tab.id;
-  if (!metaState.viewing) for (const key of Object.keys(tab.from || {})) if (tabOf(key)) await freshen(tabOf(key)).catch((e) => console.warn('[Links]', e.message));
+  desk.tab = tab;
+  if (!desk.old) for (const key of Object.keys(tab.from || {})) if (tabOf(key)) await freshen(tabOf(key)).catch((e) => console.warn('[Links]', e.message));
   await readPendingMeta(tab);
   if (tab.meta.drawn) {
-    if (!metaState.viewing) await updateDrawing(tab).catch((e) => broadcast({ type: 'notice', text: `${tab.name} shows the model as it was: ${withNamesOfTabs(e.message)}` }));
+    if (!desk.old) await updateDrawing(tab).catch((e) => broadcast({ type: 'notice', text: `${tab.name} shows the model as it was: ${withNamesOfTabs(e.message)}` }));
     return loadTab(tab);
   }
   await loadTab(tab);
-  if (metaState.viewing || !(isStale(tab) || Object.keys(tab.meta.uses).length)) return;
-  if (isDrawing(tab)) await bridge.execute('drawing.close', {});
-  await syncTab(bridge, tab);
-  const now = await bridge.inspect();
+  if (desk.old || !(isStale(tab) || Object.keys(tab.meta.uses).length)) return;
+  if (isDrawing(tab)) await desk.bridge.execute('drawing.close', {});
+  await syncTab(desk.bridge, tab);
+  const now = await desk.bridge.inspect();
   if (now.revision === tab.loaded.revision) return;
   // It is no step of the user's that could be undone.
   await saveActiveTabSnapshot();
@@ -1030,7 +1341,7 @@ async function withStudio(job) {
   return { ...job, params: { ...params, path: file, ...(source.type === 'assembly' ? { structure: false } : {}) }, again, source: key };
 }
 /** Takes inserted variables out again. Those still in use stay, as this studio's own. */
-async function dropVariables(names, br = bridge) {
+async function dropVariables(names, br = desk.bridge) {
   for (let left = names, before = Infinity; left.length && left.length < before; ) {
     before = left.length;
     const still = [];
@@ -1056,11 +1367,11 @@ const isCut = ({ cylinder: c }, t) => {
 /** Questions about the design after a change, asked along with it. */
 function lookAfter(command) {
   if (isDrawing()) return [WHOLE, ['parameters.list', {}], ['config.table', {}], ['timeline.inspect', { features: 'all' }], ['drawing.inspect', {}]];
-  const drawing = openSketch != null && /^sketch\./.test(command) && !/^sketch\.(create|create3d|finish|cancel|edit|open|redefine)$/.test(command);
+  const drawing = desk.sketch != null && /^sketch\./.test(command) && !/^sketch\.(create|create3d|finish|cancel|edit|open|redefine)$/.test(command);
   // Curves and points bring no sizes with them, so the list of those is still good.
-  if (drawing && bridge.memo.has(PARAMETERS) && /^sketch\.(line|point|circle|arc|ellipse|conic)(\.|$)/.test(command)) return [WHOLE, ['timeline.inspect', { features: [openSketch] }], ['sketch.inspect', {}]];
-  if (drawing) return [WHOLE, ['parameters.list', {}], ['timeline.inspect', { features: [openSketch] }], ['sketch.inspect', {}]];
-  const opens = openSketch != null || /^sketch\.(create|create3d|edit|open|redefine)$/.test(command);
+  if (drawing && desk.bridge.memo.has(PARAMETERS) && /^sketch\.(line|point|circle|arc|ellipse|conic)(\.|$)/.test(command)) return [WHOLE, ['timeline.inspect', { features: [desk.sketch] }], ['sketch.inspect', {}]];
+  if (drawing) return [WHOLE, ['parameters.list', {}], ['timeline.inspect', { features: [desk.sketch] }], ['sketch.inspect', {}]];
+  const opens = desk.sketch != null || /^sketch\.(create|create3d|edit|open|redefine)$/.test(command);
   return [WHOLE, ['parameters.list', {}], ['config.table', {}], ['timeline.inspect', { features: 'all' }], ['model.body_features', {}], ['model.threads', {}], ['appearance.list', {}], ...(opens ? [['sketch.inspect', {}]] : [])];
 }
 
@@ -1113,13 +1424,13 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
   const names = home ? [...home.keys()] : (design.bodies || []).map((b) => b.name).filter(Boolean);
   if (!names.length) return { design, bodies: [], open: [] };
   const alone = names.some((n) => tm().isolated?.includes(n)) ? tm().isolated : null;
-  const marks = twin.marks(br, design);
+  const marks = desk.twin.marks(br, design);
   const { makers, threads } = await makersOf(br, design, marks);
   const looks = await appearancesIn(br);
   // Parts go by the features they come from. A feature can make several, and only some of them may be changed later or
   // be gone, so the name says which one it is; after a new name the part is read again.
-  const keyOf = (made, own, name, marked) => JSON.stringify([metaState.activeTabId, made.map(marked), name, own]);
-  const taken = br === bridge ? twin.taken : null;
+  const keyOf = (made, own, name, marked) => JSON.stringify([activeTab().id, made.map(marked), name, own]);
+  const taken = br === desk.bridge ? desk.twin.taken : null;
   const found = new Map();
   let open = [];
   const look = () => {
@@ -1136,7 +1447,7 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
       // The preview before this change has read it already.
       // Only for as long as the feature is that build: the first look is right after the change.
       const mine = taken && made.includes(taken.first) && (taken.own ??= marks.get(taken.first)) === marks.get(taken.first);
-      const both = mine || (br === bridge && twin.ok && twin.opened);
+      const both = mine || (br === desk.bridge && desk.twin.ok && desk.twin.opened);
       if (!known && mine) {
         known = findShape(keyOf(made, own, name, (id) => (id === taken.first ? taken.mark : marks.get(id))));
         if (known) keepShape(key, known);
@@ -1155,7 +1466,7 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
       for (const [key, body] of have) keepRough(key, body);
       return list.map((b) => ({ ...have.get(b.key), name: b.name }));
     };
-    for (const b of await quick(open.filter((b) => b.key && !faceCount.has(b.name)))) faceCount.set(b.name, b.shape.faces.length);
+    for (const b of await quick(open.filter((b) => b.key && !desk.faceCount.has(b.name)))) desk.faceCount.set(b.name, b.shape.faces.length);
     const slow = open.filter((b) => b.key);
     if (slow.reduce((ms, b) => ms + readingTime(b.name), 0) > 40) {
       for (const b of await quick(slow)) found.set(b.name, b);
@@ -1163,14 +1474,14 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
     }
   }
   // It is still being read.
-  if (reading && open.some((b) => b.mine)) {
-    await reading.catch(() => {});
+  if (desk.reading && open.some((b) => b.mine)) {
+    await desk.reading.catch(() => {});
     look();
   }
   // Parts that are in both engines are read by both, half of them each.
   const half = open.filter((b) => b.both).slice(0, open.length >> 1);
   const rest = open.filter((b) => !half.includes(b));
-  const parts = await Promise.all([rest.length ? read(br, rest) : [], half.length ? previewBridge.runSerial(() => read(previewBridge, half)).catch(() => read(br, half)) : []]);
+  const parts = await Promise.all([rest.length ? read(br, rest) : [], half.length ? desk.copy.runSerial(() => read(desk.copy, half)).catch(() => read(br, half)) : []]);
   for (const b of parts.flat()) found.set(b.name, b);
   return { design, open: [], bodies: names.map((name) => ({ ...found.get(name), name, visible: includeHidden || isShown(name, alone), ...lookOf(name, looks) })) };
 }
@@ -1217,7 +1528,7 @@ const NO_SHAPE = new Shape({ faces: [], edges: [], threads: [] }, { positions: [
 
 /** The engine hands over 16,384 triangles at most. Larger parts go through a file. */
 async function largeMesh(br, name) {
-  const file = path.join(path.dirname(PREVIEW_SYNC_FILE), `mesh-${nextId()}.stl`);
+  const file = path.join(path.dirname(desk.syncFile), `mesh-${nextId()}.stl`);
   try {
     await br.execute('file.save_mesh', { path: file, bodies: [name], flat_faces: 'compact', curved_faces: 'chord' });
     return readStl(await fs.promises.readFile(file));
@@ -1228,17 +1539,15 @@ async function largeMesh(br, name) {
   }
 }
 
-/** Parts the engine did not hand over directly. */
-const tooLarge = new Set();
 /** Triangles of parts. They stay in the engine's memory until the next change, like its other answers. */
 async function readMeshes(br, names) {
   const question = (body) => ['model.mesh', { body }];
-  const direct = names.filter((n) => !tooLarge.has(n));
+  const direct = names.filter((n) => !desk.tooLarge.has(n));
   const got = new Map((await br.ask(direct.map(question))).map((m, i) => [direct[i], m]));
   for (const n of names) {
     let mesh = got.get(n) ?? br.memo.get(question(n)[0] + JSON.stringify(question(n)[1]));
     if (!mesh) {
-      tooLarge.add(n);
+      desk.tooLarge.add(n);
       br.keep(question(n), (mesh = await largeMesh(br, n)));
     }
     got.set(n, mesh);
@@ -1246,11 +1555,9 @@ async function readMeshes(br, names) {
   return names.map((n) => got.get(n));
 }
 
-/** Part -> how many faces it had when it was last read, which tells how long reading it takes. */
-const faceCount = new Map();
 /** Milliseconds for a face, roughly. */
 const QUESTIONS = [['model.faces', 1], ['model.edges', 1.5], ['inspect.measure', 1]];
-const readingTime = (name) => 5 + 3.5 * (faceCount.get(name) ?? 0);
+const readingTime = (name) => 5 + 3.5 * (desk.faceCount.get(name) ?? 0);
 
 /**
  * Reads parts in steps of some 40 ms, so that nothing else has to wait long. `valid` tells before each whether it is
@@ -1262,15 +1569,15 @@ async function readInSteps(br, names, valid) {
   let ms = Infinity;
   for (const name of names) {
     for (const [command, each] of QUESTIONS) {
-      const own = each * (faceCount.get(name) ?? 5);
+      const own = each * (desk.faceCount.get(name) ?? 5);
       if (ms + own > 40) steps.push([]), (ms = 0);
       ms += own;
       steps.at(-1).push([command, command === 'inspect.measure' ? { bodies: [name] } : { body: name }]);
     }
   }
   for (const step of steps) {
-    if (br === bridge && twin.ok && valid()) {
-      const answers = await twin.use(() => previewBridge.ask(step), { reads: true, aside: true }).catch(() => []);
+    if (br === desk.bridge && desk.twin.ok && valid()) {
+      const answers = await desk.twin.use(() => desk.copy.ask(step), { reads: true, aside: true }).catch(() => []);
       if (!valid()) return false;
       step.forEach((question, i) => answers[i] && br.keep(question, answers[i]));
     }
@@ -1288,30 +1595,28 @@ function keepRough(key, body) {
   if (roughs.size > 200) roughs.delete(roughs.keys().next().value);
 }
 
-let refining = false;
-let wanted = false;
 /** Reads in full what a state had to show by its triangles, and sends it to everyone. */
 async function refine() {
-  wanted = true;
-  if (refining) return;
-  refining = true;
+  desk.wanted = true;
+  if (desk.refining) return;
+  desk.refining = true;
   try {
-    while (wanted) {
-      wanted = false;
-      if (reading) await reading.catch(() => {});
-      const { at, open } = await bridge.runSerial(async () => ({ open: (await snapshotBodiesFrom(bridge, false, readShapes, { probe: true })).open, at: bridge.revision }));
-      const valid = () => bridge.revision === at;
-      const state = (await readInSteps(bridge, open, valid)) && (await bridge.runSerial(() => valid() && collectFullState(true)));
+    while (desk.wanted) {
+      desk.wanted = false;
+      if (desk.reading) await desk.reading.catch(() => {});
+      const { at, open } = await desk.bridge.runSerial(async () => ({ open: (await snapshotBodiesFrom(desk.bridge, false, readShapes, { probe: true })).open, at: desk.bridge.revision }));
+      const valid = () => desk.bridge.revision === at;
+      const state = (await readInSteps(desk.bridge, open, valid)) && (await desk.bridge.runSerial(() => valid() && collectFullState(true)));
       if (state) broadcast({ type: 'state', state });
       else {
-        wanted = true;
+        desk.wanted = true;
         await new Promise((r) => setTimeout(r, 100));
       }
     }
   } catch (e) {
     console.warn('[Parts]', e.message);
   } finally {
-    refining = false;
+    desk.refining = false;
   }
 }
 
@@ -1324,7 +1629,7 @@ async function readShapes(br, list) {
     const { home } = list[i];
     if (home) {
       [faces, edges] = [unplace(home, faces), unplace(home, edges)];
-      if (mesh && tooLarge.has(name)) mesh = { ...mesh, positions: mesh.positions.map((p) => unplace(home, p)) };
+      if (mesh && desk.tooLarge.has(name)) mesh = { ...mesh, positions: mesh.positions.map((p) => unplace(home, p)) };
     }
     if (mesh) {
       const { positions = [], triangles = [] } = mesh;
@@ -1333,16 +1638,13 @@ async function readShapes(br, list) {
     }
     const body = { name, volumeMm3: size.volume_mm3 ?? null, areaMm2: size.area_mm2 ?? null, bounds: home && mesh ? boundsOf(mesh.positions) : size.bbox ?? null, shape };
     if (list[i].key && mesh) keepShape(list[i].key, body);
-    faceCount.set(name, faces.length);
-    volumes.set(name, body.volumeMm3);
+    desk.faceCount.set(name, faces.length);
+    desk.volumes.set(name, body.volumeMm3);
     return body;
   });
 }
 
 const boundsOf = (points) => ({ min: [0, 1, 2].map((k) => points.reduce((m, p) => Math.min(m, p[k]), Infinity)), max: [0, 1, 2].map((k) => points.reduce((m, p) => Math.max(m, p[k]), -Infinity)) });
-
-/** Part -> its volume when it was last read, null for surfaces. */
-const volumes = new Map();
 
 /** Reads parts by their triangles: how they look, and nothing else. */
 async function readQuickly(br, list) {
@@ -1350,10 +1652,10 @@ async function readQuickly(br, list) {
   return Promise.all(
     list.map(async ({ name, threads, home }, i) => {
       let { positions = [], triangles = [] } = meshes[i] ?? {};
-      if (home && tooLarge.has(name)) positions = positions.map((p) => unplace(home, p));
+      if (home && desk.tooLarge.has(name)) positions = positions.map((p) => unplace(home, p));
       const { faces, triFaceIds, sides, volume, closed } = guessGeometry(positions, triangles);
       // A large mesh may have tiny gaps, which make no surface of a part.
-      const solid = closed || (volumes.has(name) ? volumes.get(name) != null : tooLarge.has(name) && !/^Surface/.test(name));
+      const solid = closed || (desk.volumes.has(name) ? desk.volumes.get(name) != null : desk.tooLarge.has(name) && !/^Surface/.test(name));
       return { name, volumeMm3: solid ? volume : null, areaMm2: null, bounds: null, shape: new Shape({ faces, edges: [], threads }, { positions, triangles, triFaceIds, sides, lines: [] }) };
     })
   );
@@ -1373,21 +1675,19 @@ async function makersOf(br, design, marks) {
  * Resolved frames of construction planes. SolidCraft has no read command for them, so the
  * preview worker rehearses a sketch on each plane and reads its frame.
  */
-/** Plane -> { key, frame }; the key names every feature up to the plane, so later ones do not matter. */
-let planeFrames = new Map();
 async function resolvePlaneFrames(planes) {
   const frames = {};
   const names = [];
   for (const { name, key } of planes) {
-    const was = planeFrames.get(name);
+    const was = desk.planeFrames.get(name);
     if (was?.key === key) frames[name] = was.frame;
     else names.push(name);
   }
   if (!names.length) return frames;
   try {
-    await twin.wait(async (d) => {
-      twin.ahead = true;
-      const probe = (list) => previewBridge.rehearse([...(d.active_sketch != null ? [['sketch.finish', {}]] : []), ...list.flatMap((name) => [['sketch.create', { plane: name, name: '_frame_probe' }], ['sketch.inspect', {}], ['sketch.cancel', {}]])]);
+    await desk.twin.wait(async (d) => {
+      desk.twin.ahead = true;
+      const probe = (list) => desk.copy.rehearse([...(d.active_sketch != null ? [['sketch.finish', {}]] : []), ...list.flatMap((name) => [['sketch.create', { plane: name, name: '_frame_probe' }], ['sketch.inspect', {}], ['sketch.cancel', {}]])]);
       const skip = d.active_sketch != null ? 1 : 0;
       for (let rest = names; rest.length; ) {
         const { results } = await probe(rest);
@@ -1404,28 +1704,24 @@ async function resolvePlaneFrames(planes) {
   } catch {
     // Plane frames are display-only; the document itself is unaffected.
   }
-  planeFrames = new Map(planes.map(({ name, key }) => [name, { key, frame: frames[name] }]));
+  desk.planeFrames = new Map(planes.map(({ name, key }) => [name, { key, frame: frames[name] }]));
   return frames;
 }
 
-/** featureId -> steps the engine needs for it that the feature list leaves out, as of the last look at the model. */
-let helpersOf = new Map();
 /** Features along with their hidden steps, in the order of the timeline. */
-const withHelpers = (ids) => ids.flatMap((id) => [...(helpersOf.get(Number(id)) || []), id]);
+const withHelpers = (ids) => ids.flatMap((id) => [...(desk.helpersOf.get(Number(id)) || []), id]);
 
 /** Sketches the engine made for the faces a feature starts from; they stand right before it. */
 const faceSketches = (d) => [d, ...(d?.sections || [])].filter((s) => s?.profiles?.type === 'linked_faces' && s.sketch != null).map((s) => s.sketch);
 
-/** Feature -> its definition. While a sketch is drawn only its own can change. */
-let defined = { design: null, map: new Map() };
 async function definitions() {
-  const own = bridge.memo.get(`timeline.inspect${JSON.stringify({ features: [openSketch] })}`);
-  if (own && defined.design === bridge.loaded) for (const f of own.features) defined.map.set(f.id, f);
+  const own = desk.bridge.memo.get(`timeline.inspect${JSON.stringify({ features: [desk.sketch] })}`);
+  if (own && desk.defined.design === desk.bridge.loaded) for (const f of own.features) desk.defined.map.set(f.id, f);
   else {
-    const [all] = await bridge.ask([['timeline.inspect', { features: 'all' }]]);
-    defined = { design: bridge.loaded, map: new Map((all?.features || []).map((f) => [f.id, f])) };
+    const [all] = await desk.bridge.ask([['timeline.inspect', { features: 'all' }]]);
+    desk.defined = { design: desk.bridge.loaded, map: new Map((all?.features || []).map((f) => [f.id, f])) };
   }
-  return defined.map;
+  return desk.defined.map;
 }
 
 /** Adds what the feature list needs: 1-based position, engine-made helper sketches, parents. */
@@ -1441,13 +1737,13 @@ async function annotateTimeline(timeline) {
     const back = was.findLast((list) => list.length && there(list)) ?? [];
     if (back.length || now.length) (was.push(now), (tm().parts[id] = back), delete tm().partKinds[id]);
   }
-  helpersOf = new Map(Object.entries(tm().parts).map(([id, list]) => [Number(id), [...list]]).filter(([id]) => defs.has(id)));
+  desk.helpersOf = new Map(Object.entries(tm().parts).map(([id, list]) => [Number(id), [...list]]).filter(([id]) => defs.has(id)));
   for (const f of defs.values()) {
     const d = f.definition || {};
     const own = faceSketches(d);
-    if (own.length) helpersOf.set(f.id, [...own, ...(helpersOf.get(f.id) || [])]);
+    if (own.length) desk.helpersOf.set(f.id, [...own, ...(desk.helpersOf.get(f.id) || [])]);
   }
-  const autoSketches = new Set([...helpersOf.values()].flat());
+  const autoSketches = new Set([...desk.helpersOf.values()].flat());
   return timeline.map((item, i) => {
     const f = defs.get(item.id);
     const d = f?.definition || {};
@@ -1511,7 +1807,7 @@ function markOffsets(detail) {
  * What was tied to it is kept tied: the outline is first made an ordinary projection.
  */
 async function keepOutline(sketch) {
-  const d = await bridge.call('sketch.inspect', { sketch });
+  const d = await desk.bridge.call('sketch.inspect', { sketch });
   const steps = [];
   for (const link of d?.links || []) {
     if (!link.auto_face || !link.source?.at) continue;
@@ -1557,9 +1853,6 @@ function markHelpers(detail, sketchId) {
     }
   }
 }
-
-/** The sketch being edited, as of the last look at the model. */
-let openSketch = null;
 
 /** Remembers a sketch pattern after it was made or changed; the engine only tells which constraints it has right then. */
 function notePattern(command, params, result, sketchId) {
@@ -1622,14 +1915,29 @@ function markUsed(detail, sketchId) {
   }
 }
 
-const slots = new Slots();
-let pictures = { key: null, list: [] };
+const listTabs = (tabs) =>
+  tabs.map((t) => ({
+    id: t.id,
+    key: t.key,
+    name: t.name,
+    type: t.type,
+    // What one that takes parts from it can set.
+    vars: t.vars?.map(({ name, expression, unit }) => ({ name, expression, unit })) ?? [],
+    from: Object.keys(t.from || {}),
+    configs: t.configs ?? [],
+    parts: t.type === 'part-studio' ? t.parts ?? null : [],
+  }));
 
 async function collectFullState(exact = false) {
-  const design = await bridge.inspect();
-  openSketch = design.active_sketch ?? null;
+  if (desk.reopen != null) await stepOut();
+  const design = await desk.bridge.inspect();
+  desk.sketch = design.active_sketch ?? null;
+  if (desk.sketch == null) {
+    desk.drawers.clear();
+    desk.interrupted = false;
+  } else if (desk.by && !sketchers().length) desk.drawers = new Set([desk.by.browser]);
   // Everything at once, unless it came along with the change.
-  await bridge.ask([['parameters.list', {}], ['config.table', {}], ...(openSketch != null ? [['sketch.inspect', {}]] : [])]);
+  await desk.bridge.ask([['parameters.list', {}], ['config.table', {}], ...(desk.sketch != null ? [['sketch.inspect', {}]] : [])]);
   if (design?.units) metaState.units = design.units;
   const meta = tm();
   meta.undoDepth = depthOf(design);
@@ -1640,22 +1948,22 @@ async function collectFullState(exact = false) {
   const timeline = await annotateTimeline(Array.isArray(design?.timeline) ? design.timeline : []);
   const autoIds = new Set(timeline.filter((t) => t.auto).map((t) => t.id));
   // Of the model behind a drawing only the drawing is shown.
-  const { bodies: bodySnapshots } = isDrawing() ? { bodies: [] } : await snapshotBodiesFrom(bridge, false, readShapes, { soon: !exact });
-  if (bodySnapshots.some((b) => b.rough)) void refine();
+  const { bodies: bodySnapshots } = isDrawing() ? { bodies: [] } : await snapshotBodiesFrom(desk.bridge, false, readShapes, { soon: !exact });
+  if (bodySnapshots.some((b) => b.rough)) void apart(thisDesk(), refine);
   const planeItems = timeline.filter((t) => t.kind === 'construction_plane' && !t.rolled_back && !t.error);
-  const marks = twin.marks(bridge, design);
+  const marks = desk.twin.marks(desk.bridge, design);
   const order = timeline.map((t) => t.id);
   const frames = await resolvePlaneFrames(
     planeItems.map((t) => ({
       name: t.name,
-      key: JSON.stringify([metaState.activeTabId, order.slice(0, order.indexOf(t.id) + 1).map((id) => marks.get(id)), t.inputs, design.params]),
+      key: JSON.stringify([activeTab().id, order.slice(0, order.indexOf(t.id) + 1).map((id) => marks.get(id)), t.inputs, design.params]),
     }))
   );
   const planes = planeItems
     .filter((t) => frames[t.name])
     .map((t) => ({ id: t.id, name: t.name, frame: frames[t.name], hidden: tm().hiddenPlanes.has(t.name) }));
 
-  const [listed, drawing] = await bridge.ask([['parameters.list', {}], ...(openSketch != null ? [['sketch.inspect', {}]] : [])]);
+  const [listed, drawing] = await desk.bridge.ask([['parameters.list', {}], ...(desk.sketch != null ? [['sketch.inspect', {}]] : [])]);
   const params = listed?.parameters || [];
   if (activeTab().type === 'part-studio') activeTab().parts = bodySnapshots.filter((b) => !(b.volumeMm3 <= 0)).map((b) => b.name);
   const configs = isDrawing() ? { active: null, columns: [], rows: [] } : await configurations(timeline);
@@ -1664,19 +1972,19 @@ async function collectFullState(exact = false) {
   activeTab().vars = isDrawing() ? [] : params.filter((p) => p.source === 'user').map(({ name, expression, unit, comment }) => ({ name, expression, unit, comment, was: activeTab().vars?.find((v) => v.name === name)?.was }));
   const lookAt = async (list) => {
     const wired = list.filter((d) => d?.wires?.length);
-    if (wired.length) await addWires(bridge, wired, syncPreviewFile, PREVIEW_SYNC_FILE);
+    if (wired.length) await addWires(desk.bridge, wired, syncPreviewFile, desk.syncFile);
   };
 
   let activeSketchDetail = null;
   if (drawing) {
     // The answer stays in memory as it is; marks go on a copy.
     activeSketchDetail = structuredClone(drawing);
-    activeSketchDetail.dimText = tm().dimText[openSketch] || {};
-    markHelpers(activeSketchDetail, openSketch);
-    markUsed(activeSketchDetail, openSketch);
-    markPatterns(activeSketchDetail, openSketch);
+    activeSketchDetail.dimText = tm().dimText[desk.sketch] || {};
+    markHelpers(activeSketchDetail, desk.sketch);
+    markUsed(activeSketchDetail, desk.sketch);
+    markPatterns(activeSketchDetail, desk.sketch);
     markOffsets(activeSketchDetail);
-    if (tm().built[openSketch]?.steps) markDrawn(activeSketchDetail);
+    if (tm().built[desk.sketch]?.steps) markDrawn(activeSketchDetail);
     await lookAt([activeSketchDetail]);
   }
 
@@ -1687,14 +1995,14 @@ async function collectFullState(exact = false) {
   const details = new Map();
   const open = [];
   for (const s of listOf) {
-    if (s.id === openSketch) continue;
-    const key = JSON.stringify(['sketch', metaState.activeTabId, marks.get(s.id) ?? `R${bridge.loaded.last.get(s.id) ?? bridge.revision}`, s, sizes.get(s.name), tm().helpers[s.id], tm().used[s.id], Boolean(tm().built[s.id]?.steps)]);
+    if (s.id === desk.sketch) continue;
+    const key = JSON.stringify(['sketch', activeTab().id, marks.get(s.id) ?? `R${desk.bridge.loaded.last.get(s.id) ?? desk.bridge.revision}`, s, sizes.get(s.name), tm().helpers[s.id], tm().used[s.id], Boolean(tm().built[s.id]?.steps)]);
     const known = findShape(key);
     if (known) details.set(s.id, known);
     else open.push({ id: s.id, key });
   }
   if (open.length) {
-    const read = (await bridge.ask(open.map((s) => ['sketch.inspect', { sketch: s.id }]))).map((d) => structuredClone(d));
+    const read = (await desk.bridge.ask(open.map((s) => ['sketch.inspect', { sketch: s.id }]))).map((d) => structuredClone(d));
     await lookAt(read);
     for (const [i, { id, key }] of open.entries()) {
       const detail = read[i];
@@ -1711,18 +2019,18 @@ async function collectFullState(exact = false) {
     id: s.id,
     name: s.name,
     hidden: tm().hiddenSketches.has(Number(s.id)),
-    detail: s.id === openSketch ? activeSketchDetail && 'open' : details.get(s.id)?.shape ?? null,
+    detail: s.id === desk.sketch ? activeSketchDetail && 'open' : details.get(s.id)?.shape ?? null,
   }));
 
-  const pictured = JSON.stringify([metaState.activeTabId, design?.revision, design?.active_sketch]);
-  let images = pictured === pictures.key ? pictures.list : [];
-  if (tm().pictures && pictured !== pictures.key) {
+  const pictured = JSON.stringify([activeTab().id, design?.revision, design?.active_sketch]);
+  let images = pictured === desk.pictures.key ? desk.pictures.list : [];
+  if (tm().pictures && pictured !== desk.pictures.key) {
     try {
       await syncPreviewFile();
-      const all = await bridge.ask(listOf.map((s) => ['sketch.inspect', { sketch: s.id }]));
-      const byId = new Map([...listOf.map((s, i) => [s.id, all[i]]), [openSketch, activeSketchDetail]]);
-      images = readImages(PREVIEW_SYNC_FILE, UPLOAD_DIR, (id) => byId.get(id));
-      pictures = { key: pictured, list: images };
+      const all = await desk.bridge.ask(listOf.map((s) => ['sketch.inspect', { sketch: s.id }]));
+      const byId = new Map([...listOf.map((s, i) => [s.id, all[i]]), [desk.sketch, activeSketchDetail]]);
+      images = readImages(desk.syncFile, UPLOAD_DIR, (id) => byId.get(id));
+      desk.pictures = { key: pictured, list: images };
     } catch (e) {
       console.warn('[images]', e.message);
     }
@@ -1731,7 +2039,7 @@ async function collectFullState(exact = false) {
   return {
     seq: nextId(),
     engine: {
-      connected: bridge.ready,
+      connected: desk.bridge.ready,
       version: ENGINE,
       backend: 'solidcraft-cli',
     },
@@ -1747,37 +2055,29 @@ async function collectFullState(exact = false) {
       canUndo: Boolean(design?.undo) || canTravel(-1, design),
       canRedo: Boolean(design?.redo) || canTravel(1, design),
       marker: design?.marker ?? 0,
-      viewing: metaState.viewing,
+      viewing: desk.old && { id: desk.old.id, name: desk.old.name, t: desk.old.t },
     },
-    tabs: metaState.tabs.map((t) => ({
-      id: t.id,
-      key: t.key,
-      name: t.name,
-      type: t.type,
-      // What one that takes parts from it can set.
-      vars: t.vars?.map(({ name, expression, unit }) => ({ name, expression, unit })) ?? [],
-      from: Object.keys(t.from || {}),
-      configs: t.configs ?? [],
-      parts: t.type === 'part-studio' ? t.parts ?? null : [],
-    })),
-    activeTabId: metaState.activeTabId,
+    tabs: listTabs(tabsHere()),
+    activeTabId: activeTab().id,
     activeSketch: design?.active_sketch ?? null,
+    /** The windows that draw in it. */
+    drawers: [...desk.drawers],
     activeSketchDetail,
-    timeline: slots.get('timeline', isDrawing() ? [] : timeline),
-    planes: slots.get('planes', planes),
+    timeline: desk.slots.get('timeline', isDrawing() ? [] : timeline),
+    planes: desk.slots.get('planes', planes),
     hiddenPlanes: [...tm().hiddenPlanes],
     sketches: sketchDetails,
-    images: slots.get('images', images),
+    images: desk.slots.get('images', images),
     bodies: bodySnapshots,
     isolated: tm().isolated,
-    folders: slots.get('folders', (design?.timeline_folders || []).map((f) => ({ id: f.id, name: f.name, features: f.features || [] }))),
-    params: slots.get('params', isDrawing() ? [] : params),
-    props: slots.get('props', tm().props),
+    folders: desk.slots.get('folders', (design?.timeline_folders || []).map((f) => ({ id: f.id, name: f.name, features: f.features || [] }))),
+    params: desk.slots.get('params', isDrawing() ? [] : params),
+    props: desk.slots.get('props', tm().props),
     uses: tm().uses,
-    configs: slots.get('configs', configs),
-    drawing: slots.get('drawing', isDrawing() ? await drawingOf(bridge, meta.sheet, Boolean(meta.drawn)) : null),
-    assembly: slots.get('assembly', activeTab().type === 'assembly' ? await assemblyOf(bridge) : null),
-    composites: slots.get('composites', tm().composites),
+    configs: desk.slots.get('configs', configs),
+    drawing: desk.slots.get('drawing', isDrawing() ? await drawingOf(desk.bridge, meta.sheet, Boolean(meta.drawn)) : null),
+    assembly: desk.slots.get('assembly', activeTab().type === 'assembly' ? await assemblyOf(desk.bridge) : null),
+    composites: desk.slots.get('composites', tm().composites),
   };
 }
 
@@ -1796,9 +2096,9 @@ async function assemblyOf(br) {
       ui: tm().featureUi[j.id] ?? null,
     };
   });
-  twin.saw(Math.max(0, ...instances.map((o) => o.id), ...joints.map((j) => j.id)));
+  desk.twin.saw(Math.max(0, ...instances.map((o) => o.id), ...joints.map((j) => j.id)));
   const named = new Map(joints.map((j) => [j.id, j.name]));
-  calls = { instances: new Map(instances.map((o) => [o.id, o.name])), joints: named, links: (found?.links || []).map((l) => `${named.get(l.a)}, ${named.get(l.b)}`) };
+  desk.calls = { instances: new Map(instances.map((o) => [o.id, o.name])), joints: named, links: (found?.links || []).map((l) => `${named.get(l.a)}, ${named.get(l.b)}`) };
   return {
     instances: instances.map((o) => ({ ...o, source: tm().sources[o.component] ?? null, free: free.get(o.id) ?? 6, bodies: list.filter((p) => p.instance === o.id).map((p) => p.name) })),
     joints,
@@ -1810,17 +2110,17 @@ const corners = ({ min, max }) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [i & 1 ? m
 const moved = (place, p) => (place ? [0, 1, 2].map((k) => place[k] * p[0] + place[4 + k] * p[1] + place[8 + k] * p[2] + place[12 + k]) : p);
 /** Puts a new instance beside the others, if it landed on one of them. */
 async function setAside(occurrence) {
-  const { bodies } = await snapshotBodiesFrom(bridge, true);
+  const { bodies } = await snapshotBodiesFrom(desk.bridge, true);
   const boxOf = (own) => boundsOf(bodies.filter((b) => (b.instance === occurrence) === own && b.bounds).flatMap((b) => corners(b.bounds).map((p) => moved(b.place, p))));
   const [mine, rest] = [boxOf(true), boxOf(false)];
   if (!Number.isFinite(mine.min[0]) || !Number.isFinite(rest.min[0]) || [0, 1, 2].some((k) => mine.min[k] >= rest.max[k] - 1e-6 || mine.max[k] <= rest.min[k] + 1e-6)) return;
   const gap = Math.max(5, Math.round((mine.max[0] - mine.min[0]) * 0.2));
-  await bridge.execute('occurrence.move', { occurrence, translate: [Math.round(rest.max[0] + gap - mine.min[0]), 0, 0], space: 'world' });
+  await desk.bridge.execute('occurrence.move', { occurrence, translate: [Math.round(rest.max[0] + gap - mine.min[0]), 0, 0], space: 'world' });
 }
 
 /** The table of configurations: rows that set the same variables, and features that not all of them have. */
 async function configurations(timeline) {
-  const [table] = await bridge.ask([['config.table', {}]]);
+  const [table] = await desk.bridge.ask([['config.table', {}]]);
   const columns = (table?.targets || [])
     .map(({ key, target }) => (target.param ? { key, label: `#${target.param}`, param: target.param } : target.suppress != null ? { key, label: timeline.find((t) => t.id === target.suppress)?.name ?? key, feature: target.suppress } : null))
     .filter(Boolean);
@@ -1828,11 +2128,11 @@ async function configurations(timeline) {
 }
 /** Keeps the table and the design the same: what was changed in one is changed in the other. */
 async function matchConfig(command, params) {
-  const [table] = await bridge.ask([['config.table', {}]]);
+  const [table] = await desk.bridge.ask([['config.table', {}]]);
   if (!table?.active || table.matches) return;
   if (/^config\./.test(command)) {
-    if (command === 'config.row' && params.values) await bridge.execute('config.activate', { row: table.active, reply: 'short' });
-  } else await bridge.execute('config.update_from_design', {});
+    if (command === 'config.row' && params.values) await desk.bridge.execute('config.activate', { row: table.active, reply: 'short' });
+  } else await desk.bridge.execute('config.update_from_design', {});
 }
 
 /** Gives curves in space their points. */
@@ -1886,7 +2186,7 @@ async function drawSteps(br, steps) {
   };
   for (const s of steps) {
     if (!wires && JSON.stringify(s.params).includes('"along"')) {
-      const file = br === bridge ? PREVIEW_SYNC_FILE : PREVIEW_WIRES_FILE;
+      const file = br === desk.bridge ? desk.syncFile : desk.wiresFile;
       const open = (await br.inspect())?.active_sketch;
       await br.execute('file.save_as', { path: file, overwrite: true });
       wires = readWires(file)[open];
@@ -1991,7 +2291,7 @@ async function followCurves(sketch, from, to) {
     }
     return inside && typeof v === 'string' ? swap(v) : v;
   };
-  const order = ((await bridge.inspect())?.timeline || []).map((t) => t.id);
+  const order = ((await desk.bridge.inspect())?.timeline || []).map((t) => t.id);
   for (const id of order.slice(order.indexOf(sketch) + 1)) {
     const ui = tm().featureUi[id];
     if (ui) tm().featureUi[id] = { ...ui, sels: rename(ui.sels, false) };
@@ -1999,7 +2299,7 @@ async function followCurves(sketch, from, to) {
     if (!built || built.steps) continue;
     const next = { ...built, params: rename(built.params, false) };
     if (JSON.stringify(next) === JSON.stringify(built)) continue;
-    await bridge.execute('timeline.redefine', { feature: id, command: next.command, params: next.params }).catch(() => {});
+    await desk.bridge.execute('timeline.redefine', { feature: id, command: next.command, params: next.params }).catch(() => {});
     tm().built[id] = next;
   }
 }
@@ -2048,11 +2348,11 @@ async function followInstances(was) {
     const count = new Map();
     return new Map(list.map((p) => [`${p.instance}:${count.set(p.instance, (count.get(p.instance) ?? 0) + 1).get(p.instance)}`, p.name]));
   };
-  const [old, now] = [tell(was), tell((await placements(bridge)).list)];
+  const [old, now] = [tell(was), tell((await placements(desk.bridge)).list)];
   const renamed = [...old].filter(([k, name]) => now.has(k) && now.get(k) !== name).map(([k, from]) => ({ kind: 'body', from, to: now.get(k) }));
   for (const [k, name] of old) if (!now.has(k)) forgetLook(name);
   if (!renamed.length) return;
-  const depth = depthOf(await bridge.inspect());
+  const depth = depthOf(await desk.bridge.inspect());
   tm().renames = tm().renames.filter((r) => r.on);
   for (const r of renamed) {
     tm().renames.push({ ...r, depth, on: true });
@@ -2071,11 +2371,11 @@ function syncRenames(depth) {
  * Parts of files and of other studios keep the names they come with.
  */
 async function nameParts(id, had, remade = []) {
-  const now = (await bridge.inspect()).bodies || [];
+  const now = (await desk.bridge.inspect()).bodies || [];
   const used = new Set(now.map((b) => b.name));
   if (!now.some((b) => remade.includes(b.name) || !had.includes(b.name))) return;
-  const sizes = new Map([...(await bridge.measure(now.map((b) => b.name).filter((n) => remade.includes(n) || !had.includes(n))))].map(([n, m]) => [n, m.volume_mm3]));
-  const calls = [];
+  const sizes = new Map([...(await desk.bridge.measure(now.map((b) => b.name).filter((n) => remade.includes(n) || !had.includes(n))))].map(([n, m]) => [n, m.volume_mm3]));
+  const steps = [];
   for (const b of now) {
     const kind = sizes.get(b.name) ? 'Part' : 'Surface';
     const plain = b.name.match(/^(Part|Surface) \d+$/)?.[1];
@@ -2083,7 +2383,7 @@ async function nameParts(id, had, remade = []) {
     let n = 1;
     while (used.has(`${kind} ${n}`)) n++;
     const name = `${kind} ${n}`;
-    calls.push(['body.rename', { body: b.name, name }]);
+    steps.push(['body.rename', { body: b.name, name }]);
     used.add(name);
     if (remade.includes(b.name)) {
       carryName({ kind: 'body', from: b.name, to: name });
@@ -2091,7 +2391,7 @@ async function nameParts(id, had, remade = []) {
     }
     if (id != null) (tm().renamed[id] ??= {})[b.name] = name;
   }
-  await bridge.run(calls, { also: lookAfter('feature') });
+  await desk.bridge.run(steps, { also: lookAfter('feature') });
 }
 
 /** A feature that names a body it makes itself, like a copy, finds it under the name it got since. */
@@ -2105,58 +2405,58 @@ function withNames(id, value) {
 /** Changes a feature made with `runFeature`, keeping its place and its id. */
 async function changeFeature(id, job) {
   if (job.command === 'joint.create') {
-    await bridge.execute(job.again.command, job.again.params);
+    await desk.bridge.execute(job.again.command, job.again.params);
     // Limits have a command of their own.
     let done = 1;
     try {
-      for (const [index, l] of (job.limits || []).entries()) done += Boolean(await bridge.execute('joint.limits', { joint: id, index, ...(l ? { min: l[0], max: l[1] } : {}) }));
+      for (const [index, l] of (job.limits || []).entries()) done += Boolean(await desk.bridge.execute('joint.limits', { joint: id, index, ...(l ? { min: l[0], max: l[1] } : {}) }));
     } catch (e) {
-      await bridge.run(Array(done).fill(['edit.undo', {}]));
+      await desk.bridge.run(Array(done).fill(['edit.undo', {}]));
       throw e;
     }
     return { joint: id };
   }
-  if (job.again) return { ...(await bridge.execute(job.again.command, job.again.params)), component: job.again.params.component };
+  if (job.again) return { ...(await desk.bridge.execute(job.again.command, job.again.params)), component: job.again.params.component };
   const { command, params = {}, before = [], or, steps, setup = [] } = withNames(id, job);
-  for (const s of setup) await bridge.execute(s.command, s.params);
+  for (const s of setup) await desk.bridge.execute(s.command, s.params);
   const redefine = async (parts = []) => {
     const run = async (s) => {
       const job = { command: s.command, params: fillParts(s.params, parts) };
-      return bridge.execute('timeline.redefine', { feature: id, ...job }).catch((e) => (/is not an? \S+ feature/.test(e.message) ? replaceFeature(id, job) : Promise.reject(e)));
+      return desk.bridge.execute('timeline.redefine', { feature: id, ...job }).catch((e) => (/is not an? \S+ feature/.test(e.message) ? replaceFeature(id, job) : Promise.reject(e)));
     };
     const r = await run({ command, params }).catch((e) => (or ? run(or).catch(() => Promise.reject(e)) : Promise.reject(e)));
     return { ...r, filled: fillParts(params, parts) };
   };
   if (steps) {
     const old = await redraw(id, steps);
-    const now = await bridge.execute('sketch.inspect', { sketch: id });
+    const now = await desk.bridge.execute('sketch.inspect', { sketch: id });
     await followCurves(id, (old.wires || []).map((w) => w.id), (now.wires || []).map((w) => w.id));
     return { feature: id };
   }
   if (command === 'canvas.decal') {
-    const made = await runFeature(bridge, { command, params });
-    if (tm().built[id]?.canvas != null) await bridge.execute('canvas.delete', { canvas: tm().built[id].canvas }).catch(() => {});
-    await bridge.execute('timeline.delete', { features: [id] });
+    const made = await runFeature(desk.bridge, { command, params });
+    if (tm().built[id]?.canvas != null) await desk.bridge.execute('canvas.delete', { canvas: tm().built[id].canvas }).catch(() => {});
+    await desk.bridge.execute('timeline.delete', { features: [id] });
     return made;
   }
   const had = tm().parts[id] || [];
   const kinds = JSON.stringify(before.map((s) => [s.command, Boolean(s.draw)]));
   const flat = before.some((s) => s.draw && s.command !== 'sketch.create3d');
   if (had.length !== before.length || flat || (tm().partKinds[id] ?? kinds) !== kinds) {
-    const at = ((await bridge.inspect())?.timeline || []).findIndex((t) => t.id === (had[0] ?? id));
-    await bridge.execute('timeline.roll_to', { position: at });
+    const at = ((await desk.bridge.inspect())?.timeline || []).findIndex((t) => t.id === (had[0] ?? id));
+    await desk.bridge.execute('timeline.roll_to', { position: at });
     const parts = [];
     let r;
     try {
-      await runParts(bridge, before, parts);
-      await bridge.execute('timeline.roll_to', { position: 'end' });
+      await runParts(desk.bridge, before, parts);
+      await desk.bridge.execute('timeline.roll_to', { position: 'end' });
       r = await redefine(parts);
     } catch (e) {
-      await bridge.execute('timeline.roll_to', { position: 'end' }).catch(() => {});
-      if (parts.length) await bridge.execute('timeline.delete', { features: parts.map((p) => p.feature) }).catch(() => {});
+      await desk.bridge.execute('timeline.roll_to', { position: 'end' }).catch(() => {});
+      if (parts.length) await desk.bridge.execute('timeline.delete', { features: parts.map((p) => p.feature) }).catch(() => {});
       throw e;
     }
-    if (had.length) await bridge.execute('timeline.delete', { features: had });
+    if (had.length) await desk.bridge.execute('timeline.delete', { features: had });
     (tm().partsWas[id] ??= []).push(had);
     tm().parts[id] = parts.map((p) => p.feature);
     tm().partKinds[id] = kinds;
@@ -2165,93 +2465,91 @@ async function changeFeature(id, job) {
   const parts = [];
   for (const [i, s] of before.entries()) {
     if (s.draw) await redraw(had[i], s.draw);
-    else await bridge.execute('timeline.redefine', { feature: had[i], command: s.command, params: fillParts(s.params, parts) });
-    parts.push(s.draw ? await helperSketch(bridge, had[i]) : { feature: had[i] });
+    else await desk.bridge.execute('timeline.redefine', { feature: had[i], command: s.command, params: fillParts(s.params, parts) });
+    parts.push(s.draw ? await helperSketch(desk.bridge, had[i]) : { feature: had[i] });
   }
   return redefine(parts);
 }
 
 /** Puts a feature of another kind in the place of one, under the same id, so that what comes after still finds its faces. */
 async function replaceFeature(id, { command, params }) {
-  const line = (await bridge.inspect())?.timeline || [];
+  const line = (await desk.bridge.inspect())?.timeline || [];
   const at = line.findIndex((t) => t.id === id);
-  const old = await bridge.execute('timeline.inspect', { feature: id });
+  const old = await desk.bridge.execute('timeline.inspect', { feature: id });
   const worked = new Set(line.slice(at + 1).filter((t) => !t.error).map((t) => t.id));
-  await bridge.execute('timeline.roll_to', { position: at });
+  await desk.bridge.execute('timeline.roll_to', { position: at });
   let made;
   try {
-    const { feature } = await bridge.execute(command, params);
-    made = await bridge.execute('timeline.inspect', { feature });
-    await bridge.execute('timeline.delete', { features: [feature] });
+    const { feature } = await desk.bridge.execute(command, params);
+    made = await desk.bridge.execute('timeline.inspect', { feature });
+    await desk.bridge.execute('timeline.delete', { features: [feature] });
   } finally {
-    await bridge.execute('timeline.roll_to', { position: 'end' });
+    await desk.bridge.execute('timeline.roll_to', { position: 'end' });
   }
   const names = old.definition?.body_names;
   const def = { ...made.definition, type: made.type, id, name: line[at].name };
   if (names?.length && def.body_names) for (const k of ['body_names', 'requested_body_names']) def[k] = def.body_names.map((n, i) => names[i] ?? n);
-  await bridge.execute('timeline.delete', { features: [id] });
-  await bridge.execute('timeline.roll_to', { position: at });
-  const r = await bridge.execute('timeline.add', { feature: def });
-  await bridge.execute('timeline.roll_to', { position: 'end' });
+  await desk.bridge.execute('timeline.delete', { features: [id] });
+  await desk.bridge.execute('timeline.roll_to', { position: at });
+  const r = await desk.bridge.execute('timeline.add', { feature: def });
+  await desk.bridge.execute('timeline.roll_to', { position: 'end' });
   // What lost its hold on the shape looks for it again where it was picked.
-  for (const t of (await bridge.inspect())?.timeline || []) {
+  for (const t of (await desk.bridge.inspect())?.timeline || []) {
     const built = tm().built[t.id];
-    if (t.error && worked.has(t.id) && built?.command) await bridge.execute('timeline.redefine', { feature: t.id, command: built.command, params: built.params }).catch(() => {});
+    if (t.error && worked.has(t.id) && built?.command) await desk.bridge.execute('timeline.redefine', { feature: t.id, command: built.command, params: built.params }).catch(() => {});
   }
   return { ...r, remade: names || [] };
 }
 
 /** Draws a sketch in space again. Gives it as it was. */
 async function redraw(id, steps) {
-  const old = await bridge.execute('sketch.inspect', { sketch: id });
-  await bridge.execute('sketch.edit', { sketch: id });
+  const old = await desk.bridge.execute('sketch.inspect', { sketch: id });
+  await desk.bridge.execute('sketch.edit', { sketch: id });
   // Curves taken from the model go with their link; deleting the link by its id alone leaves them.
-  if (old.links?.length) await bridge.execute('sketch.remove_link', { links: old.links.map((l) => l.id) });
+  if (old.links?.length) await desk.bridge.execute('sketch.remove_link', { links: old.links.map((l) => l.id) });
   const ids = (old.wires || []).filter((w) => !w.link).map((w) => w.id);
-  if (ids.length) await bridge.execute('sketch.delete', { entities: ids });
+  if (ids.length) await desk.bridge.execute('sketch.delete', { entities: ids });
   try {
-    await drawSteps(bridge, steps);
+    await drawSteps(desk.bridge, steps);
   } catch (e) {
-    await bridge.execute('sketch.cancel', {}).catch(() => {});
+    await desk.bridge.execute('sketch.cancel', {}).catch(() => {});
     throw e;
   }
-  await bridge.execute('sketch.finish', {});
+  await desk.bridge.execute('sketch.finish', {});
   return old;
 }
 
 /** Brings the sync file up to date with the document, from inside a job of the main engine. */
-async function syncPreviewFile(br = isDrawing() ? bridge : null, list = null) {
-  const d = await bridge.inspect();
-  let revKey = `${metaState.activeTabId}:${d.revision};`;
+async function syncPreviewFile(br = isDrawing() ? desk.bridge : null, list = null) {
+  const d = await desk.bridge.inspect();
+  let revKey = `${activeTab().id}:${d.revision};`;
   const noted = br || !list || JSON.stringify(d.metadata?.[STUDIOS_METADATA_KEY]) === JSON.stringify(list) ? '' : JSON.stringify(list);
-  if (noted ? syncedPreviewKey === revKey + noted : syncedPreviewKey?.startsWith(revKey)) return;
+  if (noted ? desk.synced === revKey + noted : desk.synced?.startsWith(revKey)) return;
   revKey += noted;
-  const file = ['file.save_as', { path: PREVIEW_SYNC_FILE, overwrite: true }];
+  const file = ['file.save_as', { path: desk.syncFile, overwrite: true }];
   if (br) await br.execute(...file);
   else
-    await twin.wait(async () => {
-      if (!noted) return previewBridge.execute(...file);
-      await previewBridge.run([['document.metadata.set', { key: STUDIOS_METADATA_KEY, value: list }]], { also: LOOK });
+    await desk.twin.wait(async () => {
+      if (!noted) return desk.copy.execute(...file);
+      await desk.copy.run([['document.metadata.set', { key: STUDIOS_METADATA_KEY, value: list }]], { also: LOOK });
       try {
-        await previewBridge.execute(...file);
+        await desk.copy.execute(...file);
       } finally {
-        await previewBridge.run([['edit.undo', {}]], { also: LOOK });
+        await desk.copy.run([['edit.undo', {}]], { also: LOOK });
       }
     });
-  syncedPreviewKey = revKey;
-  rememberFile(PREVIEW_SYNC_FILE, marksOf(bridge, d));
+  desk.synced = revKey;
+  rememberFile(desk.syncFile, marksOf(desk.bridge, d));
 }
-/** The preview engine, which holds a copy of the document. */
-const twin = new Twin(bridge, previewBridge, PREVIEW_SYNC_FILE, () => syncPreviewFile(bridge), () => isDrawing());
 
 /** For jobs that change the copy in ways undo may not take back. It loads the document again after them. */
 const onLoan = (fn) =>
-  twin.use(async (d) => {
+  desk.twin.use(async (d) => {
     try {
-      if (d.active_sketch != null) await previewBridge.execute('sketch.finish', {}).catch(() => {});
+      if (d.active_sketch != null) await desk.copy.execute('sketch.finish', {}).catch(() => {});
       return await fn(d);
     } finally {
-      twin.drop('it was on loan');
+      desk.twin.drop('it was on loan');
     }
   });
 
@@ -2260,22 +2558,30 @@ const onLoan = (fn) =>
  * never touched. `ghost` runs the same shape as its own body, for the translucent tool volume that
  * Add, Remove and Intersect show.
  */
-async function computePreview(job) {
-  const mine = ++previewSeq;
-  const late = () => mine !== previewSeq;
-  return twin.use((d) => (late() ? { stale: true } : runPreview(job, d, late)), { keep: true });
+async function computePreview(job, seat) {
+  const mine = ++seat.preview;
+  const late = () => mine !== seat.preview;
+  return desk.twin.use(
+    async (d) => {
+      if (late()) return { stale: true };
+      const answer = await runPreview(job, d, late);
+      if (desk.twin.standing) desk.twin.standing.by = seat;
+      return answer;
+    },
+    { keep: true }
+  );
 }
 
-/** Parts the last preview made or changed. The next one very likely has the same, so they are asked for along with it. */
-const likely = new Map();
-
 async function runPreview({ command, params = {}, again = null, always = false, name = null, before = [], or, steps, setup, editing = null, finalPreview = false, ghost = null, iso = 0 }, d, late) {
-  const br = previewBridge;
+  const br = desk.copy;
   // A sketch that is open would be finished by the feature, which undo does not take back.
   if (d.active_sketch != null) {
     await br.execute('sketch.finish', {}).catch(() => {});
-    twin.drop('a sketch was open');
+    desk.twin.drop('a sketch was open');
   }
+  // Others may have changed what stands before it since the dialog was opened.
+  const place = editing && d.timeline.findIndex((t) => t.id === editing.id);
+  if (place >= 0 && editing) editing = { ...editing, position: place + 1 - (desk.helpersOf.get(Number(editing.id))?.length ?? 0) };
   const whole = editing && (always || finalPreview) && !steps && !before.length;
   const position = editing && !whole ? editing.position - 1 : null;
   const simple = !before.length && !steps && !setup?.length && !or && command !== 'canvas.decal' && d.active_sketch == null;
@@ -2285,7 +2591,7 @@ async function runPreview({ command, params = {}, again = null, always = false, 
   if (ghost) {
     try {
       const of = `ghost ${command}`;
-      const g = simple ? await twin.show([ghost.command, ghost.params], position, guess(of)) : (await twin.stand(position), await twin.build(() => runFeature(br, { ...ghost, before, setup })));
+      const g = simple ? await desk.twin.show([ghost.command, ghost.params], position, guess(of)) : (await desk.twin.stand(position), await desk.twin.build(() => runFeature(br, { ...ghost, before, setup })));
       const made = new Set(g?.created_bodies || []);
       ghostBodies = (await snapshotBodiesFrom(br, true, readQuickly)).bodies.filter((b) => made.has(b.name));
       noteLikely(of, g);
@@ -2297,29 +2603,29 @@ async function runPreview({ command, params = {}, again = null, always = false, 
 
   let result;
   if (whole) {
-    result = await twin.show(again ? [again.command, again.params] : ['timeline.redefine', { feature: editing.id, command, params }], null, iso ? [] : guess(command));
+    result = await desk.twin.show(again ? [again.command, again.params] : ['timeline.redefine', { feature: editing.id, command, params }], null, iso ? [] : guess(command));
     result = { ...result, feature: editing.id };
   } else if (simple) {
-    result = await twin.show([command, { ...params, ...(name && !editing ? { name } : {}) }], position, iso ? [] : guess(command));
+    result = await desk.twin.show([command, { ...params, ...(name && !editing ? { name } : {}) }], position, iso ? [] : guess(command));
   } else {
-    await twin.stand(position);
-    result = await twin.build(() => runFeature(br, { command, params, before, or, steps, setup }));
+    await desk.twin.stand(position);
+    result = await desk.twin.build(() => runFeature(br, { command, params, before, or, steps, setup }));
   }
   noteLikely(command, result);
   const { bodies } = await snapshotBodiesFrom(br, true, read);
   let drawn = null;
   let picture = null;
   if (command === 'canvas.decal') {
-    await br.execute('file.save_as', { path: PREVIEW_WIRES_FILE, overwrite: true });
+    await br.execute('file.save_as', { path: desk.wiresFile, overwrite: true });
     const detail = await br.execute('sketch.inspect', { sketch: result.feature });
     fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-    picture = readImages(PREVIEW_WIRES_FILE, UPLOAD_DIR, (id) => (id === result.feature ? detail : null)).find((i) => i.sketch === result.feature) || null;
+    picture = readImages(desk.wiresFile, UPLOAD_DIR, (id) => (id === result.feature ? detail : null)).find((i) => i.sketch === result.feature) || null;
   }
   const known = new Set(d.timeline.map((t) => t.id));
   const isoCurves = iso ? await isoCurvesOn(br, bodies, iso, (id) => !known.has(id) || id === editing?.id) : [];
   if (steps) {
     drawn = structuredClone(await br.execute('sketch.inspect', { sketch: result.feature }));
-    await addWires(br, [drawn], () => br.execute('file.save_as', { path: PREVIEW_WIRES_FILE, overwrite: true }), PREVIEW_WIRES_FILE);
+    await addWires(br, [drawn], () => br.execute('file.save_as', { path: desk.wiresFile, overwrite: true }), desk.wiresFile);
     markDrawn(drawn);
   }
   return {
@@ -2337,24 +2643,23 @@ async function runPreview({ command, params = {}, again = null, always = false, 
     rough: !iso,
   };
 }
-const guess = (of) => (likely.get(of) || []).map((body) => ['model.mesh', { body }]);
-const noteLikely = (of, r) => likely.set(of, [...(r?.created_bodies || []), ...(r?.changed_bodies || [])]);
+const guess = (of) => (desk.likely.get(of) || []).map((body) => ['model.mesh', { body }]);
+const noteLikely = (of, r) => desk.likely.set(of, [...(r?.created_bodies || []), ...(r?.changed_bodies || [])]);
 
 /** The parts of the preview that is standing, with their real faces and edges. Taking them over is quick then. */
-let reading = null;
-async function finePreview() {
-  const mine = previewSeq;
-  const br = previewBridge;
+async function finePreview(seat) {
+  const mine = seat.preview;
+  const br = desk.copy;
   // Writing the document for the history gets in between now and then.
-  for (let tries = 0; tries < 3 && mine === previewSeq; tries++) {
-    const start = await twin.use(async () => mine === previewSeq && twin.standing && { of: twin.standing, at: br.revision, ...(await snapshotBodiesFrom(br, true, readShapes, { probe: true })) }, { keep: true, reads: true });
+  for (let tries = 0; tries < 3 && mine === seat.preview; tries++) {
+    const start = await desk.twin.use(async () => mine === seat.preview && desk.twin.standing?.by === seat && { of: desk.twin.standing, at: br.revision, ...(await snapshotBodiesFrom(br, true, readShapes, { probe: true })) }, { keep: true, reads: true });
     if (!start) break;
     // It may become part of the document meanwhile.
-    const valid = () => mine === previewSeq && br.revision === start.at && (twin.standing === start.of || twin.taken === start.of);
+    const valid = () => mine === seat.preview && br.revision === start.at && (desk.twin.standing === start.of || desk.twin.taken === start.of);
     const job = readInSteps(br, start.open, valid).then((ok) => ok && br.runSerial(async () => valid() && (await snapshotBodiesFrom(br, true)).bodies));
-    reading = job;
-    const bodies = await job.finally(() => reading === job && (reading = null));
-    if (bodies) return mine === previewSeq ? { bodies } : { stale: true };
+    desk.reading = job;
+    const bodies = await job.finally(() => desk.reading === job && (desk.reading = null));
+    if (bodies) return mine === seat.preview ? { bodies } : { stale: true };
   }
   return { stale: true };
 }
@@ -2375,17 +2680,17 @@ async function isoCurvesOn(br, bodies, n, isNew) {
 
 /** Bodies as they stand just before a feature: what its dialog picks against while editing. */
 async function bodiesBefore(position) {
-  return twin.use(async () => {
-    await twin.stand(position - 1);
-    return (await snapshotBodiesFrom(previewBridge, true)).bodies;
+  return desk.twin.use(async () => {
+    await desk.twin.stand(position - 1);
+    return (await snapshotBodiesFrom(desk.copy, true)).bodies;
   });
 }
 
 /** Bodies as they will be once the open sketch is finished and the later features are back. */
 async function finalBodies() {
   return onLoan(async () => {
-    await previewBridge.execute('timeline.roll_to', { position: 'end' });
-    return (await snapshotBodiesFrom(previewBridge, true)).bodies;
+    await desk.copy.execute('timeline.roll_to', { position: 'end' });
+    return (await snapshotBodiesFrom(desk.copy, true)).bodies;
   });
 }
 
@@ -2451,7 +2756,22 @@ const server = http.createServer(async (req, res) => {
 
   try {
     const person = personOf(req);
-    if (person && CHANGING.test(pathname)) doers.set(person.id, person.name);
+    const seat = (req.seat = seatOf(res.browser));
+    if (person) seat.person = person;
+    return await apart(deskOf(seat), () => answer(req, res, url, pathname, person));
+  } catch (err) {
+    if (process.env.SOLIDSHAPE_DEBUG) console.error(err);
+    sendJson(res, err.status || 500, { error: withNamesOfTabs(err?.message || String(err)) });
+  }
+});
+/** Whether a feature takes parts from another tab. */
+const takesFrom = (job) => /^@studio:/.test(job?.params?.path ?? '');
+
+/** Does what a window asks, at its desk. */
+async function answer(req, res, url, pathname, person) {
+  const { seat } = req;
+  {
+    if (person && CHANGING.test(pathname)) desk.doers.set(person.id, person.name);
     if (CHANGING.test(pathname)) {
       const t0 = performance.now();
       res.on('finish', () => {
@@ -2459,11 +2779,11 @@ const server = http.createServer(async (req, res) => {
         if (took.length > 20) took.shift();
       });
     }
-    if (metaState.viewing && req.method === 'POST' && CHANGING.test(pathname)) return sendJson(res, 423, { error: 'This is an older state of the document. Restore it to change it.' });
+    if (desk.old && req.method === 'POST' && CHANGING.test(pathname)) return sendJson(res, 423, { error: 'This is an older state of the document. Restore it to change it.' });
 
     await opened;
     if (pathname === '/api/state' && req.method === 'GET') {
-      const state = await bridge.runSerial(() => collectFullState());
+      const state = await desk.bridge.runSerial(() => collectFullState());
       return sendJson(res, 200, state);
     }
 
@@ -2471,12 +2791,12 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/shapes' && req.method === 'POST') {
       const { ids } = await readJsonBody(req);
       res.browser = null;
-      return sendJson(res, 200, { bodies: shapesBy(ids || [], slots.slots.values()).map((shape) => ({ shape })) });
+      return sendJson(res, 200, { bodies: shapesBy(ids || [], desks.flatMap((d) => [...d.slots.slots.values()])).map((shape) => ({ shape })) });
     }
 
     if (pathname === '/api/commands' && req.method === 'GET') {
       const q = url.searchParams.get('q') || '';
-      const result = await bridge.runSerial(() => bridge.listCommands(q));
+      const result = await desk.bridge.runSerial(() => desk.bridge.listCommands(q));
       return sendJson(res, 200, { commands: result });
     }
 
@@ -2484,14 +2804,14 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       if (!body?.command) return sendJson(res, 400, { error: 'Missing preview command' });
       try {
-        const preview = await computePreview(body.params?.path || body.command === 'joint.create' ? await bridge.runSerial(() => withStudio(body)) : body);
+        const preview = await computePreview(takesFrom(body) ? await withDocument(() => at(thisDesk(), () => withStudio(body))) : body.command === 'joint.create' ? await withStudio(body) : body, seat);
         return sendJson(res, 200, preview);
       } catch (err) {
         return sendJson(res, 200, { ok: false, error: withNamesOfTabs(err?.message || String(err)), bodies: null });
       }
     }
 
-    if (pathname === '/api/preview/fine' && req.method === 'POST') return sendJson(res, 200, await finePreview());
+    if (pathname === '/api/preview/fine' && req.method === 'POST') return sendJson(res, 200, await finePreview(seat));
 
     if (pathname === '/api/final' && req.method === 'POST') {
       return sendJson(res, 200, { bodies: await finalBodies() });
@@ -2499,9 +2819,9 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/feature/inspect' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const data = await bridge.runSerial(async () => {
-        const info = await bridge.execute('timeline.inspect', { feature: body.feature });
-        const d = await bridge.inspect();
+      const data = await desk.bridge.runSerial(async () => {
+        const info = await desk.bridge.execute('timeline.inspect', { feature: body.feature });
+        const d = await desk.bridge.inspect();
         const idx = (d?.timeline || []).findIndex((t) => t.id === info?.id);
         // Parts taken from another studio may have been renamed there.
         const pick = activeTab().picks?.[links.pickOf(tm().built[info?.id]?.params?.path ?? '')];
@@ -2521,14 +2841,14 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/feature/commit' && req.method === 'POST') {
       const asked = await readJsonBody(req);
-      const outcome = await bridge.runSerial(async () => {
+      return change(req, res, async () => {
         const body = await withStudio(asked);
-        const d = await bridge.inspect();
-        if (d?.active_sketch != null) await bridge.execute('sketch.finish', {});
+        const d = await desk.bridge.inspect();
+        if (d?.active_sketch != null) await desk.bridge.execute('sketch.finish', {});
         let result;
         let id;
         if (body.editing != null) edited(body.editing);
-        const before = await bridge.inspect();
+        const before = await desk.bridge.inspect();
         const depth = depthOf(before);
         if (body.editing != null) {
           result = await changeFeature(body.editing, body);
@@ -2538,11 +2858,11 @@ const server = http.createServer(async (req, res) => {
             delete tm().built[id];
             id = result.feature;
           }
-          if (body.name) await (result.joint != null ? bridge.execute('joint.edit', { joint: id, name: body.name }) : bridge.execute('timeline.rename', { feature: id, name: body.name })).catch(() => {});
+          if (body.name) await (result.joint != null ? desk.bridge.execute('joint.edit', { joint: id, name: body.name }) : desk.bridge.execute('timeline.rename', { feature: id, name: body.name })).catch(() => {});
         } else {
-          result = await runFeature(bridge, body, body.name);
+          result = await runFeature(desk.bridge, body, body.name);
           id = result?.feature ?? result?.joint;
-          if (result?.joint != null) told.add(`Insert joint : ${body.name}`);
+          if (result?.joint != null) desk.told.add(`Insert joint : ${body.name}`);
           if (result.parts?.length) {
             tm().parts[id] = result.parts;
             tm().partKinds[id] = JSON.stringify(body.before.map((s) => [s.command, Boolean(s.draw)]));
@@ -2564,49 +2884,45 @@ const server = http.createServer(async (req, res) => {
         const had = (before?.bodies || []).map((b) => b.name);
         if (id != null && !body.source && activeTab().type !== 'assembly') await nameParts(id, had, result?.remade);
         // A new part may get the name of one that was hidden or coloured and is gone.
-        if (body.editing == null) for (const { name } of (await bridge.inspect())?.bodies || []) if (!had.includes(name)) forgetLook(name);
+        if (body.editing == null) for (const { name } of (await desk.bridge.inspect())?.bodies || []) if (!had.includes(name)) forgetLook(name);
         const state = await collectFullState();
         noteGesture('feature', body.gesture || `feature-${Date.now()}`, depth, state.doc.undo);
         return { result: { ...result, feature: id }, state };
-      });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
+      }, takesFrom(asked));
     }
 
     if (pathname === '/api/feature/edit' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const outcome = await bridge.runSerial(async () => {
-        const result = await bridge.execute('timeline.edit', {
+      return change(req, res, async () => {
+        const result = await desk.bridge.execute('timeline.edit', {
           feature: body.feature,
           set: body.set || {},
         });
         const state = await collectFullState();
         return { result, state };
       });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
     }
 
     if (pathname === '/api/parameters' && req.method === 'GET') {
-      const result = await bridge.runSerial(() => bridge.execute('parameters.list', {}));
+      const result = await desk.bridge.runSerial(() => desk.bridge.execute('parameters.list', {}));
       return sendJson(res, 200, result);
     }
 
     if (pathname === '/api/parameters' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const outcome = await bridge.runSerial(async () => {
+      return change(req, res, async () => {
         const studio = body.studio && (metaState.tabs.find((t) => t.key === body.studio)?.name ?? 'Variable Studio');
-        told.add(studio ? `${body.action === 'insert' ? 'Insert' : 'Remove'} : ${studio}` : `Edit : Variable #${body.new_name || body.name}`);
+        desk.told.add(studio ? `${body.action === 'insert' ? 'Insert' : 'Remove'} : ${studio}` : `Edit : Variable #${body.new_name || body.name}`);
         let result;
-        const depth = depthOf(await bridge.inspect());
+        const depth = depthOf(await desk.bridge.inspect());
         if (body.action === 'add') {
-          result = await bridge.execute('parameters.add', {
+          result = await desk.bridge.execute('parameters.add', {
             name: body.name,
             expression: body.expression,
             comment: body.comment || '',
           });
         } else if (body.action === 'change') {
-          result = await bridge.execute('parameters.change', {
+          result = await desk.bridge.execute('parameters.change', {
             name: body.name,
             ...(body.expression != null ? { expression: body.expression } : {}),
             ...(body.new_name ? { new_name: body.new_name } : {}),
@@ -2615,16 +2931,16 @@ const server = http.createServer(async (req, res) => {
           const v = body.new_name && activeTab().vars?.find((x) => x.name === body.name);
           if (v) Object.assign(v, { name: body.new_name, was: [...(v.was || []), body.name] });
         } else if (body.action === 'delete') {
-          result = await bridge.execute('parameters.delete', { name: body.name });
+          result = await desk.bridge.execute('parameters.delete', { name: body.name });
         } else if (body.action === 'insert') {
           const from = metaState.tabs.find((t) => t.key === body.studio && t.type === 'variable-studio');
           if (!from) throw new Error('This Variable Studio was deleted.');
-          const own = new Set((await bridge.execute('parameters.list', { filter: 'user' })).parameters.map((p) => p.name));
+          const own = new Set((await desk.bridge.execute('parameters.list', { filter: 'user' })).parameters.map((p) => p.name));
           const clash = (from.vars || []).filter((v) => own.has(v.name)).map((v) => `#${v.name}`);
           if (clash.length) throw new Error(`${from.name} cannot be inserted: this studio has its own ${clash.join(', ')}.`);
           tm().uses[from.key] = (from.vars || []).map((v) => v.name);
           (activeTab().from ??= {})[from.key] = stateOf(from);
-          if (from.vars?.length) result = await bridge.execute('parameters.import', { text: JSON.stringify(from.vars) });
+          if (from.vars?.length) result = await desk.bridge.execute('parameters.import', { text: JSON.stringify(from.vars) });
           touchDocument();
         } else if (body.action === 'detach') {
           await dropVariables(tm().uses[body.studio] || []);
@@ -2639,8 +2955,6 @@ const server = http.createServer(async (req, res) => {
         if (state.doc.undo > depth + 1) noteGesture('parameters', `config-${Date.now()}`, depth, state.doc.undo);
         return { result, state };
       });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
     }
 
     if (pathname.startsWith('/api/image/') && req.method === 'GET') {
@@ -2681,13 +2995,16 @@ const server = http.createServer(async (req, res) => {
       if (!command || typeof command !== 'string') {
         return sendJson(res, 400, { error: 'Missing command id' });
       }
-      const outcome = await bridge.runSerial(async () => {
+      const way = { 'edit.undo': -1, 'edit.redo': 1 }[command];
+      // Where the engine knows no further the tab is loaded as it was, with what it takes from others.
+      const design = way && (await desk.bridge.runSerial(() => desk.bridge.inspect()));
+      return change(req, res, async () => {
+        checkSketch(seat, command);
         const depth = tm().undoDepth;
-        const way = { 'edit.undo': -1, 'edit.redo': 1 }[command];
         if (way && tm().adopted.at(-1)?.[0] !== depth) {
-          const design = await bridge.inspect();
+          const design = await desk.bridge.inspect();
           if (!design?.[way < 0 ? 'undo' : 'redo']) {
-            if (!canTravel(way, design) || !(await travel(way))) throw new Error(`Nothing to ${way < 0 ? 'undo' : 'redo'}.`);
+            if (!canTravel(way, design) || !hasDocument() || !(await travel(way))) throw new Error(`Nothing to ${way < 0 ? 'undo' : 'redo'}.`);
             tellOf(command, params);
             return { result: {}, state: await collectFullState() };
           }
@@ -2718,23 +3035,23 @@ const server = http.createServer(async (req, res) => {
           command === 'body.rename'
             ? { kind: 'body', from: params.body, to: params.name }
             : command === 'timeline.rename'
-            ? { kind: 'feature', id: params.feature, from: (await bridge.inspect())?.timeline?.find((t) => t.id === params.feature)?.name, to: params.name }
+            ? { kind: 'feature', id: params.feature, from: (await desk.bridge.inspect())?.timeline?.find((t) => t.id === params.feature)?.name, to: params.name }
             : null;
-        const steps = /^edit\.(undo|redo)$/.test(command) ? new Set((await bridge.inspect())?.timeline?.map((t) => t.id)) : null;
-        const was = activeTab().type === 'assembly' && !steps ? (await placements(bridge)).list : null;
+        const steps = /^edit\.(undo|redo)$/.test(command) ? new Set((await desk.bridge.inspect())?.timeline?.map((t) => t.id)) : null;
+        const was = activeTab().type === 'assembly' && !steps ? (await placements(desk.bridge)).list : null;
         const run = tm().gestures.find(([from, to]) => (command === 'edit.undo' ? to === depth : command === 'edit.redo' && from === depth));
-        const first = command === 'sketch.redefine' && openSketch != null ? await keepOutline(openSketch) : [];
+        const first = command === 'sketch.redefine' && desk.sketch != null ? await keepOutline(desk.sketch) : [];
         if (first.length) body.gesture ||= `plane-${Date.now()}`;
-        const result = await bridge.run([...first, ...Array(run ? run[1] - run[0] : 1).fill([command, params])], { also: lookAfter(command) });
+        const result = await desk.bridge.run([...first, ...Array(run ? run[1] - run[0] : 1).fill([command, params])], { also: lookAfter(command) });
         if (renaming) {
           tm().renames = tm().renames.filter((r) => r.on);
-          tm().renames.push({ ...renaming, depth: depthOf(await bridge.inspect()), on: true });
+          tm().renames.push({ ...renaming, depth: depthOf(await desk.bridge.inspect()), on: true });
           carryName(renaming);
         }
         if (was) await followInstances(was);
         if (steps) {
           // Sketches a feature used up show again when it goes, and hide when it comes back.
-          const design = await bridge.inspect();
+          const design = await desk.bridge.inspect();
           syncRenames(depthOf(design));
           const now = new Set(design?.timeline?.map((t) => t.id));
           for (const [id, used] of Object.entries(tm().hid))
@@ -2748,7 +3065,7 @@ const server = http.createServer(async (req, res) => {
           tm().pictures = true;
           fs.mkdirSync(UPLOAD_DIR, { recursive: true });
         }
-        const open = openSketch;
+        const open = desk.sketch;
         if (open != null) {
           notePattern(command, params, result, open);
           const made = [...(result?.created?.curves || []), ...(result?.created?.points || []), ...(result?.created?.dimensions || [])];
@@ -2794,81 +3111,68 @@ const server = http.createServer(async (req, res) => {
           (tm().dimText[state.activeSketch] ||= {})[dim] = params.text_at;
           state.activeSketchDetail.dimText = tm().dimText[state.activeSketch];
         }
+        if (way) tell({ type: 'notice', text: `${callOf(seat)} used ${way < 0 ? 'Undo' : 'Redo'}.` }, present(thisDesk()).filter((s) => s.person?.id !== seat.person?.id));
         return { result, state };
-      });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
+      }, Boolean(way && canTravel(way, design)));
     }
 
     /** Puts a studio of the document, or another instance of one that is there, into the open assembly. */
     if (pathname === '/api/assembly/insert' && req.method === 'POST') {
       const asked = await readJsonBody(req);
-      const outcome = await bridge.runSerial(async () => {
-        const depth = depthOf(await bridge.inspect());
+      return change(req, res, async () => {
+        const depth = depthOf(await desk.bridge.inspect());
         let result;
         if (asked.occurrence != null) {
-          result = await bridge.execute('occurrence.copy', { occurrence: asked.occurrence });
-          told.add('Duplicate instance');
+          result = await desk.bridge.execute('occurrence.copy', { occurrence: asked.occurrence });
+          desk.told.add('Duplicate instance');
         } else {
           const { params, source } = await withStudio({ params: { path: `@studio:${asked.studio}`, reuse: true, parts: asked.parts ?? null, ...(asked.configuration != null ? { configuration: asked.configuration } : {}) } });
           const from = tabOf(source);
           const config = from.configs?.find((c) => c.id === asked.configuration)?.name;
           const called = asked.parts?.length === 1 ? asked.parts[0] : from.name;
-          result = await bridge.execute('component.insert_design', { ...params, name: config ? `${called} ${config}` : called });
+          result = await desk.bridge.execute('component.insert_design', { ...params, name: config ? `${called} ${config}` : called });
           tm().sources[result.component] = source;
           (activeTab().from ??= {})[source] = stateOf(from);
-          told.add(`Insert : ${called}`);
+          desk.told.add(`Insert : ${called}`);
         }
         // The first one is what the others are placed against.
-        if ((await placements(bridge)).instances.length === 1) await bridge.execute('occurrence.ground', { occurrence: result.occurrence, grounded: true });
+        if ((await placements(desk.bridge)).instances.length === 1) await desk.bridge.execute('occurrence.ground', { occurrence: result.occurrence, grounded: true });
         else await setAside(result.occurrence);
         const state = await collectFullState();
         noteGesture('insert', `insert-${Date.now()}`, depth, state.doc.undo);
         return { result, state };
-      });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
+      }, asked.occurrence == null);
     }
 
     if (pathname === '/api/tabs/create' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const type = body.type || 'part-studio';
-      const outcome = await bridge.runSerial(async () => {
-        await saveActiveTabSnapshot();
+      return moving(req, res, async () => {
         const taken = new Set(metaState.tabs.map((t) => t.name));
         let count = metaState.tabs.filter((t) => t.type === type).length + 1;
         while (taken.has(`${TAB_NAMES[type]} ${count}`)) count++;
-        const newTab = makeTab({ name: body.name || `${TAB_NAMES[type]} ${count}`, type });
-        // Onshape puts the new tab right after the one you were on.
-        metaState.tabs.splice(metaState.tabs.findIndex((t) => t.id === metaState.activeTabId) + 1, 0, newTab);
-        metaState.activeTabId = newTab.id;
-        told.add(`Insert new tab : ${newTab.name}`);
-        newTab.known = new Map();
+        const tab = makeTab({ name: body.name || `${TAB_NAMES[type]} ${count}`, type });
         // An assembly starts with nothing but its origin.
-        if (type === 'assembly') newTab.meta.hiddenPlanes = new Set(['Top', 'Front', 'Right']);
-        touchDocument();
-        await bridge.execute('file.new', {});
-        await bridge.execute('document.units', { units: metaState.units }).catch(() => {});
-        return { state: await collectFullState() };
+        if (type === 'assembly') tab.meta.hiddenPlanes = new Set(['Top', 'Front', 'Right']);
+        // Onshape puts the new tab right after the one you were on.
+        return addTab(seat, tab, activeTab(), async () => void desk.told.add(`Insert new tab : ${tab.name}`));
       });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
     }
 
     /** The parts of a studio that was not open yet. */
     if (pathname === '/api/tabs/parts' && req.method === 'POST') {
       const { key } = await readJsonBody(req);
-      const state = await bridge.runSerial(async () => {
+      const state = await desk.bridge.runSerial(async () => {
         const tab = tabOf(key);
         if (tab && tab.type === 'part-studio' && !tab.parts) {
           if (tab.filePath && fs.existsSync(tab.filePath))
-            await twin.wait(async () => {
+            await desk.twin.wait(async () => {
               try {
-                await previewBridge.execute('doc.open', { path: tab.filePath });
-                const names = ((await previewBridge.inspect()).bodies || []).map((b) => b.name);
-                tab.parts = names.length ? [...(await previewBridge.measure(names))].filter(([, m]) => m.volume_mm3).map(([n]) => n) : [];
+                await desk.copy.execute('doc.open', { path: tab.filePath });
+                const names = ((await desk.copy.inspect()).bodies || []).map((b) => b.name);
+                tab.parts = names.length ? [...(await desk.copy.measure(names))].filter(([, m]) => m.volume_mm3).map(([n]) => n) : [];
               } finally {
-                twin.drop('it held another studio');
+                desk.twin.drop('it held another studio');
               }
             });
           else tab.parts = [];
@@ -2882,76 +3186,64 @@ const server = http.createServer(async (req, res) => {
     /** A new tab with a drawing of { source: key, parts, configuration }; with `dimensions`, those of the model are in it. */
     if (pathname === '/api/drawing/create' && req.method === 'POST') {
       const { source: key, configuration, parts, template, projection, views, dimensions } = await readJsonBody(req);
-      const outcome = await bridge.runSerial(async () => {
+      return moving(req, res, async () => {
         const source = tabOf(key);
         if (!source) throw new Error('There is nothing to draw.');
-        const back = activeTab();
-        await saveActiveTabSnapshot();
-        await freshen(source);
         const names = new Set(metaState.tabs.map((t) => t.name));
         const title = parts?.length === 1 ? parts[0] : source.name;
         let name = `${title} drawing`;
         for (let i = 2; names.has(name); i++) name = `${title} drawing ${i}`;
-        const tab = makeTab({ name, type: 'drawing', from: { [key]: stateOf(source) } });
         // Dimensions of the model can be shown only where the design itself is drawn, not a component made from it.
         const alone = source.type === 'part-studio';
-        const { file, pick } = alone ? await bringFor(tab, { key, parts, configuration }) : { file: links.bring(source) };
-        if (alone) {
-          tab.meta.drawn = { key, pick };
-          await writeWithDrawings(file, null, tabSnapshotPath(tab.id), { ui: packTabMeta(tab.meta) });
-          tab.filePath = tabSnapshotPath(tab.id);
-        }
-        metaState.tabs.splice(metaState.tabs.indexOf(source) + 1, 0, tab);
-        metaState.activeTabId = tab.id;
-        try {
-          await loadTab(tab);
+        const { tab, file } = await at(thisDesk(), async () => {
+          await saveActiveTabSnapshot();
+          await freshen(source);
+          const tab = makeTab({ name, type: 'drawing', from: { [key]: stateOf(source) } });
+          const { file, pick } = alone ? await bringFor(tab, { key, parts, configuration }) : { file: links.bring(source) };
+          if (alone) {
+            tab.meta.drawn = { key, pick };
+            await writeWithDrawings(file, null, tabSnapshotPath(tab.id), { ui: packTabMeta(tab.meta) });
+            tab.filePath = tabSnapshotPath(tab.id);
+          }
+          return { tab, file };
+        });
+        return addTab(seat, tab, source, async () => {
           if (!alone) {
-            const { component } = await bridge.execute('component.insert_design', { path: file, name: source.name, structure: true, ...(configuration != null ? { configuration } : {}) });
+            const { component } = await desk.bridge.execute('component.insert_design', { path: file, name: source.name, structure: true, ...(configuration != null ? { configuration } : {}) });
             tab.meta.sources[component] = key;
           }
-          const made = await bridge.execute('drawing.create', { name, template, projection, standard_views: Boolean(views) });
+          const made = await desk.bridge.execute('drawing.create', { name, template, projection, standard_views: Boolean(views) });
           // The engine would print the names of the files it works with; what a drawing is filed under is for the user to say.
           const has = new Set((made.sheets[0].title_block_cells || []).map((c) => c.name));
           const texts = Object.entries({ title, reference: '' }).filter(([k]) => has.has(k));
-          if (texts.length) await bridge.execute('drawing.sheet.set', { sheet: made.sheets[0].id, title_block_overrides: Object.fromEntries(texts) });
-          if (source.type === 'assembly' && !made.sheets[0].tables.length) await bridge.execute('drawing.table.add', { sheet: made.sheets[0].id, kind: 'parts_list' });
-          if (alone && dimensions) await modelDimensions(bridge, { sheet: made.sheets[0].id });
+          if (texts.length) await desk.bridge.execute('drawing.sheet.set', { sheet: made.sheets[0].id, title_block_overrides: Object.fromEntries(texts) });
+          if (source.type === 'assembly' && !made.sheets[0].tables.length) await desk.bridge.execute('drawing.table.add', { sheet: made.sheets[0].id, kind: 'parts_list' });
+          if (alone && dimensions) await modelDimensions(desk.bridge, { sheet: made.sheets[0].id });
           // Undo starts with the drawing as it is now.
           await saveActiveTabSnapshot();
-        } catch (e) {
-          metaState.tabs.splice(metaState.tabs.indexOf(tab), 1);
-          metaState.activeTabId = back.id;
-          await loadTab(back);
-          throw e;
-        }
-        told.add(`Insert new tab : ${name}`);
-        touchDocument();
-        await loadTab(tab);
-        return { state: await collectFullState() };
+          await loadTab(tab);
+          desk.told.add(`Insert new tab : ${name}`);
+        });
       });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
     }
 
     /** Brings the dimensions of the model into the views of a sheet, or into one of them. */
     if (pathname === '/api/drawing/model' && req.method === 'POST') {
       const asked = await readJsonBody(req);
-      const outcome = await bridge.runSerial(async () => {
-        const depth = depthOf(await bridge.inspect());
-        const result = await modelDimensions(bridge, asked);
-        if (result.added.length) told.add('Insert model dimensions');
+      return change(req, res, async () => {
+        const depth = depthOf(await desk.bridge.inspect());
+        const result = await modelDimensions(desk.bridge, asked);
+        if (result.added.length) desk.told.add('Insert model dimensions');
         const state = await collectFullState();
         noteGesture('model', `model-${Date.now()}`, depth, state.doc.undo);
         return { result, state };
       });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
     }
 
     /** Turns to another sheet. */
     if (pathname === '/api/drawing/sheet' && req.method === 'POST') {
       const { sheet } = await readJsonBody(req);
-      const state = await bridge.runSerial(() => {
+      const state = await desk.bridge.runSerial(() => {
         tm().sheet = sheet;
         return collectFullState();
       });
@@ -2960,86 +3252,63 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === '/api/drawing/measure' && req.method === 'POST') {
       const asked = await readJsonBody(req);
-      return sendJson(res, 200, await bridge.runSerial(() => measure(bridge, asked)));
+      return sendJson(res, 200, await desk.bridge.runSerial(() => measure(desk.bridge, asked)));
     }
     if (pathname === '/api/drawing/line' && req.method === 'POST') {
       const asked = await readJsonBody(req);
-      return sendJson(res, 200, { line: await bridge.runSerial(() => (asked.hold ? holdAt : pickLine)(bridge, asked)) });
+      return sendJson(res, 200, { line: await desk.bridge.runSerial(() => (asked.hold ? holdAt : pickLine)(desk.bridge, asked)) });
     }
     if (pathname === '/api/drawing/export' && req.method === 'POST') {
       const { name, format, sheet, dpi } = await readJsonBody(req);
       const file = path.join(EXPORT_DIR, crypto.randomUUID(), `${fileName(String(name))}.${format}`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      await bridge.runSerial(() => bridge.call('drawing.export', { format, path: file, ...(format === 'dxf' ? {} : { stamp: false }), ...(sheet ? { sheet } : {}), ...(format === 'png' ? { dpi } : {}) }));
+      await desk.bridge.runSerial(() => desk.bridge.call('drawing.export', { format, path: file, ...(format === 'dxf' ? {} : { stamp: false }), ...(sheet ? { sheet } : {}), ...(format === 'png' ? { dpi } : {}) }));
       return sendJson(res, 200, { path: file, name: path.basename(file) });
     }
 
     if (pathname === '/api/tabs/import' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const outcome = await bridge.runSerial(async () => {
-        const back = metaState.activeTabId;
-        await saveActiveTabSnapshot();
+      return moving(req, res, () => {
         const tab = makeTab({ name: String(body.name || 'Import').slice(0, 60) });
-        metaState.tabs.splice(metaState.tabs.indexOf(activeTab()) + 1, 0, tab);
-        metaState.activeTabId = tab.id;
-        await loadTab(tab);
-        try {
+        return addTab(seat, tab, activeTab(), async () => {
           await insertShape(body.path, body.file);
-        } catch (e) {
-          metaState.tabs.splice(metaState.tabs.indexOf(tab), 1);
-          metaState.activeTabId = back;
-          await loadTab(activeTab());
-          throw e;
-        }
-        tab.known = known(await bridge.inspect());
-        told.add(`Import : ${body.file || tab.name}`);
-        touchDocument();
-        return { state: await collectFullState() };
+          tab.known = known(await desk.bridge.inspect());
+          desk.told.add(`Import : ${body.file || tab.name}`);
+        });
       });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
     }
 
     if (pathname === '/api/tabs/duplicate' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const outcome = await bridge.runSerial(async () => {
+      return moving(req, res, async () => {
         const from = metaState.tabs.find((t) => t.id === body.id);
-        if (!from) throw new Error('Tab not found');
-        await saveActiveTabSnapshot();
+        if (!from) throw new Error('This tab was deleted.');
+        const live = deskWith(from);
+        if (live) await at(live, saveActiveTabSnapshot);
         const names = new Set(metaState.tabs.map((t) => t.name));
         let name = `Copy of ${from.name}`;
         for (let i = 2; names.has(name); i++) name = `Copy of ${from.name} (${i})`;
-        const tab = makeTab({ name, type: from.type, vars: from.vars, from: from.from && { ...from.from }, rev: from.rev });
-        told.add(`Insert new tab : ${name}`);
+        const tab = makeTab({ name, type: from.type, vars: from.vars, from: from.from && { ...from.from }, rev: from.rev, picks: from.picks && structuredClone(from.picks) });
         if (from.filePath && fs.existsSync(from.filePath)) {
           tab.filePath = tabSnapshotPath(tab.id);
           fs.copyFileSync(from.filePath, tab.filePath);
           tab.metaPending = true;
         }
-        metaState.tabs.splice(metaState.tabs.indexOf(from) + 1, 0, tab);
-        metaState.activeTabId = tab.id;
-        touchDocument();
-        await loadTab(tab);
-        await readPendingMeta(tab);
-        return { state: await collectFullState() };
+        return addTab(seat, tab, from, async () => void desk.told.add(`Insert new tab : ${name}`));
       });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
     }
 
     if (pathname === '/api/tabs/switch' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      const targetId = body.id;
-      const outcome = await bridge.runSerial(async () => {
-        if (targetId === metaState.activeTabId) return { state: await collectFullState() };
-        const target = metaState.tabs.find((t) => t.id === targetId);
-        if (!target) throw new Error(`Tab not found: ${targetId}`);
-        await saveActiveTabSnapshot();
-        await showTab(target);
-        return { state: await collectFullState() };
+      const { id } = await readJsonBody(req);
+      return moving(req, res, async () => {
+        const target = tabsHere().find((t) => t.id === id);
+        if (!target) throw new Error('This tab was deleted.');
+        if (target === activeTab() && seat.desk === thisDesk()) return thisDesk();
+        const d = await goTo(seat, target, { old: desk.old });
+        // It may have been open at a desk where nobody was.
+        void bringOthers();
+        return d;
       });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
     }
 
     if (pathname === '/api/tabs/rename' && req.method === 'POST') {
@@ -3047,58 +3316,66 @@ const server = http.createServer(async (req, res) => {
       const tab = metaState.tabs.find((t) => t.id === body.id);
       if (tab && body.name?.trim()) {
         const next = body.name.trim().slice(0, 60);
-        told.add(`Rename tab : ${tab.name} to ${next}`);
+        desk.told.add(`Rename tab : ${tab.name} to ${next}`);
         tab.name = next;
         touchDocument();
       }
-      const state = await bridge.runSerial(() => collectFullState());
+      const state = await desk.bridge.runSerial(() => collectFullState());
       broadcast({ type: 'state', state }, res);
       return sendJson(res, 200, { state });
     }
 
     if (pathname === '/api/tabs/close' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const outcome = await bridge.runSerial(async () => {
-        if (metaState.tabs.length <= 1) throw new Error('Cannot close the last tab');
+      return moving(req, res, async () => {
+        if (metaState.tabs.length <= 1) throw new Error('A document needs at least one tab.');
         const idx = metaState.tabs.findIndex((t) => t.id === body.id);
-        if (idx === -1) throw new Error('Tab not found');
+        if (idx === -1) throw new Error('This tab was deleted.');
         const [removed] = metaState.tabs.splice(idx, 1);
-        told.add(`Delete tab : ${removed.name}`);
-        if (removed.filePath && fs.existsSync(removed.filePath)) {
-          try { fs.unlinkSync(removed.filePath); } catch {}
-        }
-        if (metaState.activeTabId === body.id) {
+        const d = deskWith(removed);
+        if (d) {
           const next = metaState.tabs[Math.max(0, idx - 1)];
-          await showTab(next);
+          const there = present(d);
+          if (d === deskOf(seat) && !there.includes(seat)) there.push(seat);
+          for (const s of there) {
+            const to = await goTo(s, next);
+            if (s !== seat) tell({ type: 'notice', text: `${callOf(seat)} deleted ${removed.name}.` }, [s]);
+            if (to !== d && s !== seat) await refresh(to);
+          }
+          // Another desk has the next one open already.
+          if (d.tab === removed) {
+            if (there.length || desks.length > 1) await d.close();
+          } else if (there.some((s) => s !== seat)) await refresh(d);
         }
+        if (removed.filePath) fs.rmSync(removed.filePath, { force: true });
+        const now = deskOf(seat);
+        now.told.add(`Delete tab : ${removed.name}`);
         // Closing a studio is a change to the document as well.
-        activeTab().unsaved = true;
-        return { state: await collectFullState() };
+        now.tab.unsaved = true;
+        return now;
       });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
     }
 
     // Colours parts: { bodies, color, opacity }; without a colour they look like new ones again.
     if (pathname === '/api/appearance' && req.method === 'POST') {
       const { bodies = [], color = null, opacity = 1, gesture } = await readJsonBody(req);
       if (color != null && !/^#[0-9a-f]{6}$/i.test(color)) return sendJson(res, 400, { error: 'Not a color.' });
-      const state = await bridge.runSerial(async () => {
+      const state = await desk.bridge.runSerial(async () => {
         const depth = tm().undoDepth;
         tellOf('appearance.assign');
         const clear = Math.max(0.05, Math.min(1, Number(opacity) || 1));
-        const now = await appearancesIn(bridge);
+        const now = await appearancesIn(desk.bridge);
         for (const n of bodies) for (const old of [tm().bodyColors, tm().bodyOpacity]) delete old[n];
         // An instance in an assembly can look different from its part, which the design has no place for.
         if (activeTab().type === 'assembly') {
           if (color) for (const n of bodies) [tm().bodyColors[n], tm().bodyOpacity[n]] = [color, clear];
           touchDocument();
         } else if (color || bodies.some((n) => now.has(n))) {
-          const list = (await bridge.execute('appearance.list')).bodies || {};
+          const list = (await desk.bridge.execute('appearance.list')).bodies || {};
           // How it shines stays the way it is.
           const groups = Map.groupBy(bodies, (n) => (clear === 1 && list[n]?.pbr ? JSON.stringify(list[n].pbr) : ''));
           const steps = [...groups].map(([pbr, names]) => ['appearance.assign', { bodies: names, ...(color && { color, opacity: clear, ...(pbr && { pbr: JSON.parse(pbr) }) }) }]);
-          await bridge.run(steps, { also: lookAfter('appearance.assign'), all: true });
+          await desk.bridge.run(steps, { also: lookAfter('appearance.assign'), all: true });
         }
         const state = await collectFullState();
         noteGesture('appearance.assign', gesture ?? `look-${Date.now()}`, depth, state.doc.undo);
@@ -3110,8 +3387,8 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/meta' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      if (body.displayName && metaState.viewing) return sendJson(res, 423, { error: 'Go back to the current state to rename the document.' });
-      if (body.composite && metaState.viewing) return sendJson(res, 423, { error: 'Go back to the current state to change composite parts.' });
+      if (body.displayName && desk.old) return sendJson(res, 423, { error: 'Go back to the current state to rename the document.' });
+      if (body.composite && desk.old) return sendJson(res, 423, { error: 'Go back to the current state to change composite parts.' });
       if (body.displayName) {
         renameDocument(String(body.displayName).trim());
         report({});
@@ -3150,7 +3427,7 @@ const server = http.createServer(async (req, res) => {
       if ('isolated' in body) tm().isolated = body.isolated?.length ? body.isolated.map(String) : null;
       if (body.setProps?.props) {
         tm().props[String(body.setProps.name ?? '')] = body.setProps.props;
-        told.add(`Edit properties : ${body.setProps.name || activeTab().name}`);
+        desk.told.add(`Edit properties : ${body.setProps.name || activeTab().name}`);
       }
       // { id, name, closed, bodies }: without an id a new one, without parts it is dissolved.
       if (body.composite) {
@@ -3159,17 +3436,17 @@ const server = http.createServer(async (req, res) => {
         const old = list.find((c) => c.id === id);
         if (!old) {
           list.push({ id: list.reduce((n, c) => Math.max(n, c.id), 0) + 1, closed: true, ...now });
-          told.add(`Insert : ${now.name}`);
+          desk.told.add(`Insert : ${now.name}`);
         } else if (now.bodies && !now.bodies.length) {
           tm().composites = list.filter((c) => c !== old);
-          told.add(`Dissolve : ${old.name}`);
+          desk.told.add(`Dissolve : ${old.name}`);
         } else {
-          told.add(now.name && now.name !== old.name ? `Rename : ${old.name} to ${now.name}` : `Edit : ${old.name}`);
+          desk.told.add(now.name && now.name !== old.name ? `Rename : ${old.name} to ${now.name}` : `Edit : ${old.name}`);
           Object.assign(old, now);
         }
       }
       if (Object.keys(body).some((k) => k !== 'displayName')) touchDocument();
-      const state = await bridge.runSerial(() => collectFullState());
+      const state = await desk.bridge.runSerial(() => collectFullState());
       broadcast({ type: 'state', state }, res);
       return sendJson(res, 200, { state });
     }
@@ -3183,22 +3460,22 @@ const server = http.createServer(async (req, res) => {
     // Something else wrote the file: `keep` writes over it, otherwise it is read again.
     if (pathname === '/api/file/outside' && req.method === 'POST') {
       const { keep } = await readJsonBody(req);
-      const state = await bridge.runSerial(async () => {
-        if (metaState.outside) {
-          if (keep) await saveDocument(metaState.currentFilePath);
-          else {
-            // The history keeps what was here.
-            const write = await noteState();
-            if (write) await history.then(write);
+      return moving(req, res, async () => {
+        const main = lead();
+        if (metaState.outside && keep) await at(main, () => saveDocument(metaState.currentFilePath));
+        else if (metaState.outside) {
+          // The history keeps what was here.
+          await settle();
+          await at(main, async () => {
             await openDocument(metaState.currentFilePath);
-            openSketch = null;
-            told.add('Open the file again');
-          }
+            desk.sketch = null;
+            desk.told.add('Open the file again');
+          });
+          await follow(main);
         }
-        return collectFullState();
+        tellCommon(true);
+        return deskOf(seat);
       });
-      broadcast({ type: 'state', state }, res);
-      return sendJson(res, 200, { state });
     }
 
     // Runs on the preview worker, so the document can be worked on meanwhile. With `folder` the file stays there.
@@ -3208,7 +3485,7 @@ const server = http.createServer(async (req, res) => {
       const looks = Object.fromEntries(
         Object.keys({ ...meta.bodyColors, ...meta.bodyOpacity }).map((n) => [n, { color: meta.bodyColors[n] ?? '#8cb8d4', opacity: meta.bodyOpacity[n] ?? 1 }])
       );
-      let file = await onLoan(() => exportModel(previewBridge, EXPORT_DIR, { ...body, looks }));
+      let file = await onLoan(() => exportModel(desk.copy, EXPORT_DIR, { ...body, looks }));
       if (body.folder) {
         const [home, ...others] = people.get(person?.id)?.folders ?? [];
         const folder = path.resolve(home ?? '', String(body.folder));
@@ -3246,7 +3523,7 @@ const server = http.createServer(async (req, res) => {
     // Gives a state of the document a name: the one now, or an older one.
     if (pathname === '/api/history/version' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      await keepNow();
+      for (const d of working()) await apart(d, keepNow);
       const entry = await history.then(async () => {
         if (body.id == null && !history.now) throw new Error('There is nothing in this document yet.');
         // A state has one name; the same state again gets a line of its own.
@@ -3263,70 +3540,133 @@ const server = http.createServer(async (req, res) => {
     if (/^\/api\/history\/(show|restore)$/.test(pathname) && req.method === 'POST') {
       const { id } = await readJsonBody(req);
       const restore = pathname.endsWith('restore');
-      const outcome = await bridge.runSerial(async () => {
+      return moving(req, res, async () => {
         await settle();
-        const entry = id == null ? history.now : history.entries.find((e) => e.id === id);
+        if (id == null) {
+          const back = metaState.tabs.includes(seat.before) ? seat.before : metaState.tabs.find((t) => t.key === activeTab()?.key) ?? metaState.tabs[0];
+          return desk.old ? goTo(seat, back) : thisDesk();
+        }
+        const entry = history.entries.find((e) => e.id === id);
         if (!entry) throw new Error('This change is no longer in the history.');
         const label = entry.version?.name ?? entry.what;
-        await loadStudios(entry);
-        metaState.viewing = id == null || restore ? null : { id, name: label, t: entry.t };
-        if (restore) {
-          told.clear();
-          told.add(`Restore : ${label}`);
+        if (!restore) {
+          if (!desk.old) seat.before = activeTab();
+          const tabs = tabsOf(entry);
+          return goTo(seat, tabs[entry.active] ?? tabs[0], { old: { tabs, id, name: label, t: entry.t } });
         }
-        const dirty = restore || (id == null && history.now.dirty);
-        for (const t of metaState.tabs) t.unsaved = dirty;
-        return { state: await collectFullState() };
+        // It is put in the place of the present state, and everyone gets to see it.
+        const main = desk.old ? working()[0] ?? thisDesk() : thisDesk();
+        const { key } = main.tab;
+        await at(main, async () => {
+          await loadStudios(entry, key);
+          desk.told.clear();
+          desk.told.add(`Restore : ${label}`);
+        });
+        for (const t of metaState.tabs) t.unsaved = true;
+        if (thisDesk() !== main) await goTo(seat, main.tab);
+        await follow(main);
+        tell({ type: 'notice', text: `${callOf(seat)} restored an earlier version: ${label}` }, [...seats.values()].filter((s) => s.person?.id !== seat.person?.id));
+        return main;
       });
-      broadcast({ type: 'state', state: outcome.state }, res);
-      return sendJson(res, 200, outcome);
     }
 
     // Questions about the model. They change nothing, so nobody needs the model again.
     if (pathname === '/api/ask' && req.method === 'POST') {
       const { command, params } = await readJsonBody(req);
       if (!READS.test(command || '')) return sendJson(res, 400, { error: `Not a question: ${command}` });
-      return sendJson(res, 200, { result: await bridge.runSerial(() => bridge.execute(command, params || {})) });
+      return sendJson(res, 200, { result: await desk.bridge.runSerial(() => desk.bridge.execute(command, params || {})) });
     }
 
     // How long each feature takes to build, measured on the second engine so nobody waits for it.
     if (pathname === '/api/times' && req.method === 'POST') {
       const times = await onLoan(async () => {
-        await previewBridge.execute('timeline.compute_all', {});
-        return ((await previewBridge.inspect())?.timeline || []).map((t) => ({ id: t.id, ms: t.ms ?? null }));
+        await desk.copy.execute('timeline.compute_all', {});
+        return ((await desk.copy.inspect())?.timeline || []).map((t) => ({ id: t.id, ms: t.ms ?? null }));
       });
       // A feature takes as long as its hidden steps and itself.
       const ms = new Map(times.map((t) => [t.id, t.ms || 0]));
-      for (const [id, list] of helpersOf) for (const h of list) ms.set(id, (ms.get(id) || 0) + (ms.get(h) || 0));
+      for (const [id, list] of desk.helpersOf) for (const h of list) ms.set(id, (ms.get(id) || 0) + (ms.get(h) || 0));
       return sendJson(res, 200, { times: Object.fromEntries(ms) });
     }
 
     sendJson(res, 404, { error: 'Not found' });
-  } catch (err) {
-    if (process.env.SOLIDSHAPE_DEBUG) console.error(err);
-    sendJson(res, err.status || 500, { error: withNamesOfTabs(err?.message || String(err)) });
   }
-});
+}
 
 const wss = new WebSocketServer({ server, path: '/ws', perMessageDeflate: { threshold: 2048, zlibDeflateOptions: { level: 3 } } });
 wss.on('connection', async (ws, req) => {
   ws.browser = new URL(req.url, 'http://localhost').searchParams.get('browser');
   ws.near = isNear(req);
-  wsClients.add(ws);
-  ws.on('close', () => (wsClients.delete(ws), forgetBrowser(ws.browser)));
+  const wanted = new URL(req.url, 'http://localhost').searchParams.get('tab');
+  const seat = seatOf(ws.browser);
+  const person = personOf(req);
+  if (person) seat.person = person;
+  seat.sockets.add(ws);
+  ws.on('close', () => {
+    forgetBrowser(ws.browser);
+    seat.sockets.delete(ws);
+    if (!seat.sockets.size) gone(seat);
+  });
+  ws.on('message', (data) => {
+    try {
+      heard(seat, JSON.parse(String(data)));
+    } catch {}
+  });
   try {
     await opened;
-    const state = await bridge.runSerial(() => collectFullState());
-    ws.send(encode({ type: 'state', state }, ws.browser), { compress: !ws.near });
+    const now = desks.includes(seat.desk) ? seat.desk : lead();
+    const tab = seat.desk === now && now.old ? now.tab : metaState.tabs.find((t) => t.key === wanted) ?? (now.old ? metaState.tabs[0] : now.tab);
+    if (now.tab === tab) seat.desk = now;
+    else await apart(now, () => withDocument(() => goTo(seat, tab)));
+    const d = seat.desk;
+    const state = await apart(d, () =>
+      at(d, async () => {
+        // Whoever comes back to a sketch goes on drawing, and so does the first to find one that was left.
+        if (d.sketch != null && !sketchers().length && (d.drawers.has(seat.browser) || present(d).length === 1 || d.drewLast === seat.person?.id)) d.drawers = new Set([seat.browser]);
+        return collectFullState();
+      })
+    );
+    send(ws, { type: 'state', state });
+    tellPeople();
+    void bringOthers();
   } catch (err) {
     ws.send(JSON.stringify({ type: 'failed', text: err?.message || String(err) }));
   }
 });
 
+/** What a window says by itself: which dialog is on its screen, or that it draws along in the open sketch. */
+function heard(seat, { type, open }) {
+  const d = seat.desk;
+  if (!d) return;
+  if (type === 'open') {
+    seat.open = open && typeof open === 'object' ? { kind: String(open.kind), id: open.id ?? null, name: String(open.name ?? '').slice(0, 80) } : null;
+    if (!seat.open) void bringOthers();
+    tellPeople();
+  } else if (type === 'join' && d.sketch != null) {
+    d.drawers.add(seat.browser);
+    void refresh(d).catch(() => {});
+  }
+}
+/** A window was closed, or lost the connection for a while. */
+function gone(seat) {
+  seat.open = null;
+  const d = seat.desk;
+  if (d?.drawers.has(seat.browser)) {
+    d.drewLast = seat.person?.id;
+    // A sketch that nobody draws in any more is in the way of the others.
+    setTimeout(() => {
+      if (desks.includes(d) && d.sketch != null && !sketchers(d).length && present(d).length) void apart(d, () => at(d, () => desk.bridge.execute('sketch.finish', {})).then(() => refresh(d))).catch(() => {});
+    }, 20000).unref();
+  }
+  setTimeout(() => !seat.sockets.size && seat.browser && seats.delete(seat.browser), 600e3).unref();
+  tidy();
+  tellPeople();
+}
+
 /** Starts an engine. Its first save of a part loads the writer and takes about a second, which nobody should have to wait for later. */
-async function warmUp(br) {
+async function warmUp(br, folder) {
   await br.start();
-  const file = path.join(path.dirname(PREVIEW_SYNC_FILE), `warm-${nextId()}.sc`);
+  const file = path.join(folder, `warm-${nextId()}.sc`);
   try {
     await br.execute('solid.box', { length: 1, width: 1, height: 1 });
     await br.execute('file.save_as', { path: file, overwrite: true });
@@ -3354,7 +3694,7 @@ const ask = (question) =>
 let view = null;
 let viewTimer = null;
 function keepView(state) {
-  if (metaState.viewing) return;
+  if (desk.old || thisDesk() !== lead()) return;
   view = state;
   viewTimer ??= setTimeout(() => void writeView().catch((e) => console.warn('[View]', e.message)), 15000);
 }
@@ -3373,7 +3713,7 @@ async function writeView() {
 let watching = null;
 const watchFile = () => {
   watching = setInterval(() => {
-    if (wsClients.size && !metaState.outside && stampOf(metaState.currentFilePath) !== metaState.fileTime) void bridge.runSerial(lookOutside).catch(() => {});
+    if ([...seats.values()].some((s) => s.sockets.size) && !metaState.outside && stampOf(metaState.currentFilePath) !== metaState.fileTime) void apart(lead(), () => withDocument(() => at(lead(), lookOutside))).catch(() => {});
   }, 2500);
   watching.unref();
 };
@@ -3390,35 +3730,36 @@ const JOBS = {
     openAsked = true;
     await started;
     try {
-      const state = await bridge.runSerial(async () => {
-        await begin(what);
-        return collectFullState();
-      });
+      const state = await withDocument(() =>
+        at(desks[0], async () => {
+          await begin(what);
+          return collectFullState();
+        })
+      );
       hasOpened.ok();
       report({});
       broadcast({ type: 'state', state });
       watchFile();
       // The copy loads the document before the first preview needs it.
-      void bridge.runSerial(() => twin.wait(() => {})).catch(() => {});
+      void apart(desks[0], () => desk.bridge.runSerial(() => desk.twin.wait(() => {}))).catch(() => {});
     } catch (e) {
       hasOpened.no(e);
       throw e;
     }
   },
   /** Everything is in the file afterwards. */
-  settle: () => opened.then(() => bridge.runSerial(settle)).then(() => {}),
+  settle: () => opened.then(() => withDocument(settle)).then(() => {}),
   /** For the performance page. `changes`: milliseconds the last ones took. */
-  stats: () => ({ memory: process.memoryUsage.rss(), pids: [bridge, previewBridge].map((b) => b.proc?.pid).filter(Boolean), changes: took }),
+  stats: () => ({ memory: process.memoryUsage.rss(), pids: desks.flatMap((d) => [d.bridge, d.copy]).map((b) => b.proc?.pid).filter(Boolean), changes: took }),
   /** A last word before this document closes. */
-  bye: ({ text }) => void broadcast({ type: 'bye', text }),
+  bye: ({ text }) => void tell({ type: 'bye', text }),
   async rename({ name }) {
     await opened;
-    await bridge.runSerial(async () => {
-      if (metaState.viewing) throw new Error('Go back to the current state to rename the document.');
+    await withDocument(async () => {
       await settle();
       renameDocument(name);
-      broadcast({ type: 'state', state: await collectFullState() });
     });
+    tellCommon(true);
     report({});
   },
   person: ({ user, ...is }) => void people.set(user, is),
@@ -3426,7 +3767,7 @@ const JOBS = {
     clearInterval(watching);
     // A process that waited for a document in vain has nothing to write.
     if (openAsked) await opened.then(async () => {
-      await bridge.runSerial(settle);
+      await withDocument(settle);
       await writeView();
     }).catch(() => {});
     await leave();
@@ -3443,7 +3784,7 @@ process.on('message', async ({ n, job, answer, ...what }) => {
 });
 
 async function leave() {
-  await Promise.all([bridge.close(), previewBridge.close()]);
+  await Promise.all(desks.flatMap((d) => [d.bridge.close(), d.copy.close()]));
   try { fs.rmSync(TAB_CACHE_DIR, { recursive: true, force: true }); } catch {}
   process.exit(0);
 }
@@ -3456,7 +3797,7 @@ if (!cliPath) {
   process.exit(1);
 }
 server.listen(process.env.SOLIDSHAPE_PIPE);
-const started = Promise.all([bridge, previewBridge].map(warmUp));
+const started = openDesk(true);
 started.then(() => process.send({ ready: true }), (e) => {
   console.error('[Engine]', e.message);
   process.exit(1);

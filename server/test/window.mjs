@@ -19,7 +19,7 @@ const windows = [];
 /** So that nothing keeps a test from ending. */
 export const closeWindows = () => windows.forEach((w) => w.close());
 
-/** With `stay` it comes back by itself like a real one. */
+/** It tries until it has the document, and with `stay` it comes back by itself later too, like a real one. */
 export async function openWindow(s, doc, user, { tab = '', stay = false } = {}) {
   s.as(user);
   const cookie = s.cookie();
@@ -29,7 +29,7 @@ export async function openWindow(s, doc, user, { tab = '', stay = false } = {}) 
   const connect = () => {
     ws = new WebSocket(`${s.base.replace('http', 'ws')}/d/${doc}/ws?browser=${browser}&tab=${tab}`, { headers: { cookie } });
     ws.on('error', () => {});
-    ws.on('close', () => stay && !w.closed && setTimeout(connect, 200));
+    ws.on('close', () => (stay || !w.state) && !w.closed && setTimeout(connect, 200));
     ws.on('message', (data, binary) => {
       const n = binary ? data.readUInt32LE(0) : 0;
       const m = JSON.parse(binary ? data.subarray(4, 4 + n).toString() : data.toString());

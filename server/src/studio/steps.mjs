@@ -168,12 +168,14 @@ export async function noteState() {
       studios,
     };
     await fs.promises.rm(copy, { force: true });
+    const was = JSON.stringify(history.now?.studios);
     await history.write(now, what, by);
     d.keptAll = all && !d.keepTimer;
     if (what) {
       tell({ type: 'history' });
       report({ edited: now.t, by: last });
-    }
+      // No line of the history, but linked hosts have to have it.
+    } else if (JSON.stringify(studios) !== was) report({});
     d.revived = 0;
   };
 }

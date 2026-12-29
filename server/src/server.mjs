@@ -52,7 +52,9 @@ const pool = new Pool(DATA, {
   told(id, { name, path: file, units, edited, by }) {
     if (host.home) home.soon(id);
     if (!library.docs.has(id)) return void (home.lent.has(id) && Object.assign(home.lent.get(id), { name, path: file, units }));
-    library.set(id, { name, path: file, units, there: fs.existsSync(file), time: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? null, loose: undefined, ...(edited && { edited, editor: by ?? null }) });
+    // The file of a new one is still to be written.
+    const { there, time: written } = library.get(id);
+    library.set(id, { name, path: file, units, there: fs.existsSync(file) || Boolean(there && written == null), time: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? null, loose: undefined, ...(edited && { edited, editor: by ?? null }) });
   },
   async moved(id) {
     const file = await library.find(id);

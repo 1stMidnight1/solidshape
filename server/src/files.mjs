@@ -5,6 +5,22 @@ import path from 'node:path';
 /** Windows can name a folder in short, `RUNNER~1`, and does so for temporary files of people with long names. The engine refuses such paths. */
 export const inFull = (dir) => (/~\d/.test(dir) && fs.existsSync(dir) ? fs.realpathSync.native(dir) : dir);
 
+const LOCKED = /^(EBUSY|EPERM|EACCES)$/;
+/** On Windows a virus scanner or a backup can hold a file for a moment, which must not look like an empty one. */
+function patiently(job) {
+  for (let tries = 1; ; tries++) {
+    try {
+      return job();
+    } catch (e) {
+      if (tries > 20 || !LOCKED.test(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * tries);
+    }
+  }
+}
+
+export const readFile = (file, encoding) => patiently(() => fs.readFileSync(file, encoding));
+export const copyFile = (from, to) => patiently(() => fs.copyFileSync(from, to));
+
 /** Names of files that hold a design; anything else is part of the name: "Bracket v1.2". */
 export const DESIGN = /\.(sc|scprt|solidcraft)$/i;
 /** Files that hold shapes without how they were made. */

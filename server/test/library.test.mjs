@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -143,4 +144,19 @@ test('a document comes and goes as one file', async () => {
   assert.notEqual(back, id);
   const state = await s.state();
   assert.deepEqual([state.doc.name, state.tabs.map((t) => t.name)], ['Pair (2)', ['Part Studio 1', 'Second']]);
+});
+
+test('a file that something else holds for a moment opens with all its tabs', { skip: process.platform !== 'win32' }, async () => {
+  const id = await s.create('Held');
+  await box();
+  await s.post('/api/tabs/create', { type: 'part-studio', name: 'Other' });
+  await box(20);
+  await lib('close', { ids: [id] });
+  const { path: file } = JSON.parse(fs.readFileSync(path.join(s.dir, 'history', 'library.json'), 'utf8')).docs[id];
+  const holder = spawn('powershell', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${file}', 'Open', 'Read', 'None'); 'held'; Start-Sleep -Milliseconds 1200; $f.Close()`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((r) => holder.stdout.once('data', r));
+  assert.throws(() => fs.readFileSync(file), { code: 'EBUSY' });
+  s.turn(id);
+  const { tabs, doc } = await s.state();
+  assert.deepEqual([tabs.map((t) => t.name), doc.outside], [['Part Studio 1', 'Other'], null]);
 });

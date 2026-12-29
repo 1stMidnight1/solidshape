@@ -11,13 +11,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DESIGN, stampOf, studiosFolder } from './files.mjs';
+import { DESIGN, readFile, stampOf, studiosFolder } from './files.mjs';
 import { gist, readOwn, writeWhole } from './scfile.mjs';
 
 const sha = (what) => crypto.createHash('sha1').update(what).digest('hex').slice(0, 20);
 const readJson = (file) => {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    return JSON.parse(readFile(file, 'utf8'));
   } catch {
     return null;
   }
@@ -62,7 +62,7 @@ export const isAhead = (dir, file, running) => stateOf(dir, file, running).head 
 function readLog(dir) {
   let text = '';
   try {
-    text = fs.readFileSync(at(dir, 'log.jsonl'), 'utf8');
+    text = readFile(at(dir, 'log.jsonl'), 'utf8');
   } catch {}
   const entries = [];
   const byId = new Map();

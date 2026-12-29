@@ -5,7 +5,7 @@ import path from 'node:path';
 import { marksOf, nextId, recallFile, rememberFile } from '../cache.mjs';
 import { at, desk, desks, thisDesk } from '../desks.mjs';
 import { openDrawing } from '../drawing.mjs';
-import { nameOf, renameFiles, stampOf, studiosFolder } from '../files.mjs';
+import { copyFile, nameOf, renameFiles, stampOf, studiosFolder } from '../files.mjs';
 import { readZip, solvedBy, writeWithOwn } from '../scfile.mjs';
 import { ENGINE, SOLVER } from '../solidcraft-bridge.mjs';
 import { TAB_CACHE_DIR, WARM_DIR, activeTab, isDrawing, links, makeTab, metaState, ownData, packTabMeta, tm, unpackTabMeta } from './base.mjs';
@@ -160,7 +160,7 @@ async function writeDocument(target, older = false, whole = false) {
   const files = tabsFor(older);
   const taken = new Set(files.filter((s) => s.file).map((s) => s.file.toLowerCase()));
   if (taken.size) fs.mkdirSync(folder, { recursive: true });
-  for (const { file, copy } of files) if (file) fs.copyFileSync(copy, path.join(folder, file));
+  for (const { file, copy } of files) if (file) copyFile(copy, path.join(folder, file));
   const studios = files.map(({ copy, ...s }) => s);
   const revision = await writeStudio(target, { id: metaState.docId, ui: packTabMeta(tm()), studios }, older, whole);
   activeTab().savedRevision = revision;
@@ -202,7 +202,7 @@ async function openWarm(tab, file) {
 export async function openDocument(filePath) {
   const stamp0 = stampOf(filePath);
   const copy = path.join(TAB_CACHE_DIR, `_open-${nextId()}.sc`);
-  await fs.promises.copyFile(filePath, copy);
+  copyFile(filePath, copy);
   const about = {};
   try {
     await openWarm(about, copy);
@@ -227,12 +227,12 @@ export async function openDocument(filePath) {
       desk.tab = tab;
       // To have it should the engine stop.
       tab.filePath = tabSnapshotPath(tab.id);
-      await fs.promises.copyFile(filePath, tab.filePath);
+      copyFile(filePath, tab.filePath);
     } else if (s.file) {
       const from = path.join(studiosFolder(filePath), path.basename(s.file));
       if (!fs.existsSync(from)) continue;
       tab.filePath = tabSnapshotPath(tab.id);
-      fs.copyFileSync(from, tab.filePath);
+      copyFile(from, tab.filePath);
       tab.metaPending = true;
     }
   }

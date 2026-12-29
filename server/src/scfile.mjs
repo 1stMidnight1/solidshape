@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
+import { readFile } from './files.mjs';
 
 /** A .sc file is a zip. The studio keeps its own data in it as one more entry, which the engine leaves alone. */
 const OWN = 'solidshape.json';
@@ -26,15 +27,16 @@ const unpack = (e) => (e.head.readUInt16LE(10) === 8 ? zlib.inflateRawSync(e.raw
 
 /** Entry name -> function that gives its content. */
 export function readZip(file) {
-  return new Map(directory(fs.readFileSync(file)).map((e) => [e.name, () => unpack(e)]));
+  return new Map(directory(readFile(file)).map((e) => [e.name, () => unpack(e)]));
 }
 
-/** What the studio stored in a file, or null. */
+/** What the studio stored in a file, or null. It fails if the file is there but cannot be read: a document would seem to have no other tabs. */
 export function readOwn(file) {
   try {
     const entry = readZip(file).get(OWN);
     return entry ? JSON.parse(entry().toString('utf8')) : null;
-  } catch {
+  } catch (e) {
+    if (e.code && e.syscall && e.code !== 'ENOENT') throw e;
     return null;
   }
 }

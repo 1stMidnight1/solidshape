@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Icon } from '../icons';
 import { api } from '../api';
-import { SHORTCUTS, clashes, comboOf, keysOf, refused, type Shortcut } from '../keys';
+import { SHORTCUTS, clashes, comboOf, isOffered, keysOf, refused, type Shortcut } from '../keys';
 import { ownKeys, setOwnKeys, useKeys, type OwnKeys } from '../ownkeys';
 
 const KEY_NAMES: Record<string, string> = { left: '←', right: '→', up: '↑', down: '↓', esc: 'escape' };
@@ -92,7 +92,7 @@ export const ShortcutList: React.FC<{ onError: (e: unknown) => void }> = ({ onEr
   const [find, setFind] = useState('');
   const [editing, setEditing] = useState<Shortcut | null>(null);
   const q = find.trim().toLowerCase();
-  const rows = SHORTCUTS.filter((s) => (q ? `${s.label} ${s.group} ${keysOf(s.id).join(' ')}`.toLowerCase().includes(q) : s.section === section));
+  const rows = SHORTCUTS.filter((s) => isOffered(s.id) && (q ? `${s.label} ${s.group} ${keysOf(s.id).join(' ')}`.toLowerCase().includes(q) : s.section === section));
   const groups = [...new Set(rows.map((s) => `${q ? `${s.section} – ` : ''}${s.group}`))];
   const save = (next: OwnKeys) => {
     setOwnKeys(next);

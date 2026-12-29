@@ -1,0 +1,71 @@
+/** The windows that look at the document, and what they are told. */
+import { encode } from '../cache.mjs';
+import { apart, at, desks, later, thisDesk } from '../desks.mjs';
+import { metaState } from './base.mjs';
+import { keepView } from './front.mjs';
+import { collectFullState, listTabs } from './state.mjs';
+import { touch } from './steps.mjs';
+
+/** Window -> { browser, desk, person, sockets, open: the dialog on its screen, before: its tab before it went to an older state }. */
+export const seats = new Map();
+export function seatOf(browser) {
+  const name = browser ?? '';
+  if (!seats.has(name)) seats.set(name, { browser: name, desk: null, person: null, sockets: new Set(), open: null, before: null, preview: 0 });
+  return seats.get(name);
+}
+/** The windows at a desk. */
+export const present = (d) => [...seats.values()].filter((s) => s.desk === d && s.sockets.size);
+export const deskOf = (seat) => (desks.includes(seat.desk) ? seat.desk : lead());
+/** The desk with the tab that is written into the document's own file; the others are written next to it. */
+let leading = null;
+export const leadWith = (d) => (leading = d);
+export function lead() {
+  if (!desks.includes(leading) || leading.old) leading = desks.find((d) => !d.old) ?? desks[0];
+  return leading;
+}
+
+export const send = (ws, payload) => ws.readyState === 1 && ws.send(encode(payload, ws.browser), { compress: !ws.near });
+/** Tells the windows of a seat, or all of them. */
+export const tell = (payload, to = [...seats.values()]) => {
+  for (const s of to) for (const ws of s.sockets) send(ws, payload);
+};
+/** What the windows at every desk show of the document. */
+const common = () => ({ tabs: listTabs(metaState.tabs), name: metaState.displayName, path: metaState.currentFilePath, outside: metaState.outside });
+let toldCommon = null;
+/** Tells the windows at the other desks, if any of it changed. */
+export function tellCommon(everyone = false) {
+  const now = common();
+  const json = JSON.stringify(now);
+  if (json === toldCommon && !everyone) return;
+  toldCommon = json;
+  tell({ type: 'doc', ...now }, [...seats.values()].filter((s) => s.desk && !s.desk.old && (everyone || s.desk !== thisDesk())));
+}
+
+/** Tells the windows that look at this tab its new state. The one that asked for a change gets it with its answer. */
+export function broadcast(payload, answer = null) {
+  if (payload.type !== 'state') return tell(payload);
+  touch();
+  keepView(payload.state);
+  tell(payload, present(thisDesk()).filter((s) => !answer?.browser || answer.browser !== s.browser));
+  tellCommon();
+}
+/** Reads the state at a desk and shows it to everyone there. */
+export const refresh = (d) => apart(d, async () => broadcast({ type: 'state', state: await at(d, () => collectFullState()) })).catch((e) => console.warn('[State]', e.message));
+
+let peopleTimer = null;
+/** Shows everybody their tab anew, but for one desk. */
+export async function refreshAll(but) {
+  for (const d of desks) if (d !== but && present(d).length) await refresh(d);
+}
+/** Tells every window who is there, at which tab and with what open. */
+export function tellPeople() {
+  peopleTimer ??= later(() => {
+    peopleTimer = null;
+    const people = [...seats.values()].filter((s) => s.sockets.size && s.desk && s.person).map((s) => ({ window: s.browser, ...s.person, tab: s.desk.old ? null : s.desk.tab?.key ?? null, open: s.open }));
+    tell({ type: 'present', people });
+  }, 30);
+}
+
+/** Whether a request comes from this very computer. */
+// The front server names the sender of what comes from elsewhere.
+export const isNear = (req) => !req.headers['x-forwarded-for'];

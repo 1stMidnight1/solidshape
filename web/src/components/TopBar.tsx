@@ -85,7 +85,6 @@ const TopBarView: React.FC<TopBarProps> = ({
       { separator: true, label: '' },
       { label: 'Export…', shortcut: keyOf('export'), onClick: onExport },
       { label: 'Download document', onClick: onDownload },
-      { label: 'Switch to view only mode', disabled: true, tooltip: 'Not available' },
       { separator: true, label: '' },
       { label: 'Move to trash', danger: true, onClick: onTrash },
       { separator: true, label: '' },

@@ -2,7 +2,41 @@
 
 # solidshape
 
-An Onshape-inspired Part Studio web app (dark and light themes, customizable shortcuts and mouse controls) powered by the open-source [SolidCraft](https://github.com/tangency-labs/solidcraft) CAD backend (`v0.76.0`, MIT OR Apache-2.0) — built for localhost and remote laptop-to-desktop modeling over Tailscale, with **zero Onshape logos/trademarks** and **zero SolidCraft brand marks**.
+Parametric CAD in the browser, laid out and working like Onshape's Part Studio, on the open-source [SolidCraft](https://github.com/tangency-labs/solidcraft) engine (0.76.0). It runs on your own computer. Use it there, or from any other device over Tailscale.
+
+SolidShape is not made by or connected to Onshape or SolidCraft, and uses none of their logos or icons.
+
+## Install
+
+**Windows**, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/1stMidnight1/solidshape/master/install.ps1 | iex
+```
+
+**Mac or Linux**, in a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/1stMidnight1/solidshape/master/install.sh | sh
+```
+
+This downloads everything it needs (about 250 MB) into `solidshape` in your home folder, starts SolidShape in the background and opens **http://localhost:4040**. From then on it starts when you sign in to the computer; turn that off in Host settings, General. Set `SOLIDSHAPE_HOME` first to use another folder.
+
+**To update**, run the same line again. Open documents are saved before it restarts. If you use more than one host, update them together.
+
+**To remove it**, turn off **Start automatically**, stop SolidShape and delete the folder. Your documents are not in it.
+
+## What it can do
+
+- **Part Studios:** sketches with constraints, dimensions, patterns, text and imported DXF, SVG and images; solid, surface, sheet metal and frame features; curves; variables and configurations; derived parts; composite parts. The feature list, dialogs, live preview, rollback bar and shortcuts work as in Onshape.
+- **Assemblies** with joints, relations, rigid groups, a bill of materials and interference detection.
+- **Drawings** with views, dimensions, tolerances, balloons and parts lists, as PDF, DXF, SVG and PNG.
+- **Files:** STEP, IGES, Rhino, STL, 3MF, OBJ, GLB and USD out; STEP and meshes in.
+- **Autosave and version history**, sharing, and several people in one document at the same time.
+- **37 themes**, your own colors, toolbars and keyboard shortcuts, mouse schemes, and a layout that fits laptops and trackpads.
+- **Experimental features**, off until you turn them on in the settings: Fill pattern and Advanced thread.
+
+What Onshape has and SolidShape leaves out is listed in [`docs/left-out.md`](docs/left-out.md).
 
 ## How it is built
 
@@ -34,37 +68,26 @@ Only the main host has to be reachable; linked hosts open all connections themse
 
 Documents are ordinary `.sc` files that SolidCraft opens too. New ones go to `Documents\SolidShape`, those of other accounts to a folder of theirs in it; the history, settings and the list itself are in the data folder (`%LOCALAPPDATA%\SolidShape`, or `projects/.history` where that exists).
 
-## What's Included in V1
+## Working on it
 
-- **Full Onshape Part Studio Dark-Mode Audit** — measured exact colors, typography, layout geometry, toolbar buttons, split-button dropdowns, sketch tools/constraints, view cube menu, context menus, and 18 feature dialogs (local screenshots stored in `docs/screenshots/`, git-ignored).
-- **`solidshape-server`** (`server/`) — Node.js HTTP + WebSocket compute server wrapping a persistent headless **`solidcraft-cli mcp --headless --structured`** B-rep engine session (`v0.76.0`), serving the web app, live WebSocket state/mesh sync, and STEP/STL/3MF/OBJ export.
-- **SolidShape Web App** (`web/`) — Vite + React + TypeScript + Three.js + PWA:
-  - Settings window with 37 themes that can all be changed and saved as your own, toolbars to rearrange, mouse schemes and keyboard shortcuts, built on semantic `--ss-*` CSS tokens.
-  - Exact Part Studio shell: 40px document bar, 40px left rail, 36px feature/sketch toolbar with split-button dropdowns, `Alt+C` / `Ctrl+K` tool search, 200px resizable/collapsible Features tree + rollback bar + Parts list, 32px right rail, 30px tab bar, 3D ViewCube + display menu, bottom-right Measure / Section / Mass Properties pills.
-  - Real 3D B-rep mesh viewport with crisp edge overlay, Top/Front/Right translucent planes, Origin triad, local face/edge/body picking, section clipping plane, and interactive 2D Sketch drawing (Line, Corner/Center Rect, Circle, 3-pt Arc, Point, Construction toggle).
-  - Laptop-friendly navigation: Right-drag or `Alt`+Left-drag orbit, Middle-drag / `Shift`+Left-drag / two-finger horizontal scroll pan, wheel/pinch zoom.
-  - Active V1 draggable 220px feature dialogs: Sketch, Extrude, Revolve, Fillet, Chamfer, Shell, Boolean, Mirror, Linear Pattern, Circular Pattern, Plane, Appearances, Section View, Measure, Mass Properties, Export.
-  - Unsupported or post-V1 Onshape features grayed out with tooltips matching the full gap list in [`docs/command-mapping.md`](docs/command-mapping.md).
+With [Node.js](https://nodejs.org) 22 or newer and a clone of this repository:
 
-## Quick Start
+```sh
+node setup.mjs                  # gets the engine, installs and builds
+npm --prefix server start       # http://localhost:4040
+npm --prefix web run build      # after changes in web/
+npm --prefix server test
+```
 
-1. Install [Node.js](https://nodejs.org) 22 or newer.
-2. Download the engine, install and build (Windows, macOS or Linux):
-   ```sh
-   node setup.mjs
-   ```
-3. Run the server:
-   ```powershell
-   npm --prefix server start
-   ```
-4. Open **`http://127.0.0.1:4040`** — or share privately over Tailscale with `tailscale serve --bg 4040` (see [`docs/tailscale-setup.md`](docs/tailscale-setup.md)).
+GitHub runs the same setup and tests on Windows, macOS and Linux for every pull request.
 
 ## Docs
 
-- [`docs/architecture.md`](docs/architecture.md) — split compute/viewport architecture, theme token strategy, and delivery phases
-- [`docs/design-tokens.md`](docs/design-tokens.md) — exact measured Onshape dark-mode colors, dimensions, typography, and `--ss-*` token reference
-- [`docs/onshape-part-studio-audit.md`](docs/onshape-part-studio-audit.md) — full Part Studio UI, toolbar, sketch, menu, and 18-dialog audit
-- [`docs/command-mapping.md`](docs/command-mapping.md) — complete Onshape → SolidCraft command matrix and post-V1 gap list
+- [`docs/architecture.md`](docs/architecture.md) — how the server, the engine and the page work together
+- [`docs/design-tokens.md`](docs/design-tokens.md) — colors, sizes and type of the page
+- [`docs/onshape-part-studio-audit.md`](docs/onshape-part-studio-audit.md) — what Onshape’s Part Studio looks like, measured
+- [`docs/command-mapping.md`](docs/command-mapping.md) — which SolidCraft command is behind each tool
+- [`docs/left-out.md`](docs/left-out.md) — what Onshape has and SolidShape does not
 - [`docs/five-parts-comparison.md`](docs/five-parts-comparison.md) — five parts built by hand in Onshape and SolidShape, step by step, and what still differs
 - [`docs/add-a-host.md`](docs/add-a-host.md) — another computer (Mac or PC) as a host with synced copies
-- [`docs/tailscale-setup.md`](docs/tailscale-setup.md) — localhost, Tailscale HTTPS, PWA, and laptop control guide
+- [`docs/tailscale-setup.md`](docs/tailscale-setup.md) — using it from another device

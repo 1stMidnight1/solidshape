@@ -104,9 +104,14 @@ export function arcSweep(c: SketchCurve): { a0: number; sweep: number } {
   return { a0, sweep };
 }
 
-export function curvePoints(c: SketchCurve): Vec2[] {
+/** Pieces of a turn: 96, and more where that would show. `px` is one pixel in millimetres. */
+const pieces = (r: number, px?: number) => (px ? Math.min(2048, Math.max(96, Math.ceil(Math.PI / Math.sqrt((0.3 * px) / r)))) : 96);
+/** From this radius in pixels on, 96 pieces show. */
+export const COARSE = 0.3 * (96 / Math.PI) ** 2;
+
+export function curvePoints(c: SketchCurve, px?: number): Vec2[] {
   if (c.type === 'circle' && c.center_at && c.radius) {
-    const n = 96;
+    const n = pieces(c.radius, px);
     return Array.from({ length: n + 1 }, (_, i) => {
       const a = ((i % n) / n) * Math.PI * 2;
       return [c.center_at![0] + Math.cos(a) * c.radius!, c.center_at![1] + Math.sin(a) * c.radius!] as Vec2;
@@ -114,7 +119,7 @@ export function curvePoints(c: SketchCurve): Vec2[] {
   }
   if (c.type === 'arc' && c.center_at && c.start_at && c.end_at && c.radius) {
     const { a0, sweep } = arcSweep(c);
-    const n = Math.max(8, Math.ceil((sweep / (Math.PI * 2)) * 96));
+    const n = Math.max(8, Math.ceil((sweep / (Math.PI * 2)) * pieces(c.radius, px)));
     const pts = Array.from({ length: n + 1 }, (_, i) => {
       const a = a0 + (sweep * i) / n;
       return [c.center_at![0] + Math.cos(a) * c.radius!, c.center_at![1] + Math.sin(a) * c.radius!] as Vec2;
@@ -127,8 +132,9 @@ export function curvePoints(c: SketchCurve): Vec2[] {
     const u = sub2(c.major_at as Vec2, c.center_at);
     const n = norm2(u);
     const b = Number(c.minor_radius);
-    return Array.from({ length: 97 }, (_, i) => {
-      const a = ((i % 96) / 96) * Math.PI * 2;
+    const m = pieces(Math.hypot(...u), px);
+    return Array.from({ length: m + 1 }, (_, i) => {
+      const a = ((i % m) / m) * Math.PI * 2;
       return add2(add2(c.center_at!, u, Math.cos(a)), [-n[1], n[0]], Math.sin(a) * b);
     });
   }
@@ -442,6 +448,24 @@ function interiorPoint(outer: Vec2[], holes: Vec2[][]): Vec2 {
     }
   }
   return best;
+}
+
+/** A region with its round sides as fine as `px` asks for, to be drawn. */
+export function finer(r: Region, curves: SketchCurve[], px: number): Region {
+  const round = curves.flatMap((c) => (c.center_at && c.radius && c.radius / px > COARSE ? [{ c: c.center_at, r: c.radius }] : []));
+  if (!round.length) return r;
+  const loop = (l: Vec2[]) =>
+    l.flatMap((p, i) => {
+      const q = l[(i + 1) % l.length];
+      const on = round.find((o) => dist2(p, q) < o.r * 0.1 && Math.abs(dist2(p, o.c) - o.r) < o.r * 1e-6 && Math.abs(dist2(q, o.c) - o.r) < o.r * 1e-6);
+      if (!on) return [p];
+      const a0 = Math.atan2(p[1] - on.c[1], p[0] - on.c[0]);
+      const turn = Math.atan2(q[1] - on.c[1], q[0] - on.c[0]) - a0;
+      const sweep = Math.atan2(Math.sin(turn), Math.cos(turn));
+      const n = Math.max(1, Math.ceil((Math.abs(sweep) / (Math.PI * 2)) * pieces(on.r, px)));
+      return [p, ...Array.from({ length: n - 1 }, (_, k): Vec2 => [on.c[0] + Math.cos(a0 + (sweep * (k + 1)) / n) * on.r, on.c[1] + Math.sin(a0 + (sweep * (k + 1)) / n) * on.r])];
+    });
+  return { ...r, outer: loop(r.outer), holes: r.holes.map(loop) };
 }
 
 export function regionGeometry(r: Region, basis: Basis, lift: number): THREE.BufferGeometry {

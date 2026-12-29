@@ -1,43 +1,30 @@
-# Running SolidShape Locally & Over Tailscale
+# Using SolidShape from another device
 
-## 1. Build the Web Frontend
+SolidShape listens only on the computer it is installed on. To open it from a laptop, tablet or another PC, use [Tailscale](https://tailscale.com/download), a private network between your own devices. No port of your router has to be opened.
 
-```powershell
-cd C:\Users\reski\.t3\projects\solidshape
-npm --prefix web run build
-```
+1. Install Tailscale on both devices and sign in to the same account.
+2. On the host, open **http://localhost:4040**, click the host name at the top right and select **Host settings… → Remote access**. Turn on **Remote access**.
+3. Open the address shown there on the other device, or scan the QR code, and sign in with your SolidShape account.
 
-## 2. Start the Compute Host Server (this Windows PC)
+In Chrome and Edge you can install the page as an app from the address bar.
 
-```powershell
-npm --prefix server start
-```
+To stop sharing, turn **Remote access** off. To work on the other device while the host is off, make it a host of its own: [add-a-host.md](add-a-host.md).
 
-By default `solidshape-server` binds strictly to **`http://127.0.0.1:4040`** and spawns the headless SolidCraft `v0.76.0` B-rep engine (`bin/solidcraft-cli-0.76.0-windows-x64/solidcraft-cli.exe`).
+## Mouse and trackpad
 
-Optional environment variables:
-- `PORT=4040` — HTTP/WebSocket port
-- `HOST=127.0.0.1` — bind address (keep loopback when using `tailscale serve`)
-- `SOLIDSHAPE_PROJECTS_DIR=C:\path\to\folder` — override default `.sc` save folder (defaults to `projects/`)
-- `SOLIDSHAPE_SAMPLE=1` — start with a sample 60×40×12 mm extruded block
+The Onshape scheme is the default; others are in the settings, Mouse and touchpad.
 
-## 3. Remote Laptop Access via Tailscale (HTTPS, no port forwarding)
+- **Rotate:** right-drag, or Alt + left-drag
+- **Pan:** middle-drag, Shift + left-drag, or scroll sideways with two fingers
+- **Zoom:** mouse wheel or pinch
 
-With Tailscale installed and logged in on both your desktop and laptop:
+## Settings of the server
 
-```powershell
-tailscale serve --bg 4040
-```
+Set these as environment variables before it starts:
 
-Then open the `https://<your-desktop>.<tailnet>.ts.net` URL printed by Tailscale from your laptop browser (or install it as a PWA from Chrome/Edge → **Install solidshape**).
-
-- **Stop sharing:** `tailscale serve --https=443 off`
-- **Security:** `solidshape-server` remains bound to `127.0.0.1:4040` — never exposed to your LAN or the public internet.
-
-## 4. Controls (Mouse & Laptop Trackpad)
-
-- **Orbit:** Right-drag, or `Alt` + Left-drag (laptop)
-- **Pan:** Middle-drag, `Shift` + Left-drag, or two-finger horizontal scroll (trackpad)
-- **Zoom:** Mouse wheel or trackpad pinch
-- **Shortcuts:** `Alt+C` / `Ctrl+K` Search tools · `F` Fit · `N` Normal to · `E` Extrude · `Shift+F` Fillet · `Ctrl+Z` / `Ctrl+Y` Undo/Redo · `Ctrl+S` Save
-- **Sketch mode:** `L` Line · `G` Corner rect · `R` Center rect · `C` Circle · `A` 3-pt arc · `Q` Construction toggle · `D` Dimension
+| Variable | What it does |
+|---|---|
+| `PORT` | Port of the page, 4040 if not set |
+| `HOST` | Address to listen on, 127.0.0.1 if not set |
+| `SOLIDSHAPE_PROJECTS_DIR` | Folder for documents |
+| `SOLIDSHAPE_HISTORY_DIR` | Folder for accounts, settings and version histories |

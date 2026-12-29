@@ -4,11 +4,12 @@ import { bodyModel } from '../viewer/bodyModel';
 import { throughAll } from '../viewer/pick';
 import { toCad } from '../viewer/rig';
 import { Basis, frameNormal, sketchFrame } from '../viewer/sketchGeom';
-import { type Values, type Option, type Field, type Ctx, type FeatureDef, approx, signed, count, detailOf, planeRef, planeFrame, bodyNames, type Profile, profile, centroidOf, along, operation, adaptOp, GAP, LOFT_MAGNITUDE, LOFT_ENDS, bodyTabs, isoField, isoOf, OP_TABS, PROFILES, PLANAR, AXIS, scope, opOf, axisRef, patternFields, seedBox, seeds, facePoints, edgeRefs, edgeMid, inTurns, edgeArrow, direction, lineRef, pointRef, type Build, type Sels, type Step } from './common';
+import { type Values, type Option, type Field, type Ctx, type FeatureDef, approx, signed, count, detailOf, planeRef, planeFrame, bodyNames, type Profile, profile, centroidOf, along, operation, adaptOp, LOFT_ENDS, BODY_TABS, isoField, isoOf, OP_TABS, PROFILES, PLANAR, AXIS, scope, opOf, axisRef, patternFields, seedBox, seeds, facePoints, edgeRefs, edgeMid, inTurns, edgeArrow, direction, lineRef, pointRef, type Build, type Sels, type Step } from './common';
 import { curvesOf, flat, MORE, nextSurface, pathOf, sketchesOf, skipField, skipped, surface, WAY } from './more';
 import { CURVE_FEATURES, connectorAt, shifted } from './curves';
 import { JOINT } from './joints';
 import { METAL_FEATURES } from './metal';
+import { LAB } from './lab';
 import { bodyOf, dot, facesBeside, edgesOf, isSurface, normalAt, rayHit, tangentFaces, size, sub, unit } from './shape';
 import { at, inOrder, tracesOf } from './trace';
 
@@ -111,7 +112,7 @@ const endFields = (v: Values, key: 'start' | 'end', name: string): Field[] =>
     ? []
     : [
         ...(v[`${key}End`] === 'angle' ? [{ t: 'num', key: `${key}Angle`, label: `${name} angle`, unit: 'deg' } as Field] : []),
-        { t: 'num', key: `${key}Mag`, label: `${name} magnitude`, unit: '', off: v[`${key}End`] === 'angle' || v.body !== 'solid' ? undefined : LOFT_MAGNITUDE },
+        ...(v[`${key}End`] === 'angle' || v.body !== 'solid' ? [{ t: 'num', key: `${key}Mag`, label: `${name} magnitude`, unit: '' } as Field] : []),
       ];
 /** How an extrude or a second side ends on something. */
 function endOn(to: SelectionItem | undefined, c: Ctx): unknown {
@@ -247,12 +248,12 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     },
     adapt: adaptOp,
     fields: (v) => [
-      bodyTabs(),
+      BODY_TABS,
       ...opTabs(v),
       wallBox(v, 'extrude'),
       ...thinFields(v),
       { t: 'select', key: 'end', options: EXTRUDE_END, flip: 'flip' },
-      ...(v.end === 'blind' ? [{ t: 'num', key: 'depth', label: 'Depth', unit: 'mm', plusMinus: true } as Field] : []),
+      ...(v.end === 'blind' ? [{ t: 'num', key: 'depth', label: 'Depth', unit: 'mm' } as Field] : []),
       ...(v.end === 'face' ? [{ t: 'box', key: 'to', label: 'Up to face', accept: END_FACE, max: 1 } as Field] : []),
       ...(v.end === 'part' ? [{ t: 'box', key: 'to', label: 'Up to surface or part', accept: { kinds: ['body'] }, max: 1 } as Field] : []),
       ...(v.end === 'vertex' ? [{ t: 'box', key: 'to', label: 'Up to vertex', accept: END_POINT, max: 1 } as Field] : []),
@@ -366,7 +367,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     defaults: { body: 'solid', op: 'new', full: true, type: 'one', flip: false, angle: '30 deg', angle2: '30 deg', mergeAll: false, ...THIN },
     adapt: adaptOp,
     fields: (v) => [
-      bodyTabs(),
+      BODY_TABS,
       ...opTabs(v),
       wallBox(v, 'revolve'),
       ...thinFields(v),
@@ -406,12 +407,11 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     defaults: { body: 'solid', op: 'new', keep: 'perpendicular', fullPath: true, twistOn: false, twist: '0 deg', scaleOn: false, scale: '1', mergeAll: false, ...THIN },
     adapt: adaptOp,
     fields: (v) => [
-      bodyTabs(),
+      BODY_TABS,
       ...opTabs(v),
       wallBox(v, 'sweep'),
       ...thinFields(v),
       { t: 'box', key: 'path', label: 'Sweep path', accept: { kinds: ['sketchCurve', 'edge'] }, whole: true },
-      { t: 'check', key: 'fullPath', label: 'Extend to full path', off: 'SolidCraft always sweeps along the whole path' },
       {
         t: 'select', key: 'keep', label: 'Profile control',
         options: [
@@ -453,7 +453,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     icon: 'loft',
     defaults: { body: 'solid', op: 'new', startEnd: 'none', startMag: '1', startAngle: '0 deg', endEnd: 'none', endMag: '1', endAngle: '0 deg', isoN: '10', mergeAll: false, ...THIN },
     fields: (v) => [
-      bodyTabs(),
+      BODY_TABS,
       ...opTabs(v),
       v.body === 'solid'
         ? { t: 'box', key: 'profiles', label: 'Profiles', accept: { kinds: ['region', 'face', 'sketchPoint'], planar: true }, whole: true, list: 'Faces and sketch regions' }
@@ -629,11 +629,10 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       { t: 'select', key: 'measure', label: 'Measurement', options: [{ id: 'radius', label: 'Radius' }, { id: 'width', label: 'Width' }] },
       {
         t: 'select', key: 'control', label: 'Control',
-        options: [{ id: 'distance', label: 'Distance' }, { id: 'conic', label: 'Conic', off: GAP }, { id: 'curvature', label: 'Curvature' }],
+        options: [{ id: 'distance', label: 'Distance' }, { id: 'curvature', label: 'Curvature' }],
       },
-      { t: 'num', key: 'radius', label: v.measure === 'width' ? 'Width' : 'Radius', unit: 'mm', plusMinus: true },
+      { t: 'num', key: 'radius', label: v.measure === 'width' ? 'Width' : 'Radius', unit: 'mm' },
       { t: 'check', key: 'asym', label: 'Asymmetric', kids: [{ t: 'num', key: 'radius2', label: 'Second radius', unit: 'mm', flip: 'flip' }] },
-      { t: 'check', key: 'partial', label: 'Partial fillet', off: GAP, expand: true },
       {
         t: 'check', key: 'variable', label: 'Variable fillet', expand: true,
         kids: [
@@ -708,9 +707,9 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         t: 'select', key: 'type', label: 'Chamfer type', stack: true,
         options: [{ id: 'equal', label: 'Equal distance' }, { id: 'two', label: 'Two distances' }, { id: 'angle', label: 'Distance and angle' }],
       },
-      { t: 'num', key: 'd1', label: v.type === 'two' ? 'Distance 1' : 'Distance', unit: 'mm', plusMinus: true, flip: v.type === 'equal' ? undefined : 'flip' },
-      ...(v.type === 'two' ? [{ t: 'num', key: 'd2', label: 'Distance 2', unit: 'mm', plusMinus: true } as Field] : []),
-      ...(v.type === 'angle' ? [{ t: 'num', key: 'angle', label: 'Angle', unit: 'deg', plusMinus: true } as Field] : []),
+      { t: 'num', key: 'd1', label: v.type === 'two' ? 'Distance 1' : 'Distance', unit: 'mm', flip: v.type === 'equal' ? undefined : 'flip' },
+      ...(v.type === 'two' ? [{ t: 'num', key: 'd2', label: 'Distance 2', unit: 'mm' } as Field] : []),
+      ...(v.type === 'angle' ? [{ t: 'num', key: 'angle', label: 'Angle', unit: 'deg' } as Field] : []),
       ...(v.type === 'equal' ? [] : [{ t: 'box', key: 'overrides', label: 'Direction overrides', accept: { kinds: ['edge'] }, optional: true } as Field]),
       { t: 'check', key: 'tangent', label: 'Tangent propagation' },
     ],
@@ -759,7 +758,6 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       { t: 'box', key: 'faces', label: 'Entities to draft', accept: { kinds: ['face'] } },
       { t: 'num', key: 'angle', label: 'Draft angle', unit: 'deg', flip: 'flip' },
       { t: 'check', key: 'tangent', label: 'Tangent propagation' },
-      { t: 'check', key: 'refillet', label: 'Reapply fillet', off: 'Draft before you fillet: SolidCraft keeps rounds as they are' },
     ],
     build: (v, s, c) => {
       if (!s.neutral?.length || !s.faces?.length) return null;
@@ -873,16 +871,16 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
             { t: 'select', key: 'pitch', label: v.standard === 'inch' ? 'Threads/inch' : 'Pitch', right: true, options: pitchesFor(v) },
             ...(isPipe(v) ? [] : [{ t: 'check', key: 'threadClass', label: 'Thread class', expand: true, kids: [{ t: 'select', key: 'cls', label: 'Class', right: true, options: classesFor(v) }] }]),
           ] as Field[])),
-      { t: 'num', key: 'dia', label: v.type === 'tapped' ? 'Tap drill diameter' : 'Hole diameter', unit: 'mm', plusMinus: true, icon: v.type === 'tapped' ? 'holeTap' : 'holeDiameter' },
-      ...(v.style === 'counterbore' ? ([{ t: 'num', key: 'cbDia', label: 'Counterbore diameter', unit: 'mm', plusMinus: true, icon: 'cboreDiameter' }, { t: 'num', key: 'cbDepth', label: 'Counterbore depth', unit: 'mm', plusMinus: true, icon: 'cboreDepth' }] as Field[]) : []),
-      ...(v.style === 'countersink' ? ([{ t: 'num', key: 'csDia', label: 'Countersink diameter', unit: 'mm', plusMinus: true, icon: 'csinkDiameter' }, { t: 'num', key: 'csAngle', label: 'Countersink angle', unit: 'deg', plusMinus: true, icon: 'csinkAngle' }] as Field[]) : []),
+      { t: 'num', key: 'dia', label: v.type === 'tapped' ? 'Tap drill diameter' : 'Hole diameter', unit: 'mm', icon: v.type === 'tapped' ? 'holeTap' : 'holeDiameter' },
+      ...(v.style === 'counterbore' ? ([{ t: 'num', key: 'cbDia', label: 'Counterbore diameter', unit: 'mm', icon: 'cboreDiameter' }, { t: 'num', key: 'cbDepth', label: 'Counterbore depth', unit: 'mm', icon: 'cboreDepth' }] as Field[]) : []),
+      ...(v.style === 'countersink' ? ([{ t: 'num', key: 'csDia', label: 'Countersink diameter', unit: 'mm', icon: 'csinkDiameter' }, { t: 'num', key: 'csAngle', label: 'Countersink angle', unit: 'deg', icon: 'csinkAngle' }] as Field[]) : []),
       { t: 'select', key: 'start', label: 'Start plane', options: [{ id: 'part', label: 'Start from part' }, { id: 'sketch', label: 'Start from sketch plane' }] },
       {
         t: 'select', key: 'end', label: 'Termination', flip: 'flip',
         options: [{ id: 'blind', label: 'Blind' }, { id: 'next', label: 'Up to next' }, { id: 'entity', label: 'Up to entity' }, { id: 'all', label: 'Through all' }],
       },
       ...(v.end === 'entity' ? [{ t: 'box', key: 'to', label: 'Up to entity', accept: { kinds: ['face', 'plane', 'vertex', 'sketchPoint'] }, max: 1 } as Field] : []),
-      ...(v.end !== 'blind' ? [] : ([{ t: 'num', key: 'depth', label: 'Hole depth', unit: 'mm', plusMinus: true, icon: 'holeDepth' }, { t: 'select', key: 'tip', label: 'Tip angle', icon: 'holeTip', options: TIPS }] as Field[])),
+      ...(v.end !== 'blind' ? [] : ([{ t: 'num', key: 'depth', label: 'Hole depth', unit: 'mm', icon: 'holeDepth' }, { t: 'select', key: 'tip', label: 'Tip angle', icon: 'holeTip', options: TIPS }] as Field[])),
       ...(v.type !== 'tapped' ? [] : ([{ t: 'check', key: 'tapAll', label: v.end === 'all' ? 'Tap through all' : 'Tap full depth' }, ...(v.tapAll ? [] : [{ t: 'num', key: 'tapDepth', label: 'Tapped depth', unit: 'mm' }])] as Field[])),
     ],
     build: (v, s, c) => {
@@ -945,7 +943,6 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
           { t: 'check', key: 'centered2', label: 'Centered' },
         ],
       },
-      ...(v.type === 'feature' ? [{ t: 'check', key: 'reapply', label: 'Reapply features', off: 'SolidCraft always rebuilds the feature at each instance' } as Field] : []),
       skipField(v),
     ],
     build: (v, s, c) => {
@@ -977,7 +974,6 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       { t: 'num', key: 'n', label: 'Instance count', unit: '', flip: 'flip', turn: true },
       { t: 'check', key: 'equal', label: 'Equal spacing' },
       { t: 'check', key: 'centered', label: 'Centered' },
-      ...(v.type === 'feature' ? [{ t: 'check', key: 'reapply', label: 'Reapply features', off: 'SolidCraft always rebuilds the feature at each instance' } as Field] : []),
       skipField(v),
     ],
     build: (v, s, c) => {
@@ -1005,7 +1001,6 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       ...patternFields('mirror'),
       ...seedBox(v, 'mirror'),
       { t: 'box', key: 'plane', label: 'Mirror plane', accept: PLANAR, max: 1, clock: true },
-      ...(v.type === 'feature' ? [{ t: 'check', key: 'reapply', label: 'Reapply features', off: 'SolidCraft always rebuilds the mirrored feature' } as Field] : []),
     ],
     build: (v, s, c) => {
       const seed = seeds(v, s);
@@ -1283,7 +1278,6 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
             { t: 'select', key: 'end', label: 'End type', options: [{ id: 'blind', label: 'Blind' }, { id: 'to', label: 'Up to entity' }] },
             v.end === 'blind' ? { t: 'num', key: 'dist', label: v.type === 'offset' ? 'Offset distance' : 'Distance', unit: 'mm', flip: 'flip' } : { t: 'box', key: 'to', label: 'Up to entity', accept: { kinds: ['face', 'plane', 'vertex', 'sketchPoint', 'origin'], planar: true }, max: 1 },
           ] as Field[])),
-      { t: 'check', key: 'refillet', label: 'Reapply fillet', off: 'SolidCraft works this out by itself' },
     ],
     build: (v, s, c) => {
       const f = s.faces?.[0];
@@ -1335,11 +1329,10 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   deleteFace: {
     title: 'Delete face',
     icon: 'trash',
-    defaults: { type: 'heal', fillets: true },
+    defaults: { type: 'heal' },
     fields: () => [
       { t: 'box', key: 'faces', label: 'Faces to delete', accept: { kinds: ['face'] } },
       { t: 'select', key: 'type', options: [{ id: 'heal', label: 'Heal' }, { id: 'cap', label: 'Cap' }, { id: 'open', label: 'Leave open' }] },
-      { t: 'check', key: 'fillets', label: 'Delete fillet faces', off: 'SolidCraft works this out by itself' },
     ],
     build: (v, s, c) => {
       if (!s.faces?.length) return null;
@@ -1375,6 +1368,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   ...MORE,
   ...CURVE_FEATURES,
   ...METAL_FEATURES,
+  ...LAB,
 
   plane: {
     title: 'Plane',
@@ -1664,7 +1658,7 @@ function drillDiameter(size: string): string {
 export function requiredBoxes(fields: Field[], v: Values): Array<Extract<Field, { t: 'box' }>> {
   return fields.flatMap((f) => {
     if (f.t === 'box') return f.optional || f.key === 'scope' ? [] : [f];
-    if (f.t === 'group' || (f.t === 'check' && f.kids && v[f.key] && !f.off)) return requiredBoxes(f.kids!, v);
+    if (f.t === 'group' || (f.t === 'check' && f.kids && v[f.key])) return requiredBoxes(f.kids!, v);
     return [];
   });
 }

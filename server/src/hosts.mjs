@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { readFile } from './files.mjs';
 import { writeWhole } from './scfile.mjs';
 
 /** Goes up when linked hosts have to be of the same make. */
@@ -94,7 +95,7 @@ export class Hosts {
   constructor(dir) {
     this.file = path.join(dir, 'hosts.json');
     try {
-      for (const [id, h] of Object.entries(JSON.parse(fs.readFileSync(this.file, 'utf8')))) this.all.set(id, h);
+      for (const [id, h] of Object.entries(JSON.parse(readFile(this.file, 'utf8')))) this.all.set(id, h);
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
     }

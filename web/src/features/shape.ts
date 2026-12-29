@@ -38,6 +38,26 @@ export function roundFace(c: Ctx, s: SelectionItem) {
   return b && e && facesBeside(b, e).find((f) => f.cylinder);
 }
 
+/** The two ends of a round face, on its axis, and whether it is the wall of a hole. */
+export function wallOf(c: Ctx, s: SelectionItem) {
+  const f = roundFace(c, s);
+  const b = bodyOf(c, s.body);
+  if (!b || !f?.cylinder) return null;
+  const axis = unit(f.cylinder.axis);
+  const o = f.cylinder.origin;
+  let [low, high, out] = [Infinity, -Infinity, 0];
+  for (const [p, q, r] of corners(b, f.index)) {
+    for (const x of [p, q, r]) {
+      const k = dot(sub(x, o), axis);
+      [low, high] = [Math.min(low, k), Math.max(high, k)];
+    }
+    // The triangles turn anticlockwise seen from outside the part.
+    const from = sub(p, o);
+    out += dot(cross(sub(q, p), sub(r, p)), sub(from, add([0, 0, 0], axis, dot(from, axis))));
+  }
+  return { face: f, r: f.cylinder.radius, ends: [add(o, axis, low), add(o, axis, high)] as [Vec3, Vec3], inside: out < 0 };
+}
+
 /** Which way a face looks at a point on its border. */
 export function normalAt(b: BodySnapshot, face: BodySnapshot['faces'][number], p: Vec3): Vec3 {
   if (face.plane_normal) return unit(face.plane_normal as Vec3);

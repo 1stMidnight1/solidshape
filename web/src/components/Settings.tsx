@@ -8,7 +8,7 @@ import { Icon } from '../icons';
 import { comboOf, keysOf } from '../keys';
 import { ownKeys, setOwnKeys } from '../ownkeys';
 import { DEFAULTS, DEVICE, ownTheme, sane, setSettings, useSettings, type Settings as All } from '../settings';
-import { builtIn, colorsOf, freeName, hardToRead, keptColors, savedId, themeOf, themesOf, type OwnTheme, type ThemeColors, type ThemePreset } from '../themes';
+import { builtIn, freeName, hardToRead, keptColors, savedId, themeOf, themesOf, type OwnTheme, type ThemeColors, type ThemePreset } from '../themes';
 import type { BarId } from '../toolbars';
 import { SCHEMES, gesturesOf } from '../viewer/navigation';
 import { guess } from './Devices';
@@ -328,7 +328,6 @@ const Mouse: React.FC<{ s: All }> = ({ s }) => (
   </>
 );
 
-/** Placeholders so far: nothing reads the two features yet. */
 const Experimental: React.FC<{ s: All }> = ({ s }) => (
   <>
     <Line label="Use experimental features" note="Early features that may change or be removed.">
@@ -337,10 +336,10 @@ const Experimental: React.FC<{ s: All }> = ({ s }) => (
     {s.experimental ? (
       <>
         <h3>Features</h3>
-        <Line label="Fill Pattern" note="Coming soon.">
+        <Line label="Fill Pattern" note="Fills a face or sketch region with copies. In the pattern menu.">
           <Tick label="Fill Pattern" on={s.fillPattern} onChange={(fillPattern) => setSettings({ fillPattern })} />
         </Line>
-        <Line label="Advanced Threads" note="Coming soon.">
+        <Line label="Advanced Threads" note="More standards, custom profiles, multiple starts and clearance. In the thread menu.">
           <Tick label="Advanced Threads" on={s.advancedThreads} onChange={(advancedThreads) => setSettings({ advancedThreads })} />
         </Line>
       </>

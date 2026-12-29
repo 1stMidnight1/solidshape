@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api, type OwnMaterial } from '../api';
 import { Icon } from '../icons';
 import { DialogFrame, Dropdown, NumberField, SelectBox } from '../features/FeatureDialog';
-import type { AppState, SelectionItem, TimelineItem, Vec3 } from '../types';
+import { corners } from '../mesh';
+import type { AppState, BodySnapshot, SelectionItem, TimelineItem, Vec3 } from '../types';
 import { LENGTHS, readings, show, type Reading } from '../viewer/measure';
 import { fmt } from '../viewer/sketchGeom';
 
@@ -124,12 +125,48 @@ interface MassReading {
   center: Vec3 | null;
   inertia: Inertia | null;
   missing: string[];
+  /** Some of it comes from the triangles on screen. */
+  rough: boolean;
+}
+
+/** With more faces than this, the engine can take minutes for the exact volume of a part. The same limit as in server/src/studio/shapes.mjs. */
+const MANY_FACES = 500;
+
+function middleOf(b: BodySnapshot): Vec3 | null {
+  const sum = [0, 0, 0];
+  let six = 0;
+  for (const [p, q, r] of corners(b)) {
+    const v = p[0] * (q[1] * r[2] - q[2] * r[1]) + p[1] * (q[2] * r[0] - q[0] * r[2]) + p[2] * (q[0] * r[1] - q[1] * r[0]);
+    six += v;
+    for (let k = 0; k < 3; k++) sum[k] += v * (p[k] + q[k] + r[k]);
+  }
+  return six ? (sum.map((x) => x / (4 * six)) as Vec3) : null;
+}
+/** Parts weighed by their triangles. */
+async function estimate(state: AppState, large: BodySnapshot[]): Promise<Array<Record<string, any>>> {
+  const [looks, all, bom] = await Promise.all([
+    api.ask<Record<string, any>>('appearance.list', {}),
+    api.ask<{ materials: Array<{ name: string; density_g_cm3: number }> }>('material.list', {}),
+    api.ask<{ rows: Array<{ material?: string }> }>('assembly.bom', { mass: false }).catch(() => ({ rows: [] })),
+  ]);
+  const known = new Map(((looks.in_design || []) as Array<{ name: string; material_bodies?: string[] }>).flatMap((d) => (d.material_bodies || []).map((n) => [n, d.name] as const)));
+  // The engine names the parts of the materials it came with; of the others only that they are in use.
+  const others = [...new Set(bom.rows.flatMap((r) => (r.material || '').split('; ')))].filter((m) => m && ![...known.values()].includes(m));
+  return large.map((b) => {
+    const material = known.get(b.name) ?? (others.length === 1 ? others[0] : undefined);
+    const density = all.materials.find((m) => m.name === material)?.density_g_cm3;
+    const own = state.props[b.name]?.mass;
+    const mass = own != null ? own * 1000 : density != null && b.volumeMm3 != null ? (b.volumeMm3 * density) / 1000 : null;
+    return { name: b.name, volume_mm3: b.volumeMm3, area_mm2: b.areaMm2, mass_g: mass, center_of_mass: b.volumeMm3 != null ? middleOf(b) : null };
+  });
 }
 
 /** Adds up parts, each from its own numbers, so any set of them can be weighed. */
-async function weigh(names: string[]): Promise<MassReading> {
-  const m = await api.ask<Record<string, any>>('inspect.measure', { bodies: names });
-  const list = (m.bodies || []) as Array<Record<string, any>>;
+async function weigh(state: AppState, names: string[], exact: boolean): Promise<MassReading> {
+  const large = exact ? [] : state.bodies.filter((b) => names.includes(b.name) && b.faces.length > MANY_FACES);
+  const small = names.filter((n) => !large.some((b) => b.name === n));
+  const [m, more] = await Promise.all([small.length ? api.ask<Record<string, any>>('inspect.measure', { bodies: small }) : null, large.length ? estimate(state, large) : []]);
+  const list = [...((m?.bodies || []) as Array<Record<string, any>>), ...more];
   const solid = list.filter((b) => b.mass_g != null && b.center_of_mass);
   const mass = solid.reduce((n, b) => n + b.mass_g, 0);
   const center = mass ? ([0, 1, 2].map((k) => solid.reduce((n, b) => n + b.mass_g * b.center_of_mass[k], 0) / mass) as Vec3) : null;
@@ -139,13 +176,18 @@ async function weigh(names: string[]): Promise<MassReading> {
     area: list.reduce((n, b) => n + (b.area_mm2 ?? 0), 0),
     center,
     inertia: null,
-    missing: list.filter((b) => b.volume_mm3 == null).map((b) => b.name ?? b.body),
+    missing: list.filter((b) => b.volume_mm3 != null && b.mass_g == null).map((b) => b.name ?? b.body),
+    rough: large.length > 0,
   };
 }
 
 export const MassPanel: React.FC<PanelProps & { onMaterial: (names: string[]) => void }> = ({ state, selection, onSelection, onClose, onMaterial }) => {
   const [tab, setTab] = useState<'part' | 'face'>('part');
   const [data, setData] = useState<MassReading | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** The parts whose exact numbers were asked for. */
+  const [exact, setExact] = useState('');
+  useEffect(() => setExact(''), [state.bodies]);
   const [face, setFace] = useState<Record<string, any> | null>(null);
   const picked = [...new Set(selection.filter((s) => s.body).map((s) => s.body!))];
   const all = state.bodies.map((b) => b.name);
@@ -158,15 +200,18 @@ export const MassPanel: React.FC<PanelProps & { onMaterial: (names: string[]) =>
     if (tab === 'part') {
       if (!key) return setData(null);
       const list = key.split('|');
-      Promise.all([weigh(list), api.ask<Record<string, any>>('assembly.mass_properties', {}).catch(() => null)]).then(
-        ([m, a]) => {
-          const whole = a?.groups?.[0]?.mass;
+      setBusy(true);
+      weigh(state, list, exact === key)
+        .then(async (m) => {
+          if (!on) return;
+          setData(m);
           // The engine gives the moments of the whole studio only.
-          const inertia = list.length === state.bodies.length ? whole?.inertia_world_kg_mm2 ?? null : null;
-          if (on) setData({ ...m, inertia });
-        },
-        () => on && setData(null)
-      );
+          if (m.rough || list.length !== state.bodies.length) return;
+          const a = await api.ask<Record<string, any>>('assembly.mass_properties', {}).catch(() => null);
+          if (on) setData({ ...m, inertia: a?.groups?.[0]?.mass?.inertia_world_kg_mm2 ?? null });
+        })
+        .catch(() => on && setData(null))
+        .finally(() => on && setBusy(false));
     } else {
       setFace(null);
       if (flat) readings([flat], state).then((r) => on && setFace(Object.fromEntries(r.map((x) => [x.label, x]))));
@@ -175,7 +220,7 @@ export const MassPanel: React.FC<PanelProps & { onMaterial: (names: string[]) =>
       on = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, tab, flat?.id, state.bodies]);
+  }, [key, tab, flat?.id, state.bodies, exact]);
   const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {});
   const items = picked.map((n) => ({ kind: 'body' as const, id: n, label: n, body: n }));
   return (
@@ -194,7 +239,7 @@ export const MassPanel: React.FC<PanelProps & { onMaterial: (names: string[]) =>
           </div>
           {data ? (
             <div className="ss-reading">
-              <Value label="Mass" text={data.mass >= 1000 ? `${fmt(data.mass / 1000, 4)} kg` : `${fmt(data.mass)} g`} onCopy={copy} />
+              <Value label="Mass" text={data.missing.length ? '–' : data.mass >= 1000 ? `${fmt(data.mass / 1000, 4)} kg` : `${fmt(data.mass)} g`} onCopy={copy} />
               <Value label="Volume" text={show({ value: data.volume, power: 3 }, unit)} onCopy={copy} />
               <Value label="Surface area" text={show({ value: data.area, power: 2 }, unit)} onCopy={copy} />
               {data.center ? (
@@ -221,12 +266,20 @@ export const MassPanel: React.FC<PanelProps & { onMaterial: (names: string[]) =>
                   </table>
                 </>
               ) : null}
+              {data.rough ? (
+                <>
+                  <p className="ss-panel-note">These values are approximate, because a part has more than {MANY_FACES} faces.</p>
+                  <button type="button" className="ss-secondary-btn" disabled={exact === key} onClick={() => setExact(key)}>
+                    {exact === key ? 'Calculating…' : 'Calculate exact values'}
+                  </button>
+                </>
+              ) : null}
               <button type="button" className="ss-secondary-btn" onClick={() => onMaterial(names)}>
                 Assign material…
               </button>
             </div>
           ) : (
-            <p className="ss-panel-note">There is no part to measure yet.</p>
+            <p className="ss-panel-note">{busy ? 'Calculating…' : 'There is no part to measure yet.'}</p>
           )}
         </>
       ) : (

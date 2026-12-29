@@ -3,12 +3,13 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { inFull } from '../src/files.mjs';
 import { readMesh } from '../../web/src/mesh.ts';
 
 const freePort = () => new Promise((done) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
 
 /** Starts a server of its own with empty folders, away from the user's documents. */
-export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-test-')), env = {}, setup = true, port = null } = {}) {
+export async function startServer({ dir = fs.mkdtempSync(path.join(inFull(os.tmpdir()), 'solidshape-test-')), env = {}, setup = true, port = null } = {}) {
   port ??= await freePort();
   const base = `http://127.0.0.1:${port}`;
   const projects = path.join(dir, 'projects');
@@ -21,7 +22,7 @@ export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 
   for (const s of [proc.stdout, proc.stderr]) s.on('data', (d) => (log = (log + d).slice(-400000)));
   for (let i = 0; ; i++) {
     if (await fetch(`${base}/api/health`).then((r) => r.ok, () => false)) break;
-    if (i > 200 || proc.exitCode != null) throw new Error(`The server did not start:\n${log}`);
+    if (i > 600 || proc.exitCode != null) throw new Error(`The server did not start:\n${log}`);
     await new Promise((r) => setTimeout(r, 100));
   }
   /** Everybody who is signed in, by username; `as` says who asks from now on. */
@@ -81,12 +82,14 @@ export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 
     /** What a dialog sends when it is accepted. */
     feature: (command, params, more = {}) => send('POST', '/api/feature/commit', { command, params, name: more.name ?? command, ui: { values: {}, picks: {} }, consumes: [], editing: null, ...more }),
     async stop({ keep = false } = {}) {
-      const gone = new Promise((r) => proc.once('exit', r));
-      if (process.platform === 'win32') spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
-      else proc.kill();
-      await gone;
+      if (proc.exitCode == null && proc.signalCode == null) {
+        const gone = new Promise((r) => proc.once('exit', r));
+        if (process.platform === 'win32') spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+        else proc.kill();
+        await gone;
+      }
       await new Promise((r) => setTimeout(r, 300));
-      if (!keep) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      if (!keep) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     },
   };
 }

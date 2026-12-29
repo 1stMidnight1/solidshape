@@ -60,10 +60,6 @@ export const SketchDialog: React.FC<SketchDialogProps> = ({ name, plane, showCon
         <Icon name="clock" size={17} />
       </span>
     </div>
-    <label className="ss-dlg-row check off" title="SolidCraft always imprints the outline of the face">
-      <input type="checkbox" disabled checked={false} readOnly />
-      <span>Disable imprinting</span>
-    </label>
     <label className="ss-dlg-row check">
       <input type="checkbox" checked={showConstraints} onChange={(e) => onShowConstraints(e.target.checked)} />
       <span>Show constraints</span>
@@ -71,10 +67,6 @@ export const SketchDialog: React.FC<SketchDialogProps> = ({ name, plane, showCon
     <label className="ss-dlg-row check">
       <input type="checkbox" checked={showExpressions} onChange={(e) => onShowExpressions(e.target.checked)} />
       <span>Show expressions</span>
-    </label>
-    <label className="ss-dlg-row check off" title="SolidCraft refuses constraints that conflict, so errors show as they happen">
-      <input type="checkbox" disabled checked readOnly />
-      <span>Show errors</span>
     </label>
   </DialogFrame>
 );

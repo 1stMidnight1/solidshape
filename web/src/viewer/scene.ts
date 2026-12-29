@@ -3,12 +3,12 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import type { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { settings } from '../settings';
-import type { Callout, Frame, PictureItem, SelectionItem, SketchCurve, SketchDetail, Look, Vec3 } from '../types';
+import type { Callout, Frame, PictureItem, SelectionItem, SketchCurve, SketchDetail, Look, Vec2, Vec3 } from '../types';
 import { arrange, lineGeometry, TURN, turnGeometry, type Batch, type Part } from './batch';
 import { RUN, findEdge, findFace, ownerFeature, type BodyModel } from './bodyModel';
 import { definedCurves } from './defined';
 import { CameraRig, VIEWS, toThree } from './rig';
-import { Basis, curvePoints, hiddenPoints, isDrawn, isImprint, ownRegions, regionGeometry, sketchRegions } from './sketchGeom';
+import { Basis, COARSE, curvePoints, dist2, finer, hiddenPoints, isDrawn, isImprint, ownRegions, regionGeometry, sketchRegions } from './sketchGeom';
 
 export interface SceneTheme {
   background: string;
@@ -376,7 +376,8 @@ const chain = (pts: THREE.Vector3[]) => {
 };
 /** Curves in space of a sketch, each with its points. */
 export const wiresOf = (s: { detail: SketchDetail }) => (s.detail.wires || []).map((w) => ({ id: w.id, pts: (w.pts || [w.start, w.end]).map(toThree) }));
-export const curve3 = (c: SketchCurve, basis: Basis) => curvePoints(c).map((p) => basis.to3(p));
+export const curve3 = (c: SketchCurve, basis: Basis, px?: number) => curvePoints(c, px).map((p) => basis.to3(p));
+const radiusOf = (s: SketchDraw) => (s.detail.curves || []).reduce((r, c) => Math.max(r, c.radius ?? (c.major_at && c.center_at ? dist2(c.major_at as Vec2, c.center_at) : 0)), 0);
 
 export function planeCorners(basis: Basis, half: number): THREE.Vector3[] {
   return [basis.to3([-half, half]), basis.to3([half, half]), basis.to3([half, -half]), basis.to3([-half, -half])];
@@ -710,17 +711,29 @@ export class StudioScene {
     }
   }
 
+  /** One pixel in millimetres, rounded down to a power of two: how fine round curves are drawn. */
+  private px = 1;
+  /** Layers with round sketch curves, and how to draw them anew when that no longer does. */
+  private rounds = new Map<string, { px: number; r: number; draw: () => void }>();
+  private round(layer: string, list: SketchDraw[], draw: () => void) {
+    this.px = 2 ** Math.floor(-Math.log2(this.rig.pose.ppm));
+    this.rounds.set(layer, { px: this.px, r: Math.max(0, ...list.map(radiusOf)), draw });
+  }
+
+  private regions = (s: SketchDraw, list = sketchRegions(s.detail)) => list.map((r) => finer(r, s.detail.curves || [], this.px));
+
   setSketches(list: SketchDraw[]) {
     this.clear('sketches');
+    this.round('sketches', list, () => this.setSketches(list));
     for (const s of list) {
-      for (const r of sketchRegions(s.detail)) {
+      for (const r of this.regions(s)) {
         this.add('sketches', flatFill(regionGeometry(r, s.basis, 0), COLORS.ink, 0.13, { order: 3 }));
       }
       const solid: number[] = [];
       const dashed: number[] = [];
       for (const c of s.detail.curves || []) {
         if (!isDrawn(c)) continue;
-        (c.construction ? dashed : solid).push(...chain(curve3(c, s.basis)));
+        (c.construction ? dashed : solid).push(...chain(curve3(c, s.basis, this.px)));
       }
       for (const w of wiresOf(s)) solid.push(...chain(w.pts));
       this.add(
@@ -764,9 +777,10 @@ export class StudioScene {
   setActiveSketch(s: SketchDraw | null, rect: number[]) {
     this.clear('active');
     this.activeId = s?.id;
+    this.round('active', s ? [s] : [], () => this.setActiveSketch(s, rect));
     if (!s) return;
     this.addPlane('active', s.name, s.basis, rect, COLORS.sketchPlane, 0);
-    for (const r of sketchRegions(s.detail)) {
+    for (const r of this.regions(s)) {
       this.add('active', flatFill(regionGeometry(r, s.basis, 0), COLORS.ink, 0.17, { order: 8, through: true }));
     }
     const lines = { free: [] as number[], done: [] as number[], freeDash: [] as number[], doneDash: [] as number[] };
@@ -774,7 +788,7 @@ export class StudioScene {
     for (const c of s.detail.curves || []) {
       if (!isDrawn(c)) continue;
       const k = (defined.has(String(c.id)) ? 'done' : 'free') + (c.construction ? 'Dash' : '');
-      lines[k as keyof typeof lines].push(...chain(curve3(c, s.basis)));
+      lines[k as keyof typeof lines].push(...chain(curve3(c, s.basis, this.px)));
     }
     const o = { order: 9, through: true };
     this.add(
@@ -789,6 +803,7 @@ export class StudioScene {
 
   setMarks(layer: 'marks' | 'hover', marks: Mark[], models: BodyModel[], planes: PlaneDraw[], sketches: SketchDraw[]) {
     this.clear(layer);
+    this.round(layer, marks.length ? sketches : [], () => this.setMarks(layer, marks, models, planes, sketches));
     for (const { item, style, faint } of marks) this.addMark(layer, item, style, models, planes, sketches, faint);
   }
 
@@ -851,8 +866,7 @@ export class StudioScene {
         this.addCurves(layer, s, item.ref ?? '', color, hover);
         return;
       }
-      for (const r of item.kind === 'sketch' ? ownRegions(s.detail) : sketchRegions(s.detail)) {
-        if (item.kind === 'region' && r.key !== item.regionKey) continue;
+      for (const r of this.regions(s, item.kind === 'sketch' ? ownRegions(s.detail) : sketchRegions(s.detail).filter((x) => item.kind !== 'region' || x.key === item.regionKey))) {
         const loops = [r.outer, ...r.holes].flatMap((l) => chain([...l, l[0]].map((p) => s.basis.to3(p))));
         const fill = hover ? 0.12 : faint ? 0.05 : style === 'select' ? 0.6 : 0.25;
         this.add(layer, flatFill(regionGeometry(r, s.basis, 0), color, fill, { order: hover ? 8 : 6.75 }));
@@ -868,7 +882,7 @@ export class StudioScene {
   private addCurves(layer: string, s: SketchDraw, ref: string | null, color: string, hover: boolean) {
     const pos = (s.detail.curves || [])
       .filter((c) => (ref == null ? isDrawn(c) && !c.construction : c.id === ref))
-      .flatMap((c) => chain(curve3(c, s.basis)));
+      .flatMap((c) => chain(curve3(c, s.basis, this.px)));
     for (const w of wiresOf(s)) if (ref == null || w.id === ref) pos.push(...chain(w.pts));
     this.add(layer, fatLines(pos, color, { width: hover ? 2.4 : 2.8, order: 12, through: true }));
   }
@@ -931,6 +945,7 @@ export class StudioScene {
   /** Call every animation frame; draws only when something changed. */
   frame() {
     const rig = this.rig;
+    if (rig.version !== this.seen) for (const l of [...this.rounds.values()]) if (l.px * rig.pose.ppm > 1.001 && l.r * rig.pose.ppm > COARSE) l.draw();
     if (rig.version !== this.seen) {
       this.seen = rig.version;
       this.dirty = true;

@@ -4,10 +4,10 @@ import { session } from '../session';
 import type { AppState } from '../types';
 import { Modal } from './Modal';
 
-const FORMATS: Array<{ id: ExportJob['format']; label: string; mesh?: boolean; bare?: boolean; version?: string; up?: boolean }> = [
-  { id: 'step', label: 'STEP', version: 'AP242' },
-  { id: 'iges', label: 'IGES', version: '5.3' },
-  { id: '3dm', label: 'RHINO', mesh: true, version: '8' },
+const FORMATS: Array<{ id: ExportJob['format']; label: string; mesh?: boolean; bare?: boolean; up?: boolean }> = [
+  { id: 'step', label: 'STEP AP242' },
+  { id: 'iges', label: 'IGES 5.3' },
+  { id: '3dm', label: 'RHINO 8', mesh: true },
   { id: 'glb', label: 'GLB', mesh: true, up: true },
   { id: 'usd', label: 'USD', mesh: true, up: true },
   { id: 'obj', label: 'OBJ', mesh: true, bare: true },
@@ -89,14 +89,6 @@ export const ExportDialog: React.FC<{ state: AppState; parts: string[]; onDone: 
                 {label}
               </option>
             ))}
-          </select>
-        </label>
-      ) : null}
-      {f.version ? (
-        <label>
-          Version
-          <select className="ss-input" disabled title="The version SolidCraft writes">
-            <option>{f.version}</option>
           </select>
         </label>
       ) : null}

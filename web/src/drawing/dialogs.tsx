@@ -12,7 +12,7 @@ interface Shared {
   fail: (e: unknown) => void;
   onClose: () => void;
 }
-type Options = Array<{ id: string; label: string; off?: string }>;
+type Options = Array<{ id: string; label: string }>;
 
 const SIZES = ['a4', 'a3', 'a2', 'a1', 'a0'];
 const PAPER: Record<string, P2> = { a4: [297, 210], a3: [420, 297], a2: [594, 420], a1: [841, 594], a0: [1189, 841] };
@@ -469,7 +469,7 @@ export const FrameDialog: React.FC<Shared & { id?: string; place?: FramePlace }>
           <span key={i}>{c}</span>
         ))}
       </div>
-      <Select label="Type" value={v.characteristic} options={CHARACTERISTICS.map((c) => ({ id: c.id, label: `${c.sign}  ${c.label}`, off: why(c.id) }))} onChange={(characteristic) => set({ characteristic })} />
+      <Select label="Type" value={v.characteristic} options={CHARACTERISTICS.filter((c) => c.id === v.characteristic || !why(c.id)).map((c) => ({ id: c.id, label: `${c.sign}  ${c.label}` }))} onChange={(characteristic) => set({ characteristic })} />
       <Text label="Tolerance (mm)" focus value={v.tolerance} onChange={(tolerance) => set({ tolerance })} onAccept={accept} />
       {can('diameter') ? <Check label="Diameter zone ⌀" on={v.diameter} onChange={(diameter) => set({ diameter })} /> : null}
       {can('material') ? <Select label="Condition" value={v.material} options={CONDITIONS} onChange={(material) => set({ material })} /> : null}

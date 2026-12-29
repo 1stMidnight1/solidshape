@@ -88,11 +88,11 @@ test('saves, opens and exports', async () => {
 
 test('the history brings an earlier state back', async () => {
   const was = volume(await s.state());
-  await new Promise((r) => setTimeout(r, 1500));
+  await new Promise((r) => setTimeout(r, process.env.CI ? 5000 : 1500));
   const before = (await s.get('/api/history')).entries.at(-1).id;
   await s.feature('solid.box', { length: 5, width: 5, height: 5, corner: [200, 0, 0], operation: 'new' }, { name: 'Box' });
   near(volume(await s.state()), was + 125, 1e-6);
-  await new Promise((r) => setTimeout(r, 1500));
+  await new Promise((r) => setTimeout(r, process.env.CI ? 5000 : 1500));
   const back = await s.post('/api/history/restore', { id: before });
   near(volume(back.state), was, 1e-6);
 });

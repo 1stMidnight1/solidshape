@@ -3,7 +3,7 @@ import { corners } from '../mesh';
 import { bodyModel } from '../viewer/bodyModel';
 import { toCad } from '../viewer/rig';
 import { frameNormal, sketchFrame } from '../viewer/sketchGeom';
-import { AXIS, GAP, approx, centroidOf, count, detailOf, direction, planeFrame, type Build, type Ctx, type FeatureDef, type Field, type Option, type Step, type Values } from './common';
+import { AXIS, approx, centroidOf, count, detailOf, direction, planeFrame, type Build, type Ctx, type FeatureDef, type Field, type Option, type Step, type Values } from './common';
 import { across, add, bodyOf, cross, dot, isSurface, size, sub, unit, reachOf } from './shape';
 import { at, bezier, circleOf, classify, drawn, endOf, far, inOrder, lengthOf, part, smooth, tracesOf, type Trace } from './trace';
 
@@ -12,7 +12,6 @@ import { at, bezier, circleOf, classify, drawn, endOf, far, inOrder, lengthOf, p
 const CURVES: Accept = { kinds: ['edge', 'sketchCurve'] };
 const WAY: Accept = { kinds: ['edge', 'sketchCurve', 'face', 'plane'], straight: true };
 const POINTS: Accept = { kinds: ['vertex', 'sketchPoint', 'origin'] };
-const APPROXIMATE: Field = { t: 'check', key: 'approx', label: 'Approximate', off: 'SolidCraft fits curves by itself' };
 
 const curve = (steps: Step[], consumes: number[] = []): Build => ({ command: 'sketch.create3d', params: {}, steps, op: 'new', consumes });
 const spline = (points: Vec3[]): Step => ({ command: 'sketch.spline3d', params: { points } });
@@ -321,7 +320,6 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       ...(v.input !== 'pitch' ? [{ t: 'num', key: 'turns', label: 'Revolutions', unit: '' } as Field] : []),
       ...(v.input !== 'turns' ? [{ t: 'num', key: 'pitch', label: 'Helical pitch', unit: 'mm' } as Field] : []),
       { t: 'select', key: 'way', options: [{ id: 'cw', label: 'Clockwise' }, { id: 'ccw', label: 'Counterclockwise' }] },
-      { t: 'check', key: 'profiles', label: 'Show start and end profiles', off: GAP },
     ],
     build: helix,
   },
@@ -341,14 +339,11 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
               : [
                   { t: 'box', key: 'd0', label: 'Start direction', accept: WAY, max: 1, optional: true, flip: 'flip0' },
                   { t: 'num', key: 'm0', label: 'Start magnitude', unit: '' },
-                  { t: 'check', key: 'k0', label: 'Match curvature at start', off: GAP },
                   { t: 'box', key: 'd1', label: 'End direction', accept: WAY, max: 1, optional: true, flip: 'flip1' },
                   { t: 'num', key: 'm1', label: 'End magnitude', unit: '' },
-                  { t: 'check', key: 'k1', label: 'Match curvature at end', off: GAP },
                 ]),
           ] as Field[])
         : [{ t: 'box', key: 'edges', label: 'Edges', accept: CURVES, whole: true } as Field]),
-      APPROXIMATE,
     ],
     build: (v, s, c) => {
       if (v.type === 'edges') {
@@ -387,11 +382,9 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
           ] as Field[])
         : ([
             { t: 'box', key: 'edges', label: 'Edges', accept: { kinds: ['sketchCurve'], flat: true }, whole: true },
-            { t: 'select', key: 'way', options: [{ id: 'direction', label: 'Direction' }, { id: 'normal', label: 'Normal to target', off: GAP }] },
             { t: 'box', key: 'dir', label: 'Direction', accept: WAY, max: 1, optional: true },
             { t: 'box', key: 'targets', label: 'Targets', accept: { kinds: ['face', 'body'] } },
           ] as Field[])),
-      APPROXIMATE,
     ],
     build: (v, s, c) => {
       if (v.type === 'two') {
@@ -412,13 +405,12 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   bridgingCurve: {
     title: 'Bridging curve',
     icon: 'bridgingCurve',
-    defaults: { cont0: 'g1', cont1: 'g1', flip0: false, flip1: false, method: 'magnitude', m0: '1', m1: '1' },
+    defaults: { cont0: 'g1', cont1: 'g1', flip0: false, flip1: false, m0: '1', m1: '1' },
     fields: () => [
       { t: 'box', key: 'a', label: 'Start', accept: { kinds: ['edge', 'sketchCurve', 'vertex', 'sketchPoint'] }, max: 1, flip: 'flip0' },
       { t: 'select', key: 'cont0', label: 'Start continuity', options: SIDE },
       { t: 'box', key: 'b', label: 'End', accept: { kinds: ['edge', 'sketchCurve', 'vertex', 'sketchPoint'] }, max: 1, flip: 'flip1' },
       { t: 'select', key: 'cont1', label: 'End continuity', options: SIDE },
-      { t: 'select', key: 'method', label: 'Method', options: [{ id: 'magnitude', label: 'Magnitude/bias' }, { id: 'points', label: 'Control points', off: GAP }] },
       { t: 'num', key: 'm0', label: 'Start magnitude', unit: '' },
       { t: 'num', key: 'm1', label: 'End magnitude', unit: '' },
     ],
@@ -459,7 +451,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     title: 'Composite curve',
     icon: 'compositeCurve',
     defaults: {},
-    fields: () => [{ t: 'box', key: 'edges', label: 'Edges', accept: CURVES, whole: true }, APPROXIMATE],
+    fields: () => [{ t: 'box', key: 'edges', label: 'Edges', accept: CURVES, whole: true }],
     build: (_v, s, c) => {
       const list = inOrder((s.edges || []).flatMap((e) => tracesOf(c, e)));
       return list.length ? curve(list.flatMap(drawn), sketchIds(s.edges)) : null;
@@ -473,7 +465,6 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     fields: () => [
       { t: 'box', key: 'a', label: 'Group 1', accept: { kinds: ['face', 'body'] } },
       { t: 'box', key: 'b', label: 'Group 2', accept: { kinds: ['face', 'body'] } },
-      APPROXIMATE,
     ],
     build: (_v, s) => {
       if (!s.a?.length || !s.b?.length) return null;
@@ -614,15 +605,12 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   offsetCurve: {
     title: 'Offset curve',
     icon: 'offsetCurve',
-    defaults: { dist: '25 mm', flip: false, type: 'geodesic', gap: 'linear', mode: 'offset' },
+    defaults: { dist: '25 mm', flip: false, mode: 'offset' },
     fields: () => [
       { t: 'box', key: 'edges', label: 'Edges', accept: CURVES, whole: true },
       { t: 'num', key: 'dist', label: 'Distance', unit: 'mm', flip: 'flip' },
-      { t: 'select', key: 'type', label: 'Offset type', options: [{ id: 'geodesic', label: 'Geodesic' }, { id: 'euclidean', label: 'Euclidean', off: GAP }] },
-      { t: 'select', key: 'gap', label: 'Gap fill', options: [{ id: 'linear', label: 'Linear' }, { id: 'round', label: 'Round', off: GAP }] },
-      { t: 'select', key: 'mode', options: [{ id: 'offset', label: 'Offset' }, { id: 'extend', label: 'Offset and extend', off: GAP }, { id: 'split', label: 'Offset, extend, and split' }] },
+      { t: 'select', key: 'mode', options: [{ id: 'offset', label: 'Offset' }, { id: 'split', label: 'Offset, extend, and split' }] },
       { t: 'box', key: 'targets', label: 'Targets', accept: { kinds: ['face'] }, max: 1 },
-      APPROXIMATE,
     ],
     build: (v, s, c) => {
       const f = s.targets?.[0];
@@ -668,7 +656,6 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     icon: 'routingCurve',
     defaults: { type: 'points', shape: 'spline', closed: false, bend: '0 mm' },
     fields: (v) => [
-      { t: 'tabs', key: 'type', options: [{ id: 'points', label: 'Points' }, { id: 'segments', label: 'Segments', off: GAP }] },
       { t: 'select', key: 'shape', options: [{ id: 'spline', label: 'Interpolated spline' }, { id: 'line', label: 'Polyline' }] },
       { t: 'box', key: 'points', label: 'Vertices', accept: POINTS },
       { t: 'check', key: 'closed', label: 'Closed' },
@@ -731,7 +718,6 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
           { t: 'num', key: 'angle', label: 'Rotation angle', unit: 'deg' },
         ],
       },
-      { t: 'check', key: 'owner', label: 'Owner entity', off: 'Mate connectors belong to the Part Studio here' },
     ],
     build: (v, s, c) => {
       const f = s.on?.[0] && frameOn(c, s.on[0]);

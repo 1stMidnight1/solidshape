@@ -49,14 +49,6 @@ const LeftRailView: React.FC<LeftRailProps> = ({
       <button
         type="button"
         className="ss-rail-btn"
-        disabled
-        title="Comments (not available in SolidCraft)"
-      >
-        <Icon name="comment" size={16} />
-      </button>
-      <button
-        type="button"
-        className="ss-rail-btn"
         title={tipOf('Documents', 'openFile')}
         onClick={onDocuments}
       >

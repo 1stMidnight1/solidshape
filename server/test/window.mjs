@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import WebSocket from '../node_modules/ws/wrapper.mjs';
 
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** The computers of GitHub can be many times slower. */
+const patience = process.env.CI ? 6 : 1;
 export const until = async (what, ms = 8000) => {
+  ms *= patience;
   for (const t0 = Date.now(); Date.now() - t0 < ms; await wait(30)) {
     const v = await what();
     if (v) return v;

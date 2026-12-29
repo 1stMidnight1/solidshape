@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { readFile } from './files.mjs';
 import { writeWhole } from './scfile.mjs';
 
 const DAY = 24 * 3600e3;
@@ -20,7 +21,7 @@ const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const fail = (status, text) => Object.assign(new Error(text), { status });
 const read = (file) => {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    return JSON.parse(readFile(file, 'utf8'));
   } catch (e) {
     // Accounts that cannot be read must not look like a host without any, where everybody could make themselves its owner.
     if (e.code !== 'ENOENT') throw e;

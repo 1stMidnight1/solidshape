@@ -7,6 +7,7 @@ import { valueOf, type PatternView, type SketchTools } from './SketchTools';
 import type { ShiftGrip } from './shift';
 import { Icon, GLYPHS, glyphPath } from '../icons';
 import { sharpCorners } from './modify';
+import { dimTexts } from './spread';
 import { bare, Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isDriven, isPulled, linePair, middleAt, shownDims, type DimShape } from './sketchGeom';
 import { planeCorners, type PlaneDraw } from './scene';
 
@@ -228,6 +229,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   const dimRefs = new Set(sketch.tally && !sketch.shift ? [] : sketch.picks.flatMap((p) => (p.corner ? [p.corner.pair.a, p.corner.pair.b] : [p.ref])));
 
   const dims = shownDims(detail);
+  const texts = dimTexts(detail, px);
   const defined = new Map<string, boolean>();
   for (const c of detail.curves || []) for (const e of ['start', 'end', 'center']) if (c[e]) defined.set(String(c[e]), Boolean(c.fully_constrained));
   const real = new Set(
@@ -371,12 +373,12 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
 
       {measured.map((ref) => {
         const c = ref.endsWith('.center') ? sketch.curve(ref.slice(0, -7)) : undefined;
-        return c ? <path key={ref} className="ss-ov-lit owner" d={pathOf(curvePoints(c).map(p2))} /> : null;
+        return c ? <path key={ref} className="ss-ov-lit owner" d={pathOf(curvePoints(c, px).map(p2))} /> : null;
       })}
       {lit.map((ref) => {
         const cls = (dimRefs.has(ref) && !measured.includes(ref)) || ref === sketch.extending?.ref ? 'sel' : 'hot';
         const c = sketch.curve(ref);
-        if (c) return <path key={ref + cls} className={`ss-ov-lit ${cls} ${['offset', 'slot', 'patternLinear', 'patternCircular', 'transform'].includes(sketch.tool) && cls === 'sel' ? 'thick' : ''}`} d={pathOf(curvePoints(c).map(p2))} />;
+        if (c) return <path key={ref + cls} className={`ss-ov-lit ${cls} ${['offset', 'slot', 'patternLinear', 'patternCircular', 'transform'].includes(sketch.tool) && cls === 'sel' ? 'thick' : ''}`} d={pathOf(curvePoints(c, px).map(p2))} />;
         const at = sketch.pointAt(ref);
         if (!at) return null;
         const s = p2(at);
@@ -389,7 +391,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         const id = String(k.id);
         const shape = dimShape(detail, k);
         if (!shape || (box?.mode === 'edit' && box.id === id)) return null;
-        const text = sketch.textDrag?.id === id ? sketch.textDrag.at : dimTextAt(detail, k, shape, px);
+        const text = sketch.textDrag?.id === id ? sketch.textDrag.at : texts.get(id) ?? dimTextAt(detail, k, shape, px);
         return (
           <Dimension
             key={id}
@@ -469,7 +471,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         const s = p2(at);
         return (
           <g key={`loose${i}`} className={`ss-ov-loose ${i === loose.at ? 'on' : ''}`}>
-            {c ? <path d={pathOf(curvePoints(c).map(p2))} /> : null}
+            {c ? <path d={pathOf(curvePoints(c, px).map(p2))} /> : null}
             <circle cx={s.x} cy={s.y} r={i === loose.at ? 8 : 5} />
           </g>
         );
@@ -478,7 +480,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
       {patternNotes(detail, px).map(({ pattern, labels, axes }) => (
         <g key={pattern.id}>
           {axes.map((c, i) => (
-            <path key={i} className="ss-ov-axis" d={pathOf(curvePoints(c).map(p2))} />
+            <path key={i} className="ss-ov-axis" d={pathOf(curvePoints(c, px).map(p2))} />
           ))}
           {labels.map((l) =>
             sketch.tally?.id === l.id ? null : (
@@ -498,7 +500,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
       ))}
       {pattern ? <PatternLayer view={pattern} sketch={sketch} px={px} basis={basis} rig={rig} p2={p2} grab={(grip) => dragOver((at, done) => sketch.dragPattern(grip, at, done))} /> : null}
 
-      {shift ? <ShiftLayer view={shift} sketch={sketch} p2={p2} grab={(grip) => (e) => {
+      {shift ? <ShiftLayer px={px} view={shift} sketch={sketch} p2={p2} grab={(grip) => (e) => {
         const r = (e.target as Element).ownerDocument.querySelector('.ss-overlay')!.getBoundingClientRect();
         const from = basis.hit(rig.ray(e.clientX - r.left, e.clientY - r.top).ray);
         if (e.button !== 0 || !from) return;
@@ -507,7 +509,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
       }} /> : null}
 
       {preview?.curves.map((c, i) => {
-        const pts = curvePoints(c).map(p2);
+        const pts = curvePoints(c, px).map(p2);
         return (
           <g key={i}>
             <path className="ss-ov-draft" d={pathOf(pts)} />
@@ -528,10 +530,10 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
       {sketch.trail.length > 1 ? <path className="ss-ov-draft" d={pathOf(sketch.trail.map(p2))} /> : null}
 
       {sketch.laid.flat().map((c, i) => (
-        <path key={`laid${i}`} className={`ss-ov-laid ${c.construction ? 'dash' : ''}`} d={pathOf(curvePoints(c).map(p2))} />
+        <path key={`laid${i}`} className={`ss-ov-laid ${c.construction ? 'dash' : ''}`} d={pathOf(curvePoints(c, px).map(p2))} />
       ))}
       {drafts.map((c, i) => {
-        const pts = curvePoints(c).map(p2);
+        const pts = curvePoints(c, px).map(p2);
         return (
           <g key={i}>
             <path className={`ss-ov-draft ${c.construction ? 'dash' : ''}`} d={pathOf(pts)} />
@@ -596,10 +598,10 @@ const PatternLayer: React.FC<{
         </>
       ) : null}
       {view.axes.map((c, i) => (
-        <path key={i} className="ss-ov-draft long" d={pathOf(curvePoints(c).map(p2))} />
+        <path key={i} className="ss-ov-draft long" d={pathOf(curvePoints(c, px).map(p2))} />
       ))}
       {view.copies.map((c, i) => (
-        <path key={i} className="ss-ov-draft" d={pathOf(curvePoints(c).map(p2))} />
+        <path key={i} className="ss-ov-draft" d={pathOf(curvePoints(c, px).map(p2))} />
       ))}
       {view.dims.map((d) =>
         sketch.tally?.id === `step${d.way}` ? null : (
@@ -636,7 +638,7 @@ const PatternLayer: React.FC<{
   );
 };
 /** The handles of the Transform tool: two arrows, turning, moving freely and scaling. */
-const ShiftLayer: React.FC<{ view: NonNullable<ReturnType<SketchTools['shiftView']>>; sketch: SketchTools; p2: (p: Vec2) => P; grab: (grip: ShiftGrip) => (e: React.PointerEvent) => void }> = ({ view, sketch, p2, grab }) => {
+const ShiftLayer: React.FC<{ px: number; view: NonNullable<ReturnType<SketchTools['shiftView']>>; sketch: SketchTools; p2: (p: Vec2) => P; grab: (grip: ShiftGrip) => (e: React.PointerEvent) => void }> = ({ px, view, sketch, p2, grab }) => {
   const o = p2(view.at);
   const x = p2([view.at[0] + Math.cos(view.angle), view.at[1] + Math.sin(view.angle)]);
   const angle = (Math.atan2(x.y - o.y, x.x - o.x) * 180) / Math.PI;
@@ -651,7 +653,7 @@ const ShiftLayer: React.FC<{ view: NonNullable<ReturnType<SketchTools['shiftView
   return (
     <g>
       {view.curves.map((c, i) => (
-        <path key={i} className="ss-ov-draft" d={pathOf(curvePoints(c).map(p2))} />
+        <path key={i} className="ss-ov-draft" d={pathOf(curvePoints(c, px).map(p2))} />
       ))}
       <g transform={`translate(${o.x} ${o.y}) rotate(${angle})`}>
         {(Object.keys(shapes) as ShiftGrip[]).map((grip) => {
@@ -873,7 +875,7 @@ const SizeBoxes: React.FC<{ sketch: SketchTools; basis: Basis; rig: CameraRig }>
   const box = sketch.box;
   if (!box || box.mode === 'pending') return null;
   const s = rig.project(basis.to3(box.at));
-  return <DimPopup plain={box.mode === 'rho'} key={box.mode + (box.mode === 'edit' ? box.id : '')} x={s.x} y={s.y} value={box.value} sketch={sketch} />;
+  return <DimPopup key={box.mode + (box.mode === 'edit' ? box.id : '')} x={s.x} y={s.y} value={box.value} sketch={sketch} />;
 };
 
 const SizeInput: React.FC<{
@@ -937,7 +939,7 @@ const TallyInput: React.FC<{ x: number; y: number; value: string; onEnd: (text?:
   );
 };
 
-const DimPopup: React.FC<{ x: number; y: number; value: string; sketch: SketchTools; plain?: boolean }> = ({ x, y, value, sketch, plain }) => {
+const DimPopup: React.FC<{ x: number; y: number; value: string; sketch: SketchTools }> = ({ x, y, value, sketch }) => {
   const [text, setText] = useState(value);
   const ref = useRef<HTMLInputElement>(null);
   const [moved, setMoved] = useState({ x: 0, y: 0 });
@@ -960,11 +962,6 @@ const DimPopup: React.FC<{ x: number; y: number; value: string; sketch: SketchTo
         <i />
         <i />
       </span>
-      {plain ? null : (
-        <span className="more" title="Expression options are planned">
-          <Icon name="chevronRight" size={15} />
-        </span>
-      )}
       <input
         ref={ref}
         autoFocus
@@ -976,11 +973,6 @@ const DimPopup: React.FC<{ x: number; y: number; value: string; sketch: SketchTo
           if (e.key === 'Escape') sketch.closeBox();
         }}
       />
-      {plain ? null : (
-        <span className="tol" title="Tolerances are planned">
-          <Icon name="tolerance" size={17} />
-        </span>
-      )}
       <button type="button" className="ok" title="Accept" onClick={() => sketch.acceptBox(text)}>
         <Icon name="check" size={15} />
       </button>

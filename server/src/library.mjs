@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DESIGN, deleteFiles, nameOf, renameFiles, within } from './files.mjs';
+import { DESIGN, deleteFiles, nameOf, readFile, renameFiles, within } from './files.mjs';
 import { readOwn, readZip, writeWhole } from './scfile.mjs';
 
 const DAY = 24 * 3600e3;
@@ -37,7 +37,7 @@ export class Library {
     /** Gives the folders to look in. */
     this.roots = roots;
     try {
-      const was = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      const was = JSON.parse(readFile(this.file, 'utf8'));
       for (const [id, d] of Object.entries(was.docs)) this.docs.set(id, { ...d, there: Boolean(d.path) });
       for (const [id, f] of Object.entries(was.folders)) this.folders.set(id, f);
     } catch (e) {
@@ -187,7 +187,13 @@ export class Library {
       }
     }
     for (const file of fresh) {
-      const own = readOwn(file)?.id;
+      let own;
+      try {
+        own = readOwn(file)?.id;
+      } catch {
+        // It cannot be read now; the next look finds it again.
+        continue;
+      }
       const stat = fs.statSync(file, { throwIfNoEntry: false });
       if (!stat) continue;
       const known = own && this.docs.get(own);

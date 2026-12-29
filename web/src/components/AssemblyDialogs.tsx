@@ -92,7 +92,7 @@ export const Relation: React.FC<Shared & { kind: DialogKind; run: Run }> = ({ ki
   const list = (label: string, value: string, set: (id: string) => void, from: JointItem[]) => (
     <div className="ss-dlg-row select stack">
       <span className="lbl">{label}</span>
-      <Dropdown value={from.some((j) => String(j.id) === value) ? value : ''} options={from.length ? from.map((j) => ({ id: String(j.id), label: j.name })) : [{ id: '', label: 'There is no such joint yet', off: 'Make the joint first' }]} onChange={set} />
+      <Dropdown value={from.some((j) => String(j.id) === value) ? value : ''} options={from.length ? from.map((j) => ({ id: String(j.id), label: j.name })) : [{ id: '', label: 'There is no such joint yet' }]} onChange={set} />
     </div>
   );
   const num = (key: string, label: string, unit = 'mm') => (

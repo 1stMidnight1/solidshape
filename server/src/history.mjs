@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readFile } from './files.mjs';
 import { compact, writeWhole } from './scfile.mjs';
 
 const MINUTE = 60e3;
@@ -14,7 +15,7 @@ const SPACING = [
 ];
 const readJson = (file) => {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    return JSON.parse(readFile(file, 'utf8'));
   } catch {
     return null;
   }
@@ -52,7 +53,7 @@ export class History {
     this.have = new Set();
     try {
       for (const f of fs.readdirSync(this.folder())) if (f.endsWith('.sc')) this.have.add(f.slice(0, -3));
-      for (const line of fs.readFileSync(path.join(this.folder(), 'log.jsonl'), 'utf8').split('\n')) if (line) this.read(line);
+      for (const line of readFile(path.join(this.folder(), 'log.jsonl'), 'utf8').split('\n')) if (line) this.read(line);
     } catch {}
   }
   read(line) {

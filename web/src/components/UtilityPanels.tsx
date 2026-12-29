@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import { api } from '../api';
 import { followAll } from '../features/follow';

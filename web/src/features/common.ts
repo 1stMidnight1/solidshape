@@ -6,7 +6,6 @@ import type {
   AppState,
   BodySnapshot,
   Callout,
-  DialogKind,
   PreviewArrow,
   PreviewOp,
   SelectionItem,
@@ -14,9 +13,7 @@ import type {
   Vec2,
   Vec3,
 } from '../types';
-import * as THREE from 'three';
-import { bodyModel, splitTopLevel } from '../viewer/bodyModel';
-import { throughAll } from '../viewer/pick';
+import { splitTopLevel } from '../viewer/bodyModel';
 import { toCad } from '../viewer/rig';
 import { Basis, DEFAULT_FRAMES, frameNormal, linePair, ownRegions, sketchFrame, sketchRegions } from '../viewer/sketchGeom';
 
@@ -26,20 +23,18 @@ export type Sels = Record<string, SelectionItem[]>;
 export interface Option {
   id: string;
   label: string;
-  /** Why it cannot be used; grays it out. */
-  off?: string;
 }
 export type Field =
   | { t: 'tabs'; key: string; options: Option[]; tight?: boolean }
-  | { t: 'box'; key: string; label: string; accept: Accept; max?: number; optional?: boolean; clock?: boolean; flip?: string; whole?: boolean; off?: string; /** Items as expandable rows in an order that can be changed; the caption of what is inside one. */ list?: string }
+  | { t: 'box'; key: string; label: string; accept: Accept; max?: number; optional?: boolean; clock?: boolean; flip?: string; whole?: boolean; /** Items as expandable rows in an order that can be changed; the caption of what is inside one. */ list?: string }
   | { t: 'select'; key: string; options: Option[]; label?: string; flip?: string; /** Caption above a full-width list. */ stack?: boolean; /** Caption right-aligned next to a fixed-width list. */ right?: boolean; /** A drawing instead of a caption. */ icon?: string }
-  | { t: 'num'; key: string; label: string; unit?: 'mm' | 'deg' | ''; flip?: string; turn?: boolean; plusMinus?: boolean; /** A drawing instead of the caption, which becomes its tooltip. */ icon?: string; off?: string; /** Shown until something is typed. */ preset?: string }
+  | { t: 'num'; key: string; label: string; unit?: 'mm' | 'deg' | ''; flip?: string; turn?: boolean; /** A drawing instead of the caption, which becomes its tooltip. */ icon?: string; /** Shown until something is typed. */ preset?: string }
   /** Two buttons for how one mate connector sits on another: turned over, and turned round by quarters. */
   | { t: 'facing'; key: string; quarter: string }
-  | { t: 'text'; key: string; label: string; hint?: string; off?: string }
+  | { t: 'text'; key: string; label: string; hint?: string }
   | { t: 'file'; key: string; label: string; types: string }
   | { t: 'group'; key: string; label: string; kids: Field[] }
-  | { t: 'check'; key: string; label: string; off?: string; kids?: Field[]; expand?: boolean };
+  | { t: 'check'; key: string; label: string; kids?: Field[]; expand?: boolean };
 
 export interface Ctx {
   state: AppState;
@@ -227,31 +222,25 @@ export function adaptOp(v: Values, s: Sels, c: Ctx, touched: Set<string>): Value
 
 /* ---------------------------------------------------------------- field pieces */
 
-export const GAP = 'Not available in SolidCraft';
-export const LOFT_MAGNITUDE = 'SolidCraft has one fixed magnitude for solid lofts';
-const NOT_HERE = 'Not possible in SolidCraft';
 export const LOFT_ENDS: Option[] = [
   { id: 'none', label: 'None' },
   { id: 'normal', label: 'Normal to profile' },
-  { id: 'tangent', label: 'Tangent to profile', off: NOT_HERE },
   { id: 'matchTangent', label: 'Match tangent' },
   { id: 'matchCurvature', label: 'Match curvature' },
-  { id: 'normalDir', label: 'Normal direction', off: NOT_HERE },
-  { id: 'tangentDir', label: 'Tangent direction', off: NOT_HERE },
   { id: 'angle', label: 'At an angle' },
 ];
 /** "Show isocurves", with how many each way. */
 export const isoField = (label = 'Show isocurves'): Field => ({ t: 'check', key: 'iso', label, kids: [{ t: 'num', key: 'isoN', label: 'Count', unit: '' }] });
 export const isoOf = (v: Values): { iso?: number } => (v.iso ? { iso: Math.min(100, count(v.isoN)) } : {});
-export const bodyTabs = (...off: string[]): Field => ({
+export const BODY_TABS: Field = {
   t: 'tabs',
   key: 'body',
   options: [
     { id: 'solid', label: 'Solid' },
-    { id: 'surface', label: 'Surface', off: off.includes('surface') ? GAP : undefined },
-    { id: 'thin', label: 'Thin', off: off.includes('thin') ? GAP : undefined },
+    { id: 'surface', label: 'Surface' },
+    { id: 'thin', label: 'Thin' },
   ],
-});
+};
 export const OP_TABS: Field = {
   t: 'tabs',
   key: 'op',
@@ -263,6 +252,7 @@ export const OP_TABS: Field = {
     { id: 'intersect', label: 'Intersect' },
   ],
 };
+export const NEW_ADD: Field = { t: 'tabs', key: 'op', tight: true, options: [{ id: 'new', label: 'New' }, { id: 'add', label: 'Add' }] };
 export const PROFILES: Accept = { kinds: ['region', 'face'], planar: true };
 export const PLANAR: Accept = { kinds: ['plane', 'face'], planar: true };
 export const AXIS: Accept = { kinds: ['edge', 'sketchCurve', 'face'], axial: true };
@@ -294,7 +284,7 @@ export const patternFields = (what: string): Field[] => [
 ];
 export const seedBox = (v: Values, verb: string): Field[] =>
   v.type === 'part'
-    ? [OP_TABS, { t: 'box', key: 'seeds', label: `Entities to ${verb}`, accept: { kinds: ['body'] } }]
+    ? [NEW_ADD, { t: 'box', key: 'seeds', label: `Entities to ${verb}`, accept: { kinds: ['body'] } }]
     : v.type === 'feature'
     ? [{ t: 'box', key: 'features', label: `Features to ${verb}`, accept: { kinds: ['feature'] } }]
     : [{ t: 'box', key: 'faces', label: `Faces to ${verb}`, accept: { kinds: ['face'] } }];

@@ -29,7 +29,7 @@ export interface Settings extends ThemeChoice, Look {
   layout: string;
   layouts: Layout[];
 
-  /** Without this the features below are off, whatever they say. */
+  /** Without this the features below are not offered, whatever they say. Designs that have them stay as they are. */
   experimental: boolean;
   fillPattern: boolean;
   advancedThreads: boolean;

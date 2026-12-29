@@ -1,7 +1,7 @@
 import type { Accept, BodySnapshot, DialogKind, SelectionItem, Vec3 } from '../types';
 import { corners } from '../mesh';
 import {
-  GAP,
+  NEW_ADD,
   OP_TABS,
   approx,
   bodyNames,
@@ -32,7 +32,7 @@ import {
   type Step,
   type Values,
 } from './common';
-import { bodyOf, closes, dot, edgesOf, facesBeside, insidePoint, isSurface, pointBeside, reachOf, rimOf, roundFace, size, sub } from './shape';
+import { across, add, bodyOf, closes, cross, dot, edgesOf, facesBeside, insidePoint, isSurface, pointBeside, reachOf, rimOf, roundFace, size, sub, unit, wallOf } from './shape';
 import { frameNormal, isDrawn } from '../viewer/sketchGeom';
 import { inOrder, tracesOf } from './trace';
 
@@ -42,9 +42,6 @@ export const CURVES: Accept = { kinds: ['edge', 'sketchCurve'] };
 export const WAY: Accept = { kinds: ['edge', 'sketchCurve', 'face', 'plane'], straight: true };
 const BODIES: Accept = { kinds: ['body'] };
 const FACES: Accept = { kinds: ['face'] };
-const NEW_ADD: Field = { t: 'tabs', key: 'op', tight: true, options: [{ id: 'new', label: 'New' }, { id: 'add', label: 'Add' }] };
-const NO_TRIMS = 'SolidCraft trims both walls back to the blend, or neither';
-const CORNERS_ONLY = 'SolidCraft works this out by itself';
 
 export const nextSurface = (c: Ctx, skip = 0) => {
   const used = new Set(c.bodies.map((b) => b.name));
@@ -96,19 +93,19 @@ export function surface(v: Values, s: Sels, c: Ctx, command: string, params: Rec
 
 /* ---------------------------------------------------------------- threads */
 
-const inch = (t: string) => t.split(' ').reduce((n, p) => n + (p.includes('/') ? Number(p.split('/')[0]) / Number(p.split('/')[1]) : Number(p)), 0);
+export const inch = (t: string) => t.split(' ').reduce((n, p) => n + (p.includes('/') ? Number(p.split('/')[0]) / Number(p.split('/')[1]) : Number(p)), 0);
 /** Threads per inch, coarse then fine. */
-const UNIFIED: Record<string, number[]> = {
+export const UNIFIED: Record<string, number[]> = {
   '#2': [56, 64], '#4': [40, 48], '#5': [40, 44], '#6': [32, 40], '#8': [32, 36], '#10': [24, 32], '#12': [24, 28],
   '1/4': [20, 28], '5/16': [18, 24], '3/8': [16, 24], '7/16': [14, 20], '1/2': [13, 20], '9/16': [12, 18], '5/8': [11, 18], '3/4': [10, 16], '7/8': [9, 14], '1': [8, 12],
   '1 1/8': [7, 12], '1 1/4': [7, 12], '1 3/8': [6, 12], '1 1/2': [6, 12],
 };
-const ISO: Record<string, number[]> = {
+export const ISO: Record<string, number[]> = {
   'M1.6': [0.35], M2: [0.4], 'M2.5': [0.45], M3: [0.5, 0.35], M4: [0.7, 0.5], M5: [0.8, 0.5], M6: [1, 0.75], M8: [1.25, 1, 0.75], M10: [1.5, 1.25, 1], M12: [1.75, 1.5, 1.25], M14: [2, 1.5],
   M16: [2, 1.5], M18: [2.5, 2, 1.5], M20: [2.5, 2, 1.5], M22: [2.5, 2, 1.5], M24: [3, 2, 1.5], M27: [3, 2], M30: [3.5, 2], M33: [3.5, 2], M36: [4, 3], M39: [4, 3], M42: [4.5, 3], M45: [4.5, 3], M48: [5, 3],
   M52: [5, 4], M56: [5.5, 4], M60: [5.5, 4], M64: [6, 4],
 };
-const major = (id: string) => (id[0] === 'M' ? Number(id.slice(1)) : id[0] === '#' ? (0.06 + 0.013 * Number(id.slice(1))) * 25.4 : inch(id) * 25.4);
+export const major = (id: string) => (id[0] === 'M' ? Number(id.slice(1)) : id[0] === '#' ? (0.06 + 0.013 * Number(id.slice(1))) * 25.4 : inch(id) * 25.4);
 const sizesFor = (v: Values) => (v.standard === 'iso' ? ISO : UNIFIED);
 const pitchLabel = (v: Values, p: number) => (v.standard === 'iso' ? `${p} mm` : `${p} tpi`);
 /** Standard sizes follow the shaft. */
@@ -125,6 +122,45 @@ function threadFit(v: Values, s: Sels, c: Ctx, touched: Set<string>): Values {
   const pitches = table[out.size ?? now.size];
   if (!pitches.map(String).includes(String(v.pitch))) out = { ...out, pitch: String(pitches[0]) };
   return out;
+}
+
+const designationOf = (v: Values) => (v.standard === 'iso' ? `${v.size}x${v.pitch}` : `${String(v.size).replace(' ', '-')}-${v.pitch} ${UNIFIED[v.size]?.[0] === Number(v.pitch) ? 'UNC' : 'UNF'}`);
+/** What an undercut measures until something else is typed: 0.015 in less than the thread's inner diameter, and two turns long. */
+function undercut(v: Values) {
+  const p = v.standard === 'iso' ? Number(v.pitch) : 25.4 / Number(v.pitch);
+  const text = (mm: number) => (v.standard === 'iso' ? `${Number(mm.toFixed(2))} mm` : `${Number((mm / 25.4).toFixed(3))} in`);
+  return { dia: text(major(String(v.size)) - 1.226869 * p - 0.381), length: text(2 * p) };
+}
+/** The thread stops at a groove, which takes the end of its length. */
+function withUndercut(v: Values, list: SelectionItem[], c: Ctx): Build | string {
+  const auto = undercut(v);
+  const [dia, wide] = [approx(v.underDia ?? auto.dia, c), approx(v.underLen ?? auto.length, c)];
+  const steps: Step[] = [];
+  for (const x of list) {
+    const w = wallOf(c, x);
+    if (!w || w.inside) return 'An undercut needs the outside of a cylinder.';
+    if (!(dia > 0 && dia < 2 * w.r)) return 'The undercut must be thinner than the shaft.';
+    const near = x.point ?? w.ends[0];
+    const [from, to] = size(sub(near, w.ends[0])) <= size(sub(near, w.ends[1])) ? w.ends : [w.ends[1], w.ends[0]];
+    const whole = size(sub(to, from));
+    const length = v.end === 'blind' ? Math.min(approx(v.length, c), whole) : whole;
+    if (!(wide > 0 && wide < length)) return 'The undercut must be shorter than the thread.';
+    const way = unit(sub(to, from));
+    const side = across(way);
+    const at = steps.filter((k) => k.draw).length;
+    steps.push(
+      { command: 'sketch.create', params: { plane: { origin: add(from, way, length - wide), x_dir: side, y_dir: cross(way, side) } }, draw: [w.r * 1.5, dia / 2].map((radius) => ({ command: 'sketch.circle.center', params: { center: [0, 0], radius } })) },
+      { command: 'solid.extrude', params: { sketch: `@${at}`, distance: wide, operation: 'cut', targets: [x.body] } },
+      {
+        command: 'solid.thread',
+        params: {
+          faces: [{ body: x.body, point: add(add(from, way, (length - wide) / 2), side, w.r) }], from, designation: designationOf(v), extent: 'full', modeled: v.cut,
+          ...(v.chamfer ? { tip: 'start', chamfer_angle: v.chAngle, chamfer_depth: v.chWidth } : {}),
+        },
+      }
+    );
+  }
+  return { before: steps.slice(0, -1), ...steps[steps.length - 1], op: 'modify', consumes: [] };
 }
 
 /* ---------------------------------------------------------------- features */
@@ -200,20 +236,18 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
   faceBlend: {
     title: 'Face blend',
     icon: 'faceBlend',
-    defaults: { section: 'rolling', measure: 'radius', radius: '5 mm', asym: false, radius2: '5 mm', flip: false, control: 'circular', trim: 'walls', isoN: '10' },
+    defaults: { measure: 'radius', radius: '5 mm', asym: false, radius2: '5 mm', flip: false, control: 'circular', trim: 'walls', isoN: '10' },
     fields: () => [
       { t: 'box', key: 'side1', label: 'Side 1', accept: FACES, max: 1 },
       { t: 'box', key: 'side2', label: 'Side 2', accept: FACES, max: 1 },
-      { t: 'check', key: 'propagation', label: 'Propagation', off: 'SolidCraft blends the two picked faces only' },
-      { t: 'select', key: 'section', label: 'Cross section', options: [{ id: 'rolling', label: 'Rolling ball' }, { id: 'swept', label: 'Swept profile', off: 'SolidCraft rolls a ball along the faces' }] },
       { t: 'select', key: 'measure', label: 'Measurement', options: [{ id: 'radius', label: 'Radius' }, { id: 'width', label: 'Width' }] },
       { t: 'num', key: 'radius', label: 'Radius', unit: 'mm' },
       { t: 'check', key: 'asym', label: 'Asymmetric', kids: [{ t: 'num', key: 'radius2', label: 'Second radius', unit: 'mm', flip: 'flip' }] },
       {
         t: 'select', key: 'control', label: 'Control',
-        options: [{ id: 'circular', label: 'Circular' }, { id: 'conic', label: 'Conic', off: 'SolidCraft rounds are circular or curvature-continuous' }, { id: 'curvature', label: 'Curvature' }, { id: 'chamfer', label: 'Chamfer' }],
+        options: [{ id: 'circular', label: 'Circular' }, { id: 'curvature', label: 'Curvature' }, { id: 'chamfer', label: 'Chamfer' }],
       },
-      { t: 'select', key: 'trim', label: 'Trim type', options: [{ id: 'walls', label: 'Walls' }, { id: 'short', label: 'Short', off: NO_TRIMS }, { id: 'long', label: 'Long', off: NO_TRIMS }, { id: 'none', label: 'No trim' }] },
+      { t: 'select', key: 'trim', label: 'Trim type', options: [{ id: 'walls', label: 'Walls' }, { id: 'none', label: 'No trim' }] },
       { t: 'check', key: 'detach', label: 'Detached' },
       isoField(),
     ],
@@ -256,21 +290,19 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
   bodyDraft: {
     title: 'Body draft',
     icon: 'bodyDraft',
-    defaults: { scope: 'parts', angle: '3 deg', flip: false, both: true, corner: 'extend', keep: true },
+    defaults: { scope: 'parts', angle: '3 deg', flip: false, both: true, keep: true },
     fields: (v) => [
-      { t: 'select', key: 'scope', label: 'Draft scope', options: [{ id: 'parts', label: 'Parts to draft' }, { id: 'faces', label: 'Faces to draft' }, { id: 'edges', label: 'Edges to hold', off: 'SolidCraft holds the outline at the parting entity' }] },
+      { t: 'select', key: 'scope', label: 'Draft scope', options: [{ id: 'parts', label: 'Parts to draft' }, { id: 'faces', label: 'Faces to draft' }] },
       ...((v.scope === 'faces'
         ? [{ t: 'box', key: 'only', label: 'Faces', accept: FACES }]
         : [
             { t: 'box', key: 'seeds', label: 'Parts', accept: BODIES, max: 1 },
             { t: 'box', key: 'skip', label: 'Faces to exclude', accept: FACES, optional: true },
           ]) as Field[]),
-      { t: 'check', key: 'self', label: 'Draft on self', off: 'SolidCraft always drafts away from the parting entity' },
       { t: 'box', key: 'pull', label: 'Pull direction', accept: WAY, max: 1, optional: true },
       { t: 'box', key: 'parting', label: 'Parting entity', accept: { kinds: ['plane', 'face'], planar: true }, max: 1 },
       { t: 'num', key: 'angle', label: 'Angle', unit: 'deg' },
       { t: 'check', key: 'both', label: 'Symmetric' },
-      { t: 'select', key: 'corner', label: 'Corner type', options: [{ id: 'extend', label: 'Extend' }, { id: 'plane', label: 'Plane', off: CORNERS_ONLY }] },
       { t: 'check', key: 'keep', label: 'Keep material' },
     ],
     build: (v, s, c) => {
@@ -312,7 +344,10 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
           t: 'check', key: 'chamfer', label: 'Add chamfer',
           kids: [{ t: 'num', key: 'chWidth', label: 'Chamfer width', unit: 'mm' }, { t: 'num', key: 'chAngle', label: 'Chamfer angle', unit: 'deg' }],
         },
-        { t: 'check', key: 'undercut', label: 'Add undercut', off: GAP },
+        {
+          t: 'check', key: 'under', label: 'Add undercut',
+          kids: [{ t: 'num', key: 'underDia', label: 'Diameter', unit: 'mm', preset: undercut(v).dia }, { t: 'num', key: 'underLen', label: 'Length', unit: 'mm', preset: undercut(v).length }],
+        },
         { t: 'check', key: 'cut', label: 'Cut the thread into the part' },
       ];
     },
@@ -320,12 +355,13 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       const list = s.edges || [];
       const faces = list.map((x) => ({ x, f: roundFace(c, x) }));
       if (!faces.length || faces.some(({ f }) => !f?.cylinder)) return faces.length ? 'Pick round edges at the end of a cylinder.' : null;
+      if (v.under) return withUndercut(v, list, c);
       const first = faces[0];
       return {
         command: 'solid.thread',
         params: {
           faces: faces.map(({ x, f }) => ({ body: x.body, point: f!.point ?? f!.centroid })),
-          designation: v.standard === 'iso' ? `${v.size}x${v.pitch}` : `${String(v.size).replace(' ', '-')}-${v.pitch} ${UNIFIED[v.size]?.[0] === Number(v.pitch) ? 'UNC' : 'UNF'}`,
+          designation: designationOf(v),
           ...(first.x.kind === 'edge' ? { from: first.x.point } : {}),
           ...(v.end === 'blind' ? { extent: 'length', length: v.length } : { extent: 'full' }),
           ...(v.chamfer ? { tip: 'start', chamfer_angle: v.chAngle, chamfer_depth: v.chWidth } : {}),
@@ -342,13 +378,13 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
     icon: 'patternCurve',
     defaults: { type: 'part', op: 'new', spacing: 'equal', dist: '25 mm', n: '2', flip: false, orient: 'path' },
     fields: (v) => [
-      ...patternFields('pattern').map((f) => (f.t === 'select' ? { ...f, options: f.options.map((o) => (o.id === 'face' ? { ...o, off: GAP } : o)) } : f)),
+      ...patternFields('pattern').map((f) => (f.t === 'select' ? { ...f, options: f.options.filter((o) => o.id !== 'face') } : f)),
       ...seedBox(v, 'pattern'),
       { t: 'box', key: 'path', label: 'Path to pattern along', accept: CURVES, whole: true },
       { t: 'select', key: 'spacing', options: [{ id: 'equal', label: 'Equal spacing' }, { id: 'distance', label: 'Distance' }] },
       ...(v.spacing === 'distance' ? [{ t: 'num', key: 'dist', label: 'Distance', unit: 'mm' } as Field] : []),
       { t: 'num', key: 'n', label: 'Instance count', unit: '', flip: 'flip' },
-      { t: 'select', key: 'orient', label: 'Orientation', options: [{ id: 'path', label: 'Tangent to curve' }, { id: 'face', label: 'Normal to face', off: GAP }, { id: 'identical', label: 'Locked' }] },
+      { t: 'select', key: 'orient', label: 'Orientation', options: [{ id: 'path', label: 'Tangent to curve' }, { id: 'identical', label: 'Locked' }] },
       skipField(v),
     ],
     build: (v, s, c) => {
@@ -370,14 +406,12 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
   wrap: {
     title: 'Wrap',
     icon: 'wrap',
-    defaults: { body: 'solid', op: 'add', thick: '2.5 mm', dx: '0 mm', dy: '0 mm', turn: '0 deg', anchor: false },
+    defaults: { op: 'add', thick: '2.5 mm', dx: '0 mm', dy: '0 mm', turn: '0 deg', anchor: false },
     fields: () => [
-      { t: 'tabs', key: 'body', options: [{ id: 'solid', label: 'Solid' }, { id: 'surface', label: 'Surface', off: GAP }, { id: 'split', label: 'Split', off: GAP }] },
       { t: 'tabs', key: 'op', tight: true, options: [{ id: 'new', label: 'New' }, { id: 'add', label: 'Add' }, { id: 'remove', label: 'Remove' }, { id: 'intersect', label: 'Intersect' }] },
       { t: 'box', key: 'profiles', label: 'Tools', accept: { kinds: ['region'] }, whole: true },
       { t: 'box', key: 'target', label: 'Target', accept: FACES, max: 1 },
       { t: 'num', key: 'thick', label: 'Thickness', unit: 'mm' },
-      { t: 'check', key: 'trim', label: 'Trim to target', off: 'SolidCraft wraps only what lies on the target' },
       {
         t: 'check', key: 'anchor', label: 'Specify anchor points',
         kids: [{ t: 'num', key: 'dx', label: 'Shift across', unit: 'mm' }, { t: 'num', key: 'dy', label: 'Shift up', unit: 'mm' }, { t: 'num', key: 'turn', label: 'Angle', unit: 'deg' }],
@@ -413,11 +447,11 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
   modifyFillet: {
     title: 'Modify fillet',
     icon: 'modifyFillet',
-    defaults: { type: 'radius', radius: '5 mm', refillet: true },
+    defaults: { type: 'radius', radius: '5 mm' },
     fields: (v) => [
       { t: 'box', key: 'faces', label: 'Fillet faces to modify', accept: FACES },
       { t: 'select', key: 'type', options: [{ id: 'radius', label: 'Change radius' }, { id: 'remove', label: 'Remove fillet' }] },
-      ...(v.type === 'radius' ? [{ t: 'num', key: 'radius', label: 'Radius', unit: 'mm' } as Field, { t: 'check', key: 'refillet', label: 'Reapply fillet', off: CORNERS_ONLY } as Field] : []),
+      ...(v.type === 'radius' ? [{ t: 'num', key: 'radius', label: 'Radius', unit: 'mm' } as Field] : []),
     ],
     build: (v, s, c) => {
       const list = s.faces || [];
@@ -440,7 +474,6 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
     fields: () => [
       { t: 'box', key: 'faces', label: 'Faces to replace', accept: { kinds: ['face'], planar: true } },
       { t: 'box', key: 'with', label: 'Faces to replace with', accept: { kinds: ['face', 'plane'], planar: true }, max: 1 },
-      { t: 'check', key: 'align', label: 'Flip alignment', off: CORNERS_ONLY },
       { t: 'num', key: 'offset', label: 'Offset distance', unit: 'mm', flip: 'flip' },
     ],
     build: (v, s, c) => {
@@ -608,10 +641,8 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       ...(v.type === 'direction' ? [] : [{ t: 'num', key: 'angle', label: 'Angle', unit: 'deg' } as Field]),
       { t: 'num', key: 'dist', label: 'Distance', unit: 'mm', flip: 'flip' },
       { t: 'box', key: 'faces', label: 'Reference faces', accept: FACES, max: 1, optional: true },
-      { t: 'box', key: 'overrides', label: 'Vertex overrides', accept: { kinds: ['vertex'] }, optional: true, off: GAP },
-      { t: 'check', key: 'cubic', label: 'Use cubic interpolation', off: GAP },
       isoField('Show ruled lines'),
-      { t: 'select', key: 'corner', label: 'Corner type', options: [{ id: 'round', label: 'Spun corner' }, { id: 'mitre', label: 'Extended corner' }, { id: 'loft', label: 'Lofted corner', off: GAP }, { id: 'none', label: 'No corner' }] },
+      { t: 'select', key: 'corner', label: 'Corner type', options: [{ id: 'round', label: 'Spun corner' }, { id: 'mitre', label: 'Extended corner' }, { id: 'none', label: 'No corner' }] },
       ...scope(v),
     ],
     build: (v, s, c) => {

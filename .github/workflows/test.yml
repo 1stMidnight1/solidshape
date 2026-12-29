@@ -1,0 +1,40 @@
+name: Test
+on:
+  push:
+    branches: [master]
+  pull_request:
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        part: [1/4, 2/4, 3/4, 4/4]
+        include:
+          - { os: ubuntu-latest, part: 1/1 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/cache@v5
+        with:
+          path: bin
+          key: engine-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/src/solidcraft-bridge.mjs') }}
+          restore-keys: engine-${{ runner.os }}-${{ runner.arch }}-
+      # The virus scanner looks at every file the engine writes, which makes it many times slower.
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, ([IO.Path]::GetTempPath()), $env:RUNNER_TEMP
+      # The same as on a new computer: gets the engine, installs, checks types, builds and starts it.
+      - run: node setup.mjs --start
+      - name: Tests
+        run: node --test --test-shard=${{ matrix.part }} --test-concurrency=2 --test-timeout=600000 "test/*.test.mjs"
+        working-directory: server

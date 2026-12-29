@@ -27,6 +27,7 @@ import {
   type DimShape,
   isDriven,
 } from './sketchGeom';
+import { clearPlace, dimTexts } from './spread';
 import {
   chainOf,
   chainsOf,
@@ -1281,7 +1282,7 @@ export class SketchTools {
       if (!c || !value.trim()) return;
       const size = lengthOf(value) ?? 0;
       const far = this.pendingSize(cur, c.type === 'circle' && size > 0 ? { ...c, radius: size / 2 } : c, true);
-      await this.run('sketch.dimension', { entities: [cur.curve], value: withUnit(value), text_at: far?.text });
+      await this.setSize({ entities: [cur.curve], value: withUnit(value), text_at: far && clearPlace(this.detail!, far.shape, far.text, this.px) });
     });
   }
 
@@ -2226,12 +2227,22 @@ export class SketchTools {
     if (line) await this.run('sketch.dimension', { entities: [String(line[1]!.id), String(line[0].id)], value: String(size.expression), text_at: at });
   }
 
+  private async setSize(params: Record<string, unknown>) {
+    try {
+      await this.run('sketch.dimension', params);
+    } catch (e) {
+      // What the sketch settles already is only measured.
+      if (!/already determined/.test(String(e))) throw e;
+      await this.run('sketch.dimension', { ...params, value: undefined, driven: true });
+    }
+  }
+
   /** Opens the size box on a dimension a tool just made. */
   private ask(id: string, more: { lit?: string[]; then?: string; free?: { source: string[]; made: string[] } } = {}) {
     const k = this.detail?.constraints?.find((c) => String(c.id) === id);
     const shape = k && dimShape(this.detail!, k);
     if (!shape) return;
-    this.box = { mode: 'edit', id, param: String(k.param), at: dimTextAt(this.detail!, k, shape, this.px), value: String(k.expression ?? len(shape.value)), fresh: true, ...more };
+    this.box = { mode: 'edit', id, param: String(k.param), at: dimTexts(this.detail!, this.px).get(id) ?? dimTextAt(this.detail!, k, shape, this.px), value: String(k.expression ?? len(shape.value)), fresh: true, ...more };
     this.emit();
   }
 
@@ -2584,13 +2595,7 @@ export class SketchTools {
           orientation: box.plan.orientation,
           text_at: box.at,
         };
-        try {
-          await this.run('sketch.dimension', size);
-        } catch (e) {
-          // What the sketch settles already is only measured.
-          if (!/already determined/.test(String(e))) throw e;
-          await this.run('sketch.dimension', { ...size, value: undefined, driven: true });
-        }
+        await this.setSize(size);
       } else if (withUnit(value, unit) !== box.value) {
         await this.run('parameters.change', { name: box.param, expression: box.wrap === 'turn' ? rest(withUnit(value, 'deg')) : box.wrap ? halved(withUnit(value)) : withUnit(value, unit) });
       }

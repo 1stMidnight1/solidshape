@@ -1440,7 +1440,9 @@ export const App: React.FC = () => {
     const solidity = set <= 1 ? usual * set : usual + (1 - usual) * ((feature.opacity - 0.7) / 0.3);
     if (session && p?.ok && p.bodies) {
       const all = vis(p.bodies);
-      names = p.bodies;
+      // Parts that this merges or removes stay in the list until it is accepted.
+      const now = new Map(p.bodies.map((b) => [b.name, b]));
+      names = feature.final ? p.bodies : [...names.map((b) => now.get(b.name) ?? b), ...p.bodies.filter((b) => !names.some((n) => n.name === b.name))];
       if (feature.final || p.op === 'modify' || !p.op) bodies = all;
       else if (p.op === 'new') {
         const made = new Set(p.created || []);

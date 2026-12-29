@@ -24,7 +24,7 @@ import { DESIGN, SHAPES, copyFiles, fileName, nameOf, studiosFolder, unusedFile,
 import { Activity } from './activity.mjs';
 import { Home, lanes } from './home.mjs';
 import { Hosts, RemoteStudio, SYNC } from './hosts.mjs';
-import { packFor, receive, stateOf, unbundle } from './sync.mjs';
+import { isAsBefore, packFor, receive, stateOf, unbundle } from './sync.mjs';
 import { backUp, backups, inBackup } from './backup.mjs';
 import { DATA, HOST_NAME, host, oldPrefs, saveHost } from './host.mjs';
 import { Library } from './library.mjs';
@@ -401,8 +401,8 @@ async function pushed(id, linked, data) {
       if (!(await s.job('quiet').catch(() => true))) return { later: true };
       s.remote ? (await s.close(), endLease(id, s.host)) : await pool.close(id, true);
     }
-    let state = stateHere(id);
-    const both = state.head && state.head !== about.common?.head && state.head !== about.head;
+    const state = stateHere(id);
+    const both = state.head && state.head !== about.head && !isAsBefore(state, d.path, about.common);
     if (both) {
       if (about.running) return { close: true };
       if (!about.now) return { note: true };

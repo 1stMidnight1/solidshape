@@ -240,3 +240,56 @@ test('a host goes on alone and can be linked again', async () => {
   assert.equal(volume(h.state), 64);
   h.close();
 });
+
+test('a copy of a file that no host had opened is told from what was changed since', async () => {
+  home.as('owner');
+  const from = await home.create('Two tabs');
+  const w = await openWindow(home, from, 'owner');
+  await w.box('First', 2);
+  await w.post('/api/tabs/create', { type: 'part-studio', name: 'Other' });
+  await w.box('Second', 3);
+  w.close();
+  // Copies are files only until somebody opens them.
+  const copy = async (name) => (home.as('owner'), (await home.post('/api/library/duplicate', { id: from, name })).id);
+  const [looked, both, open] = [await copy('Only looked at'), await copy('Changed on both'), await copy('Changed on both and still open')];
+  for (const id of [looked, both, open]) await until(async () => (await row(mac, id)) && !(await row(mac, id)).away, 20000);
+  mac.as('owner');
+  await mac.post('/api/host/home', { off: true });
+  await mac.enter('signin', { name: 'owner', password: 'correct horse' });
+
+  const change = async (s, id, tab, size, stays) => {
+    const w = await openWindow(s, id, 'owner', { stay: stays });
+    if (tab) {
+      await w.go(tab);
+      await until(() => w.state.tabs.find((t) => t.id === w.state.activeTabId).name === tab);
+      await w.box('More', size, 50);
+    }
+    await wait(1500);
+    if (stays) return w;
+    w.close();
+    await wait(300);
+    s.as('owner');
+    await s.post('/api/library/close', { ids: [id] });
+  };
+  await change(home, looked);
+  for (const id of [both, open]) await change(home, id, 'Other', 4);
+  for (const id of [looked, both]) await change(mac, id, 'Part Studio 1', 5);
+  const m = await change(mac, open, 'Part Studio 1', 5, true);
+  await mac.post('/api/host/home', { address: `127.0.0.1:${home.port}`, name: 'owner', password: 'correct horse' });
+  await until(async () => (await linked())?.online, 20000);
+  await inStep();
+  // The window that was open comes back with what changed at home.
+  await until(() => m.state.tabs.find((t) => t.name === 'Other') && !m.failed, 20000);
+  await until(async () => (await m.go('Other').catch(() => {}), await wait(300), volume(m.state) === 91), 20000);
+  m.close();
+
+  for (const [id, first, second] of [[looked, 133, 27], [both, 133, 91], [open, 133, 91]]) {
+    const h = await openWindow(home, id, 'owner');
+    assert.deepEqual(h.names(), ['Part Studio 1', 'Other']);
+    for (const [name, size] of [['Part Studio 1', first], ['Other', second]]) {
+      await h.go(name);
+      await until(() => volume(h.state) === size);
+    }
+    h.close();
+  }
+});

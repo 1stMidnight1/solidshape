@@ -40,7 +40,6 @@ export const Devices: React.FC<DevicesProps> = ({ connected, engine, projectsDir
           <i className={connected ? '' : 'offline'} />
         </span>
         <span className="name">{host}</span>
-        <Icon name="caret" size={9} />
       </button>
       <span className="to" aria-hidden="true">
         <Icon name="arrowRight" size={16} />
@@ -50,7 +49,6 @@ export const Devices: React.FC<DevicesProps> = ({ connected, engine, projectsDir
           <Icon name="client" size={15} />
         </span>
         <span className="name">{own || known}</span>
-        <Icon name="settings" size={14} />
       </button>
 
       {open ? (

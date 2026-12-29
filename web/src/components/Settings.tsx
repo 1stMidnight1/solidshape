@@ -8,7 +8,7 @@ import { SCHEMES, gesturesOf } from '../viewer/navigation';
 import { guess } from './Devices';
 import { ShortcutList } from './ShortcutList';
 
-export type SettingsTab = 'general' | 'appearance' | 'view' | 'mouse' | 'sketch' | 'keys';
+export type SettingsTab = 'general' | 'appearance' | 'view' | 'mouse' | 'keys';
 
 /** The tabs, with the settings that "Restore defaults" puts back in each. */
 const TABS: Array<{ id: SettingsTab; label: string; icon: string; holds: Array<keyof All> }> = [
@@ -16,7 +16,6 @@ const TABS: Array<{ id: SettingsTab; label: string; icon: string; holds: Array<k
   { id: 'appearance', label: 'Appearance', icon: 'appearance', holds: ['theme', 'draft'] },
   { id: 'view', label: '3D view', icon: 'cube', holds: ['perspective', 'visualStyle', 'hiddenEdges', 'tangentEdges', 'animate', 'quality'] },
   { id: 'mouse', label: 'Mouse and touchpad', icon: 'mouse', holds: ['mouse', 'scroll', 'reverseZoom', 'zoomSpeed', 'turnSpeed'] },
-  { id: 'sketch', label: 'Sketching', icon: 'sketch', holds: ['faceSketch', 'showConstraints', 'showExpressions'] },
   { id: 'keys', label: 'Keyboard shortcuts', icon: 'keyboard', holds: [] },
 ];
 
@@ -89,7 +88,6 @@ export const Settings: React.FC<SettingsProps> = ({ tab: first, onHost, onError,
                 {tab === 'appearance' ? <Appearance s={s} onError={onError} onNotice={onNotice} /> : null}
                 {tab === 'view' ? <View s={s} /> : null}
                 {tab === 'mouse' ? <Mouse s={s} /> : null}
-                {tab === 'sketch' ? <Sketching s={s} /> : null}
               </div>
               <footer>
                 <span>Saved on this device</span>
@@ -184,7 +182,7 @@ const Appearance: React.FC<{ s: All } & Pick<SettingsProps, 'onError' | 'onNotic
       </Line>
       <SaveTheme key={id} s={s} theme={theme} mine={Boolean(mine)} />
       <Line label="Theme file" note="Shares this theme or brings in another one.">
-        <button type="button" className="ss-secondary-btn" onClick={() => keep(`${theme.name.replace(/[^\p{L}\p{N}]+/gu, '-').toLowerCase()}-theme.json`, { theme })}>
+        <button type="button" className="ss-secondary-btn" onClick={() => keep(`${theme.name.replace('*', '').replace(/[^\p{L}\p{N}]+/gu, '-').toLowerCase()}-theme.json`, { theme })}>
           Export…
         </button>
         <ImportButton onFile={load} />
@@ -312,20 +310,6 @@ const Mouse: React.FC<{ s: All }> = ({ s }) => (
     </Line>
     <Line label="Rotation speed">
       <Speed label="Rotation speed" value={s.turnSpeed} onChange={(turnSpeed) => setSettings({ turnSpeed })} />
-    </Line>
-  </>
-);
-
-const Sketching: React.FC<{ s: All }> = ({ s }) => (
-  <>
-    <Line label="Orient normal to sketch on edit" note="Looks straight at the plane whenever a sketch opens.">
-      <Switch label="Orient normal to sketch on edit" on={s.faceSketch} onChange={(faceSketch) => setSettings({ faceSketch })} />
-    </Line>
-    <Line label="Show constraints" note="The sketch dialog has the same box, for the moment only.">
-      <Switch label="Show constraints" on={s.showConstraints} onChange={(showConstraints) => setSettings({ showConstraints })} />
-    </Line>
-    <Line label="Show expressions" note="Dimensions show the formula they were typed as.">
-      <Switch label="Show expressions" on={s.showExpressions} onChange={(showExpressions) => setSettings({ showExpressions })} />
     </Line>
   </>
 );

@@ -198,13 +198,11 @@ export const App: React.FC = () => {
   const [tool, setTool] = useState<SketchTool>('select');
   const [construction, setConstruction] = useState(false);
   const [constraint, setConstraint] = useState<ConstraintTool | null>(null);
-  const [showConstraints, setShowConstraints] = useState(prefs.showConstraints);
-  const [showExpressions, setShowExpressions] = useState(prefs.showExpressions);
+  const [showConstraints, setShowConstraints] = useState(false);
+  const [showExpressions, setShowExpressions] = useState(false);
   // What changes in the settings shows at once.
   useEffect(() => setPerspective(prefs.perspective), [prefs.perspective]);
   useEffect(() => setLook({ visualStyle, hiddenEdges, tangentEdges }), [visualStyle, hiddenEdges, tangentEdges]);
-  useEffect(() => setShowConstraints(prefs.showConstraints), [prefs.showConstraints]);
-  useEffect(() => setShowExpressions(prefs.showExpressions), [prefs.showExpressions]);
   const [final, setFinal] = useState(false);
   const [inspector, setInspector] = useState<'profile' | 'constraints' | null>(null);
   const [endAt, setEndAt] = useState(-1);

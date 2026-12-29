@@ -20,9 +20,8 @@ export interface Settings extends ThemeChoice, Look {
   zoomSpeed: number;
   turnSpeed: number;
 
+  /** Turns the view to a sketch that opens; switched in the view menu. */
   faceSketch: boolean;
-  showConstraints: boolean;
-  showExpressions: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -43,8 +42,6 @@ export const DEFAULTS: Settings = {
   zoomSpeed: 1,
   turnSpeed: 1,
   faceSketch: false,
-  showConstraints: false,
-  showExpressions: false,
 };
 
 const oneOf = (...list: string[]) => (v: unknown) => list.includes(v as string);

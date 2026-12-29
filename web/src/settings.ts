@@ -1,19 +1,13 @@
 import { useSyncExternalStore } from 'react';
-import { THEME_PRESETS } from './themes';
+import { THEME_PRESETS, type OwnTheme, type ThemeChoice } from './themes';
 import type { VisualStyle } from './types';
 
 /** What belongs to this browser. The keys are apart, in `keys.ts`: those are the same on every device. */
-export interface Settings {
+export interface Settings extends ThemeChoice {
   /** Shown in the top bar; empty for what the network calls it. */
   deviceName: string;
   /** Units of a new document. */
   newUnits: 'same' | 'mm' | 'in';
-
-  theme: string;
-  /** Colors that replace those of the theme; empty for its own. */
-  accent: string;
-  viewColor: string;
-  partColor: string;
 
   /** What a window opens with. The view menu changes it for the moment only. */
   perspective: boolean;
@@ -39,6 +33,8 @@ export const DEFAULTS: Settings = {
   accent: '',
   viewColor: '',
   partColor: '',
+  custom: null,
+  saved: [],
   perspective: false,
   visualStyle: 'shadedEdges',
   animate: true,
@@ -54,14 +50,25 @@ export const DEFAULTS: Settings = {
 };
 
 const oneOf = (...list: string[]) => (v: unknown) => list.includes(v as string);
-const color = (v: unknown) => v === '' || /^#[0-9a-f]{6}$/i.test(String(v));
+const HEX = /^#[0-9a-f]{6}$/i;
+const color = (v: unknown) => v === '' || HEX.test(String(v));
+/** A theme from storage or a file, if it is whole. */
+export function ownTheme(raw: unknown): OwnTheme | null {
+  const { name, colors } = (raw ?? {}) as Partial<OwnTheme>;
+  if (typeof name !== 'string' || !colors) return null;
+  const { bars, panel, text, accent, fill, view, part } = colors;
+  const whole = { bars, panel, text, accent, fill, view, part };
+  return Object.values(whole).every((c) => typeof c === 'string' && HEX.test(c)) ? { name: name.trim().slice(0, 40), colors: whole } : null;
+}
 const speed = (v: unknown) => Number(v) >= 0.25 && Number(v) <= 3;
 const FITS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   newUnits: oneOf('same', 'mm', 'in'),
-  theme: (v) => THEME_PRESETS.some((p) => p.id === v),
+  theme: (v) => v === 'custom' || String(v).startsWith('my:') || THEME_PRESETS.some((p) => p.id === v),
   accent: color,
   viewColor: color,
   partColor: color,
+  custom: (v) => v === null || ownTheme(v) !== null,
+  saved: (v) => Array.isArray(v) && v.every((t) => ownTheme(t)?.name),
   visualStyle: oneOf('shadedEdges', 'shaded', 'wireframe'),
   quality: oneOf('sharp', 'balanced', 'fast'),
   mouse: oneOf('onshape', 'solidworks', 'fusion', 'blender'),

@@ -287,7 +287,7 @@ export function featureNamed(s: AppState, name: string) {
   if (!t) throw new Error(`There is no feature “${name}”. There are: ${mine.map((x) => x.name).join(', ') || 'none'}.`);
   return t;
 }
-function bodyNamed(s: AppState, name: string) {
+export function bodyNamed(s: AppState, name: string) {
   const b = s.bodies.find((x) => x.name === name) ?? s.bodies.find((x) => x.name.toLowerCase() === name.toLowerCase());
   if (!b) throw new Error(`There is no part “${name}”. ${partList(s)}`);
   return b;
@@ -392,6 +392,6 @@ export const resolveAll = (refs: Ref | Ref[] | null | undefined, s: AppState): S
 
 /** One line about something that was found. */
 export function tell(f: Found, s: AppState): string {
-  const bits = [f.shape === 'point' ? '' : f.shape, f.radius != null ? `radius ${round(f.radius)}` : '', f.dir ? `${f.shape === 'plane' || f.shape === 'region' ? 'facing' : f.shape === 'line' ? 'along' : 'axis'} ${at(f.dir)}` : '', f.length != null ? `length ${round(f.length)}` : '', f.area != null ? `area ${round(f.area)}` : '', `${f.shape === 'point' ? 'at' : 'middle'} ${at(f.middle)}`, f.owner && f.item.kind !== 'region' && f.item.kind !== 'sketchCurve' ? `by ${f.owner}` : ''];
+  const bits = [f.shape === 'point' ? '' : f.shape, f.radius != null ? `radius ${round(f.radius)}` : '', f.dir ? `${f.shape === 'plane' || f.shape === 'region' ? 'facing' : f.shape === 'line' ? 'along' : 'axis'} ${at(f.dir)}` : '', f.length != null ? `length ${round(f.length)}` : '', f.area != null ? `area ${round(f.area)}` : '', `${f.shape === 'point' ? 'at' : 'middle'} ${at(f.middle)}`, !s.assembly && f.owner && f.item.kind !== 'region' && f.item.kind !== 'sketchCurve' ? `by ${f.owner}` : ''];
   return `${refOf(f.item, s)} — ${bits.filter(Boolean).join(', ')}`;
 }

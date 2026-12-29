@@ -11,7 +11,8 @@ import { at, drawnSketch, refOf, round } from './refs';
 export const TYPES: Record<TabItem['type'], string> = { 'part-studio': 'Part Studio', assembly: 'assembly', 'variable-studio': 'Variable Studio', drawing: 'drawing' };
 export const kindOf = (t: TimelineItem) => (t.ui && FEATURES[t.ui.kind] ? t.ui.kind : isPlane(t) ? 'plane' : isCurve(t) ? 'curve' : isSketch(t) ? 'sketch' : /^Import /.test(t.name) ? 'import' : String(t.command || t.kind || 'feature'));
 const errorOf = (t: TimelineItem) => (t.error || t.failed ? readable(t.error || 'It cannot be built.') : null);
-export const rowsOf = (s: AppState) => s.timeline.filter((t) => !t.auto && t.partOf == null);
+/** What was put into an assembly is told as its instances. */
+export const rowsOf = (s: AppState) => (s.assembly ? [] : s.timeline).filter((t) => !t.auto && t.partOf == null);
 
 /** Corners of the box around a part, in model space. */
 export function boxOf(b: BodySnapshot): [number[], number[]] | null {
@@ -95,6 +96,7 @@ export function overview(s: AppState): string {
     .join('\n');
 }
 
+export const SAME = 'Nothing changed in the model.';
 /** What a call changed, so that nobody has to ask for everything again. */
 export function changes(was: AppState, now: AppState): string {
   const out: string[] = [];
@@ -108,13 +110,21 @@ export function changes(was: AppState, now: AppState): string {
   for (const t of old.values()) if (!rows.some((x) => x.id === t.id)) out.push(`Gone: ${t.name}`);
   const [before, after] = [was, now].map((s) => new Map(s.bodies.map((b) => [b.name, b])));
   let same = 0;
+  /** The same shape under another name. */
+  const called = new Map([...after.values()].filter((b) => !before.has(b.name)).flatMap((b) => {
+    const like = (x: BodySnapshot) => partLine({ ...x, name: '' });
+    const o = [...before.values()].find((x) => !after.has(x.name) && x.instance === b.instance && like(x) === like(b));
+    return o ? [[o.name, b.name] as const] : [];
+  }));
+  for (const [o, n] of called) out.push(`Renamed: part:${o} is now ${partLine(after.get(n)!)}`);
   for (const [n, b] of after) {
+    if ([...called.values()].includes(n)) continue;
     const o = before.get(n);
     const line = partLine(b);
     if (o && partLine(o) === line && o.mesh === b.mesh) same++;
     else out.push(`${o ? 'Changed' : 'New'}: ${line}${o?.volumeMm3 != null && b.volumeMm3 != null && Math.abs(o.volumeMm3 - b.volumeMm3) > 0.005 ? ` (was ${round(o.volumeMm3, 2)} mm³)` : ''}`);
   }
-  for (const n of before.keys()) if (!after.has(n)) out.push(`Gone: part:${n}`);
+  for (const n of before.keys()) if (!after.has(n) && !called.has(n)) out.push(`Gone: part:${n}`);
   if (same && out.length) out.push(`${same} other part${same === 1 ? ' is' : 's are'} as before.`);
   const [vars, had] = [now, was].map((s) => variablesOf(s).map((p) => variableLine(p, s)));
   for (const v of vars) if (!had.includes(v)) out.push(`Variable ${v}`);
@@ -125,7 +135,12 @@ export function changes(was: AppState, now: AppState): string {
     for (const [k, l] of b) if (a.get(k) !== l) out.push(`${a.has(k) ? 'Now' : 'New'}: ${l}`);
     for (const [k, l] of a) if (!b.has(k)) out.push(`Gone: ${l}`);
   }
-  return out.join('\n') || 'Nothing changed in the model.';
+  for (const [list, had_, what] of [[now.folders.map((f) => f.name), was.folders.map((f) => f.name), 'folder'], [now.configs.rows.map((r) => r.name), was.configs.rows.map((r) => r.name), 'configuration']] as const) {
+    for (const n of list) if (!had_.includes(n)) out.push(`New: ${what} ${n}`);
+    for (const n of had_) if (!list.includes(n)) out.push(`Gone: ${what} ${n}`);
+  }
+  if (now.configs.active !== was.configs.active && now.configs.active) out.push(`Configuration shown: ${now.configs.active}`);
+  return out.join('\n') || SAME;
 }
 
 /** A sketch with everything in it. Places are in its own coordinates, in mm. */

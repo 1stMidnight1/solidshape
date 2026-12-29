@@ -119,6 +119,8 @@ export const took = [];
 
 /** Commands that reach beyond the document: files of the host, other programs, the engine itself. They are not for browsers. */
 const FAMILIES = /^(sketch|solid|surface|sheet|timeline|edit|body|occurrence|component|joint|assembly|drawing|canvas|material|appearance|config|selection|parameters|face|inspect|model|plane|axis|point|construct|pattern|section|frame)\./;
+const ALSO = new Set(['document.units', 'file.export_face_dxf']);
+const FILE = /[\\/]|^[a-z]:|\.(sc|step|stp|iges|igs|stl|obj|3mf|glb|usdz?|3dm|dxf|dwg|svg|pdf|png|jpe?g|csv|json|xml|html?|txt|dat|ts|js|py)$/i;
 const realName = (file) => {
   try {
     return fs.realpathSync.native(file);
@@ -126,6 +128,15 @@ const realName = (file) => {
     return path.resolve(file);
   }
 };
+/** Commands read and write files. For a browser those are the ones it sent here and those that studios take parts from. */
+function checkFiles(what) {
+  if (!what || typeof what !== 'object') return;
+  for (const [key, v] of Object.entries(what)) {
+    if (/^(path|file|folder)$/.test(key) && typeof v === 'string' && FILE.test(v) && !v.startsWith('@studio:') && !within(realName(v), [UPLOAD_DIR, realName(UPLOAD_DIR), path.join(history.folder(), 'links'), realName(path.join(history.folder(), 'links'))]))
+      throw Object.assign(new Error('This file is not available.'), { status: 403 });
+    checkFiles(v);
+  }
+}
 /** Refuses such commands, and paths to what the app keeps about other documents, wherever in a request they stand. */
 export function checkAsked(what) {
   if (typeof what === 'string') {
@@ -136,7 +147,10 @@ export function checkAsked(what) {
     if ((inside(DATA_DIR) || within(what, [DATA_DIR])) && !inside(path.join(history.folder(), 'links'))) throw Object.assign(new Error('This file is not available.'), { status: 403 });
   } else if (what && typeof what === 'object') {
     const { command } = what;
-    if (typeof command === 'string' && !FAMILIES.test(command) && command !== 'document.units') throw Object.assign(new Error(`Not available: ${command}`), { status: 403 });
+    if (typeof command === 'string') {
+      if (!FAMILIES.test(command) && !ALSO.has(command)) throw Object.assign(new Error(`Not available: ${command}`), { status: 403 });
+      checkFiles(what.params);
+    }
     for (const v of Object.values(what)) checkAsked(v);
   }
 }

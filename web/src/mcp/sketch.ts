@@ -212,6 +212,7 @@ const OPS: Record<string, (k: Sketcher, o: Op) => Promise<Made | void>> = {
       result = (await k.run('sketch.rectangle.center', { center: k.ref(c), corner, construction })).result;
       if (c.id) await k.tie(result.center_point ?? result.center ?? pointAt(k, c.at, c.id), c);
     } else {
+      if (o.from != null) o = { ...o, corner: o.from, opposite: o.to };
       need(o, 'corner');
       const a = k.at(o.corner, 'corner');
       if (!o.opposite && !(w && h)) throw new Error('A rectangle needs the opposite corner, or width and height.');

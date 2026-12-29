@@ -20,13 +20,23 @@ Host (the computer SolidShape is installed on)
 - **Colors** are semantic CSS variables (`--ss-*`). `web/src/themes.ts` sets them; most themes are made by `make()` from seven or eight colors, and it darkens or lightens a color until it can be read. A new theme is one line in `THEMES`.
 - **Install and update:** `install.ps1` and `install.sh` get Node.js if it is missing and the newest version of the program, then `setup.mjs` gets the engine, builds the page and starts the server in the background (`--start`).
 
+## Where things are
+
+| | |
+| --- | --- |
+| `server/src/studio/` | The process of a document by topic: `build` (features), `previews`, `state` and `shapes` (what the page gets), `tabs`, `saving`, `windows` (who is connected), `routes` (the requests) |
+| `web/src/App.tsx` | The window of a document: its state, and what stands where |
+| `web/src/app/` | What the window does: `usePicking` (selecting), `useCommands` (menus, toolbars, shortcuts), `useShown` (what the view gets), `Panels`, `Windows` and `banners` |
+| `web/src/features/` | The features and their dialog |
+| `web/src/viewer/` | The 3D view and sketching |
+
 ## Features
 
 Every tool is a `FeatureDef` in `web/src/features`: its fields, and a `build` that turns what was typed and picked into engine commands. One dialog, preview and edit path (`useFeature.ts`, `FeatureDialog.tsx`) serves them all. Fill pattern and Advanced thread (`lab.ts`) are such definitions too; they only show when they are turned on in the settings.
 
 ## Autosave and version history
 
-`server/src/history.mjs` keeps what a document was like after every change, in `projects/.history/<document>/` (or `SOLIDSHAPE_HISTORY_DIR`):
+`server/src/history.mjs` keeps what a document was like after every change, in a folder for each document in the data folder (`%LOCALAPPDATA%\SolidShape`, on Mac and Linux `~/.local/share/SolidShape`, or `SOLIDSHAPE_HISTORY_DIR`):
 
 | File | What it is |
 | --- | --- |
@@ -54,7 +64,7 @@ A feature whose values were measured from other geometry (`follow.ts`, `isWorked
 ## Studios that use each other
 
 SolidCraft links a component to a file, so a studio that others take parts from gets a file of its own in
-`.history/links`, named after the tab's key and written when it is needed (`server/src/links.mjs`). Each tab notes the
+`links` in the data folder, named after the tab's key and written when it is needed (`server/src/links.mjs`). Each tab notes the
 state it is in (`rev`) and the states of the tabs it takes from (`from`). When a tab is opened and one of these has
 moved on, the linked parts and inserted variables are brought up to date first, going back through every studio in
 between. That is part of opening the tab, so it is no step that undo would take back.

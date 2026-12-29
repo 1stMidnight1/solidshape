@@ -25,7 +25,7 @@ function moduleOf(v: Values, c: Ctx): number {
 function shown(x: number, unit: string, c: Ctx): string {
   if (!Number.isFinite(x)) return '';
   const inches = unit === 'mm' && c.state.doc.units === 'in';
-  return `${Number((inches ? x / 25.4 : x).toFixed(4))}${unit && ` ${inches ? 'in' : unit}`}`;
+  return `${Number((inches ? x / 25.4 : x).toFixed(unit && !inches ? 3 : 4))}${unit && ` ${inches ? 'in' : unit}`}`;
 }
 
 function gearOf(v: Values, c: Ctx): Gear | string {

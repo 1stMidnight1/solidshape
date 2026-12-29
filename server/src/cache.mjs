@@ -7,17 +7,20 @@
  * whether the part is still the one that was read before.
  */
 import fs from 'node:fs';
+import { frame, packMesh } from './pack.mjs';
 
 let last = Date.now();
 /** Numbers that go up, also from one start of the server to the next. */
 export const nextId = () => (last += 1);
 
-/** Something large that is written once and sent once. In JSON it is only its number. */
+/** Something large that is written once and sent once. In JSON it is only its number. The triangles of a part come as `mesh` (see pack.mjs). */
 export class Shape {
-  constructor(data) {
+  constructor(data, mesh = null) {
     this.id = nextId();
     this.json = JSON.stringify(data);
+    this.mesh = mesh && packMesh(mesh);
     this.faces = data?.faces;
+    this.size = this.json.length + (this.mesh?.length ?? 0);
   }
   toJSON() {
     return this.id;
@@ -105,7 +108,7 @@ export function marksOf(bridge, design) {
 /** Key -> something with a shape in `shape`, the one used longest ago first. */
 const shapes = new Map();
 let weight = 0;
-/** Characters of JSON to keep. */
+/** Characters and bytes to keep. */
 const ROOM = 150e6;
 
 export function findShape(key) {
@@ -118,15 +121,13 @@ export function findShape(key) {
 
 export function keepShape(key, item) {
   shapes.set(key, item);
-  weight += item.shape.json.length;
+  weight += item.shape.size;
   for (const [k, s] of shapes) {
     if (weight <= ROOM || s === item) break;
     shapes.delete(k);
-    weight -= s.shape.json.length;
+    weight -= s.shape.size;
   }
 }
-
-export const allShapes = () => [...shapes.values()].map((s) => s.shape);
 
 /** A shape for `data` that stays the same one for as long as the content does. */
 export class Slots {
@@ -143,11 +144,22 @@ export class Slots {
 
 /* ------------------------------------------------------------------ what each browser has */
 
-/** Browser -> { tick, has: shape number -> when it was last named, held: those of its last state, which stay }. The browser forgets later than this does. */
+/** Browser -> { tick, has: shape number -> when it was last named, held: those of its last state, which stay, sent: what went out lately }. The browser forgets later than this does. */
 const browsers = new Map();
 const KEEP = 12;
 
 export const forgetBrowser = (id) => browsers.delete(id);
+
+/** The shapes with these numbers, as far as they are still around. */
+export function shapesBy(ids, more = []) {
+  const want = new Set(ids);
+  const out = new Map();
+  const look = (s) => want.has(s.id) && out.set(s.id, s);
+  for (const b of browsers.values()) b.sent.flat().forEach(look);
+  for (const s of shapes.values()) look(s.shape);
+  for (const s of more) look(s);
+  return [...out.values()];
+}
 
 /** Fields of a state that are sent only when they change. */
 export const PARTS = ['timeline', 'planes', 'params', 'folders', 'props', 'images', 'composites', 'configs', 'assembly', 'drawing'];
@@ -164,20 +176,32 @@ function shapesIn(data) {
   return out;
 }
 
-/** JSON of an answer, along with the shapes this browser does not have yet. */
+/** An answer along with the shapes this browser does not have yet: JSON, or JSON and bytes in a frame when there are parts in it. */
 export function encode(data, browser = null) {
   const json = JSON.stringify(data);
   const used = data && typeof data === 'object' ? shapesIn(data) : new Map();
   if (!used.size) return json;
   let known = browser && browsers.get(browser);
-  if (browser && !known) browsers.set(browser, (known = { tick: 0, has: new Map(), held: new Set() }));
+  if (browser && !known) browsers.set(browser, (known = { tick: 0, has: new Map(), held: new Set(), sent: [] }));
   const send = [];
+  const blobs = [];
+  let bytes = 0;
   if (known) known.tick++;
   if (known && (data.state ?? data).timeline) known.held = new Set(used.keys());
+  const fresh = [...used.values()].filter((s) => !known?.has.has(s.id));
+  // Two answers can overtake each other, and the first to arrive then asks for what is in the other one.
+  if (known) known.sent = [fresh, ...known.sent.slice(0, 3)];
   for (const s of used.values()) {
-    if (!known?.has.has(s.id)) send.push(`"${s.id}":${s.json}`);
+    if (!known?.has.has(s.id)) {
+      if (s.mesh) {
+        send.push(`"${s.id}":${s.json.slice(0, -1)},"mesh":[${bytes},${s.mesh.length}]}`);
+        blobs.push(s.mesh);
+        bytes += s.mesh.length;
+      } else send.push(`"${s.id}":${s.json}`);
+    }
     known?.has.set(s.id, known.tick);
   }
   if (known) for (const [id, tick] of known.has) if (tick < known.tick - KEEP && !known.held.has(id)) known.has.delete(id);
-  return `${json.slice(0, -1)},"shapes":{${send.join(',')}}}`;
+  const all = `${json.slice(0, -1)},"shapes":{${send.join(',')}}}`;
+  return blobs.length ? frame(all, blobs) : all;
 }

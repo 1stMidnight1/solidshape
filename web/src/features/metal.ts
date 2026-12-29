@@ -1,4 +1,5 @@
 import type { Accept, BodySnapshot, DialogKind, EdgeInfo, SelectionItem, Vec3 } from '../types';
+import { corners } from '../mesh';
 import { sketchFrame, frameNormal } from '../viewer/sketchGeom';
 import { GAP, approx, centroidOf, detailOf, direction, nextPart, profile, signed, type Build, type Ctx, type Sels, type FeatureDef, type Field, type Step, type Values } from './common';
 import { SIZES } from './frameSizes';
@@ -133,7 +134,7 @@ function reachTo(c: Ctx, from: Vec3, way: Vec3, to: SelectionItem): number | nul
 }
 
 /** The outline points of a face. */
-const pointsOf = (b: BodySnapshot, index: number | undefined): Vec3[] => b.triangles.flatMap((t, i) => (b.triFaceIds[i] === index ? t.map((k) => b.positions[k]) : []));
+const pointsOf = (b: BodySnapshot, index: number | undefined): Vec3[] => (index === undefined ? [] : corners(b, index).flat());
 const span = (pts: Vec3[], d: Vec3): [number, number] => pts.reduce<[number, number]>(([lo, hi], p) => [Math.min(lo, dot(p, d)), Math.max(hi, dot(p, d))], [Infinity, -Infinity]);
 /** A block in the corner between two faces: as long along each as asked, and as thick as asked along the joint. */
 function blockGusset(v: Values, faces: SelectionItem[], c: Ctx): Build | string | null {

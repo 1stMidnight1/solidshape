@@ -1,4 +1,5 @@
 import type { Accept, AppState, Callout, DialogKind, SelectionItem, TabItem, Vec3 } from '../types';
+import { eachPoint, isEmpty } from '../mesh';
 import { bodyModel } from '../viewer/bodyModel';
 import { throughAll } from '../viewer/pick';
 import { toCad } from '../viewer/rig';
@@ -149,8 +150,9 @@ function slanted(v: Values, s: Sels, c: Ctx, p: Profile, d: Vec3): Build | strin
   const reach = (end: string, depth: string, to: SelectionItem | undefined, way: number): string | number | null => {
     if (end === 'blind') return depth;
     if (end === 'all') {
-      const all = c.bodies.flatMap((b) => b.positions as unknown as Vec3[]).map((q) => way * dot(sub(q, p.origin), p.normal) / lean);
-      return Math.max(1, ...all) * 1.01 + 1;
+      let most = 1;
+      for (const b of c.bodies) eachPoint(b, (q) => (most = Math.max(most, (way * dot(sub(q, p.origin), p.normal)) / lean)));
+      return most * 1.01 + 1;
     }
     let spot: Vec3 | null | undefined;
     if (end === 'next' || end === 'part') {
@@ -1516,7 +1518,7 @@ function holeCallout(v: Values, pts: SelectionItem[], sketch: number, c: Ctx): C
   const dia = approx(v.dia, c, 5);
   const depth = approx(v.depth, c, 0);
   const b = new Basis(frame);
-  const reach = throughAll(b.to3(at), b.n, c.bodies.filter((x) => x.visible && x.triangles.length).map(bodyModel));
+  const reach = throughAll(b.to3(at), b.n, c.bodies.filter((x) => x.visible && !isEmpty(x)).map(bodyModel));
   const thru = v.end === 'all' || (reach > 0 && depth >= reach - 1e-6);
   return { text: `${v.type === 'tapped' ? threadName(v, 2) : `Ø${round(dia, 3)}`} ${thru ? 'THRU' : `↧ ${round(depth, 3)}`}`, frame, at, r: dia / 2 };
 }

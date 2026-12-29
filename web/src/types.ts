@@ -1,3 +1,5 @@
+import type { Mesh } from './mesh';
+
 export type Vec3 = [number, number, number];
 export type Vec2 = [number, number];
 
@@ -39,12 +41,6 @@ export interface EdgeInfo {
   end?: Vec3;
 }
 
-export interface EdgePolyline {
-  index: number;
-  name: string;
-  segments: [Vec3, Vec3][];
-}
-
 export interface BodySnapshot {
   name: string;
   /** In an assembly: where it stands, 16 numbers column by column, unless it is where it was drawn; and the instance it belongs to. */
@@ -59,13 +55,11 @@ export interface BodySnapshot {
   /** Null: the theme's part colour. */
   color: string | null;
   opacity: number;
-  positions: Vec3[];
-  triangles: [number, number, number][];
+  /** Faces with a colour of their own, by index. */
+  faceColors?: Record<number, string>;
+  mesh: Mesh;
   faces: FaceInfo[];
   edges: EdgeInfo[];
-  triFaceIds: number[];
-  edgeSegments: [Vec3, Vec3, number, number][];
-  edgePolylines: EdgePolyline[];
   /** Threads that are noted on a round face, not cut into it. */
   threads?: Array<{ designation: string; radius: number; pitch: number; internal: boolean; hand: string; starts: number; axis_point: Vec3; axis: Vec3; start: number; end: number }>;
 }

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { readMesh } from '../../web/src/mesh.ts';
 
 const freePort = () => new Promise((done) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
 
@@ -25,9 +26,17 @@ export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 
   }
   const send = async (method, url, body) => {
     const r = await fetch(base + url, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
-    const text = await r.text();
+    let bytes = Buffer.from(await r.arrayBuffer());
+    let parts = null;
+    // A frame: the length of the JSON, the JSON, and the shapes of the parts.
+    if (r.headers.get('content-type') === 'application/x-solidshape') {
+      const n = bytes.readUInt32LE(0);
+      [bytes, parts] = [bytes.subarray(4, 4 + n), bytes.subarray(4 + n)];
+    }
+    const text = bytes.toString();
     let json;
     try { json = JSON.parse(text); } catch { json = { text }; }
+    if (parts) for (const s of Object.values(json.shapes)) if (s?.mesh) s.mesh = readMesh(parts.subarray(s.mesh[0], s.mesh[0] + s.mesh[1]));
     if (!r.ok) throw Object.assign(new Error(json.error || text), { status: r.status, body: json });
     // Large fields come once and are named by number, see `encode` in cache.mjs.
     const state = json.state ?? (json.tabs ? json : null);

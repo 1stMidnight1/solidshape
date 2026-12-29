@@ -1,4 +1,5 @@
 import type { BodySnapshot, EdgeInfo, SelectionItem, Vec3 } from '../types';
+import { corners, eachPoint } from '../mesh';
 import { bodyModel, splitTopLevel } from '../viewer/bodyModel';
 import { toCad } from '../viewer/rig';
 import type { Ctx } from './common';
@@ -43,7 +44,7 @@ export function normalAt(b: BodySnapshot, face: BodySnapshot['faces'][number], p
   let best = Infinity;
   let n: Vec3 = [0, 0, 1];
   trisOf(b).forEach((t, i) => {
-    if (b.triFaceIds[i] !== face.index) return;
+    if (b.mesh.faceOf[i] !== face.index) return;
     for (const [u, w] of [[t.a, t.b], [t.b, t.c], [t.c, t.a]]) {
       const d = sub(w, u);
       const k = Math.max(0, Math.min(1, dot(sub(p, u), d) / (dot(d, d) || 1)));
@@ -88,8 +89,7 @@ const cache = new WeakMap<BodySnapshot, Tri[]>();
 export function trisOf(b: BodySnapshot): Tri[] {
   let list = cache.get(b);
   if (!list) {
-    list = b.triangles.map((t) => {
-      const [p, q, r] = t.map((k) => b.positions[k]);
+    list = corners(b).map(([p, q, r]) => {
       const n = cross(sub(q, p), sub(r, p));
       return { a: p, b: q, c: r, mid: [(p[0] + q[0] + r[0]) / 3, (p[1] + q[1] + r[1]) / 3, (p[2] + q[2] + r[2]) / 3], n: unit(n), area: size(n) / 2 };
     });
@@ -151,7 +151,7 @@ export function reachOf(list: BodySnapshot[], flats: Flat[]): { lo: Vec3; hi: Ve
   const lo: Vec3 = [Infinity, Infinity, Infinity];
   const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
   const take = (p: number[]) => p.forEach((v, k) => ((lo[k] = Math.min(lo[k], v)), (hi[k] = Math.max(hi[k], v))));
-  for (const b of list) b.positions.forEach((p) => take(p as unknown as number[]));
+  for (const b of list) eachPoint(b, take);
   for (let i = 0; i < flats.length; i++)
     for (let j = i + 1; j < flats.length; j++)
       for (let k = j + 1; k < flats.length; k++) {

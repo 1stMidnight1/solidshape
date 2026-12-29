@@ -1,4 +1,5 @@
 /** What the feature dialogs are made of: fields, values and selections as the engine takes them. */
+import { corners } from '../mesh';
 import type {
   Accept,
   AppState,
@@ -326,7 +327,7 @@ export function edgeRefs(list: SelectionItem[] | undefined, c: Ctx): Array<{ bod
       const b = c.bodies.find((x) => x.name === s.body);
       for (const e of b?.edges || []) {
         const sides = String(e.name).split('|');
-        if (sides.length > 1 && s.ref && String(e.name).includes(s.ref) && b!.edgeSegments.length) out.push({ body: b!.name, index: e.index });
+        if (sides.length > 1 && s.ref && String(e.name).includes(s.ref) && b!.mesh.sides.length) out.push({ body: b!.name, index: e.index });
       }
     }
   }
@@ -372,9 +373,8 @@ export function edgeArrow(s: SelectionItem | undefined, c: Ctx): PreviewArrow | 
 export function outward(b: BodySnapshot, face: number | undefined, at: Vec3): { n: Vec3; t: Vec3 } | null {
   let best = Infinity;
   let out: { n: Vec3; t: Vec3 } | null = null;
-  b.triangles.forEach((tri, i) => {
-    if (b.triFaceIds[i] !== face) return;
-    const [x, y, z] = tri.map((k) => b.positions[k]);
+  if (face === undefined) return null;
+  corners(b, face).forEach(([x, y, z]) => {
     const mid: Vec3 = [(x[0] + y[0] + z[0]) / 3, (x[1] + y[1] + z[1]) / 3, (x[2] + y[2] + z[2]) / 3];
     const near = (u: Vec3, v: Vec3) => Math.hypot((u[0] + v[0]) / 2 - at[0], (u[1] + v[1]) / 2 - at[1], (u[2] + v[2]) / 2 - at[2]);
     const d = Math.min(near(x, y), near(y, z), near(z, x), ...[x, y, z].map((v) => Math.hypot(v[0] - at[0], v[1] - at[1], v[2] - at[2])));

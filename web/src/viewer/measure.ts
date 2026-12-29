@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isEmpty } from '../mesh';
 import { api } from '../api';
 import type { AppState, SelectionItem, Vec3 } from '../types';
 import { bodyModel, findEdge, findFace } from './bodyModel';
@@ -69,7 +70,7 @@ const curveLength = (pts: THREE.Vector3[]) => pts.slice(1).reduce((n, p, i) => n
 
 /** Everything there is to say about what is selected, in the order Onshape lists it. */
 export async function readings(items: SelectionItem[], state: AppState): Promise<Reading[]> {
-  const models = state.bodies.filter((b) => b.triangles.length).map(bodyModel);
+  const models = state.bodies.filter((b) => !isEmpty(b)).map(bodyModel);
   const exact = (s: SelectionItem) => {
     if (s.kind === 'face') {
       const f = findFace(models, s);

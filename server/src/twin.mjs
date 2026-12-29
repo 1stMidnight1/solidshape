@@ -15,9 +15,9 @@ export const OUT_OF_STEP = new Error('The preview engine has to load the documen
 
 const UNDO = ['edit.undo', {}];
 const REDO = ['edit.redo', {}];
-export const LOOK = [WHOLE, ['model.body_features', {}], ['model.threads', {}]];
+export const LOOK = [WHOLE, ['model.body_features', {}], ['model.threads', {}], ['appearance.list', {}]];
 /** Changes that make no new feature. */
-const NO_NEW = /^(edit|body|parameters|document|material|selection)\.|^(occurrence\.(move|drag|ground|enable)|joint\.(edit|drive|reach|limits|delete)|component\.rename)$|^timeline\.(rename|delete|suppress|edit|redefine|group|ungroup|rename_group|move_many|reorder|roll_to)$/;
+const NO_NEW = /^(edit|body|parameters|document|material|selection|appearance)\.|^(occurrence\.(move|drag|ground|enable)|joint\.(edit|drive|reach|limits|delete)|component\.rename)$|^timeline\.(rename|delete|suppress|edit|redefine|group|ungroup|rename_group|move_many|reorder|roll_to)$/;
 const signature = (d) =>
   JSON.stringify([
     d.timeline.map((t) => [t.id, t.name, t.suppressed, t.rolled_back, Boolean(t.error)]),

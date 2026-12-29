@@ -1,4 +1,5 @@
 import type { Accept, BodySnapshot, DialogKind, SelectionItem, Vec3 } from '../types';
+import { corners } from '../mesh';
 import {
   GAP,
   OP_TABS,
@@ -669,9 +670,9 @@ function outOf(b: BodySnapshot, at: Vec3): Vec3 | null {
   const along = sub(q, p);
   let best = Infinity;
   let out: Vec3 | null = null;
-  b.triangles.forEach((t) => {
-    const mid = [0, 1, 2].map((k) => (b.positions[t[0]][k] + b.positions[t[1]][k] + b.positions[t[2]][k]) / 3) as Vec3;
-    const near = Math.min(...t.map((k) => size(sub(b.positions[k], p)) + size(sub(b.positions[k], q))));
+  corners(b).forEach((t) => {
+    const mid = [0, 1, 2].map((k) => (t[0][k] + t[1][k] + t[2][k]) / 3) as Vec3;
+    const near = Math.min(...t.map((x) => size(sub(x, p)) + size(sub(x, q))));
     const d = near + size(sub(mid, p)) * 1e-3;
     if (d >= best) return;
     const into = sub(mid, p);

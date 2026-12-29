@@ -9,7 +9,7 @@ import { WebSocketServer } from 'ws';
 import { ENGINE, PARAMETERS, WHOLE, SolidCraftBridge, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
 import { gist, readOwn, readZip, writeWithDrawings, writeWithOwn } from './scfile.mjs';
-import { Shape, Slots, allShapes, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile } from './cache.mjs';
+import { Shape, Slots, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, rememberFile, shapesBy } from './cache.mjs';
 import { classifyBodyGeometry, guessGeometry, readStl, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
 import { drawingOf, holdAt, measure, openDrawing, pickLine } from './drawing.mjs';
@@ -17,6 +17,7 @@ import { modelDimensions } from './model-dimensions.mjs';
 import { Links, stateOf } from './links.mjs';
 import { History } from './history.mjs';
 import { devices } from './device.mjs';
+import { FRAME } from './pack.mjs';
 import { exportModel } from './exports.mjs';
 
 const PORT = Number(process.env.PORT || 4040);
@@ -165,12 +166,32 @@ const STUDIOS_METADATA_KEY = 'app.solidshape.studios';
 function packTabMeta({ partsWas, gestures, undoDepth, adopted, renames, ...meta }) {
   return { ...meta, hiddenBodies: [...meta.hiddenBodies], hiddenSketches: [...meta.hiddenSketches], hiddenPlanes: [...meta.hiddenPlanes] };
 }
-/** The studio's data in a file: { ui, studios }. */
+/** The studio's data in a file: { id, ui, studios }. SolidCraft drops it when it saves the file, but keeps the list of studios. */
 async function ownData(file) {
   const own = readOwn(file);
   if (own) return own;
   const saved = (await bridge.execute('document.metadata', {}).catch(() => null))?.metadata ?? {};
-  return { ui: saved[UI_METADATA_KEY], studios: saved[STUDIOS_METADATA_KEY]?.list };
+  const { id, list: studios } = saved[STUDIOS_METADATA_KEY] ?? {};
+  return { id, ui: saved[UI_METADATA_KEY] ?? (id && recalled(id, file, studios?.find((s) => s.file === null)?.key)), studios };
+}
+/**
+ * What the history knows of a studio whose file came back from SolidCraft: dialog values, names, what is hidden.
+ * Whatever belongs to features that are not as they were is left out.
+ */
+function recalled(id, file, key) {
+  try {
+    const dir = history.folder(id);
+    const { mark } = JSON.parse(fs.readFileSync(path.join(dir, 'now.json'), 'utf8')).studios.find((s) => s.key === key);
+    const kept = path.join(dir, `${mark}.sc`);
+    const { ui } = readOwn(kept);
+    const featuresOf = (f) => new Map(JSON.parse(readZip(f).get('document.json')().toString()).features.map((x) => [String(x.id), JSON.stringify(x)]));
+    const [was, now] = [featuresOf(kept), featuresOf(file)];
+    for (const map of ['featureUi', 'built', 'sig', 'renamed', 'hid', 'dimText', 'helpers', 'dropped', 'patterns', 'used'])
+      for (const f of Object.keys(ui[map] || {})) if (was.get(f) !== now.get(f)) delete ui[map][f];
+    return ui;
+  } catch {
+    return undefined;
+  }
 }
 function unpackTabMeta(saved) {
   const meta = freshTabMeta();
@@ -239,7 +260,8 @@ async function saveActiveTabSnapshot() {
 
 /** Writes the open studio with the data that belongs to it. */
 async function writeStudio(target, own) {
-  await syncPreviewFile();
+  // The list of studios goes into the design itself too, where other programs leave it alone.
+  await syncPreviewFile(undefined, own.studios?.length > 1 ? { id: own.id, list: own.studios.map(({ rev, ...is }) => is) } : null);
   await writeWithOwn(PREVIEW_SYNC_FILE, target, own);
   const marks = recallFile(PREVIEW_SYNC_FILE);
   if (marks) rememberFile(target, marks);
@@ -387,7 +409,7 @@ async function openDocument(filePath) {
 /* ---------------------------------------------------------------- autosave and history */
 
 /** What cannot be done to an older state. */
-const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|parameters|tabs\/(create|import|duplicate|rename|close)|drawing\/(create|model)|file\/save)$/;
+const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|appearance|parameters|tabs\/(create|import|duplicate|rename|close)|drawing\/(create|model)|file\/save)$/;
 
 /** A design knows only the materials that came with the engine; one of the user's own is defined in it before it is used. */
 async function bringMaterial(name) {
@@ -437,6 +459,7 @@ function tellOf(command, params) {
   else if (command.startsWith('drawing.') || params?.items) told.add(DRAWING_LINES.find(([re]) => re.test(command))?.[1] ?? 'Edit drawing');
   else if (command === 'body.rename') told.add(`Rename : ${params.body} to ${params.name}`);
   else if (command === 'material.assign') told.add('Assign material');
+  else if (command === 'appearance.assign') told.add('Edit appearance');
   else if (command === 'document.units') told.add('Edit : Units');
   else if (command === 'occurrence.drag' || command === 'occurrence.move' || command === 'joint.reach') told.add(`Move : ${part}`);
   else if (command === 'joint.drive') told.add(`Move : ${joint}`);
@@ -1001,7 +1024,7 @@ async function dropVariables(names, br = bridge) {
 async function readPendingMeta(tab) {
   if (!tab.metaPending) return;
   tab.metaPending = false;
-  tab.meta = unpackTabMeta((await ownData(tab.filePath)).ui);
+  tab.meta = unpackTabMeta(readOwn(tab.filePath)?.ui ?? recalled(metaState.docId, tab.filePath, tab.key));
 }
 
 /** A thread that is only noted stands on a face that is still round; a modelled one has replaced it. */
@@ -1020,7 +1043,7 @@ function lookAfter(command) {
   if (drawing && bridge.memo.has(PARAMETERS) && /^sketch\.(line|point|circle|arc|ellipse|conic)(\.|$)/.test(command)) return [WHOLE, ['timeline.inspect', { features: [openSketch] }], ['sketch.inspect', {}]];
   if (drawing) return [WHOLE, ['parameters.list', {}], ['timeline.inspect', { features: [openSketch] }], ['sketch.inspect', {}]];
   const opens = openSketch != null || /^sketch\.(create|create3d|edit|open|redefine)$/.test(command);
-  return [WHOLE, ['parameters.list', {}], ['config.table', {}], ['timeline.inspect', { features: 'all' }], ['model.body_features', {}], ['model.threads', {}], ...(opens ? [['sketch.inspect', {}]] : [])];
+  return [WHOLE, ['parameters.list', {}], ['config.table', {}], ['timeline.inspect', { features: 'all' }], ['model.body_features', {}], ['model.threads', {}], ['appearance.list', {}], ...(opens ? [['sketch.inspect', {}]] : [])];
 }
 
 /**
@@ -1048,6 +1071,7 @@ async function snapshotAssembly(br, includeHidden, read, options) {
   const placed = await placements(br);
   const r = await snapshotBodiesFrom(br, true, read, { ...options, placed });
   if (options.probe) return r;
+  const looks = await appearancesIn(br);
   const shapes = new Map(r.bodies.map((b) => [b.name, b]));
   const sources = tm().sources;
   for (const key of new Set(Object.values(sources))) if (tabOf(key)) await readPendingMeta(tabOf(key));
@@ -1057,8 +1081,9 @@ async function snapshotAssembly(br, includeHidden, read, options) {
     if (!shape) return [];
     const from = tabOf(sources[component])?.meta;
     const plain = of.replace(/ \(\d+\)$/, '');
-    const color = tm().bodyColors[name] || from?.bodyColors[plain] || null;
-    return [{ ...shape, name, place, instance, visible: includeHidden || isShown(name, alone), color, opacity: tm().bodyOpacity[name] ?? from?.bodyOpacity[plain] ?? 1 }];
+    const own = looks.get(of);
+    const color = tm().bodyColors[name] || own?.color || from?.bodyColors[plain] || null;
+    return [{ ...shape, name, place, instance, visible: includeHidden || isShown(name, alone), color, opacity: tm().bodyOpacity[name] ?? (own?.color ? own.opacity : from?.bodyOpacity[plain]) ?? 1 }];
   });
   return { ...r, bodies };
 }
@@ -1072,6 +1097,7 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
   const alone = names.some((n) => tm().isolated?.includes(n)) ? tm().isolated : null;
   const marks = twin.marks(br, design);
   const { makers, threads } = await makersOf(br, design, marks);
+  const looks = await appearancesIn(br);
   // Parts go by the features they come from. A feature can make several, and only some of them may be changed later or
   // be gone, so the name says which one it is; after a new name the part is read again.
   const keyOf = (made, own, name, marked) => JSON.stringify([metaState.activeTabId, made.map(marked), name, own]);
@@ -1128,13 +1154,48 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
   const rest = open.filter((b) => !half.includes(b));
   const parts = await Promise.all([rest.length ? read(br, rest) : [], half.length ? previewBridge.runSerial(() => read(previewBridge, half)).catch(() => read(br, half)) : []]);
   for (const b of parts.flat()) found.set(b.name, b);
-  return { design, open: [], bodies: names.map((name) => ({ ...found.get(name), name, visible: includeHidden || isShown(name, alone), ...lookOf(name) })) };
+  return { design, open: [], bodies: names.map((name) => ({ ...found.get(name), name, visible: includeHidden || isShown(name, alone), ...lookOf(name, looks) })) };
 }
 
 const isShown = (name, alone) => !tm().hiddenBodies.has(name) && (!alone || alone.includes(name));
-const lookOf = (name) => ({ color: tm().bodyColors[name] || null, opacity: tm().bodyOpacity[name] ?? 1 });
 
-const NO_SHAPE = new Shape({ positions: [], triangles: [], faces: [], edges: [], triFaceIds: [], edgeSegments: [], edgePolylines: [], threads: [] });
+/**
+ * Part -> { color, opacity, faces }, as the design says: a colour of its own, of its component or of the file it came
+ * from. Colours that come with a material are left out: here a material says what a part weighs, not how it looks.
+ */
+async function appearancesIn(br) {
+  if (br.looks) return br.looks;
+  const { revision } = br;
+  const all = await br.execute('appearance.list').catch(() => null);
+  const looks = new Map();
+  const put = (name, { color, opacity }) => looks.set(name, { ...looks.get(name), color, opacity });
+  if (all) {
+    for (const d of all.in_design || []) for (const name of d.imported_bodies || []) put(name, d);
+    for (const [name, d] of Object.entries(all.bodies || {})) put(name, d);
+    // Coloured faces and components are few, and only a question about each part tells what comes of them.
+    const partly = new Set((all.in_design || []).flatMap((d) => [...(d.faces || []), ...(d.imported_faces || [])].map((f) => f.body)));
+    if (all.components?.length) for (const b of (await br.inspect()).bodies || []) if (!all.bodies?.[b.name]) partly.add(b.name);
+    const names = [...partly].filter(Boolean);
+    const ofMaterial = new Set((all.in_design || []).flatMap((d) => d.material_bodies || []));
+    for (const answer of names.length ? await br.ask(names.map((body) => ['appearance.list', { body }])) : []) {
+      const one = answer?.body;
+      if (!one) continue;
+      if (one.appearance && !ofMaterial.has(one.name)) put(one.name, one.appearance);
+      const faces = Object.fromEntries((one.faces || []).filter((f) => f.appearance).map((f) => [f.face, f.appearance.color]));
+      if (Object.keys(faces).length) looks.set(one.name, { opacity: 1, color: null, ...looks.get(one.name), faces });
+    }
+  }
+  if (revision === br.revision) br.looks = looks;
+  return looks;
+}
+/** Documents once kept colours outside the design; those hold until the part gets a new one. */
+const lookOf = (name, looks) => {
+  const own = looks.get(name);
+  const color = own?.color ?? tm().bodyColors[name] ?? null;
+  return { color, opacity: (own?.color ? own.opacity : tm().bodyOpacity[name]) ?? 1, ...(own?.faces && { faceColors: own.faces }) };
+};
+
+const NO_SHAPE = new Shape({ faces: [], edges: [], threads: [] }, { positions: [], triangles: [], triFaceIds: [], sides: [], lines: [] });
 
 /** The engine hands over 16,384 triangles at most. Larger parts go through a file. */
 async function largeMesh(br, name) {
@@ -1249,8 +1310,8 @@ async function readShapes(br, list) {
     }
     if (mesh) {
       const { positions = [], triangles = [] } = mesh;
-      const { triFaceIds, edgeSegments, edgePolylines } = classifyBodyGeometry(positions, triangles, faces, edges);
-      shape = new Shape({ positions, triangles, faces, edges, triFaceIds, edgeSegments, edgePolylines, threads: list[i].threads.filter((t) => faces.some((f) => isCut(f, t))) });
+      const parted = classifyBodyGeometry(positions, triangles, faces, edges);
+      shape = new Shape({ faces, edges, threads: list[i].threads.filter((t) => faces.some((f) => isCut(f, t))) }, { positions, triangles, ...parted });
     }
     const body = { name, volumeMm3: size.volume_mm3 ?? null, areaMm2: size.area_mm2 ?? null, bounds: home && mesh ? boundsOf(mesh.positions) : size.bbox ?? null, shape };
     if (list[i].key && mesh) keepShape(list[i].key, body);
@@ -1272,10 +1333,10 @@ async function readQuickly(br, list) {
     list.map(async ({ name, threads, home }, i) => {
       let { positions = [], triangles = [] } = meshes[i] ?? {};
       if (home && tooLarge.has(name)) positions = positions.map((p) => unplace(home, p));
-      const { faces, triFaceIds, edgeSegments, volume, closed } = guessGeometry(positions, triangles);
+      const { faces, triFaceIds, sides, volume, closed } = guessGeometry(positions, triangles);
       // A large mesh may have tiny gaps, which make no surface of a part.
       const solid = closed || (volumes.has(name) ? volumes.get(name) != null : tooLarge.has(name) && !/^Surface/.test(name));
-      return { name, volumeMm3: solid ? volume : null, areaMm2: null, bounds: null, shape: new Shape({ positions, triangles, faces, edges: [], triFaceIds, edgeSegments, edgePolylines: [], threads }) };
+      return { name, volumeMm3: solid ? volume : null, areaMm2: null, bounds: null, shape: new Shape({ faces, edges: [], threads }, { positions, triangles, triFaceIds, sides, lines: [] }) };
     })
   );
 }
@@ -2145,13 +2206,24 @@ async function redraw(id, steps) {
 }
 
 /** Brings the sync file up to date with the document, from inside a job of the main engine. */
-async function syncPreviewFile(br = isDrawing() ? bridge : null) {
+async function syncPreviewFile(br = isDrawing() ? bridge : null, list = null) {
   const d = await bridge.inspect();
-  const revKey = `${metaState.activeTabId}:${d.revision}`;
-  if (revKey === syncedPreviewKey) return;
-  const write = (by) => by.execute('file.save_as', { path: PREVIEW_SYNC_FILE, overwrite: true });
-  if (br) await write(br);
-  else await twin.wait(() => write(previewBridge));
+  let revKey = `${metaState.activeTabId}:${d.revision};`;
+  const noted = br || !list || JSON.stringify(d.metadata?.[STUDIOS_METADATA_KEY]) === JSON.stringify(list) ? '' : JSON.stringify(list);
+  if (noted ? syncedPreviewKey === revKey + noted : syncedPreviewKey?.startsWith(revKey)) return;
+  revKey += noted;
+  const file = ['file.save_as', { path: PREVIEW_SYNC_FILE, overwrite: true }];
+  if (br) await br.execute(...file);
+  else
+    await twin.wait(async () => {
+      if (!noted) return previewBridge.execute(...file);
+      await previewBridge.run([['document.metadata.set', { key: STUDIOS_METADATA_KEY, value: list }]], { also: LOOK });
+      try {
+        await previewBridge.execute(...file);
+      } finally {
+        await previewBridge.run([['edit.undo', {}]], { also: LOOK });
+      }
+    });
   syncedPreviewKey = revKey;
   rememberFile(PREVIEW_SYNC_FILE, marksOf(bridge, d));
 }
@@ -2304,7 +2376,7 @@ async function finalBodies() {
 }
 
 /** Commands that only read. */
-const READS = /^(drawing\.(check|template\.list|(view|dimension|note|gdt\.frame|gdt\.datum)\.inspect|gdt\.choices|symbol\.placed\.inspect|view\.projection_for)|inspect\.(measure|interference)|assembly\.bom|model\.\w+|material\.list|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;
+const READS = /^(drawing\.(check|template\.list|(view|dimension|note|gdt\.frame|gdt\.datum)\.inspect|gdt\.choices|symbol\.placed\.inspect|view\.projection_for)|inspect\.(measure|interference)|assembly\.bom|model\.\w+|material\.list|appearance\.(list|library)|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;
 
 const PICTURES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
@@ -2350,7 +2422,7 @@ function sendJson(res, status, data) {
   const body = encode(data, res.browser);
   const packed = res.packed && body.length > 2048;
   res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Type': typeof body === 'string' ? 'application/json; charset=utf-8' : FRAME,
     'Cache-Control': 'no-store',
     ...(packed && { 'Content-Encoding': 'gzip' }),
   });
@@ -2434,8 +2506,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/shapes' && req.method === 'POST') {
       const { ids } = await readJsonBody(req);
       res.browser = null;
-      const all = [...slots.slots.values(), ...allShapes()].filter((s) => ids?.includes(s.id));
-      return sendJson(res, 200, { bodies: all.map((shape) => ({ shape })) });
+      return sendJson(res, 200, { bodies: shapesBy(ids || [], slots.slots.values()).map((shape) => ({ shape })) });
     }
 
     if (pathname === '/api/commands' && req.method === 'GET') {
@@ -3043,6 +3114,35 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, outcome);
     }
 
+    // Colours parts: { bodies, color, opacity }; without a colour they look like new ones again.
+    if (pathname === '/api/appearance' && req.method === 'POST') {
+      const { bodies = [], color = null, opacity = 1, gesture } = await readJsonBody(req);
+      if (color != null && !/^#[0-9a-f]{6}$/i.test(color)) return sendJson(res, 400, { error: 'Not a color.' });
+      const state = await bridge.runSerial(async () => {
+        const depth = tm().undoDepth;
+        tellOf('appearance.assign');
+        const clear = Math.max(0.05, Math.min(1, Number(opacity) || 1));
+        const now = await appearancesIn(bridge);
+        for (const n of bodies) for (const old of [tm().bodyColors, tm().bodyOpacity]) delete old[n];
+        // An instance in an assembly can look different from its part, which the design has no place for.
+        if (activeTab().type === 'assembly') {
+          if (color) for (const n of bodies) [tm().bodyColors[n], tm().bodyOpacity[n]] = [color, clear];
+          touchDocument();
+        } else if (color || bodies.some((n) => now.has(n))) {
+          const list = (await bridge.execute('appearance.list')).bodies || {};
+          // How it shines stays the way it is.
+          const groups = Map.groupBy(bodies, (n) => (clear === 1 && list[n]?.pbr ? JSON.stringify(list[n].pbr) : ''));
+          const steps = [...groups].map(([pbr, names]) => ['appearance.assign', { bodies: names, ...(color && { color, opacity: clear, ...(pbr && { pbr: JSON.parse(pbr) }) }) }]);
+          await bridge.run(steps, { also: lookAfter('appearance.assign'), all: true });
+        }
+        const state = await collectFullState();
+        noteGesture('appearance.assign', gesture ?? `look-${Date.now()}`, depth, state.doc.undo);
+        return state;
+      });
+      broadcast({ type: 'state', state }, res);
+      return sendJson(res, 200, { state });
+    }
+
     if (pathname === '/api/meta' && req.method === 'POST') {
       const body = await readJsonBody(req);
       if (body.displayName && metaState.viewing) return sendJson(res, 423, { error: 'Go back to the current state to rename the document.' });
@@ -3080,12 +3180,6 @@ const server = http.createServer(async (req, res) => {
         tm().adopted.push([tm().undoDepth, sketch, ids]);
       }
       if ('isolated' in body) tm().isolated = body.isolated?.length ? body.isolated.map(String) : null;
-      if (body.setBodyColor?.name && body.setBodyColor?.color) {
-        for (const n of [body.setBodyColor.name].flat()) tm().bodyColors[n] = body.setBodyColor.color;
-      }
-      if (body.setBodyOpacity?.name != null && typeof body.setBodyOpacity?.opacity === 'number') {
-        for (const n of [body.setBodyOpacity.name].flat()) tm().bodyOpacity[n] = Math.max(0.05, Math.min(1, body.setBodyOpacity.opacity));
-      }
       if (body.setProps?.props) {
         tm().props[String(body.setProps.name ?? '')] = body.setProps.props;
         told.add(`Edit properties : ${body.setProps.name || activeTab().name}`);

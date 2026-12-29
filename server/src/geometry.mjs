@@ -212,17 +212,17 @@ export function guessGeometry(positions, triangles) {
     }
     faces.push({ index: id, name: '', surface_type: flat ? 'plane' : 'other', ...(flat && { plane_normal: [...normals.slice(s * 3, s * 3 + 3)], point: positions[triangles[s][0]] }) });
   }
-  const edgeSegments = [];
+  const between = [];
   for (const at of sides.values()) {
     const t = (at / 3) | 0;
     const o = next[at];
-    if (o < 0 || triFaceIds[o] !== triFaceIds[t]) edgeSegments.push([positions[triangles[t][at % 3]], positions[triangles[t][((at % 3) + 1) % 3]], triFaceIds[t], o < 0 ? -1 : triFaceIds[o]]);
+    if (o < 0 || triFaceIds[o] !== triFaceIds[t]) between.push([triangles[t][at % 3], triangles[t][((at % 3) + 1) % 3], triFaceIds[t], o < 0 ? -1 : triFaceIds[o]]);
   }
   let volume = 0;
   let closed = n > 0;
   for (const at of sides.values()) if (next[at] < 0) closed = false;
   for (const [i, j, k] of triangles) volume += dot(positions[i], cross(positions[j], positions[k])) / 6;
-  return { faces, triFaceIds, edgeSegments, volume, closed };
+  return { faces, triFaceIds, sides: between, volume, closed };
 }
 
 /**
@@ -245,7 +245,7 @@ export function unplace(m, data, key = 'point') {
 export function classifyBodyGeometry(positions, triangles, faces, edges) {
   const triCount = triangles.length;
   if (!triCount || !positions.length) {
-    return { triFaceIds: [], edgeSegments: [], edgePolylines: [] };
+    return { triFaceIds: [], sides: [], lines: (edges || []).map(() => 0) };
   }
 
   // Build spatial vertex welding so non-indexed / duplicated seam vertices share edges
@@ -470,7 +470,7 @@ export function classifyBodyGeometry(positions, triangles, faces, edges) {
   }
 
   // Extract TRUE B-rep edge segments (includes 0° tangent fillet seams & circular rims!)
-  const edgeSegments = []; // flat pairs [[p0, p1, fA, fB], ...]
+  const sides = []; // [point, point, face, face]
   const segByPairKey = new Map();
 
   for (const entry of edgeToTris.values()) {
@@ -495,25 +495,28 @@ export function classifyBodyGeometry(positions, triangles, faces, edges) {
     }
 
     if (!emit) continue;
-    edgeSegments.push([p0, p1, fA, fB]);
+    const seg = [p0, p1];
+    seg.at = sides.push([entry.ia, entry.ib, fA, fB]) - 1;
 
     if (fA !== -1 && fB !== -1) {
       const pk = edgeKey(fA, fB);
       let arr = segByPairKey.get(pk);
       if (!arr) { arr = []; segByPairKey.set(pk, arr); }
-      arr.push([p0, p1]);
+      arr.push(seg);
     } else if (fA !== -1) {
       const pk = `s:${fA}`;
       let arr = segByPairKey.get(pk);
       if (!arr) { arr = []; segByPairKey.set(pk, arr); }
-      arr.push([p0, p1]);
+      arr.push(seg);
     }
   }
 
   // Map each SolidCraft B-rep edge to its exact list of 3D boundary segments
-  const edgePolylines = (edges || []).map((e) => {
+  const lines = (edges || []).map((e) => {
     const parts = facesOf(e, faceByName);
     let segs = [];
+    // How it runs when no triangles show it, see `packMesh`.
+    let own = 0;
     if (parts.length === 2) {
       const fa = faceByName.get(parts[0]);
       const fb = faceByName.get(parts[1]);
@@ -528,16 +531,13 @@ export function classifyBodyGeometry(positions, triangles, faces, edges) {
       }
     } else if (parts.length === 1 && e.start && e.end) {
       // Seam edge (e.g. cylinder seam `F2:side:c1`)
-      segs = e.mid ? [[e.start, e.mid], [e.mid, e.end]] : [[e.start, e.end]];
+      own = e.mid ? 2 : 1;
     }
-    if (!segs.length && e.start && e.end && dist(e.start, e.end) > 1e-4) {
-      segs = [[e.start, e.end]];
-    }
-    return { index: e.index, name: e.name, segments: segs };
+    if (!own && !segs.length && e.start && e.end && dist(e.start, e.end) > 1e-4) own = 1;
+    return own || segs.map((s) => s.at);
   });
 
-  // Pack face triangle arrays efficiently (grouped by face index for fast Three.js highlighting)
-  return { triFaceIds, edgeSegments, edgePolylines };
+  return { triFaceIds, sides, lines };
 }
 
 /** Names of the faces an edge runs between. The pieces of an edge that something cuts end in ~1, ~2 and so on. */

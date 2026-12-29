@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { corners, edgePoints, type Mesh } from '../mesh';
 import type { BodySnapshot, EdgeInfo, FaceInfo, SelectionItem, TimelineItem, Vec3 } from '../types';
 import { toCad, toThree } from './rig';
 
@@ -17,21 +18,22 @@ export interface BodyModel {
   snap: BodySnapshot;
   geometry: THREE.BufferGeometry;
   /** Face index of each triangle. */
-  faceOf: number[];
+  faceOf: Int32Array;
   /** The space each run of `RUN` triangles takes up, so that a ray skips most of them. */
   runs: THREE.Box3[];
   faces: Map<number, FaceInfo>;
   edges: EdgeModel[];
   /** Every visible edge as segment pairs. */
-  outline: number[];
+  outline: Float32Array;
   /** Tells for each segment of the outline whether the faces beside it run into each other smoothly. */
   smooth: () => boolean[];
-  threads: number[];
+  threads: Float32Array;
   verts: THREE.Vector3[];
   box: THREE.Box3;
 }
 
-const RUN = 64;
+/** Triangles to a run. */
+export const RUN = 64;
 
 /** Calls `each` with the corners of every triangle near the ray; the corners are only good until the next call. */
 export function nearRay(m: BodyModel, ray: THREE.Ray, each: (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, i: number) => void) {
@@ -102,17 +104,16 @@ function threadLine(t: NonNullable<BodySnapshot['threads']>[number]): number[] {
  * thousands of triangles, and this runs for every preview of it.
  */
 function shape(snap: BodySnapshot, faces: Map<number, FaceInfo>) {
-  const { positions: P, triangles: T, triFaceIds } = snap;
-  const pos = new Float32Array(T.length * 9);
-  const nor = new Float32Array(T.length * 9);
-  const faceOf: number[] = new Array(T.length);
+  const { points: P, tris: T, faceOf } = snap.mesh;
+  const count = faceOf.length;
+  const pos = new Float32Array(count * 9);
+  const nor = new Float32Array(count * 9);
   // Points in the same place count as one, whichever triangle they came with.
-  const same = new Int32Array(P.length).fill(-1);
+  const same = new Int32Array(P.length / 3).fill(-1);
   const places = new Map<string, number>();
   const place = (k: number) => {
     if (same[k] >= 0) return same[k];
-    const p = P[k];
-    const id = `${Math.round(p[0] * 1e3)},${Math.round(p[1] * 1e3)},${Math.round(p[2] * 1e3)}`;
+    const id = `${Math.round(P[k * 3] * 1e3)},${Math.round(P[k * 3 + 1] * 1e3)},${Math.round(P[k * 3 + 2] * 1e3)}`;
     let at = places.get(id);
     if (at === undefined) places.set(id, (at = places.size));
     return (same[k] = at);
@@ -120,7 +121,7 @@ function shape(snap: BodySnapshot, faces: Map<number, FaceInfo>) {
   // Curved faces without an analytic normal: add up the triangle normals around each point, per face.
   const slots = new Map<number, number>();
   const sums: number[] = [];
-  const corner = new Int32Array(T.length * 3).fill(-1);
+  const corner = new Int32Array(count * 3).fill(-1);
 
   let known: number | null = null;
   let info: FaceInfo | undefined;
@@ -132,10 +133,8 @@ function shape(snap: BodySnapshot, faces: Map<number, FaceInfo>) {
     nor[at + 1] = y / l;
     nor[at + 2] = z / l;
   };
-  for (let i = 0; i < T.length; i++) {
-    const t = T[i];
-    const f = triFaceIds[i] ?? -1;
-    faceOf[i] = f;
+  for (let i = 0; i < count; i++) {
+    const f = faceOf[i];
     if (f !== known) {
       known = f;
       info = faces.get(f);
@@ -146,15 +145,15 @@ function shape(snap: BodySnapshot, faces: Map<number, FaceInfo>) {
         [ox, oy, oz, dx, dy, dz] = [o[0], o[2], -o[1], d[0] / l, d[2] / l, -d[1] / l];
       }
     }
-    const a = P[t[0]], b = P[t[1]], c = P[t[2]];
-    const ax = a[0], ay = a[2], az = -a[1];
-    const ux = b[0] - ax, uy = b[2] - ay, uz = -b[1] - az;
-    const vx = c[0] - ax, vy = c[2] - ay, vz = -c[1] - az;
+    const a = T[i * 3] * 3, b = T[i * 3 + 1] * 3, c = T[i * 3 + 2] * 3;
+    const ax = P[a], ay = P[a + 2], az = -P[a + 1];
+    const ux = P[b] - ax, uy = P[b + 2] - ay, uz = -P[b + 1] - az;
+    const vx = P[c] - ax, vy = P[c + 2] - ay, vz = -P[c + 1] - az;
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     for (let k = 0; k < 3; k++) {
-      const p = P[t[k]];
+      const p = k === 0 ? a : k === 1 ? b : c;
       const at = i * 9 + k * 3;
-      const x = p[0], y = p[2], z = -p[1];
+      const x = P[p], y = P[p + 2], z = -P[p + 1];
       pos[at] = x;
       pos[at + 1] = y;
       pos[at + 2] = z;
@@ -167,7 +166,7 @@ function shape(snap: BodySnapshot, faces: Map<number, FaceInfo>) {
       } else {
         put(at, nx, ny, nz);
         if (!info || info.surface_type === 'plane') continue;
-        const key = place(t[k]) * 65536 + f;
+        const key = place(T[i * 3 + k]) * 65536 + f;
         let s = slots.get(key);
         if (s === undefined) {
           slots.set(key, (s = sums.length));
@@ -184,12 +183,12 @@ function shape(snap: BodySnapshot, faces: Map<number, FaceInfo>) {
     const s = corner[i];
     if (s >= 0) put(i * 3, sums[s], sums[s + 1], sums[s + 2]);
   }
-  return { pos, nor, faceOf };
+  return { pos, nor };
 }
 
 const cache = new WeakMap<BodySnapshot, BodyModel>();
 /** By its points: another name or colour leaves the shape as it is. */
-const byShape = new WeakMap<Vec3[], BodyModel>();
+const byShape = new WeakMap<Mesh, BodyModel>();
 
 export function bodyModel(snap: BodySnapshot): BodyModel {
   const hit = cache.get(snap);
@@ -209,8 +208,8 @@ function placed(m: BodyModel, snap: BodySnapshot, place: number[]): BodyModel {
   const v = new THREE.Vector3();
   const point = <T extends Vec3 | null | undefined>(p: T): T => (p ? (v.set(...(p as Vec3)).applyMatrix4(at).toArray() as T) : p);
   const way = <T extends Vec3 | null | undefined>(p: T): T => (p ? (v.set(...(p as Vec3)).transformDirection(at).toArray() as T) : p);
-  const line = (p: number[]) => {
-    const out = new Array<number>(p.length);
+  const line = (p: Float32Array) => {
+    const out = new Float32Array(p.length);
     for (let i = 0; i < p.length; i += 3) v.set(p[i], p[i + 1], p[i + 2]).applyMatrix4(view).toArray(out, i);
     return out;
   };
@@ -236,11 +235,12 @@ function placed(m: BodyModel, snap: BodySnapshot, place: number[]): BodyModel {
 }
 
 function asDrawn(snap: BodySnapshot): BodyModel {
-  const twin = byShape.get(snap.positions);
+  const twin = byShape.get(snap.mesh);
   if (twin && twin.snap.faces === snap.faces) return twin;
 
   const faces = new Map(snap.faces.map((f) => [f.index, f]));
-  const { pos, nor, faceOf } = shape(snap, faces);
+  const { mesh } = snap;
+  const { pos, nor } = shape(snap, faces);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
@@ -248,10 +248,9 @@ function asDrawn(snap: BodySnapshot): BodyModel {
   let rim: ReturnType<typeof openRim> | null = null;
   const edges: EdgeModel[] = [];
   const vmap = new Map<string, THREE.Vector3>();
-  const polyByIndex = new Map(snap.edgePolylines.map((e) => [e.index, e.segments]));
-  for (const info of snap.edges) {
+  for (const [n, info] of snap.edges.entries()) {
     // A name with one face in it is the seam of a closed surface, not an edge anyone drew.
-    const segs = (polyByIndex.get(info.index) || []).flatMap(([a, b]) => [toThree(a), toThree(b)]);
+    const segs = edgePoints(mesh, info, n).map(toThree);
     if (!segs.length || (splitTopLevel(info.name || '').length < 2 && !(rim ??= openRim(snap))(segs))) continue;
     let total = 0;
     for (let i = 0; i < segs.length; i += 2) total += segs[i].distanceTo(segs[i + 1]);
@@ -273,19 +272,31 @@ function asDrawn(snap: BodySnapshot): BodyModel {
 
   const model: BodyModel = {
     snap,
-    threads: (snap.threads || []).flatMap(threadLine),
+    threads: new Float32Array((snap.threads || []).flatMap(threadLine)),
     geometry,
-    faceOf,
+    faceOf: mesh.faceOf,
     runs: runBoxes(pos),
     faces,
     edges,
-    outline: snap.edgeSegments.flatMap(([a, b]) => [a[0], a[2], -a[1], b[0], b[2], -b[1]]),
+    outline: outlineOf(mesh),
     smooth: once(() => smoothEdges(snap, faces, nor)),
     verts: [...vmap.values()],
     box: new THREE.Box3().setFromArray(pos),
   };
-  byShape.set(snap.positions, model);
+  byShape.set(snap.mesh, model);
   return model;
+}
+
+function outlineOf({ points: P, sides }: Mesh): Float32Array {
+  const out = new Float32Array((sides.length / 4) * 6);
+  for (let i = 0, at = 0; i < sides.length; i += 4) {
+    for (const p of [sides[i] * 3, sides[i + 1] * 3]) {
+      out[at++] = P[p];
+      out[at++] = P[p + 2];
+      out[at++] = -P[p + 1];
+    }
+  }
+  return out;
 }
 
 function once<T>(make: () => T): () => T {
@@ -313,18 +324,21 @@ function normalAt(f: FaceInfo | undefined, at: Vec3): THREE.Vector3 | null {
 }
 
 /** Only asked for when tangent edges are to look different, as it goes through every triangle. */
-function smoothEdges({ positions, triangles, triFaceIds, edgeSegments }: BodySnapshot, faces: Map<number, FaceInfo>, nor: Float32Array): boolean[] {
+function smoothEdges({ mesh }: BodySnapshot, faces: Map<number, FaceInfo>, nor: Float32Array): boolean[] {
+  const pointAt = (k: number): Vec3 => [mesh.points[k * 3], mesh.points[k * 3 + 1], mesh.points[k * 3 + 2]];
+  const sides = Array.from({ length: mesh.sides.length / 4 }, (_, i) => {
+    const [a, b, fa, fb] = mesh.sides.subarray(i * 4, i * 4 + 4);
+    return [pointAt(a), pointAt(b), fa, fb] as const;
+  });
   const key = (p: Vec3, face: number) => `${Math.round(p[0] * 1e3)},${Math.round(p[1] * 1e3)},${Math.round(p[2] * 1e3)},${face}`;
   /** Where the normal of a face at a point of its border is to be found. */
   const at = new Map<string, number>();
-  for (const [a, b, fa, fb] of edgeSegments) for (const p of [a, b]) for (const f of [fa, fb]) at.set(key(p, f), -1);
-  triangles.forEach((t, i) => {
-    for (let k = 0; k < 3; k++) {
-      const id = key(positions[t[k]], triFaceIds[i] ?? -1);
-      if (at.has(id)) at.set(id, i * 9 + k * 3);
-    }
+  for (const [a, b, fa, fb] of sides) for (const p of [a, b]) for (const f of [fa, fb]) at.set(key(p, f), -1);
+  mesh.tris.forEach((p, i) => {
+    const id = key(pointAt(p), mesh.faceOf[Math.floor(i / 3)]);
+    if (at.has(id)) at.set(id, i * 3);
   });
-  return edgeSegments.map(([a, b, fa, fb]) => {
+  return sides.map(([a, b, fa, fb]) => {
     if (fa < 0 || fb < 0) return false;
     return [a, b].every((p) => {
       const [m, n] = [fa, fb].map((f) => {
@@ -342,9 +356,9 @@ function smoothEdges({ positions, triangles, triFaceIds, edgeSegments }: BodySna
 }
 const toCadVector = (x: number, y: number, z: number) => new THREE.Vector3(x, -z, y);
 
-const parted = new WeakMap<number[], { sharp: number[]; tangent: number[] }>();
+const parted = new WeakMap<Float32Array, { sharp: Float32Array; tangent: Float32Array }>();
 /** The outline in two: the edges one can feel, and those where a face runs smoothly into the next. */
-export function partOutline(m: BodyModel): { sharp: number[]; tangent: number[] } {
+export function partOutline(m: BodyModel): { sharp: Float32Array; tangent: Float32Array } {
   let out = parted.get(m.outline);
   if (!out) {
     const smooth = m.smooth();
@@ -359,9 +373,9 @@ function openRim(snap: BodySnapshot): (segs: THREE.Vector3[]) => boolean {
   if (snap.volumeMm3 != null) return () => false;
   const key = (p: Vec3) => p.map((c) => Math.round(c * 1e3)).join(',');
   const sides = new Map<string, [THREE.Vector3, THREE.Vector3] | null>();
-  for (const t of snap.triangles) {
+  for (const t of corners(snap)) {
     for (let k = 0; k < 3; k++) {
-      const [a, b] = [snap.positions[t[k]], snap.positions[t[(k + 1) % 3]]];
+      const [a, b] = [t[k], t[(k + 1) % 3]];
       const id = [key(a), key(b)].sort().join('|');
       sides.set(id, sides.has(id) ? null : [toThree(a), toThree(b)]);
     }

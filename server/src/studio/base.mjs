@@ -119,16 +119,21 @@ export const took = [];
 
 /** Commands that reach beyond the document: files of the host, other programs, the engine itself. They are not for browsers. */
 const FAMILIES = /^(sketch|solid|surface|sheet|timeline|edit|body|occurrence|component|joint|assembly|drawing|canvas|material|appearance|config|selection|parameters|face|inspect|model|plane|axis|point|construct|pattern|section|frame)\./;
+const realName = (file) => {
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    return path.resolve(file);
+  }
+};
 /** Refuses such commands, and paths to what the app keeps about other documents, wherever in a request they stand. */
 export function checkAsked(what) {
   if (typeof what === 'string') {
     if (/^\\\\[?.]\\/.test(what)) throw Object.assign(new Error('This file is not available.'), { status: 403 });
     if (!/^([a-z]:|[\\/](?![\\/])|\.)/i.test(what)) return;
-    let file = path.resolve(what);
-    try {
-      file = fs.realpathSync.native(file);
-    } catch {}
-    if (within(file, [DATA_DIR]) && !within(file, [path.join(history.folder(), 'links')])) throw Object.assign(new Error('This file is not available.'), { status: 403 });
+    // Folders can be reached through links, so both are compared by their real names too.
+    const inside = (dir) => within(realName(what), [dir, realName(dir)]);
+    if ((inside(DATA_DIR) || within(what, [DATA_DIR])) && !inside(path.join(history.folder(), 'links'))) throw Object.assign(new Error('This file is not available.'), { status: 403 });
   } else if (what && typeof what === 'object') {
     const { command } = what;
     if (typeof command === 'string' && !FAMILIES.test(command) && command !== 'document.units') throw Object.assign(new Error(`Not available: ${command}`), { status: 403 });

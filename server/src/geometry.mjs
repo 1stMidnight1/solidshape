@@ -87,8 +87,10 @@ function surfaceTest(f) {
 }
 
 /**
- * Cuts the triangle list into one run per face. A run ends where its area and its outline both
- * fit the face; on a face with a formula also where the corners leave its surface. Null when some face does not fit: the mesh is then not in face order.
+ * Cuts the triangle list into one run per face. A run ends where its area and its outline both fit the face; on a face
+ * with a formula also where the corners leave its surface. Where it is not clear, the best few ways to go on are
+ * followed at once, and the faces after it tell which was right. Null when most does not fit: the mesh is then not in
+ * face order.
  */
 function splitByOrder(triArea, triWeld, triVerts, weldPos, faces, edges) {
   const n = triArea.length;
@@ -100,18 +102,15 @@ function splitByOrder(triArea, triWeld, triVerts, weldPos, faces, edges) {
     if (parts.length !== 2 || parts[0] === parts[1]) continue;
     for (const p of parts) if (outline.has(p)) outline.set(p, outline.get(p) + (e.length || 0));
   }
-  const ids = new Array(n);
-  let at = 0;
-  for (let i = 0; i < list.length; i++) {
-    const f = list[i];
-    const want = outline.get(f.name) || 0;
+  const size = weldPos.length;
+  /** Where the run of a face that starts at `from` may end, and how badly each fits. */
+  const runs = (f, want, on, from) => {
     const seen = new Set();
+    const ends = [];
     let area = 0;
     let around = 0;
-    let best = null;
     let spare = 3;
-    const on = surfaceTest(f);
-    for (let t = at; t < n; t++) {
+    for (let t = from; t < n; t++) {
       if (on && !triVerts[t].every(on)) break;
       area += triArea[t];
       const w = triWeld[t];
@@ -119,7 +118,7 @@ function splitByOrder(triArea, triWeld, triVerts, weldPos, faces, edges) {
         const a = w[k];
         const b = w[(k + 1) % 3];
         if (a === b) continue;
-        const key = edgeKey(a, b);
+        const key = a < b ? a * size + b : b * size + a;
         const l = dist(weldPos[a], weldPos[b]);
         if (seen.delete(key)) around -= l;
         else {
@@ -128,19 +127,62 @@ function splitByOrder(triArea, triWeld, triVerts, weldPos, faces, edges) {
         }
       }
       const off = Math.abs(area / f.area - 1);
-      if (off < 0.12) {
+      if (off < LOOSE) {
         const more = f.surface_type === 'plane' && t + 1 < n && triVerts[t + 1].every(on) ? 0.02 : 0;
-        const miss = Math.abs(around - want) / Math.max(want, Math.sqrt(f.area)) + off * 0.2 + more;
-        if (!best || miss < best.miss) best = { t, miss };
+        ends.push({ to: t + 1, miss: Math.abs(around - want) / Math.max(want, Math.sqrt(f.area)) + off * 0.2 + Math.max(0, off - 0.12) + more });
       }
-      if (area > f.area * 1.12 && spare-- <= 0) break;
+      if (area > f.area * (1 + LOOSE) && spare-- <= 0) break;
     }
-    if (!best || best.miss > 0.08) return null;
-    if (i === list.length - 1 && best.t !== n - 1) return null;
-    while (at <= best.t) ids[at++] = f.index ?? i;
+    return ends.sort((a, b) => a.miss - b.miss).slice(0, WAYS_ON);
+  };
+  let ways = [{ at: 0, miss: 0, last: null }];
+  for (const f of list) {
+    const want = outline.get(f.name) || 0;
+    const on = surfaceTest(f);
+    const next = new Map();
+    const go = (at, miss, last) => {
+      if (!(next.get(at)?.miss <= miss)) next.set(at, { at, miss, last });
+    };
+    for (const way of ways) {
+      const ends = runs(f, want, on, way.at);
+      for (const e of ends) go(e.to, way.miss + e.miss, way);
+      // The face may have no triangles, or none that fit.
+      if (!ends.length || ends[0].miss > 0.08) {
+        go(way.at, way.miss + NONE, way);
+        // Or it starts further on, and what comes before still belongs to the last one.
+        for (let from = way.at + 1, tries = 3; tries && from < Math.min(n, way.at + FURTHER); from++) {
+          if (on && (!triVerts[from].every(on) || triVerts[from - 1].every(on))) continue;
+          tries--;
+          const e = runs(f, want, on, from)[0];
+          if (e) go(e.to, way.miss + e.miss + NONE / 2, { ...way, from });
+        }
+      }
+    }
+    ways = [...next.values()].sort((a, b) => a.miss - b.miss).slice(0, WAYS_ON);
+    ways = ways.filter((w) => w.miss < ways[0].miss + 0.6);
   }
+  const best = ways.find((w) => w.at === n) ?? ways[0];
+  if (best.miss > list.length * 0.1) return null;
+  const ids = new Array(n);
+  let way = best;
+  let index = list[0].index ?? 0;
+  const cuts = [];
+  for (; way.last; way = way.last) cuts.unshift([way.last.at, way.last.from ?? way.last.at, way.at]);
+  for (const [i, [at, from, to]] of cuts.entries()) {
+    ids.fill(index, at, from);
+    if (to > from) index = list[i].index ?? i;
+    ids.fill(index, from, to);
+  }
+  ids.fill(index, best.at);
   return ids;
 }
+const WAYS_ON = 6;
+/** How far off the area of a face may be: a few triangles show a small curved one badly. */
+const LOOSE = 0.4;
+/** How many triangles are looked through for the start of the next face when a run went wrong. */
+const FURTHER = 500;
+/** How bad it is for a face to get no triangles. */
+const NONE = 1;
 
 /** Points and triangles of a binary STL file; corners at the same place become one point. */
 export function readStl(buf) {
@@ -223,6 +265,26 @@ export function guessGeometry(positions, triangles) {
   for (const at of sides.values()) if (next[at] < 0) closed = false;
   for (const [i, j, k] of triangles) volume += dot(positions[i], cross(positions[j], positions[k])) / 6;
   return { faces, triFaceIds, sides: between, volume, closed };
+}
+
+/** Volume, area and box of a part from its triangles, named as the engine names them. */
+export function sizeOfMesh(positions, triangles) {
+  const alone = new Set();
+  const [min, max] = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+  let [volume, area] = [0, 0];
+  for (const t of triangles) {
+    const [p, q, r] = t.map((i) => positions[i]);
+    const c = cross(sub(q, p), sub(r, p));
+    area += Math.hypot(...c) / 2;
+    volume += dot(p, cross(q, r)) / 6;
+    for (let e = 0; e < 3; e++) {
+      const [a, b] = [t[e], t[(e + 1) % 3]];
+      const key = Math.min(a, b) * positions.length + Math.max(a, b);
+      if (!alone.delete(key)) alone.add(key);
+      for (let k = 0; k < 3; k++) (min[k] = Math.min(min[k], positions[a][k])), (max[k] = Math.max(max[k], positions[a][k]));
+    }
+  }
+  return { volume_mm3: volume, area_mm2: area, bbox: { min, max }, closed: triangles.length > 0 && !alone.size };
 }
 
 /**

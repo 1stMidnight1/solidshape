@@ -1,4 +1,5 @@
 /** What the feature dialogs are made of: fields, values and selections as the engine takes them. */
+import { worth } from './sums';
 import { corners } from '../mesh';
 import type {
   Accept,
@@ -98,14 +99,9 @@ export interface FeatureDef {
 
 /* ---------------------------------------------------------------- values */
 
-export const UNITS: Record<string, number> = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8 };
-/** A number to place previews with; the engine evaluates the expression itself. */
+/** What a number box is worth here: in mm, or in degrees. `fallback` when it is empty or says nothing. */
 export function approx(text: unknown, c: Ctx, fallback = 0): number {
-  const t = String(text ?? '').trim();
-  const m = t.match(/^([-+]?[\d.]+)\s*([a-z"°]*)$/i);
-  if (m) return Number(m[1]) * (UNITS[m[2].toLowerCase()] ?? 1);
-  const p = c.state.params.find((x) => x.name === t.replace(/^#/, ''));
-  return p?.value ?? fallback;
+  return worth(String(text ?? ''), (name) => c.state.params.find((x) => x.name === name)?.value) ?? fallback;
 }
 /** The sizes a dialog starts with, as round numbers of the document's unit: 25 mm becomes 1 in. Holes and threads have sizes of their own. */
 export function startIn(defaults: Values, kind: string, unit: string): Values {

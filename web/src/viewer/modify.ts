@@ -103,7 +103,7 @@ export function beyond(c: SketchCurve, at: Vec2, keep: Vec2): Vec2 | null {
 }
 
 /** Where the lines beside a rounded corner would have met. */
-export function sharpCorners(detail: SketchDetail): Vec2[] {
+export function sharpCorners(detail: SketchDetail): Array<{ at: Vec2; on: [string, string] }> {
   const lines = (detail.curves || []).filter((c) => c.type === 'line' && editable(c) && c.start_at && c.end_at);
   return (detail.curves || []).flatMap((arc) => {
     if (arc.type !== 'arc' || arc.offset || !editable(arc) || !arc.start_at || !arc.end_at) return [];
@@ -115,7 +115,7 @@ export function sharpCorners(detail: SketchDetail): Vec2[] {
       });
     const [p, q] = [beside(arc.start_at), beside(arc.end_at)];
     const at = p && q && p !== q && arcSweep(arc).sweep < Math.PI - 1e-3 ? meet(p, q, arc.start_at) : null;
-    return at ? [at] : [];
+    return at ? [{ at, on: [String(p!.id), String(q!.id)] as [string, string] }] : [];
   });
 }
 
@@ -151,6 +151,26 @@ export function cornerCut(k: Corner, size: number): CornerCut {
   if (arcSweep(curve).sweep > Math.PI) [curve.start_at, curve.end_at] = [q, p];
   const tip = p[1] > q[1] ? p : q;
   return { curve, dir, mid: add2(k.at, dir, size * rate), rate, tip, up: norm2(sub2(tip, center)) };
+}
+
+/** The size to start with: the usual one, or a smaller round one where the curves have no room for it. */
+export function startSize(corners: Corner[], curve: (ref: string) => SketchCurve | undefined, round: boolean, usual: number): number {
+  const need = new Map<string, { rate: number; room: number }>();
+  for (const k of corners) {
+    const cos = Math.max(-1, Math.min(1, dot2(k.dirs[0], k.dirs[1])));
+    const rate = round ? 1 / Math.tan(Math.acos(cos) / 2) : 1;
+    for (const ref of [k.pair.a, k.pair.b]) {
+      const c = curve(ref);
+      if (!c?.start_at || !c.end_at) continue;
+      const room = c.type === 'line' ? Math.max(dist2(k.at, c.start_at), dist2(k.at, c.end_at)) : c.type === 'arc' ? c.radius! * arcSweep(c).sweep : Infinity;
+      const n = need.get(ref);
+      need.set(ref, { rate: rate + (n?.rate ?? 0), room: Math.min(room, n?.room ?? Infinity) });
+    }
+  }
+  const most = 0.95 * Math.min(...[...need.values()].map((n) => n.room / n.rate));
+  if (!(most < usual) || most <= 0) return usual;
+  const ten = 10 ** Math.floor(Math.log10(most));
+  return Number(((most >= 5 * ten ? 5 : most >= 2 * ten ? 2 : 1) * ten).toPrecision(1));
 }
 
 /* ---------------------------------------------------------------- offset */

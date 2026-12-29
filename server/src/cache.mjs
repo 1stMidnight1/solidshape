@@ -63,8 +63,8 @@ export function noteWrite(bridge, command, params) {
   else {
     l.fresh = true;
     for (const id of [params?.feature, params?.sketch, l.open]) if (typeof id === 'number') l.touched.add(id);
-    // Parts that came from another design are built anew, and it is not said which feature that is.
-    if (command.startsWith('component.')) for (const id of l.last.keys()) l.touched.add(id);
+    // These build parts that came from another design anew, and it is not said which feature that is.
+    if (/^component\.(relink|update_links)$/.test(command)) for (const id of l.last.keys()) l.touched.add(id);
   }
 }
 function watch(l, design) {

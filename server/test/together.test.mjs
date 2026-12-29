@@ -165,3 +165,41 @@ test('everything is there after the document was closed', async () => {
   again.close();
   other.close();
 });
+
+test('a tab nobody has open passes on what it takes from others', async () => {
+  s.as('anna');
+  const w = await open(await s.create('Chain'), 'anna');
+  const derive = (name) => w.post('/api/feature/commit', { command: 'component.insert_design', params: { path: `@studio:${w.state.tabs.find((t) => t.name === name).key}` }, name: 'Derived 1', ui: { values: {}, picks: {} }, consumes: [], editing: null });
+  await w.box('One', 10);
+  await w.post('/api/tabs/create', { type: 'part-studio', name: 'Middle' });
+  await derive('Part Studio 1');
+  assert.equal(volume(w.state), 1000);
+  await w.go('Part Studio 1');
+  await w.box('Two', 10, 50);
+  await w.post('/api/tabs/create', { type: 'part-studio', name: 'Last' });
+  await derive('Middle');
+  assert.equal(volume(w.state), 2000);
+});
+
+test('looking through the tabs mixes up nothing', async () => {
+  s.as('anna');
+  const id = await s.create('Look');
+  const w = await open(id, 'anna');
+  const names = ['Part Studio 1', 'B', 'C', 'D'];
+  await w.box('Box', 1);
+  for (const [i, name] of names.slice(1).entries()) {
+    await w.post('/api/tabs/create', { type: 'part-studio', name });
+    await w.box('Box', i + 2);
+  }
+  await w.post('/api/file/save');
+  for (const name of names) await w.go(name);
+  await w.box('More', 1, 50);
+  await w.post('/api/file/save');
+  w.close();
+  await wait(300);
+  await s.post('/api/library/close', { ids: [id] });
+  const again = await open(id, 'anna');
+  const sizes = [];
+  for (const name of names) sizes.push(volume((await again.go(name)).state));
+  assert.deepEqual(sizes, [1, 8, 27, 65]);
+});

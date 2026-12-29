@@ -1,0 +1,375 @@
+/** Making and changing features, with their hidden steps. */
+import { desk } from '../desks.mjs';
+import { readWires } from '../images.mjs';
+import { LOOK } from '../twin.mjs';
+import { activeTab, metaState, people, tm } from './base.mjs';
+import { countAndSize, lookAfter, placements } from './shapes.mjs';
+import { fillIn, lightFile } from './state.mjs';
+import { depthOf } from './steps.mjs';
+
+/** A design knows only the materials that came with the engine; one of the user's own is defined in it before it is used. */
+export async function bringMaterial(name, person) {
+  const own = people.get(person?.id)?.materials.find((m) => m.name === name);
+  if (!own) return;
+  const here = (await desk.bridge.execute('material.list', {})).materials.find((m) => m.name.toLowerCase() === name.toLowerCase());
+  if (!here) await desk.bridge.execute('material.create', { name, density_g_cm3: own.density });
+  else if (here.user && here.density_g_cm3 !== own.density) await desk.bridge.execute('material.edit', { material: name, density_g_cm3: own.density });
+}
+
+/** A point part of the way along a list of points. */
+function alongPoints(pts, t) {
+  const steps = pts.slice(1).map((p, i) => Math.hypot(...p.map((x, k) => x - pts[i][k])));
+  let left = steps.reduce((a, b) => a + b, 0) * t;
+  for (const [i, l] of steps.entries()) {
+    if (left <= l && l > 0) return pts[i].map((x, k) => x + ((pts[i + 1][k] - x) * left) / l);
+    left -= l;
+  }
+  return pts[pts.length - 1];
+}
+
+/** Curves of such a feature that happen to lie in the ground plane come as links in it; they are the feature all the same. */
+export function markDrawn(detail) {
+  for (const c of [...(detail?.curves || []), ...(detail?.points || [])]) c.used = true;
+}
+/** Draws the curves of a feature that is a sketch in space. */
+async function drawSteps(br, steps) {
+  const made = [];
+  let failed = null;
+  let wires = null;
+  const places = (id, t) => {
+    const pts = wires?.[id]?.pts;
+    if (!pts) throw new Error('The curve it starts from has no points.');
+    return alongPoints(pts, t);
+  };
+  for (const s of steps) {
+    if (!wires && JSON.stringify(s.params).includes('"along"')) {
+      const open = (await br.inspect())?.active_sketch;
+      wires = readWires(await lightFile(br))[open];
+    }
+    try {
+      const r = await br.execute(s.command, fillIn(s.params, made, places));
+      made.push(Object.assign([...(r?.created?.wires || r?.wires || []), ...(r?.created?.curves || [])], { link: r?.link ?? r?.links?.[0]?.link }));
+    } catch (e) {
+      // Of a set of pairs, some may not meet.
+      if (!s.may) throw e;
+      failed = e;
+      made.push([]);
+    }
+  }
+  if (failed && !made.some((m) => m.length)) throw failed;
+}
+
+/** Puts in what the hidden steps before a feature made: "@0" is the first of them, "@0*" the curves drawn in it. */
+const fillParts = (value, parts) =>
+  Array.isArray(value)
+    ? value.flatMap((v) => (typeof v === 'string' && /^@\d+\*$/.test(v) ? parts[Number(v.slice(1, -1))]?.curves || [] : [fillParts(v, parts)]))
+    : value && typeof value === 'object'
+    ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillParts(v, parts)]))
+    : typeof value === 'string' && /^@\d+$/.test(value)
+    ? parts[Number(value.slice(1))]?.feature ?? value
+    : value;
+
+/** What can be used of a helper sketch. */
+async function helperSketch(br, id) {
+  const d = await br.execute('sketch.inspect', { sketch: id });
+  return { feature: id, curves: [...(d.wires || []), ...(d.curves || [])].map((c) => c.id) };
+}
+/** Runs the hidden steps of a feature; one with `draw` is a sketch. Each is noted in `parts` as soon as it is there. */
+async function runParts(br, before, parts) {
+  for (const s of before) {
+    const r = await br.execute(s.command, fillParts(s.params, parts));
+    if (!s.draw) {
+      parts.push({ feature: r.feature });
+      continue;
+    }
+    parts.push({ feature: r.sketch });
+    try {
+      await drawSteps(br, s.draw);
+    } finally {
+      await br.execute('sketch.finish', {});
+    }
+    parts[parts.length - 1] = await helperSketch(br, r.sketch);
+  }
+}
+
+/** Runs a feature: one command, a sketch in space, or a few commands of which the last one gives it its name. */
+export async function runFeature(br, { command, params = {}, before = [], or, steps, setup = [] }, name) {
+  for (const s of setup) await br.execute(s.command, s.params);
+  if (steps) {
+    const made = await br.execute('sketch.create3d', name ? { name } : {});
+    try {
+      await drawSteps(br, steps);
+    } catch (e) {
+      await br.execute('sketch.cancel', {}).catch(() => {});
+      throw e;
+    }
+    await br.execute('sketch.finish', {});
+    return { feature: made.sketch, created_bodies: [], parts: [] };
+  }
+  if (command === 'canvas.decal') {
+    // The picture itself is no step of the timeline; the sketch that frames it is.
+    const { height, ...rest } = params;
+    const { canvas } = await br.execute(command, rest);
+    try {
+      // Without a height of its own it keeps the shape of the picture.
+      if (height) await br.execute('canvas.edit', { canvas, height });
+      const { sketch } = await br.execute('canvas.frame_sketch', { canvas, ...(name ? { name } : {}) });
+      return { feature: sketch, canvas, created_bodies: [], parts: [] };
+    } catch (e) {
+      await br.execute('canvas.delete', { canvas }).catch(() => {});
+      throw e;
+    }
+  }
+  const parts = [];
+  try {
+    await runParts(br, before, parts);
+    const run = (s) => br.execute(s.command, { ...fillParts(s.params, parts), ...(name ? { name } : {}) }, { also: br === desk.bridge ? lookAfter('feature') : LOOK });
+    const r = await run({ command, params }).catch((e) => (or ? run(or).catch(() => Promise.reject(e)) : Promise.reject(e)));
+    return { ...r, parts: parts.map((p) => p.feature), filled: fillParts(params, parts) };
+  } catch (e) {
+    if (parts.length) await br.execute('timeline.delete', { features: parts.map((p) => p.feature) }).catch(() => {});
+    throw e;
+  }
+}
+
+/** Gives features that follow a redrawn sketch in space the new names of its curves. */
+async function followCurves(sketch, from, to) {
+  const names = new Map(from.map((id, i) => [id, to[i]]).filter(([, id]) => id));
+  if (!names.size || [...names].every(([a, b]) => a === b)) return;
+  // A curve, or an end of one: "w1.start".
+  const swap = (v) => v.replace(/^(w\d+)(?=$|\.(start|end)$)/, (id) => names.get(id) ?? id);
+  const rename = (v, inside) => {
+    if (Array.isArray(v)) return v.map((x) => rename(x, inside));
+    if (v && typeof v === 'object') {
+      const mine = [v.sketch, v.path_sketch].some((s) => s != null) ? Number(v.path_sketch ?? v.sketch) === sketch : inside;
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'id' && typeof x === 'string' && mine ? x.replace(/:(.+)$/, (_, id) => `:${swap(id)}`) : rename(x, mine)]));
+    }
+    return inside && typeof v === 'string' ? swap(v) : v;
+  };
+  const order = ((await desk.bridge.inspect())?.timeline || []).map((t) => t.id);
+  for (const id of order.slice(order.indexOf(sketch) + 1)) {
+    const ui = tm().featureUi[id];
+    if (ui) tm().featureUi[id] = { ...ui, sels: rename(ui.sels, false) };
+    const built = tm().built[id];
+    if (!built || built.steps) continue;
+    const next = { ...built, params: rename(built.params, false) };
+    if (JSON.stringify(next) === JSON.stringify(built)) continue;
+    await desk.bridge.execute('timeline.redefine', { feature: id, command: next.command, params: next.params }).catch(() => {});
+    tm().built[id] = next;
+  }
+}
+
+export function forgetLook(name) {
+  tm().hiddenBodies.delete(name);
+  delete tm().bodyColors[name];
+  delete tm().bodyOpacity[name];
+  delete tm().props[name];
+  for (const c of tm().composites) c.bodies = c.bodies.filter((n) => n !== name);
+}
+
+/** Dialog values and looks go by name, so they follow a part or feature to its new one. */
+export function carryName({ kind, id, from, to }, back) {
+  if (back) [from, to] = [to, from];
+  const meta = tm();
+  if (kind === 'body')
+    for (const t of metaState.tabs) for (const p of Object.values(t.picks || {})) if (p.key === activeTab().key) p.parts = p.parts?.map((n) => (n === from ? to : n)) ?? null;
+  const deep = (v) => (Array.isArray(v) ? v.map(deep) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v === from ? to : v);
+  const item = (s) => {
+    if (kind === 'body') {
+      if (s.body !== from) return s;
+      const own = s.id === from || s.id?.startsWith(`${from}/`) || s.id?.startsWith(`${from}@`);
+      return { ...s, body: to, ...(own ? { id: to + s.id.slice(from.length) } : {}), label: s.label === from ? to : s.label?.endsWith(` of ${from}`) ? s.label.slice(0, -from.length) + to : s.label };
+    }
+    if (s.feature !== id && !(s.kind === 'plane' && s.id === from)) return s;
+    return { ...s, ...(s.id === from ? { id: to } : {}), label: s.label === from ? to : s.label?.endsWith(` of ${from}`) ? s.label.slice(0, -from.length) + to : s.label };
+  };
+  for (const [k, ui] of Object.entries(meta.featureUi)) meta.featureUi[k] = { ...ui, sels: Object.fromEntries(Object.entries(ui.sels || {}).map(([box, list]) => [box, list.map(item)])) };
+  for (const [k, job] of Object.entries(meta.built)) if (job.params) meta.built[k] = { ...job, params: deep(job.params) };
+  if (kind === 'body') {
+    for (const names of Object.values(meta.renamed)) for (const [k, v] of Object.entries(names)) if (v === from) names[k] = to;
+    for (const look of [meta.bodyColors, meta.bodyOpacity, meta.props]) if (from in look) {
+      look[to] = look[from];
+      delete look[from];
+    }
+    if (meta.hiddenBodies.delete(from)) meta.hiddenBodies.add(to);
+    if (meta.isolated) meta.isolated = meta.isolated.map((n) => (n === from ? to : n));
+    for (const c of meta.composites) c.bodies = c.bodies.map((n) => (n === from ? to : n));
+  } else if (meta.hiddenPlanes.delete(from)) meta.hiddenPlanes.add(to);
+}
+
+/** Parts of an assembly are named after their instances, so their names change along with those. `was`: where everything stood before. */
+export async function followInstances(was) {
+  const tell = (list) => {
+    const count = new Map();
+    return new Map(list.map((p) => [`${p.instance}:${count.set(p.instance, (count.get(p.instance) ?? 0) + 1).get(p.instance)}`, p.name]));
+  };
+  const [old, now] = [tell(was), tell((await placements(desk.bridge)).list)];
+  const renamed = [...old].filter(([k, name]) => now.has(k) && now.get(k) !== name).map(([k, from]) => ({ kind: 'body', from, to: now.get(k) }));
+  for (const [k, name] of old) if (!now.has(k)) forgetLook(name);
+  if (!renamed.length) return;
+  const depth = depthOf(await desk.bridge.inspect());
+  tm().renames = tm().renames.filter((r) => r.on);
+  for (const r of renamed) {
+    tm().renames.push({ ...r, depth, on: true });
+    carryName(r);
+  }
+}
+
+/** Undo and redo of a rename. */
+export function syncRenames(depth) {
+  for (const r of [...tm().renames].reverse()) if (r.on && depth < r.depth) carryName(r, true), (r.on = false);
+  for (const r of tm().renames) if (!r.on && depth >= r.depth) carryName(r), (r.on = true);
+}
+
+/**
+ * Calls new bodies "Part 2" or "Surface 1"; the engine names them after the body or the profile they come from.
+ * Parts of files and of other studios keep the names they come with.
+ */
+export async function nameParts(id, had, remade = []) {
+  const now = (await desk.bridge.inspect()).bodies || [];
+  const used = new Set(now.map((b) => b.name));
+  if (!now.some((b) => remade.includes(b.name) || !had.includes(b.name))) return;
+  const sizes = await countAndSize(desk.bridge, now.map((b) => b.name).filter((n) => remade.includes(n) || !had.includes(n)));
+  const steps = [];
+  for (const b of now) {
+    const kind = sizes.get(b.name)?.volume_mm3 ? 'Part' : 'Surface';
+    const plain = b.name.match(/^(Part|Surface) \d+$/)?.[1];
+    if (remade.includes(b.name) ? !plain || plain === kind : had.includes(b.name) || plain) continue;
+    let n = 1;
+    while (used.has(`${kind} ${n}`)) n++;
+    const name = `${kind} ${n}`;
+    steps.push(['body.rename', { body: b.name, name }]);
+    used.add(name);
+    if (remade.includes(b.name)) {
+      carryName({ kind: 'body', from: b.name, to: name });
+      continue;
+    }
+    if (id != null) (tm().renamed[id] ??= {})[b.name] = name;
+  }
+  await desk.bridge.run(steps, { also: lookAfter('feature') });
+}
+
+/** A feature that names a body it makes itself, like a copy, finds it under the name it got since. */
+function withNames(id, value) {
+  const names = tm().renamed[id];
+  if (!names) return value;
+  const go = (v) => (Array.isArray(v) ? v.map(go) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x)])) : typeof v === 'string' ? names[v] ?? v : v);
+  return go(value);
+}
+
+/** Changes a feature made with `runFeature`, keeping its place and its id. */
+export async function changeFeature(id, job) {
+  if (job.command === 'joint.create') {
+    await desk.bridge.execute(job.again.command, job.again.params);
+    // Limits have a command of their own.
+    let done = 1;
+    try {
+      for (const [index, l] of (job.limits || []).entries()) done += Boolean(await desk.bridge.execute('joint.limits', { joint: id, index, ...(l ? { min: l[0], max: l[1] } : {}) }));
+    } catch (e) {
+      await desk.bridge.run(Array(done).fill(['edit.undo', {}]));
+      throw e;
+    }
+    return { joint: id };
+  }
+  if (job.again) return { ...(await desk.bridge.execute(job.again.command, job.again.params)), component: job.again.params.component };
+  const { command, params = {}, before = [], or, steps, setup = [] } = withNames(id, job);
+  for (const s of setup) await desk.bridge.execute(s.command, s.params);
+  const redefine = async (parts = []) => {
+    const run = async (s) => {
+      const job = { command: s.command, params: fillParts(s.params, parts) };
+      return desk.bridge.execute('timeline.redefine', { feature: id, ...job }, { also: lookAfter('feature') }).catch((e) => (/is not an? \S+ feature/.test(e.message) ? replaceFeature(id, job) : Promise.reject(e)));
+    };
+    const r = await run({ command, params }).catch((e) => (or ? run(or).catch(() => Promise.reject(e)) : Promise.reject(e)));
+    return { ...r, filled: fillParts(params, parts) };
+  };
+  if (steps) {
+    const old = await redraw(id, steps);
+    const now = await desk.bridge.execute('sketch.inspect', { sketch: id });
+    await followCurves(id, (old.wires || []).map((w) => w.id), (now.wires || []).map((w) => w.id));
+    return { feature: id };
+  }
+  if (command === 'canvas.decal') {
+    const made = await runFeature(desk.bridge, { command, params });
+    if (tm().built[id]?.canvas != null) await desk.bridge.execute('canvas.delete', { canvas: tm().built[id].canvas }).catch(() => {});
+    await desk.bridge.execute('timeline.delete', { features: [id] });
+    return made;
+  }
+  const had = tm().parts[id] || [];
+  const kinds = JSON.stringify(before.map((s) => [s.command, Boolean(s.draw)]));
+  const flat = before.some((s) => s.draw && s.command !== 'sketch.create3d');
+  if (had.length !== before.length || flat || (tm().partKinds[id] ?? kinds) !== kinds) {
+    const at = ((await desk.bridge.inspect())?.timeline || []).findIndex((t) => t.id === (had[0] ?? id));
+    await desk.bridge.execute('timeline.roll_to', { position: at });
+    const parts = [];
+    let r;
+    try {
+      await runParts(desk.bridge, before, parts);
+      await desk.bridge.execute('timeline.roll_to', { position: 'end' });
+      r = await redefine(parts);
+    } catch (e) {
+      await desk.bridge.execute('timeline.roll_to', { position: 'end' }).catch(() => {});
+      if (parts.length) await desk.bridge.execute('timeline.delete', { features: parts.map((p) => p.feature) }).catch(() => {});
+      throw e;
+    }
+    if (had.length) await desk.bridge.execute('timeline.delete', { features: had });
+    (tm().partsWas[id] ??= []).push(had);
+    tm().parts[id] = parts.map((p) => p.feature);
+    tm().partKinds[id] = kinds;
+    return r;
+  }
+  const parts = [];
+  for (const [i, s] of before.entries()) {
+    if (s.draw) await redraw(had[i], s.draw);
+    else await desk.bridge.execute('timeline.redefine', { feature: had[i], command: s.command, params: fillParts(s.params, parts) });
+    parts.push(s.draw ? await helperSketch(desk.bridge, had[i]) : { feature: had[i] });
+  }
+  return redefine(parts);
+}
+
+/** Puts a feature of another kind in the place of one, under the same id, so that what comes after still finds its faces. */
+async function replaceFeature(id, { command, params }) {
+  const line = (await desk.bridge.inspect())?.timeline || [];
+  const at = line.findIndex((t) => t.id === id);
+  const old = await desk.bridge.execute('timeline.inspect', { feature: id });
+  const worked = new Set(line.slice(at + 1).filter((t) => !t.error).map((t) => t.id));
+  await desk.bridge.execute('timeline.roll_to', { position: at });
+  let made;
+  try {
+    const { feature } = await desk.bridge.execute(command, params);
+    made = await desk.bridge.execute('timeline.inspect', { feature });
+    await desk.bridge.execute('timeline.delete', { features: [feature] });
+  } finally {
+    await desk.bridge.execute('timeline.roll_to', { position: 'end' });
+  }
+  const names = old.definition?.body_names;
+  const def = { ...made.definition, type: made.type, id, name: line[at].name };
+  if (names?.length && def.body_names) for (const k of ['body_names', 'requested_body_names']) def[k] = def.body_names.map((n, i) => names[i] ?? n);
+  await desk.bridge.execute('timeline.delete', { features: [id] });
+  await desk.bridge.execute('timeline.roll_to', { position: at });
+  const r = await desk.bridge.execute('timeline.add', { feature: def });
+  await desk.bridge.execute('timeline.roll_to', { position: 'end' });
+  // What lost its hold on the shape looks for it again where it was picked.
+  for (const t of (await desk.bridge.inspect())?.timeline || []) {
+    const built = tm().built[t.id];
+    if (t.error && worked.has(t.id) && built?.command) await desk.bridge.execute('timeline.redefine', { feature: t.id, command: built.command, params: built.params }).catch(() => {});
+  }
+  return { ...r, remade: names || [] };
+}
+
+/** Draws a sketch in space again. Gives it as it was. */
+async function redraw(id, steps) {
+  const old = await desk.bridge.execute('sketch.inspect', { sketch: id });
+  await desk.bridge.execute('sketch.edit', { sketch: id });
+  // Curves taken from the model go with their link; deleting the link by its id alone leaves them.
+  if (old.links?.length) await desk.bridge.execute('sketch.remove_link', { links: old.links.map((l) => l.id) });
+  const ids = (old.wires || []).filter((w) => !w.link).map((w) => w.id);
+  if (ids.length) await desk.bridge.execute('sketch.delete', { entities: ids });
+  try {
+    await drawSteps(desk.bridge, steps);
+  } catch (e) {
+    await desk.bridge.execute('sketch.cancel', {}).catch(() => {});
+    throw e;
+  }
+  await desk.bridge.execute('sketch.finish', {});
+  return old;
+}

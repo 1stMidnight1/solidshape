@@ -850,8 +850,11 @@ export class SketchTools {
         break;
       case 'point':
         void this.enqueue(async () => {
-          const { result } = await this.run('sketch.point', { point: s.kind === 'free' ? s.at : s.ref });
-          await this.align(s, result.created?.points?.[0] ?? result.point);
+          // On a point that is there already goes one of its own, held to it.
+          const { result } = await this.run('sketch.point', s.point ? { point: s.at, connect: false } : { point: s.kind === 'free' ? s.at : s.ref });
+          const made = result.created?.points?.[0] ?? result.point;
+          if (s.point && made) await this.run('sketch.constraint.coincident', { a: made, b: s.point });
+          await this.align(s, made);
           this.points = [];
           this.emit();
         });

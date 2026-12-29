@@ -30,7 +30,13 @@ const server = http.createServer(async (req, res) => {
     const seat = (req.seat = seatOf(res.browser));
     if (person) seat.person = person;
     if (req.method === 'POST') noteAsked();
-    return await apart(deskOf(seat), () => answer(req, res, url, pathname, person));
+    const at = deskOf(seat);
+    at.asked++;
+    try {
+      return await apart(at, () => answer(req, res, url, pathname, person));
+    } finally {
+      at.asked--;
+    }
   } catch (err) {
     if (process.env.SOLIDSHAPE_DEBUG) console.error(err);
     sendJson(res, err.status || 500, { error: withNamesOfTabs(err?.message || String(err)) });

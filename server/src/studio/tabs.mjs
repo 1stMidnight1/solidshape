@@ -34,7 +34,8 @@ export const deskWith = (tab) => desks.find((d) => !d.old && d.tab === tab);
 /** Whether this computer has memory to spare for tabs that nobody looks at. */
 const hasRoom = () => desks.length < 6 && os.freemem() > Math.max(4e9, os.totalmem() / 5);
 /** Tabs that everybody has left, the one left first in front. They stay in their engines for a while, so that going back to one takes no time. */
-const leftDesks = () => desks.filter((d) => !present(d).length).sort((a, b) => a.leftAt - b.leftAt);
+const isLeft = (d) => !present(d).length && !d.asked;
+const leftDesks = () => desks.filter(isLeft).sort((a, b) => a.leftAt - b.leftAt);
 /** A desk that can be had for another tab, or null for a new one. */
 function spareDesk(seat) {
   const own = deskOf(seat);
@@ -134,7 +135,7 @@ export function tidy() {
     if (desks.length < 2 || !leftDesks().length) return;
     void withDocument(async () => {
       for (const d of leftDesks()) {
-        if (desks.length < 2 || present(d).length) continue;
+        if (desks.length < 2 || !isLeft(d)) continue;
         if (!d.old && metaState.tabs.includes(d.tab) && Date.now() - d.leftAt < STAY && hasRoom()) continue;
         if (!d.old && metaState.tabs.includes(d.tab)) {
           await at(d, async () => {
@@ -142,7 +143,7 @@ export function tidy() {
             if (write) void history.then(write);
             await saveActiveTabSnapshot();
           });
-          if (present(d).length) continue;
+          if (!isLeft(d)) continue;
         } else if (d.old) dropSnapshots(d.old.tabs);
         void d.close();
       }

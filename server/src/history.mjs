@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { compact, writeWhole } from './scfile.mjs';
@@ -90,9 +91,14 @@ export class History {
   /** The state to carry on from; with `what`, a line in the history too. */
   async write(now, what, by) {
     await fs.promises.mkdir(this.folder(), { recursive: true });
-    this.now = now;
-    await writeWhole(path.join(this.folder(), 'now.json'), JSON.stringify(now));
+    // What copies on other hosts go by, see `sync.mjs`.
+    const { log, named } = this.now ?? {};
+    this.now = { ...now, log: log ?? crypto.randomUUID().slice(0, 8), named };
+    await this.keepNow();
     if (what) await this.add(what, by);
+  }
+  keepNow() {
+    return writeWhole(path.join(this.folder(), 'now.json'), JSON.stringify(this.now));
   }
   async add(what, by = []) {
     const { studios, active, units, undo } = this.now;
@@ -168,6 +174,8 @@ export class History {
     if (!entry) throw new Error('This change is no longer in the history.');
     entry.version = version ? { ...entry.version, t: entry.version?.t ?? Date.now(), ...version } : undefined;
     await this.append({ of: id, version: entry.version });
+    this.now.named = Date.now();
+    await this.keepNow();
     return entry;
   }
 

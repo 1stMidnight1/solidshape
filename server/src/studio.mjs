@@ -259,6 +259,10 @@ function broadcast(payload, answer = null) {
 const refresh = (d) => apart(d, async () => broadcast({ type: 'state', state: await at(d, () => collectFullState()) })).catch((e) => console.warn('[State]', e.message));
 
 let peopleTimer = null;
+/** Shows everybody their tab anew, but for one desk. */
+async function refreshAll(but) {
+  for (const d of desks) if (d !== but && present(d).length) await refresh(d);
+}
 /** Tells every window who is there, at which tab and with what open. */
 function tellPeople() {
   peopleTimer ??= later(() => {
@@ -277,8 +281,8 @@ function tabSnapshotPath(tabId) {
 }
 
 /** What a file and the history keep of a tab besides its design. */
-const factsOf = (t) => ({ name: t.name, type: t.type, key: t.key, vars: t.vars, rev: t.rev, from: t.from, configs: t.configs, parts: t.parts, picks: t.picks });
-const isTab = (t) => ({ type: t.type, key: t.key, vars: t.vars, rev: t.rev, from: t.from, configs: t.configs, parts: t.parts, picks: t.picks });
+const factsOf = (t) => ({ name: t.name, type: t.type, key: t.key, vars: t.vars, rev: t.rev, from: t.from, configs: t.configs, parts: t.parts, picks: t.picks, twin: t.twin });
+const isTab = (t) => ({ type: t.type, key: t.key, vars: t.vars, rev: t.rev, from: t.from, configs: t.configs, parts: t.parts, picks: t.picks, twin: t.twin });
 /** A studio that changed is in a new state. */
 function noteRev(tab, design) {
   if (tab.revAt === design.revision) return;
@@ -1092,6 +1096,35 @@ async function addTab(seat, tab, after, first) {
     metaState.tabs.splice(metaState.tabs.indexOf(tab), 1);
     throw e;
   }
+}
+
+/** Deletes a tab. Who is there goes to the one before it. It needs the document. */
+async function removeTab(seat, id) {
+  if (metaState.tabs.length <= 1) throw new Error('A document needs at least one tab.');
+  const idx = metaState.tabs.findIndex((t) => t.id === id);
+  if (idx === -1) throw new Error('This tab was deleted.');
+  const [removed] = metaState.tabs.splice(idx, 1);
+  const d = deskWith(removed);
+  if (d) {
+    const next = metaState.tabs[Math.max(0, idx - 1)];
+    const there = present(d);
+    if (d === deskOf(seat) && !there.includes(seat)) there.push(seat);
+    for (const s of there) {
+      const to = await goTo(s, next);
+      if (s !== seat) tell({ type: 'notice', text: `${callOf(seat)} deleted ${removed.name}.` }, [s]);
+      if (to !== d && s !== seat) await refresh(to);
+    }
+    // Another desk has the next one open already.
+    if (d.tab === removed) {
+      if (there.length || desks.length > 1) await d.close();
+    } else if (there.some((s) => s !== seat)) await refresh(d);
+  }
+  if (removed.filePath) fs.rmSync(removed.filePath, { force: true });
+  const now = deskOf(seat);
+  now.told.add(`Delete tab : ${removed.name}`);
+  // Closing a studio is a change to the document as well.
+  now.tab.unsaved = true;
+  return now;
 }
 
 /** Answers a request that changes the open tab: does it, shows it to everyone at the desk and gives the one who asked the new state. `whole`: it concerns other tabs too. */
@@ -1942,6 +1975,7 @@ const listTabs = (tabs) =>
     from: Object.keys(t.from || {}),
     configs: t.configs ?? [],
     parts: t.type === 'part-studio' ? t.parts ?? null : [],
+    ...(tabs.some((o) => o.key === t.twin?.of) && { twin: { on: t.twin.on, t: t.twin.t } }),
   }));
 
 async function collectFullState(exact = false) {
@@ -3352,32 +3386,35 @@ async function answer(req, res, url, pathname, person) {
 
     if (pathname === '/api/tabs/close' && req.method === 'POST') {
       const body = await readJsonBody(req);
+      return moving(req, res, () => removeTab(seat, body.id));
+    }
+
+    // A tab that was changed on two hosts is there twice: one of them is kept, or both are.
+    if (pathname === '/api/tabs/keep' && req.method === 'POST') {
+      const { id, both = false } = await readJsonBody(req);
       return moving(req, res, async () => {
-        if (metaState.tabs.length <= 1) throw new Error('A document needs at least one tab.');
-        const idx = metaState.tabs.findIndex((t) => t.id === body.id);
-        if (idx === -1) throw new Error('This tab was deleted.');
-        const [removed] = metaState.tabs.splice(idx, 1);
-        const d = deskWith(removed);
-        if (d) {
-          const next = metaState.tabs[Math.max(0, idx - 1)];
-          const there = present(d);
-          if (d === deskOf(seat) && !there.includes(seat)) there.push(seat);
-          for (const s of there) {
-            const to = await goTo(s, next);
-            if (s !== seat) tell({ type: 'notice', text: `${callOf(seat)} deleted ${removed.name}.` }, [s]);
-            if (to !== d && s !== seat) await refresh(to);
-          }
-          // Another desk has the next one open already.
-          if (d.tab === removed) {
-            if (there.length || desks.length > 1) await d.close();
-          } else if (there.some((s) => s !== seat)) await refresh(d);
+        const tab = metaState.tabs.find((t) => t.id === id);
+        if (!tab) throw new Error('This tab was deleted.');
+        const other = metaState.tabs.find((t) => t.key === tab.twin?.of);
+        const { twin } = tab;
+        tab.twin = undefined;
+        if (other) other.twin = undefined;
+        let d = deskOf(seat);
+        if (other && !both) {
+          const { key, name } = other;
+          if (deskWith(other) === d) d = await goTo(seat, tab);
+          d = await removeTab(seat, other.id);
+          // What takes parts from the first one takes them from this one now.
+          if (twin.copy) Object.assign(tab, { key, name, rev: crypto.randomUUID().slice(0, 12) });
+          d.told.clear();
+          d.told.add(`Keep version : ${tab.name}`);
+          void bringOthers();
+        } else {
+          d.told.add('Keep both versions');
+          d.tab.unsaved = true;
         }
-        if (removed.filePath) fs.rmSync(removed.filePath, { force: true });
-        const now = deskOf(seat);
-        now.told.add(`Delete tab : ${removed.name}`);
-        // Closing a studio is a change to the document as well.
-        now.tab.unsaved = true;
-        return now;
+        await refreshAll(d);
+        return d;
       });
     }
 
@@ -3774,6 +3811,8 @@ const JOBS = {
   },
   /** Everything is in the file afterwards. */
   settle: () => opened.then(() => withDocument(settle)).then(() => {}),
+  /** Whether nobody is in the middle of something, so that windows can load anew. */
+  quiet: () => opened.then(() => desks.every((d) => (d.sketch == null || !present(d).length) && !present(d).some((s) => s.open))),
   /** For the performance page. `changes`: milliseconds the last ones took. */
   stats: () => ({ memory: process.memoryUsage.rss(), pids: desks.flatMap((d) => [d.bridge, d.copy]).map((b) => b.proc?.pid).filter(Boolean), changes: took }),
   /** A last word before this document closes. */

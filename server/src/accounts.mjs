@@ -114,7 +114,7 @@ export class Accounts {
   /* -------------------------------------------------------------- signing in */
 
   /** Starts a sign-in and gives its token, which only the browser keeps. */
-  #begin(user, { device, address }) {
+  begin(user, { device, address }) {
     const token = crypto.randomBytes(32).toString('base64url');
     const now = Date.now();
     this.sessions.set(sha(token), { user, created: now, seen: now, device, address });
@@ -136,7 +136,8 @@ export class Accounts {
     }
     return { id, user: s.user, role: user.role, renew };
   }
-  async signIn(name, password, from) {
+  /** Whose name and password these are. */
+  async check(name, password, from) {
     // Guessing gets slower with every wrong password, for the name as well as for who tries.
     const keys = [`n:${String(name ?? '').trim().toLowerCase()}|${from.address}`, `a:${from.address}`];
     const now = Date.now();
@@ -151,7 +152,11 @@ export class Accounts {
     const id = this.named(name);
     if (!(await fits(password, id && this.users.get(id).password))) throw fail(403, 'Incorrect username or password.');
     for (const k of keys) this.#wrong.delete(k);
-    const token = this.#begin(id, from);
+    return id;
+  }
+  async signIn(name, password, from) {
+    const id = await this.check(name, password, from);
+    const token = this.begin(id, from);
     await this.changed();
     return { token, user: id };
   }
@@ -192,7 +197,7 @@ export class Accounts {
   async setUp(who, from) {
     if (!this.empty) throw fail(409, 'This host is already set up.');
     const user = await this.#make('owner', who);
-    const token = this.#begin(user, from);
+    const token = this.begin(user, from);
     await this.changed();
     return { token, user };
   }
@@ -222,6 +227,25 @@ export class Accounts {
   }
   pictureFile(user) {
     return path.join(this.dir, `${user}.webp`);
+  }
+
+  /* -------------------------------------------------------------- on a host that is linked to another */
+
+  /** Account -> the time of its picture that is here. */
+  pictures = new Map();
+  /** The host belongs to an account of the home host from now on, which keeps the password. */
+  takeOver(old, user, { name, display, picture }) {
+    this.users = new Map([[user, { name, display, role: 'owner', password: null, created: Date.now(), seen: null, picture }]]);
+    for (const [h, s] of this.sessions) old && s.user === old ? (s.user = user) : this.sessions.delete(h);
+    this.links.clear();
+  }
+  /** Everybody the home host knows, and what the owner of this one carries along. */
+  async mirror(owner, people, own) {
+    for (const p of people) this.users.set(p.id, { created: Date.now(), seen: null, ...this.users.get(p.id), name: p.name, display: p.display, picture: p.picture, role: p.id === owner ? 'owner' : 'member', password: null });
+    const there = new Set(people.map((p) => p.id));
+    for (const id of this.users.keys()) if (!there.has(id)) this.users.delete(id);
+    await this.setOwn(owner, own);
+    await this.changed();
   }
 
   /* -------------------------------------------------------------- managing */
@@ -291,7 +315,7 @@ export class Accounts {
       let { user } = l;
       if (l.kind === 'invite') user = await this.#make(l.role, who);
       else await this.setPassword(user, who.password);
-      const token = this.#begin(user, from);
+      const token = this.begin(user, from);
       await this.changed();
       return { token, user, made: l.kind === 'invite' };
     } catch (e) {

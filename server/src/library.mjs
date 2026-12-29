@@ -38,7 +38,7 @@ export class Library {
     this.roots = roots;
     try {
       const was = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      for (const [id, d] of Object.entries(was.docs)) this.docs.set(id, { ...d, there: true });
+      for (const [id, d] of Object.entries(was.docs)) this.docs.set(id, { ...d, there: Boolean(d.path) });
       for (const [id, f] of Object.entries(was.folders)) this.folders.set(id, f);
     } catch (e) {
       // A library that cannot be read is put aside rather than written over.
@@ -66,7 +66,7 @@ export class Library {
   /** Whether a document belongs to somebody, or is shared with them. */
   /** Its folder was not taken away from the host. */
   inReach(d) {
-    return Boolean(d.loose) || within(d.path, this.roots());
+    return Boolean(d.loose) || !d.path || within(d.path, this.roots());
   }
   isOf(id, user) {
     return this.get(id).owner === user;
@@ -83,6 +83,16 @@ export class Library {
       if (d.opened['-']) d.opened = { [user]: d.opened['-'] };
     }
     for (const f of this.folders.values()) if (!f.owner || f.owner === '-') f.owner = user;
+    this.changed();
+  }
+  /** This host belongs to an account of another one now. What is here is new there. */
+  takeOver(from, to) {
+    for (const d of this.docs.values()) {
+      const swap = (list) => (list.includes(from) ? [to] : []);
+      const opened = d.opened[from];
+      Object.assign(d, { owner: to, shared: [], stars: swap(d.stars), opened: opened ? { [to]: opened } : {}, folder: null, fresh: true });
+    }
+    this.folders.clear();
     this.changed();
   }
   /** The documents of an account that is removed go to another one, in a folder of their own. */

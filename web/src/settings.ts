@@ -22,6 +22,11 @@ export interface Settings extends ThemeChoice, Look {
 
   /** Turns the view to a sketch that opens; switched in the view menu. */
   faceSketch: boolean;
+
+  /** Without this the features below are off, whatever they say. */
+  experimental: boolean;
+  fillPattern: boolean;
+  advancedThreads: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -42,6 +47,9 @@ export const DEFAULTS: Settings = {
   zoomSpeed: 1,
   turnSpeed: 1,
   faceSketch: false,
+  experimental: false,
+  fillPattern: false,
+  advancedThreads: false,
 };
 
 const oneOf = (...list: string[]) => (v: unknown) => list.includes(v as string);

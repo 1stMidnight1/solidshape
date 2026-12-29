@@ -8,7 +8,7 @@ import { SCHEMES, gesturesOf } from '../viewer/navigation';
 import { guess } from './Devices';
 import { ShortcutList } from './ShortcutList';
 
-export type SettingsTab = 'general' | 'appearance' | 'view' | 'mouse' | 'keys';
+export type SettingsTab = 'general' | 'appearance' | 'view' | 'mouse' | 'keys' | 'experimental';
 
 /** The tabs, with the settings that "Restore defaults" puts back in each. */
 const TABS: Array<{ id: SettingsTab; label: string; icon: string; holds: Array<keyof All> }> = [
@@ -17,6 +17,7 @@ const TABS: Array<{ id: SettingsTab; label: string; icon: string; holds: Array<k
   { id: 'view', label: '3D view', icon: 'cube', holds: ['perspective', 'visualStyle', 'hiddenEdges', 'tangentEdges', 'animate', 'quality'] },
   { id: 'mouse', label: 'Mouse and touchpad', icon: 'mouse', holds: ['mouse', 'scroll', 'reverseZoom', 'zoomSpeed', 'turnSpeed'] },
   { id: 'keys', label: 'Keyboard shortcuts', icon: 'keyboard', holds: [] },
+  { id: 'experimental', label: 'Experimental features', icon: 'flask', holds: ['experimental', 'fillPattern', 'advancedThreads'] },
 ];
 
 /** Where the window was left. */
@@ -88,6 +89,7 @@ export const Settings: React.FC<SettingsProps> = ({ tab: first, onHost, onError,
                 {tab === 'appearance' ? <Appearance s={s} onError={onError} onNotice={onNotice} /> : null}
                 {tab === 'view' ? <View s={s} /> : null}
                 {tab === 'mouse' ? <Mouse s={s} /> : null}
+                {tab === 'experimental' ? <Experimental s={s} /> : null}
               </div>
               <footer>
                 <span>Saved on this device</span>
@@ -314,6 +316,26 @@ const Mouse: React.FC<{ s: All }> = ({ s }) => (
   </>
 );
 
+/** Placeholders so far: nothing reads the two features yet. */
+const Experimental: React.FC<{ s: All }> = ({ s }) => (
+  <>
+    <Line label="Use experimental features" note="Unfinished tools that may change or go away.">
+      <Tick label="Use experimental features" on={s.experimental} onChange={(experimental) => setSettings({ experimental })} />
+    </Line>
+    {s.experimental ? (
+      <>
+        <h3>Features</h3>
+        <Line label="Fill Pattern" note="Not built yet.">
+          <Tick label="Fill Pattern" on={s.fillPattern} onChange={(fillPattern) => setSettings({ fillPattern })} />
+        </Line>
+        <Line label="Advanced Threads" note="Not built yet.">
+          <Tick label="Advanced Threads" on={s.advancedThreads} onChange={(advancedThreads) => setSettings({ advancedThreads })} />
+        </Line>
+      </>
+    ) : null}
+  </>
+);
+
 /* ---------------------------------------------------------------- parts of the tabs */
 
 const Line: React.FC<React.PropsWithChildren<{ label: string; note?: string }>> = ({ label, note, children }) => (
@@ -332,6 +354,8 @@ const Switch: React.FC<{ label: string; on: boolean; onChange: (on: boolean) => 
     <i />
   </label>
 );
+
+const Tick: React.FC<{ label: string; on: boolean; onChange: (on: boolean) => void }> = ({ label, on, onChange }) => <input type="checkbox" aria-label={label} checked={on} onChange={(e) => onChange(e.target.checked)} />;
 
 function Choice<T extends string>({ label, value, list, onPick }: { label: string; value: T; list: Array<[T, string]>; onPick: (v: T) => void }) {
   return (

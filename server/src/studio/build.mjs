@@ -303,7 +303,8 @@ export async function changeFeature(id, job) {
   const order = await line();
   const same = had.length === before.length && (tm().partKinds[id] ?? kinds) === kinds && had.every((x) => order.includes(x));
   if (!same || flat) {
-    const depth = depthOf(await desk.bridge.inspect());
+    const was = await desk.bridge.inspect();
+    const depth = depthOf(was);
     const roll = (position) => desk.bridge.execute('timeline.roll_to', { position });
     const parts = [];
     const clear = async () => {
@@ -341,6 +342,10 @@ export async function changeFeature(id, job) {
         await roll('end');
         r = await redefine(parts);
         await clear();
+        // The part that another step makes now keeps its name.
+        const now = (await desk.bridge.inspect()).bodies.map((b) => b.name);
+        const [lost, fresh] = [was.bodies.filter((b) => !now.includes(b.name)), now.filter((n) => !was.bodies.some((b) => b.name === n))];
+        if (lost.length === 1 && fresh.length === 1) await desk.bridge.execute('body.rename', { body: fresh[0], name: lost[0].name });
       }
     } catch (e) {
       const more = depthOf(await desk.bridge.inspect()) - depth;

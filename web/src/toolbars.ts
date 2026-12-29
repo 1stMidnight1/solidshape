@@ -72,8 +72,7 @@ export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern', e
     tool('rib', 'rib', 'Rib'),
     tool('shell', 'shell', 'Shell'),
     tool('hole', 'hole', 'Hole'),
-    extra.threads ? { ...tool('thread', 'thread', 'External thread', [go('External thread', 'thread'), go('Advanced thread', 'advancedThread')]), id: 'thread' } : tool('thread', 'thread', 'External thread'),
-    ...(extra.gear ? [tool('spurGear', 'spurGear', 'Spur gear')] : []),
+    extra.threads || extra.gear ? { ...tool('thread', 'thread', 'External thread', [go('External thread', 'thread'), ...(extra.threads ? [go('Advanced thread', 'advancedThread')] : []), ...(extra.gear ? [go('Spur gear', 'spurGear')] : [])]), id: 'thread' } : tool('thread', 'thread', 'External thread'),
     '|',
     { ...tool(pattern, pattern === 'circularPattern' ? 'patternCircular' : 'patternLinear', pattern === 'circularPattern' ? 'Circular pattern' : 'Linear pattern', [
       go('Linear pattern', 'linearPattern'),

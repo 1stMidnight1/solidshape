@@ -170,6 +170,10 @@ test('the engine builds it, and a change keeps the faces that later features are
     // What cannot be built leaves everything as it was.
     await assert.rejects(s.feature('solid.mirror', { ...mirror(12), bodies: ['Nothing'] }, { ...job(12), editing: made.result.feature }));
     near((await body()).volume_mm3, b.volume_mm3, 1e-6);
+    // Made in another way, it is still the same part.
+    await s.run('body.rename', { body: b.name, name: 'Wheel' });
+    await s.feature('solid.extrude', { sketch: '@0', distance: 10, direction: 'positive', operation: 'new_body' }, { before: job(10).before.slice(0, 1), editing: made.result.feature });
+    assert.equal((await body()).name, 'Wheel');
   } finally {
     await s.stop();
   }

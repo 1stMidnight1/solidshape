@@ -342,7 +342,7 @@ const Experimental: React.FC<{ s: All }> = ({ s }) => (
         <Line label="Advanced Threads" note="More standards, custom profiles, multiple starts and clearance. In the thread menu.">
           <Tick label="Advanced Threads" on={s.advancedThreads} onChange={(advancedThreads) => setSettings({ advancedThreads })} />
         </Line>
-        <Line label="Spur Gear" note="Involute gears with bore, keyway, chamfer and helical teeth. In the feature toolbar.">
+        <Line label="Spur Gear" note="Involute gears with bore, keyway, chamfer and helical teeth. In the thread menu.">
           <Tick label="Spur Gear" on={s.spurGear} onChange={(spurGear) => setSettings({ spurGear })} />
         </Line>
       </>

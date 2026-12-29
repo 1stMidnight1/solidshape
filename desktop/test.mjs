@@ -14,6 +14,8 @@ const [program, pictures = 'pictures'] = process.argv.slice(2);
 const DATA = process.env.SOLIDSHAPE_HISTORY_DIR || path.join(WINDOWS ? process.env.LOCALAPPDATA : path.join(os.homedir(), '.local', 'share'), 'SolidShape');
 const PORT = Number(process.env.PORT || 4040);
 const TALK = 9555;
+/** GitHub's Intel Macs cannot show anything in 3D. There the part is made without the mouse. */
+const VIEW = !process.env.WITHOUT_VIEW;
 fs.mkdirSync(pictures, { recursive: true });
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -158,27 +160,9 @@ const part = async (w) => {
 /* ---------------------------------------------------------------- what is done with it */
 
 let w = null;
-try {
-  await until('the port to be free', async () => !(await answers()), 1);
-  const fresh = !fs.existsSync(path.join(DATA, 'bin'));
-  start();
-  w = await look();
-  const page = () => w.run('return document.body.innerText');
-  if (fresh) {
-    await until('the download', async () => /Downloading the CAD engine… [1-9]/.test(await page()), 120);
-    await w.picture('1 download');
-    say('the engine is being downloaded');
-  }
-  await until('the page for the first account', async () => /Set up SolidShape|Create/.test(await page()) && (await w.run('return !!document.querySelector("form input[name=password]")')), 400);
-  say('the app is ready');
-  await w.picture('2 set up');
-  for (const [name, text] of Object.entries({ display: 'Tess Turner', name: 'tess', password: 'correct horse', again: 'correct horse' })) if (await w.run(`return !!document.querySelector('form input[name=${name}]')`)) await w.field(`form input[name=${name}]`, text);
-  await w.key('Enter');
-  await w.click('Create', 'nav button');
-  await w.click('Document…', '.ss-menu-item');
-  await until('the dialog', () => w.run('return document.activeElement.value === "Untitled document"'));
-  await w.type('Bracket');
-  await w.key('Enter');
+const page = () => w.run('return document.body.innerText');
+/** A rectangle in a sketch, extruded. */
+async function draw() {
   await until('the document', () => w.run('return location.pathname.startsWith("/d/") && !!document.querySelector(".ss-viewport canvas") && [...document.querySelectorAll(".ss-tree .name")].some((e) => e.textContent.trim() === "Top")'));
   await wait(1000);
   await w.picture('3 document');
@@ -209,10 +193,38 @@ try {
   await wait(1000);
   await w.picture('5 extrude');
   await w.click('Accept', '.ss-dlg button');
+}
+
+try {
+  await until('the port to be free', async () => !(await answers()), 1);
+  const fresh = !fs.existsSync(path.join(DATA, 'bin'));
+  start();
+  w = await look();
+  if (fresh) {
+    await until('the download', async () => /Downloading the CAD engine… [1-9]/.test(await page()), 120);
+    await w.picture('1 download');
+    say('the engine is being downloaded');
+  }
+  await until('the page for the first account', async () => /Set up SolidShape|Create/.test(await page()) && (await w.run('return !!document.querySelector("form input[name=password]")')), 400);
+  say('the app is ready');
+  await w.picture('2 set up');
+  for (const [name, text] of Object.entries({ display: 'Tess Turner', name: 'tess', password: 'correct horse', again: 'correct horse' })) if (await w.run(`return !!document.querySelector('form input[name=${name}]')`)) await w.field(`form input[name=${name}]`, text);
+  await w.key('Enter');
+  await w.click('Create', 'nav button');
+  await w.click('Document…', '.ss-menu-item');
+  await until('the dialog', () => w.run('return document.activeElement.value === "Untitled document"'));
+  await w.type('Bracket');
+  await w.key('Enter');
+  if (VIEW) await draw();
+  else {
+    await until('the page without a view', async () => /WebGL/.test(await page()));
+    const made = { command: 'solid.box', params: { length: 74, width: 49, height: 10, corner: [0, 0, 0], operation: 'new' }, name: 'Box', ui: { values: {}, picks: {} }, consumes: [], editing: null };
+    await w.run(`const r = await fetch(location.pathname + '/api/feature/commit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(made))} }); if (!r.ok) throw new Error(await r.text());`);
+  }
   let made = await part(w);
   const size = made.bounds.max.map((v, i) => v - made.bounds.min[i]);
   assert.ok(Math.abs(size[2] - 10) < 1e-6 && Math.abs(made.volumeMm3 - size[0] * size[1] * 10) < 1e-3 * made.volumeMm3, JSON.stringify(made));
-  await w.key('f');
+  if (VIEW) await w.key('f');
   await w.picture('6 part');
   say(`a part of ${size.map((v) => v.toFixed(1)).join(' × ')} mm is made`);
 
@@ -230,6 +242,10 @@ try {
   await w.picture('7 again');
   say('the part is there again');
 
+  if (!VIEW) {
+    await w.run('location.href = "/"');
+    await until('the documents', async () => /Recent/.test(await page()));
+  }
   // Starting with the computer: it goes on without a window then.
   const settings = async () => {
     await w.on('.ss-device');
@@ -267,7 +283,7 @@ try {
   await until('the restart', async () => (await since()) > before);
   await until('the page to be back', async () => /Bracket/.test(await page()));
   say('it restarts from its settings');
-  assert.deepEqual(w.errors, []);
+  if (VIEW) assert.deepEqual(w.errors, []);
   shut(w);
   await isOver();
   say('done');
@@ -278,3 +294,4 @@ try {
 } finally {
   app?.kill('SIGKILL');
 }
+process.exit();

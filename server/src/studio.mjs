@@ -73,6 +73,8 @@ function freshTabMeta() {
     renamed: {},
     /** featureId -> mark of what the client worked it out from. */
     sig: {},
+    /** Parts the engine did not hand over directly. The next time they are read first, and the other way at once. */
+    large: [],
     /** featureId -> sketches that were hidden because it used them. */
     hid: {},
     /** Renamed parts and features, as { depth, kind, id, from, to, on }: undo gives the old name back. */
@@ -1919,23 +1921,46 @@ function partOf({ name, key, home, mesh, faces, size }, shape, now = true) {
 
 const boundsOf = (points) => ({ min: [0, 1, 2].map((k) => points.reduce((m, p) => Math.min(m, p[k]), Infinity)), max: [0, 1, 2].map((k) => points.reduce((m, p) => Math.max(m, p[k]), -Infinity)) });
 
-/** Reads parts by their triangles: how they look, and nothing else. */
-async function readQuickly(br, list) {
-  const meshes = await readMeshes(br, list.map((b) => b.name));
+/** How a part looks by its triangles. */
+function roughOf({ name, key, threads, home }, mesh) {
   // Exporting it again for the full reading would take the engine as long once more.
-  for (const [i, { name, key }] of list.entries()) if (key && meshes[i] && desk.tooLarge.has(name)) desk.largeMeshes.set(key, meshes[i]);
+  if (key && mesh && desk.tooLarge.has(name)) desk.largeMeshes.set(key, mesh);
+  let { positions = [], triangles = [] } = mesh ?? {};
+  if (home && desk.tooLarge.has(name)) positions = positions.map((p) => unplace(home, p));
+  const { faces, triFaceIds, sides, volume, closed } = guessGeometry(positions, triangles);
+  return { name, volumeMm3: isSolid(name, closed) ? volume : null, areaMm2: null, bounds: null, shape: new Shape({ faces, edges: [], threads }, { positions, triangles, triFaceIds, sides, lines: [] }) };
+}
+/**
+ * Reads parts by their triangles: how they look, and nothing else. When both engines have just opened the same file, each
+ * takes the next few parts as soon as it is free.
+ */
+async function readQuickly(br, list) {
+  const done = new Map();
+  const left = [...list];
+  for (const b of list) if (tm().large.includes(b.name)) desk.tooLarge.add(b.name);
+  left.sort((a, b) => desk.tooLarge.has(b.name) - desk.tooLarge.has(a.name));
+  const few = br === desk.bridge && list.length > 1 && list.every((b) => b.both) ? Math.min(8, Math.ceil(list.length / 12)) : list.length;
+  const work = async (from) => {
+    while (left.length) {
+      const some = left.splice(0, desk.tooLarge.has(left[0].name) ? 1 : few);
+      const meshes = await readMeshes(from, some.map((b) => b.name));
+      for (const [i, b] of some.entries()) {
+        if (from !== br) br.keep(['model.mesh', { body: b.name }], meshes[i]);
+        done.set(b, roughOf(b, meshes[i]));
+      }
+    }
+  };
+  await Promise.all([work(br), few < list.length && desk.copy.runSerial(() => work(desk.copy)).catch(() => {})]);
+  // What the second engine took and did not finish.
+  const missing = list.filter((b) => !done.has(b));
+  if (missing.length) for (const [i, mesh] of (await readMeshes(br, missing.map((b) => b.name))).entries()) done.set(missing[i], roughOf(missing[i], mesh));
+  const large = list.filter((b) => desk.tooLarge.has(b.name) && (br.memo.get(meshKey(b.name))?.triangles.length ?? 0) > 16384).map((b) => b.name);
+  tm().large = [...tm().large.filter((n) => !list.some((b) => b.name === n)), ...large];
   for (const key of desk.largeMeshes.keys()) {
     if ([...desk.largeMeshes.values()].reduce((n, m) => n + m.triangles.length, 0) <= 600000) break;
     desk.largeMeshes.delete(key);
   }
-  return Promise.all(
-    list.map(async ({ name, threads, home }, i) => {
-      let { positions = [], triangles = [] } = meshes[i] ?? {};
-      if (home && desk.tooLarge.has(name)) positions = positions.map((p) => unplace(home, p));
-      const { faces, triFaceIds, sides, volume, closed } = guessGeometry(positions, triangles);
-      return { name, volumeMm3: isSolid(name, closed) ? volume : null, areaMm2: null, bounds: null, shape: new Shape({ faces, edges: [], threads }, { positions, triangles, triFaceIds, sides, lines: [] }) };
-    })
-  );
+  return list.map((b) => done.get(b));
 }
 
 /** Part -> the features that made and changed it, and the threads. Asked again when a feature other than the open sketch was built. */

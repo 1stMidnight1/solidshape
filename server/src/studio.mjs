@@ -1649,7 +1649,7 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
     }
   };
   look();
-  if (probe) return { design, open: open.map((b) => b.name) };
+  if (probe) return { design, open };
   const quick = async (list) => {
     const have = new Map(list.map((b) => [b.key, findRough(b.key)]));
     const missing = list.filter((b) => !have.get(b.key));
@@ -1831,7 +1831,20 @@ async function refine() {
       if (desk.reading) await desk.reading.catch(() => {});
       const { at, open } = await desk.bridge.runSerial(async () => ({ open: (await snapshotBodiesFrom(desk.bridge, false, readShapes, { probe: true })).open, at: desk.bridge.revision }));
       const valid = () => desk.bridge.revision === at;
-      const state = (await readInSteps(desk.bridge, open, valid)) && (await desk.bridge.runSerial(() => valid() && collectFullState(true)));
+      // Small parts come first. A group is kept as soon as it is read, so that a change in between loses little.
+      open.sort((a, b) => readingTime(a.name) - readingTime(b.name));
+      let shown = performance.now();
+      let fine = true;
+      while (fine && open.length) {
+        const group = [open.shift()];
+        for (let ms = readingTime(group[0].name); open.length && (ms += readingTime(open[0].name)) < 150; ) group.push(open.shift());
+        fine = (await readInSteps(desk.bridge, group.map((b) => b.name), valid)) && (await desk.bridge.runSerial(async () => valid() && (await readShapes(desk.bridge, group), true)));
+        if (!fine || !open.length || performance.now() - shown < 1000) continue;
+        const state = await desk.bridge.runSerial(() => valid() && collectFullState());
+        if (state) broadcast({ type: 'state', state });
+        shown = performance.now();
+      }
+      const state = fine && (await desk.bridge.runSerial(() => valid() && collectFullState(true)));
       if (state) broadcast({ type: 'state', state });
       else {
         desk.wanted = true;
@@ -2922,7 +2935,7 @@ async function finePreview(seat) {
     if (!start) break;
     // It may become part of the document meanwhile.
     const valid = () => mine === seat.preview && br.revision === start.at && (desk.twin.standing === start.of || desk.twin.taken === start.of);
-    const job = readInSteps(br, start.open, valid).then((ok) => ok && br.runSerial(async () => valid() && (await snapshotBodiesFrom(br, true)).bodies));
+    const job = readInSteps(br, start.open.map((b) => b.name), valid).then((ok) => ok && br.runSerial(async () => valid() && (await snapshotBodiesFrom(br, true)).bodies));
     desk.reading = job;
     const bodies = await job.finally(() => desk.reading === job && (desk.reading = null));
     if (bodies) return mine === seat.preview ? { bodies } : { stale: true };

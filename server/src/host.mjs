@@ -1,4 +1,4 @@
-/** What this host is set up with, in `host.json` and `settings.json` of the data folder. */
+/** What this host is set up with, in `host.json` of the data folder. */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -32,7 +32,6 @@ export const DATA = path.resolve(process.env.SOLIDSHAPE_HISTORY_DIR || (fs.exist
 fs.mkdirSync(DATA, { recursive: true });
 
 const HOST_FILE = path.join(DATA, 'host.json');
-const PREFS_FILE = path.join(DATA, 'settings.json');
 
 /** `folder`: where new documents go; `folders`: all that can be reached. */
 export const host = read(HOST_FILE);
@@ -44,9 +43,5 @@ fs.mkdirSync(host.folder, { recursive: true });
 export const saveHost = () => writeWhole(HOST_FILE, JSON.stringify(host, null, 2));
 if (!fs.existsSync(HOST_FILE)) await saveHost();
 
-export const prefs = { keys: {}, /** The user's own materials, { name, density }. */ materials: [], ...read(PREFS_FILE) };
-export function changePrefs(change) {
-  if (Array.isArray(change.materials)) prefs.materials = change.materials.filter((m) => m?.name?.trim() && m.density > 0 && m.density <= 1000).map((m) => ({ name: String(m.name).trim().slice(0, 80), density: Number(m.density) }));
-  if (change.keys && typeof change.keys === 'object') prefs.keys = Object.fromEntries(Object.entries(change.keys).filter(([, k]) => Array.isArray(k)).map(([id, k]) => [id, k.map(String).slice(0, 6)]));
-  return writeWhole(PREFS_FILE, JSON.stringify(prefs));
-}
+/** Keys and materials from before there were accounts; the first account takes them over. */
+export const oldPrefs = () => read(path.join(DATA, 'settings.json'));

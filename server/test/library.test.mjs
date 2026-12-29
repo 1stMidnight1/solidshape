@@ -19,7 +19,7 @@ const until = async (what, ms = 15000) => {
 /** A window with a document, and what it was told. */
 const look = (id) =>
   new Promise((done) => {
-    const ws = new WebSocket(`${s.base.replace('http', 'ws')}/d/${id}/ws?browser=test-${Math.random()}`);
+    const ws = new WebSocket(`${s.base.replace('http', 'ws')}/d/${id}/ws?browser=test-${Math.random()}`, { headers: { cookie: s.cookie() } });
     const heard = [];
     ws.on('message', (data, binary) => heard.push(binary ? { type: 'state' } : JSON.parse(data)));
     ws.on('open', () => done({ ws, heard }));
@@ -120,7 +120,7 @@ test('a document outlives its process, its file and the server', async () => {
   await box();
   await lib('close', { ids: [id] });
   assert.ok(fs.existsSync(path.join(s.dir, 'history', id, 'view.bin')));
-  assert.equal((await fetch(`${s.base}/d/${id}/api/view`)).status, 200);
+  assert.equal((await fetch(`${s.base}/d/${id}/api/view`, { headers: { cookie: s.cookie() } })).status, 200);
   fs.writeFileSync(path.join(s.projects, 'Survivor.sc'), 'broken');
   const state = await s.state();
   assert.deepEqual([state.bodies.length, state.doc.outside], [1, 'damaged']);
@@ -137,7 +137,7 @@ test('a document comes and goes as one file', async () => {
   await box();
   await s.post('/api/tabs/create', { name: 'Second' });
   await box(5);
-  const r = await fetch(`${s.base}/api/library/download/${id}`);
+  const r = await fetch(`${s.base}/api/library/download/${id}`, { headers: { cookie: s.cookie() } });
   assert.match(r.headers.get('content-disposition'), /Pair\.zip/);
   const back = await s.bring('Pair.zip', Buffer.from(await r.arrayBuffer()));
   assert.notEqual(back, id);

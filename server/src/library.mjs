@@ -25,6 +25,8 @@ export class Library {
   folders = new Map();
   /** Called whenever something changed. */
   onChange = () => {};
+  /** Whose a file is that was found; null while this host has no accounts. */
+  ownerOf = () => null;
   #saving = null;
   #scanning = null;
   #scanned = 0;
@@ -60,6 +62,42 @@ export class Library {
     const d = this.docs.get(id);
     if (!d) throw Object.assign(new Error('This document no longer exists.'), { status: 404 });
     return d;
+  }
+  /** Whether a document belongs to somebody, or is shared with them. */
+  isOf(id, user) {
+    return this.get(id).owner === user;
+  }
+  may(id, user) {
+    const d = this.get(id);
+    return d.owner === user || (d.shared.includes(user) && !d.trashed);
+  }
+  /** What was here before there were accounts belongs to the first one. */
+  adopt(user) {
+    for (const d of this.docs.values()) {
+      d.owner ??= user;
+      d.stars = d.stars.map((u) => (u === '-' ? user : u));
+      if (d.opened['-']) d.opened = { [user]: d.opened['-'] };
+    }
+    for (const f of this.folders.values()) if (!f.owner || f.owner === '-') f.owner = user;
+    this.changed();
+  }
+  /** The documents of an account that is removed go to another one, in a folder of their own. */
+  handOver(from, to, name) {
+    const mine = [...this.docs.values()].filter((d) => d.owner === from);
+    // Without documents their folders are of no use.
+    const folder = mine.length ? this.addFolder({ name, owner: to }) : null;
+    for (const [id, f] of this.folders) {
+      if (f.owner !== from) continue;
+      if (folder) Object.assign(f, { owner: to, parent: f.parent ?? folder });
+      else this.folders.delete(id);
+    }
+    for (const d of mine) Object.assign(d, { owner: to, folder: d.folder ?? folder, shared: d.shared.filter((u) => u !== to) });
+    for (const d of this.docs.values()) {
+      d.shared = d.shared.filter((u) => u !== from);
+      d.stars = d.stars.filter((u) => u !== from);
+      delete d.opened[from];
+    }
+    this.changed();
   }
   add(id, doc) {
     const now = Date.now();
@@ -148,7 +186,7 @@ export class Library {
       // A copy of a file carries the original's id.
       const id = own && !known && /^[\w-]{4,64}$/.test(own) ? own : hashOf(file);
       if (this.docs.has(id) && !same(this.docs.get(id).path, file)) Object.assign(this.docs.get(id), { path: file, name: nameOf(file), there: true });
-      else this.docs.set(id, { path: file, name: nameOf(file), owner: null, created: Math.round(stat.birthtimeMs || stat.mtimeMs), edited: Math.round(stat.mtimeMs), editor: null, folder: null, shared: [], stars: [], opened: {}, trashed: null, there: true, time: stat.mtimeMs });
+      else this.docs.set(id, { path: file, name: nameOf(file), owner: this.ownerOf(file), created: Math.round(stat.birthtimeMs || stat.mtimeMs), edited: Math.round(stat.mtimeMs), editor: null, folder: null, shared: [], stars: [], opened: {}, trashed: null, there: true, time: stat.mtimeMs });
     }
     if (news) this.changed();
   }
@@ -200,14 +238,19 @@ export class Library {
     this.changed();
     return id;
   }
+  /** A folder, if it exists and belongs to `user`. */
+  folderOf(id, user) {
+    const f = this.folders.get(id);
+    if (!f || (user && f.owner !== user)) throw Object.assign(new Error('This folder no longer exists.'), { status: 404 });
+    return f;
+  }
   /** Whether a folder lies in another one, or is it. */
   isIn(id, other) {
     for (let at = id, n = 0; at && n < 100; at = this.folders.get(at)?.parent, n++) if (at === other) return true;
     return false;
   }
   setFolder(id, { name, parent }) {
-    const f = this.folders.get(id);
-    if (!f) throw new Error('This folder no longer exists.');
+    const f = this.folderOf(id);
     if (name != null && String(name).trim()) f.name = String(name).trim().slice(0, 120);
     if (parent !== undefined) {
       if (parent && (!this.folders.has(parent) || this.isIn(parent, id))) throw new Error('A folder cannot be moved into itself.');

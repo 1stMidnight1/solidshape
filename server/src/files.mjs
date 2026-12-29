@@ -2,6 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+/** Windows can name a folder in short, `RUNNER~1`, and does so for temporary files of people with long names. The engine refuses such paths. */
+export const inFull = (dir) => (/~\d/.test(dir) && fs.existsSync(dir) ? fs.realpathSync.native(dir) : dir);
+
 /** Names of files that hold a design; anything else is part of the name: "Bracket v1.2". */
 export const DESIGN = /\.(sc|scprt|solidcraft)$/i;
 /** Files that hold shapes without how they were made. */

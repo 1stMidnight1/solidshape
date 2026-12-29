@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { inFull } from './files.mjs';
 import { writeWhole } from './scfile.mjs';
 
 /** What this computer is called. */
@@ -31,8 +32,9 @@ function documentsFolder() {
 
 /** The first version kept everything next to the program. */
 const OLD = path.join(ROOT, 'projects');
-export const DATA = path.resolve(process.env.SOLIDSHAPE_HISTORY_DIR || (fs.existsSync(path.join(OLD, '.history')) ? path.join(OLD, '.history') : path.join(process.platform === 'win32' ? process.env.LOCALAPPDATA || os.homedir() : path.join(os.homedir(), '.local', 'share'), 'SolidShape')));
-fs.mkdirSync(DATA, { recursive: true });
+const data = path.resolve(process.env.SOLIDSHAPE_HISTORY_DIR || (fs.existsSync(path.join(OLD, '.history')) ? path.join(OLD, '.history') : path.join(process.platform === 'win32' ? process.env.LOCALAPPDATA || os.homedir() : path.join(os.homedir(), '.local', 'share'), 'SolidShape')));
+fs.mkdirSync(data, { recursive: true });
+export const DATA = inFull(data);
 
 const HOST_FILE = path.join(DATA, 'host.json');
 

@@ -3,12 +3,13 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { inFull } from '../src/files.mjs';
 import { readMesh } from '../../web/src/mesh.ts';
 
 const freePort = () => new Promise((done) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
 
 /** Starts a server of its own with empty folders, away from the user's documents. */
-export async function startServer({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solidshape-test-')), env = {}, setup = true, port = null } = {}) {
+export async function startServer({ dir = fs.mkdtempSync(path.join(inFull(os.tmpdir()), 'solidshape-test-')), env = {}, setup = true, port = null } = {}) {
   port ??= await freePort();
   const base = `http://127.0.0.1:${port}`;
   const projects = path.join(dir, 'projects');

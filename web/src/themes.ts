@@ -2,7 +2,26 @@ export interface ThemePreset {
   id: string;
   label: string;
   light?: boolean;
+  /** Made by the user. */
+  own?: boolean;
   vars: Record<string, string>;
+}
+/** The colors a theme is made from; the rest follows from them. */
+export interface ThemeColors {
+  /** Bars at the top, left and bottom. */
+  bars: string;
+  /** Lists and dialogs. */
+  panel: string;
+  text: string;
+  accent: string;
+  /** Buttons and chosen rows. */
+  fill: string;
+  view: string;
+  part: string;
+}
+export interface OwnTheme {
+  name: string;
+  colors: ThemeColors;
 }
 
 /* ---------------------------------------------------------------- colors */
@@ -73,19 +92,7 @@ const LIGHT: Record<string, string> = {
 };
 
 /** A theme from a few colors: like a set of keycaps, one for the letters, one for the keys around them and one that stands out. */
-interface Seed {
-  light?: boolean;
-  /** Bars at the top, left and bottom. */
-  bars: string;
-  /** Lists and dialogs. */
-  panel: string;
-  text: string;
-  accent: string;
-  /** Buttons and chosen rows, where that is not the accent. */
-  fill?: string;
-  view: string;
-  part: string;
-}
+type Seed = Omit<ThemeColors, 'fill'> & { light?: boolean; /** Where that is not the accent. */ fill?: string };
 function make(label: string, { light, bars, panel, text, accent, fill, view, part }: Seed): ThemePreset {
   /** The panel, moved towards the letters. */
   const p = (amount: number) => mix(panel, text, amount);
@@ -317,19 +324,71 @@ export const THEME_PRESETS = [...THEMES.filter((t) => !t.light), ...THEMES.filte
 
 const NAMES = new Set(THEME_PRESETS.flatMap((p) => Object.keys(p.vars)));
 
-/** Colors the page and returns what it used. An empty color stands for the theme's own. */
-export function applyTheme(id: string, own: { accent: string; viewColor: string; partColor: string }): { vars: Record<string, string>; light: boolean } {
-  const preset = THEME_PRESETS.find((p) => p.id === id) || THEME_PRESETS[0];
-  const vars = {
-    ...preset.vars,
-    ...(own.accent ? accentVars(own.accent, preset.vars['--ss-bg-panel'], preset.light) : {}),
-    ...(own.viewColor ? { '--ss-viewport-bg': own.viewColor } : {}),
-    ...(own.partColor ? { '--ss-part-default': own.partColor } : {}),
+/* ---------------------------------------------------------------- the user's own */
+
+/** What the settings say about colors. */
+export interface ThemeChoice {
+  theme: string;
+  /** Colors that replace those of the theme; empty for its own. */
+  accent: string;
+  viewColor: string;
+  partColor: string;
+  /** The theme being made; nothing before the first try. */
+  custom: OwnTheme | null;
+  saved: OwnTheme[];
+}
+export const savedId = (name: string) => `my:${name}`;
+/** The colors a theme could have been made from. */
+export const colorsOf = (vars: Record<string, string>): ThemeColors => ({
+  bars: vars['--ss-bg-topbar'],
+  panel: vars['--ss-bg-panel'],
+  text: vars['--ss-text-primary'] ?? '#ffffff',
+  accent: vars['--ss-accent'],
+  fill: vars['--ss-accent-solid'],
+  view: vars['--ss-viewport-bg'],
+  part: vars['--ss-part-default'],
+});
+/** Dark letters on something lighter make a light theme. */
+const own = (id: string, label: string, colors: ThemeColors): ThemePreset => ({ ...make(label, { ...colors, light: glow(colors.panel) > glow(colors.text) }), id, own: true });
+/** Every theme there is to choose: the user's own, the dark ones, the light ones. */
+export const themesOf = ({ custom, saved }: ThemeChoice): ThemePreset[] => [
+  own('custom', custom?.name ? `Unsaved: ${custom.name}` : 'Custom theme', custom?.colors ?? colorsOf(THEME_PRESETS[0].vars)),
+  ...saved.map((t) => own(savedId(t.name), t.name, t.colors)),
+  ...THEME_PRESETS,
+];
+export const themeOf = (s: ThemeChoice): ThemePreset => themesOf(s).find((t) => t.id === s.theme) ?? THEME_PRESETS[0];
+/** What the user chose, with the colors they replaced. */
+export function varsOf(s: ThemeChoice): Record<string, string> {
+  const { vars, light } = themeOf(s);
+  return {
+    ...vars,
+    ...(s.accent ? accentVars(s.accent, vars['--ss-bg-panel'], light) : {}),
+    ...(s.viewColor ? { '--ss-viewport-bg': s.viewColor } : {}),
+    ...(s.partColor ? { '--ss-part-default': s.partColor } : {}),
   };
+}
+export const hardToRead = ({ text, panel, bars }: ThemeColors) => contrast(text, panel) < 3 || contrast(text, bars) < 3;
+
+/** Drawn over the 3D view, so these follow its background and not the panels. */
+const OVER_VIEW = ['--ss-ink', '--ss-ink-paper', '--ss-hot', '--ss-handle', '--ss-handle-edge'];
+/** Colors the page and returns what it used. `light` is about the 3D view. */
+export function applyTheme(s: ThemeChoice): { vars: Record<string, string>; light: boolean } {
+  const vars = varsOf(s);
+  const { light: page } = themeOf(s);
+  const view = vars['--ss-viewport-bg'];
+  const light = glow(view) > 0.2;
+  if (light !== Boolean(page)) {
+    for (const k of OVER_VIEW) {
+      if (light) vars[k] = LIGHT[k];
+      else delete vars[k];
+    }
+    vars['--ss-plane-border'] = light ? mix('#1d211e', view, 0.3) : '#f2f5f2';
+    vars['--ss-edge-color'] = '#141715';
+  }
   const { style } = document.documentElement;
   // What a theme leaves out is as the style sheet has it.
   for (const k of NAMES) if (!(k in vars)) style.removeProperty(k);
   for (const [k, v] of Object.entries(vars)) style.setProperty(k, v);
-  style.colorScheme = preset.light ? 'light' : 'dark';
-  return { vars, light: Boolean(preset.light) };
+  style.colorScheme = page ? 'light' : 'dark';
+  return { vars, light };
 }

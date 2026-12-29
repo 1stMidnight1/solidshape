@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { Icon } from '../icons';
 import { comboOf, keysOf, ownKeys, setOwnKeys } from '../keys';
-import { DEFAULTS, sane, setSettings, useSettings, type Settings as All } from '../settings';
-import { THEME_PRESETS, type ThemePreset } from '../themes';
+import { DEFAULTS, ownTheme, sane, setSettings, useSettings, type Settings as All } from '../settings';
+import { colorsOf, hardToRead, savedId, themeOf, themesOf, varsOf, type OwnTheme, type ThemeColors, type ThemePreset } from '../themes';
 import { SCHEMES, gesturesOf } from '../viewer/navigation';
 import { guess } from './Devices';
 import { ShortcutList } from './ShortcutList';
@@ -83,7 +83,7 @@ export const Settings: React.FC<SettingsProps> = ({ tab: first, onHost, onError,
             <>
               <div className="body" key={tab}>
                 {tab === 'general' ? <General s={s} onHost={onHost} onError={onError} onNotice={onNotice} /> : null}
-                {tab === 'appearance' ? <Appearance s={s} /> : null}
+                {tab === 'appearance' ? <Appearance s={s} onError={onError} onNotice={onNotice} /> : null}
                 {tab === 'view' ? <View s={s} /> : null}
                 {tab === 'mouse' ? <Mouse s={s} /> : null}
                 {tab === 'sketch' ? <Sketching s={s} /> : null}
@@ -112,20 +112,20 @@ const General: React.FC<{ s: All } & Pick<SettingsProps, 'onHost' | 'onError' | 
   /** Everything but the name, which is of this device alone. */
   const save = () => {
     const { deviceName: _, ...rest } = s;
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'solidshape', settings: rest, keys: ownKeys() }, null, 2)], { type: 'application/json' }));
-    Object.assign(document.createElement('a'), { href: url, download: 'solidshape-settings.json' }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    keep('solidshape-settings.json', { settings: rest, keys: ownKeys() });
   };
-  const load = async (file?: File) => {
-    if (!file) return;
+  const load = async (file: File) => {
     try {
-      const kept = JSON.parse(await file.text().then((t) => t || '{}'));
-      if (kept?.app !== 'solidshape') throw new Error();
-      setSettings({ ...sane(kept.settings), deviceName: s.deviceName });
+      const kept = await read(file);
+      if (!kept.settings) throw new Error();
+      const next = sane(kept.settings);
+      // Themes saved here stay, unless the file has one of the same name.
+      const saved = [...s.saved.filter((t) => !next.saved.some((n) => n.name === t.name)), ...next.saved];
+      setSettings({ ...next, saved, deviceName: s.deviceName });
       if (kept.keys && typeof kept.keys === 'object') setOwnKeys((await api.setPrefs({ keys: kept.keys })).keys);
       onNotice('Settings imported.');
     } catch {
-      onError(new Error(`${file.name} is not a file with solidshape settings.`));
+      onError(new Error(`The file ${file.name} does not hold solidshape settings.`));
     }
   };
   return (
@@ -141,18 +141,7 @@ const General: React.FC<{ s: All } & Pick<SettingsProps, 'onHost' | 'onError' | 
         <button type="button" className="ss-secondary-btn" onClick={save}>
           Export…
         </button>
-        <label className="ss-secondary-btn" tabIndex={0} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && e.currentTarget.click()}>
-          Import…
-          <input
-            type="file"
-            accept=".json"
-            hidden
-            onChange={(e) => {
-              void load(e.target.files?.[0]);
-              e.target.value = '';
-            }}
-          />
-        </label>
+        <ImportButton onFile={load} />
       </Line>
       <h3>Host</h3>
       <Line label="Saving and folders" note="These belong to the computer that runs SolidCraft and hold for every device.">
@@ -164,28 +153,140 @@ const General: React.FC<{ s: All } & Pick<SettingsProps, 'onHost' | 'onError' | 
   );
 };
 
-const Appearance: React.FC<{ s: All }> = ({ s }) => {
-  const { vars } = THEME_PRESETS.find((p) => p.id === s.theme)!;
+const Appearance: React.FC<{ s: All } & Pick<SettingsProps, 'onError' | 'onNotice'>> = ({ s, onError, onNotice }) => {
+  const vars = varsOf({ ...s, accent: '', viewColor: '', partColor: '' });
+  const pick = (theme: string) =>
+    setSettings({
+      theme,
+      accent: '',
+      viewColor: '',
+      partColor: '',
+      // The first own theme starts as what is on screen.
+      ...(theme === 'custom' && !s.custom ? { custom: { name: '', colors: colorsOf(varsOf(s)) } } : {}),
+    });
   return (
     <>
       <Line label="Theme" note="Brings its own colors for everything below.">
-        <ThemeList value={s.theme} onPick={(theme) => setSettings({ theme, accent: '', viewColor: '', partColor: '' })} />
+        <ThemeList list={themesOf(s)} value={themeOf(s).id} onPick={pick} />
       </Line>
-      <Line label="Accent" note="Buttons, selected rows and focus.">
-        <span className="ss-swatches">
-          {ACCENTS.map((hex) => (
-            <button key={hex} type="button" title={hex} className={s.accent === hex ? 'on' : ''} style={{ background: hex }} onClick={() => setSettings({ accent: hex })} />
-          ))}
-        </span>
-        <Color label="Accent" value={s.accent} own={vars['--ss-accent']} onPick={(accent) => setSettings({ accent })} />
+      {themeOf(s).own ? (
+        <OwnColors s={s} onError={onError} onNotice={onNotice} />
+      ) : (
+        <>
+          <Line label="Accent" note="Buttons, selected rows and focus.">
+            <span className="ss-swatches">
+              {ACCENTS.map((hex) => (
+                <button key={hex} type="button" title={hex} className={s.accent === hex ? 'on' : ''} style={{ background: hex }} onClick={() => setSettings({ accent: hex })} />
+              ))}
+            </span>
+            <Color label="Accent" value={s.accent} own={vars['--ss-accent']} onPick={(accent) => setSettings({ accent })} />
+          </Line>
+          <Line label="3D view background">
+            <Color label="3D view background" value={s.viewColor} own={vars['--ss-viewport-bg']} onPick={(viewColor) => setSettings({ viewColor })} />
+          </Line>
+          <Line label="New parts" note="Parts with a color of their own keep it.">
+            <Color label="New parts" value={s.partColor} own={vars['--ss-part-default']} onPick={(partColor) => setSettings({ partColor })} />
+          </Line>
+        </>
+      )}
+    </>
+  );
+};
+
+const PARTS: Array<[keyof ThemeColors, string, string]> = [
+  ['bars', 'Bars', 'Top bar, tabs and the bar on the left.'],
+  ['panel', 'Panels', 'Feature list, dialogs and menus.'],
+  ['text', 'Text', 'Light text makes a dark theme, dark text a light one.'],
+  ['accent', 'Accent', 'Highlights in icons, focus and the open tab.'],
+  ['fill', 'Buttons and selected rows', 'Made darker if white letters cannot be read on it.'],
+  ['view', '3D view background', ''],
+  ['part', 'New parts', 'Parts with a color of their own keep it.'],
+];
+/** The colors of a theme of the user's own. A saved one only changes when it is saved again. */
+const OwnColors: React.FC<{ s: All } & Pick<SettingsProps, 'onError' | 'onNotice'>> = ({ s, onError, onNotice }) => {
+  const kept = s.saved.find((t) => savedId(t.name) === s.theme);
+  const { name, colors }: OwnTheme = kept ?? s.custom ?? { name: '', colors: colorsOf(varsOf(s)) };
+  const edit = (next: OwnTheme) => setSettings({ theme: 'custom', custom: next });
+
+  const load = async (file: File) => {
+    try {
+      const theme = ownTheme((await read(file)).theme);
+      if (!theme) throw new Error();
+      const base = theme.name || 'Imported theme';
+      let free = base;
+      for (let i = 2; s.saved.some((t) => t.name === free); i++) free = `${base} (${i})`;
+      setSettings({ saved: [...s.saved, { ...theme, name: free }], theme: savedId(free) });
+      onNotice(`Theme ${free} imported.`);
+    } catch {
+      onError(new Error(`The file ${file.name} does not hold a solidshape theme.`));
+    }
+  };
+  return (
+    <>
+      <SaveTheme key={name} s={s} theme={{ name, colors }} kept={Boolean(kept)} />
+      <Line label="Theme file" note="Shares this theme or brings in another one.">
+        <button type="button" className="ss-secondary-btn" onClick={() => keep(`${(name || 'custom').replace(/[^\p{L}\p{N}]+/gu, '-').toLowerCase()}-theme.json`, { theme: { name, colors } })}>
+          Export…
+        </button>
+        <ImportButton onFile={load} />
       </Line>
-      <Line label="3D view background">
-        <Color label="3D view background" value={s.viewColor} own={vars['--ss-viewport-bg']} onPick={(viewColor) => setSettings({ viewColor })} />
-      </Line>
-      <Line label="New parts" note="Parts with a color of their own keep it.">
-        <Color label="New parts" value={s.partColor} own={vars['--ss-part-default']} onPick={(partColor) => setSettings({ partColor })} />
+      <h3>Colors</h3>
+      {hardToRead(colors) ? <p className="lead warn">The text is hard to read on the bars or panels.</p> : null}
+      {PARTS.map(([k, label, note]) => (
+        <Line key={k} label={label} note={note}>
+          <Hex label={label} value={colors[k]} onPick={(hex) => edit({ name, colors: { ...colors, [k]: hex } })} />
+        </Line>
+      ))}
+      <Line label="Start from another theme" note="Replaces the colors above.">
+        <select
+          className="ss-input"
+          aria-label="Start from another theme"
+          value=""
+          onChange={(e) => edit({ name: '', colors: colorsOf(themesOf(s).find((t) => t.id === e.target.value)!.vars) })}
+        >
+          <option value="" disabled>
+            Choose…
+          </option>
+          {themesOf(s)
+            .filter((t) => t.id !== 'custom')
+            .map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.label}
+              </option>
+            ))}
+        </select>
       </Line>
     </>
+  );
+};
+
+const SaveTheme: React.FC<{ s: All; theme: OwnTheme; kept: boolean }> = ({ s, theme, kept }) => {
+  const [text, setText] = useState(theme.name);
+  const name = text.trim();
+  const taken = s.saved.some((t) => t.name === name);
+  const idle = !name || (kept && name === theme.name);
+  const save = () => {
+    if (idle) return;
+    const next = { name, colors: theme.colors };
+    setSettings({
+      saved: taken ? s.saved.map((t) => (t.name === name ? next : t)) : [...s.saved, next],
+      theme: savedId(name),
+      custom: kept ? s.custom : null,
+    });
+  };
+  return (
+    <Line label="Name" note={kept ? 'Saved. Another name saves a copy.' : 'Saved themes are in the list above.'}>
+      <input type="text" className="ss-input" aria-label="Theme name" placeholder="My theme" maxLength={40} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
+      <button type="button" className="ss-secondary-btn" disabled={idle} onClick={save}>
+        {taken && name !== theme.name ? 'Replace' : 'Save'}
+      </button>
+      {kept ? (
+        // Its colors stay as the unsaved theme, so this can be taken back.
+        <button type="button" className="ss-secondary-btn" onClick={() => setSettings({ saved: s.saved.filter((t) => t.name !== theme.name), theme: 'custom', custom: theme })}>
+          Delete
+        </button>
+      ) : null}
+    </Line>
   );
 };
 
@@ -302,10 +403,59 @@ const Color: React.FC<{ label: string; value: string; own: string; onPick: (hex:
   </>
 );
 
+/** A color to type or to choose. */
+const Hex: React.FC<{ label: string; value: string; onPick: (hex: string) => void }> = ({ label, value, onPick }) => {
+  const [text, setText] = useState<string | null>(null);
+  const type = (raw: string) => {
+    setText(raw);
+    const [, hex] = /^\s*#?([0-9a-f]{6}|[0-9a-f]{3})\s*$/i.exec(raw) ?? [];
+    // Three digits may be the start of six; they count once the field is left.
+    if (hex?.length === 6) onPick(`#${hex.toLowerCase()}`);
+  };
+  const leave = () => {
+    const [, hex] = /^\s*#?([0-9a-f]{3})\s*$/i.exec(text ?? '') ?? [];
+    if (hex) onPick(`#${[...hex.toLowerCase()].map((c) => c + c).join('')}`);
+    setText(null);
+  };
+  return (
+    <>
+      <input type="text" className="ss-input hex" aria-label={`${label}, hex`} spellCheck={false} value={text ?? value} onChange={(e) => type(e.target.value)} onBlur={leave} onKeyDown={(e) => e.key === 'Enter' && leave()} />
+      <input type="color" aria-label={label} title="Any color" value={value} onChange={(e) => onPick(e.target.value)} />
+    </>
+  );
+};
+
+/** Saves a file on this device. */
+const keep = (name: string, what: object) => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'solidshape', ...what }, null, 2)], { type: 'application/json' }));
+  Object.assign(document.createElement('a'), { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+const read = async (file: File) => {
+  const kept = JSON.parse(await file.text());
+  if (kept?.app !== 'solidshape') throw new Error();
+  return kept;
+};
+const ImportButton: React.FC<{ onFile: (file: File) => Promise<void> }> = ({ onFile }) => (
+  <label className="ss-secondary-btn" tabIndex={0} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && e.currentTarget.click()}>
+    Import…
+    <input
+      type="file"
+      accept=".json"
+      hidden
+      onChange={(e) => {
+        const file = e.target.files?.[0];
+        if (file) void onFile(file);
+        e.target.value = '';
+      }}
+    />
+  </label>
+);
+
 /** A theme by its name and a few of its colors. */
 const Theme: React.FC<{ theme: ThemePreset }> = ({ theme: { label, vars } }) => (
   <>
-    <span>{label}</span>
+    <span className="name">{label}</span>
     <span className="palette" aria-hidden="true">
       {['--ss-bg-topbar', '--ss-bg-panel', '--ss-accent-solid', '--ss-accent', '--ss-part-default'].map((k) => (
         <i key={k} style={{ background: vars[k] }} />
@@ -315,41 +465,42 @@ const Theme: React.FC<{ theme: ThemePreset }> = ({ theme: { label, vars } }) => 
 );
 
 /** The arrow keys go through the themes and show each one at once. */
-const ThemeList: React.FC<{ value: string; onPick: (id: string) => void }> = ({ value, onPick }) => {
+const groupOf = (t?: ThemePreset) => t && (t.own ? 'Custom' : t.light ? 'Light' : 'Dark');
+const ThemeList: React.FC<{ list: ThemePreset[]; value: string; onPick: (id: string) => void }> = ({ list: themes, value, onPick }) => {
   const [open, setOpen] = useState(false);
   const list = useRef<HTMLDivElement>(null);
-  const at = THEME_PRESETS.findIndex((p) => p.id === value);
+  const at = themes.findIndex((p) => p.id === value);
   useEffect(() => {
     if (open) list.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
   }, [open, value]);
 
   const key = (e: React.KeyboardEvent) => {
-    const last = THEME_PRESETS.length - 1;
+    const last = themes.length - 1;
     const to = { ArrowDown: Math.min(at + 1, last), ArrowUp: Math.max(at - 1, 0), Home: 0, End: last }[e.key];
     if (to !== undefined) {
       e.preventDefault();
-      if (to !== at) onPick(THEME_PRESETS[to].id);
+      if (to !== at) onPick(themes[to].id);
     } else if (open && e.key === 'Escape') {
       // Closes the list, not the window.
       e.stopPropagation();
       setOpen(false);
     } else if (/^[a-z]$/i.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      const next = [...THEME_PRESETS.slice(at + 1), ...THEME_PRESETS.slice(0, at + 1)].find((p) => p.label.toLowerCase().startsWith(e.key.toLowerCase()));
+      const next = [...themes.slice(at + 1), ...themes.slice(0, at + 1)].find((p) => p.label.toLowerCase().startsWith(e.key.toLowerCase()));
       if (next) onPick(next.id);
     }
   };
   return (
     <div className="ss-theme-list" onKeyDown={key} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}>
       <button type="button" role="combobox" aria-label="Theme" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Theme theme={THEME_PRESETS[at]} />
+        <Theme theme={themes[at]} />
         <Icon name="chevronDown" size={14} />
       </button>
       {open ? (
         // Pressing the mouse here must not take the focus from the button.
         <div ref={list} role="listbox" aria-label="Theme" onMouseDown={(e) => e.preventDefault()}>
-          {THEME_PRESETS.map((p, i) => (
+          {themes.map((p, i) => (
             <React.Fragment key={p.id}>
-              {!i || p.light !== THEME_PRESETS[i - 1].light ? <b>{p.light ? 'Light' : 'Dark'}</b> : null}
+              {groupOf(p) !== groupOf(themes[i - 1]) ? <b>{groupOf(p)}</b> : null}
               <div
                 role="option"
                 aria-selected={p.id === value}

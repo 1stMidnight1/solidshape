@@ -303,7 +303,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     fields: (v) => [
       { t: 'tabs', key: 'type', options: [{ id: 'face', label: 'Cylinder/Cone' }, { id: 'axis', label: 'Axis' }, { id: 'circle', label: 'Circle' }] },
       v.type === 'face'
-        ? { t: 'box', key: 'face', label: 'Conical or cylindrical face', accept: { kinds: ['face'] }, max: 1 }
+        ? { t: 'box', key: 'face', label: 'Conical or cylindrical face', accept: { kinds: ['face'], round: true }, max: 1 }
         : v.type === 'axis'
         ? { t: 'box', key: 'axis', label: 'Helix axis', accept: AXIS, max: 1 }
         : { t: 'box', key: 'circle', label: 'Circular edge', accept: { kinds: ['edge', 'sketchCurve'], axial: true }, max: 1 },

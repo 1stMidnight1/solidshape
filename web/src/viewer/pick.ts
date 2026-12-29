@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Accept, SelectionItem, SelectionKind, TimelineItem, Vec3 } from '../types';
-import { bodyItem, edgeItem, faceItem, featureName, nearRay, vertexItem, type BodyModel } from './bodyModel';
+import { bodyItem, edgeItem, faceItem, featureName, meets, nearRay, vertexItem, type BodyModel } from './bodyModel';
 import { boxed } from './box';
 import type { Box } from './SketchTools';
 import type { CameraRig } from './rig';
@@ -47,7 +47,7 @@ export function hitFace(ray: THREE.Ray, models: BodyModel[], cut: Cut): FaceHit 
     const found: FaceHit[] = [];
     let back = false;
     nearRay(m, ray, (a, b, c, i) => {
-      if (!ray.intersectTriangle(a, b, c, false, out)) return;
+      if (!meets(ray, a, b, c, out)) return;
       if (cuts.some((p) => p.distanceToPoint(out) < 0)) return;
       const t = out.clone().sub(ray.origin).dot(ray.direction);
       if (found[0] && t >= found[0].t) return;
@@ -71,12 +71,15 @@ export function throughAll(p: THREE.Vector3, normal: THREE.Vector3, models: Body
     const out = new THREE.Vector3();
     for (const m of models) {
       nearRay(m, ray, (a, b, c) => {
-        if (ray.intersectTriangle(a, b, c, false, out)) far = Math.max(far, out.distanceTo(p));
+        if (meets(ray, a, b, c, out)) far = Math.max(far, out.distanceTo(p));
       });
     }
   }
   return far;
 }
+
+/** Faces that go round an axis. */
+export const turned = (surface?: string | null) => surface === 'cylinder' || surface === 'cone';
 
 /** Nothing nearer to the eye covers this model point. */
 export function isVisible(w: PickWorld, p: THREE.Vector3): boolean {
@@ -263,7 +266,7 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
     const info = face.m.faces.get(face.face);
     if (want('face')) {
       const planar = info?.surface_type === 'plane';
-      const ok = !(accept?.planar && !planar) && !(accept?.axial && !info?.cylinder);
+      const ok = !(accept?.planar && !planar) && !(accept?.axial && !info?.cylinder) && !(accept?.round && !turned(info?.surface_type));
       if (ok) surface = { t: face.t, item: faceItem(face.m, face.face, w.timeline, face.at) };
     }
     if (!surface && kinds?.has('feature')) {
@@ -348,7 +351,7 @@ export function pickBox(w: PickWorld, b: Box, accept: Accept | null): SelectionI
     }
     for (const [f, on] of faces) {
       const info = m.faces.get(f);
-      if (!on || (accept?.planar && info?.surface_type !== 'plane') || (accept?.axial && !info?.cylinder) || !isVisible(w, seen.get(f)!)) continue;
+      if (!on || (accept?.planar && info?.surface_type !== 'plane') || (accept?.axial && !info?.cylinder) || (accept?.round && !turned(info?.surface_type)) || !isVisible(w, seen.get(f)!)) continue;
       found.push(faceItem(m, f, w.timeline, seen.get(f)));
     }
   }

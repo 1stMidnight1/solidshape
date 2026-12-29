@@ -51,6 +51,27 @@ export function nearRay(m: BodyModel, ray: THREE.Ray, each: (a: THREE.Vector3, b
   });
 }
 
+const [E1, E2, H, Q] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+/** Where a ray meets a triangle, from either side. A hair wider than the triangle, so that nothing slips through where two of them meet. */
+export function meets(ray: THREE.Ray, a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, out: THREE.Vector3): boolean {
+  const HAIR = 1e-5;
+  E1.subVectors(b, a);
+  E2.subVectors(c, a);
+  H.crossVectors(ray.direction, E2);
+  const det = E1.dot(H);
+  if (Math.abs(det) < 1e-12) return false;
+  Q.subVectors(ray.origin, a);
+  const u = Q.dot(H) / det;
+  if (u < -HAIR || u > 1 + HAIR) return false;
+  Q.cross(E1);
+  const v = ray.direction.dot(Q) / det;
+  if (v < -HAIR || u + v > 1 + HAIR) return false;
+  const t = E2.dot(Q) / det;
+  if (t < 0) return false;
+  ray.at(t, out);
+  return true;
+}
+
 /** Boxes a hair larger than the triangles in them, since a flat one is easily missed. */
 function runBoxes(pos: Float32Array): THREE.Box3[] {
   const out: THREE.Box3[] = [];

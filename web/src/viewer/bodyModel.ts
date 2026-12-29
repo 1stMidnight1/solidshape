@@ -413,9 +413,11 @@ function openRim(snap: BodySnapshot): (segs: THREE.Vector3[]) => boolean {
 
 function circleAxis(segs: THREE.Vector3[]): { origin: Vec3; dir: Vec3 } | null {
   if (segs.length < 6) return null;
+  // The segments come in any order: the point furthest from the first, then the one furthest from both.
   const a = segs[0];
-  const b = segs[Math.floor(segs.length / 3)];
-  const c = segs[Math.floor((segs.length * 2) / 3)];
+  const furthest = (far: (p: THREE.Vector3) => number) => segs.reduce((best, p) => (far(p) > far(best) ? p : best));
+  const b = furthest((p) => p.distanceToSquared(a));
+  const c = furthest((p) => Math.min(p.distanceToSquared(a), p.distanceToSquared(b)));
   const ab = b.clone().sub(a);
   const ac = c.clone().sub(a);
   const n = new THREE.Vector3().crossVectors(ab, ac);

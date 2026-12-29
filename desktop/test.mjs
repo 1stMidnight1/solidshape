@@ -13,7 +13,8 @@ const [WINDOWS, MAC] = [process.platform === 'win32', process.platform === 'darw
 const [program, pictures = 'pictures'] = process.argv.slice(2);
 const DATA = process.env.SOLIDSHAPE_HISTORY_DIR || path.join(WINDOWS ? process.env.LOCALAPPDATA : path.join(os.homedir(), '.local', 'share'), 'SolidShape');
 const PORT = Number(process.env.PORT || 4040);
-const TALK = 9555;
+/** Another one at every start, since Windows may hold the last one for a while. */
+let talk = 9555;
 /** GitHub's Intel Macs cannot show anything in 3D. There the part is made without the mouse. */
 const VIEW = !process.env.WITHOUT_VIEW;
 fs.mkdirSync(pictures, { recursive: true });
@@ -43,7 +44,7 @@ const launch = (...more) => {
   return child;
 };
 // A window behind others does nothing, not even for a test.
-const start = (...more) => (app = launch(`--remote-debugging-port=${TALK}`, '--disable-features=CalculateNativeWinOcclusion', ...more));
+const start = (...more) => (app = launch(`--remote-debugging-port=${++talk}`, '--disable-features=CalculateNativeWinOcclusion', ...more));
 /** Closes the window with its cross; on a Mac, where that leaves the app running, it quits the app. */
 const shut = (w) => {
   w.close();
@@ -51,7 +52,7 @@ const shut = (w) => {
   else if (MAC) app.kill('SIGTERM');
   else execFileSync('wmctrl', ['-c', 'SolidShape']);
 };
-const pages = () => json(`http://127.0.0.1:${TALK}/json`).then((l) => l.filter((t) => t.type === 'page'), () => []);
+const pages = () => json(`http://127.0.0.1:${talk}/json`).then((l) => l.filter((t) => t.type === 'page'), () => []);
 /** The engines of this app that run. */
 const engines = () => {
   const list = WINDOWS

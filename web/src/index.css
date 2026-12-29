@@ -1556,6 +1556,7 @@ button.ss-probe-row.on { background: var(--ss-accent-select); }
 .ss-settings .set .ss-input.hex { width: 82px; font-family: var(--ss-font-mono); font-size: 12px; }
 .ss-settings .lead.warn { color: var(--ss-error-text); }
 .ss-settings .set input[type='color'] { width: 42px; height: 26px; padding: 2px; background: none; border: 1px solid var(--ss-border-strong); border-radius: 3px; cursor: pointer; }
+.ss-settings .set > input[type='checkbox'] { width: 17px; height: 17px; margin: 0; accent-color: var(--ss-accent-solid); cursor: pointer; }
 .ss-settings .set input[type='range'] { width: 160px; accent-color: var(--ss-accent); }
 .ss-settings .set output { width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
 .ss-settings .pane > footer { display: flex; align-items: center; justify-content: space-between; padding: 9px 18px; border-top: 1px solid var(--ss-border-subtle); color: var(--ss-text-muted); font-size: 12px; }

@@ -37,6 +37,8 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><rect x="3" y="3.5" width="14" height="5.6" rx="1" /><rect x="3" y="11" width="14" height="5.6" rx="1" /><path d="M6 6.3h.01M6 13.8h.01M9.5 6.3h4.5M9.5 13.8h4.5" /></svg>;
     case 'mouse':
       return <svg {...s}><rect x="5.5" y="2.5" width="9" height="15" rx="4.5" /><path d="M10 5.5v3" /></svg>;
+    case 'flask':
+      return <svg {...s}><path d="M7.5 2.5h5M8.5 2.5v5l-4.6 8a1.3 1.3 0 0 0 1.1 2h10a1.3 1.3 0 0 0 1.1-2l-4.6-8v-5M6.2 12.5h7.6" /></svg>;
     case 'keyboard':
       return <svg {...s}><rect x="2" y="5" width="16" height="10" rx="1.5" /><path d="M5 8h.01M8.3 8h.01M11.7 8h.01M15 8h.01M6.5 12h7" /></svg>;
     case 'client':

@@ -160,7 +160,7 @@ What is left for heavy parts is the engine's own time: cutting through a plate w
 
 The top bar shows the computer that runs the CAD engine (host) and the one with the browser (client), from `/api/devices`. The host's popup holds what is the same for every device, for now only automatic saving.
 
-The client button (or Ctrl+,) opens the settings window (`web/src/components/Settings.tsx`): General, Appearance, 3D view, Mouse and touchpad, Keyboard shortcuts. Every change holds at once.
+The client button (or Ctrl+,) opens the settings window (`web/src/components/Settings.tsx`): General, Appearance, 3D view, Mouse and touchpad, Keyboard shortcuts, Experimental features (Fill Pattern and Advanced Threads are placeholders; check `experimental` along with the feature). Every change holds at once.
 
 - **Kept in the browser:** everything but the shortcuts, in `localStorage` under `solidshape.settings`. `web/src/settings.ts` has the list, the defaults and a check for each value, used for stored settings and imported files alike.
 - **Kept on the host:** the keyboard shortcuts (`/api/prefs`), so they are the same on every device.

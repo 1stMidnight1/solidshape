@@ -282,7 +282,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
     setNear(ids.length ? { ids, ...sketch.at } : null);
   }, [over, pointed]);
   const tied = signs.find((g) => g.id === pointed)?.parts ?? [];
-  const lit = [...new Set([...dimRefs, ...tied, sketch.extending?.ref, target, ...((box?.mode === 'edit' && box.lit) || [])])].filter((r): r is string => Boolean(r));
+  const lit = [...new Set([...dimRefs, ...tied, sketch.extending?.ref, target, ...(snap?.on || []), ...((box?.mode === 'edit' && box.lit) || [])])].filter((r): r is string => Boolean(r));
   // With the size box open the picked geometry shows what the size belongs to.
   const measured = box?.mode === 'new' ? [...new Set(sketch.picks.map((p) => p.ref))] : [];
   /** Follows the pointer until it is let go; one step at a time while the server is busy. */
@@ -750,7 +750,7 @@ const SnapMark: React.FC<{ snap: NonNullable<SketchTools['snap']>; p2: (p: Vec2)
   const s = p2(snap.at);
   const names: string[] = [];
   if (snap.kind === 'mid') names.push('midpoint');
-  else if (snap.kind !== 'free') names.push('coincident');
+  else if (snap.kind !== 'free') names.push(...(snap.kind === 'cross' ? ['coincident', 'coincident'] : ['coincident']));
   if (line && snap.h) names.push('horizontal');
   if (line && snap.v) names.push('vertical');
   if (snap.kind === 'free') {
@@ -768,7 +768,7 @@ const SnapMark: React.FC<{ snap: NonNullable<SketchTools['snap']>; p2: (p: Vec2)
           </g>
         );
       })}
-      {snap.kind !== 'free' ? (
+      {snap.kind === 'point' || snap.kind === 'mid' ? (
         <>
           {snap.point ? <circle className="ss-ov-snap-dot" cx={s.x} cy={s.y} r="6.6" /> : null}
           <rect className="ss-ov-snap" x={s.x - 8} y={s.y - 8} width="16" height="16" rx="1.5" />

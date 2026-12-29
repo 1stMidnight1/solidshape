@@ -285,7 +285,7 @@ export function outerSide(detail: SketchDetail, c: SketchCurve, cursor: Vec2 | n
 }
 
 /** Crossing of two carriers (endless lines, full circles) nearest to `near`. */
-function meet(p: SketchCurve, q: SketchCurve, near: Vec2): Vec2 | null {
+function meet(p: SketchCurve, q: SketchCurve, near: Vec2, counts: (x: Vec2) => boolean = () => true): Vec2 | null {
   const found: Vec2[] = [];
   const lineCircle = (l: SketchCurve, o: SketchCurve) => {
     const u = norm2(sub2(l.end_at!, l.start_at!));
@@ -314,7 +314,7 @@ function meet(p: SketchCurve, q: SketchCurve, near: Vec2): Vec2 | null {
     const w = sub2(q.start_at!, p.start_at!);
     found.push(add2(p.start_at!, d, (w[0] * e[1] - w[1] * e[0]) / det));
   }
-  return found.sort((a, b) => dist2(a, near) - dist2(b, near))[0] ?? null;
+  return found.filter(counts).sort((a, b) => dist2(a, near) - dist2(b, near))[0] ?? null;
 }
 
 /** The chain moved sideways; `side` is measured on `lead`, +1 being left of its own direction. */
@@ -400,6 +400,32 @@ export function extension(e: FreeEnd, cursor: Vec2, target: SketchCurve | null):
   if (dist2(to, e.at) < NEAR) return null;
   const piece: SketchCurve = { type: 'arc', center_at: c.center_at, radius: c.radius, start_at: e.end === 'end' ? e.at : to, end_at: e.end === 'end' ? to : e.at };
   return arcSweep(piece).sweep + arcSweep(c).sweep < Math.PI * 2 ? { to, piece, met } : null;
+}
+
+/** Where two curves cross nearest to `near`: worked out for lines, circles and arcs, `exact` being false for the rest. */
+export function crossingOf(p: SketchCurve, q: SketchCurve, near: Vec2): { at: Vec2; exact: boolean } | null {
+  const plain = (c: SketchCurve) => (c.type === 'line' ? Boolean(c.start_at && c.end_at) : (c.type === 'circle' || c.type === 'arc') && Boolean(c.center_at && c.radius));
+  if (plain(p) && plain(q)) {
+    const at = meet(p, q, near, (x) => onCurve(p, x) && onCurve(q, x));
+    return at && { at, exact: true };
+  }
+  const [a, b] = [curvePoints(p), curvePoints(q)];
+  let best: Vec2 | null = null;
+  for (let i = 0; i + 1 < a.length; i++) {
+    const d = sub2(a[i + 1], a[i]);
+    for (let j = 0; j + 1 < b.length; j++) {
+      const e = sub2(b[j + 1], b[j]);
+      const det = d[0] * e[1] - d[1] * e[0];
+      if (Math.abs(det) < 1e-12) continue;
+      const w = sub2(b[j], a[i]);
+      const t = (w[0] * e[1] - w[1] * e[0]) / det;
+      const u = (w[0] * d[1] - w[1] * d[0]) / det;
+      if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+      const at = add2(a[i], d, t);
+      if (!best || dist2(at, near) < dist2(best, near)) best = at;
+    }
+  }
+  return best && { at: best, exact: false };
 }
 
 function onCurve(c: SketchCurve, p: Vec2): boolean {

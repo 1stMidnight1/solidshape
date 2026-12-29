@@ -35,6 +35,7 @@ import {
   cornerOf,
   cornerCut,
   editable,
+  crossingOf,
   extension,
   freeEnd,
   legText,
@@ -112,7 +113,9 @@ export interface Snap {
   ref: string | Vec2;
   /** Existing sketch point. */
   point?: string;
-  kind: 'free' | 'point' | 'mid' | 'curve';
+  kind: 'free' | 'point' | 'mid' | 'curve' | 'cross';
+  /** The curves it lies on: two where they cross. */
+  on?: string[];
   /** Level or plumb with the previous point. */
   h?: boolean;
   v?: boolean;
@@ -436,7 +439,7 @@ export class SketchTools {
     let best: { d: number; snap: Snap } | null = null;
     const offer = (at: Vec2, snap: Omit<Snap, 'at' | 'guides'>, reach: number) => {
       const r = d(at);
-      if (r <= reach && (!best || r < best.d)) best = { d: r, snap: { ...snap, at, guides: [] } };
+      if (r <= reach && (!best || r < best.d - 1e-6)) best = { d: r, snap: { ...snap, at, guides: [] } };
     };
     offer([0, 0], { ref: 'origin', point: 'origin', kind: 'point' }, POINT_PX);
     // Back at its first point a spline closes.
@@ -456,13 +459,21 @@ export class SketchTools {
     }
     for (const c of this.detail.curves || []) {
       const l = !c.helper && linePair(c);
-      if (l) offer([(l[0][0] + l[1][0]) / 2, (l[0][1] + l[1][1]) / 2], { ref: `mid:${c.id}`, kind: 'mid' }, POINT_PX);
+      if (l) offer([(l[0][0] + l[1][0]) / 2, (l[0][1] + l[1][1]) / 2], { ref: `mid:${c.id}`, kind: 'mid', on: [String(c.id)] }, POINT_PX);
     }
-    if (best) return (best as { snap: Snap }).snap;
-    for (const c of this.detail.curves || []) {
+    const near = (this.detail.curves || []).flatMap((c) => {
       const q = !c.helper && closestOnCurve(c, hit);
-      if (q) offer(q.at, { ref: `on:${c.id}:${q.at[0]},${q.at[1]}`, kind: 'curve' }, CURVE_PX);
-    }
+      return q && d(q.at) <= POINT_PX ? [{ c, at: q.at }] : [];
+    });
+    near.forEach(({ c: a }, i) => {
+      for (const { c: b } of near.slice(i + 1)) {
+        const x = crossingOf(a, b, hit);
+        // The engine holds a point on two lines, circles or arcs by itself; other curves are tied one by one.
+        if (x) offer(x.at, { ref: `${x.exact ? `x:${a.id}+${b.id}` : `on:${a.id}`}:${x.at[0]},${x.at[1]}`, kind: 'cross', on: [String(a.id), String(b.id)] }, POINT_PX);
+      }
+    });
+    if (best) return (best as { snap: Snap }).snap;
+    for (const { c, at } of near) offer(at, { ref: `on:${c.id}:${at[0]},${at[1]}`, kind: 'curve', on: [String(c.id)] }, CURVE_PX);
     if (best) return (best as { snap: Snap }).snap;
 
     const at: Vec2 = [...hit];
@@ -634,7 +645,7 @@ export class SketchTools {
         break;
       case 'rectCenter':
       case 'rectCorner':
-        if (pts.length === 2) void this.enqueue(() => this.addRect(pts[0].at, s.at, construction));
+        if (pts.length === 2) void this.enqueue(() => this.addRect(pts[0], s, construction));
         break;
       case 'circle':
         if (pts.length === 2) void this.enqueue(() => this.addCircle(pts[0], s, construction));
@@ -668,6 +679,7 @@ export class SketchTools {
           void this.enqueue(async () => {
             const { result } = await this.run('sketch.line.midpoint', { mid: ref(pts[0]), end: s.at, construction });
             const id = result.created?.curves?.[0];
+            await this.second(pts[0]);
             await this.attach(s, `${id}.end`);
             this.done([id]);
             this.pending = this.pending.map((p) => ({ ...p, drawn: true, flip: true }));
@@ -817,6 +829,7 @@ export class SketchTools {
           void this.enqueue(async () => {
             const { result } = await this.run('sketch.arc.center_point', { center: ref(pts[0]), start: ref(pts[1]), end: s.at, clockwise, construction });
             const id = result.created?.curves?.[0];
+            await this.second(pts[0], pts[1]);
             await this.attach(s, this.freeEndOf(id, s.at));
             this.done([id]);
           });
@@ -929,6 +942,10 @@ export class SketchTools {
   /** A new point clicked on something existing is held there. The engine refuses what already holds. */
   private async attach(s: Snap, made: string | undefined | null) {
     if (!made || s.kind === 'free') return;
+    if (s.kind === 'cross') {
+      for (const b of s.on!) await this.run('sketch.constraint.coincident', { a: made, b }).catch(() => {});
+      return;
+    }
     const to = s.point ?? (typeof s.ref === 'string' ? s.ref.split(':')[1] : null);
     if (!to || to === made) return;
     const now = this.pointAt(made);
@@ -936,6 +953,16 @@ export class SketchTools {
     // Already the same point.
     if (now && there && dist2(now, there) < 1e-9 && (this.detail?.constraints || []).some((k) => k.type === 'coincident' && [k.p, k.q].some((i) => this.detail?.points?.[i as number]?.id === made))) return;
     await this.run('sketch.constraint.coincident', { a: made, b: to }).catch(() => {});
+  }
+
+  /** What was given to the engine as a place on the first curve of a crossing also belongs on the second. */
+  private async second(...snaps: Snap[]) {
+    for (const s of snaps) {
+      if (s.kind !== 'cross' || !String(s.ref).startsWith('on:')) continue;
+      const off = (p: { at?: Vec2 }) => (p.at ? dist2(p.at, s.at) : Infinity);
+      const made = [...(this.detail?.points || [])].sort((p, q) => off(p) - off(q))[0];
+      if (made && off(made) < 2 * this.px) await this.run('sketch.constraint.coincident', { a: String(made.id), b: s.on![1] }).catch(() => {});
+    }
   }
 
   /** The end of a new arc that is nearest to where it was clicked. */
@@ -954,6 +981,7 @@ export class SketchTools {
   /** Points lined up on a guide keep that alignment. Already implied ones are refused, which is fine. */
   private async align(s: Snap, made: string | undefined) {
     if (!made) return;
+    await this.second(s);
     if (s.alignX) await this.run('sketch.constraint.vertical', { points: [s.alignX, made] }).catch(() => {});
     if (s.alignY) await this.run('sketch.constraint.horizontal', { points: [s.alignY, made] }).catch(() => {});
   }
@@ -972,7 +1000,10 @@ export class SketchTools {
       construction,
     });
     const id: string = result.created?.curves?.[0];
-    if (!from.made) from.made = from.point ?? `${id}.start`;
+    if (!from.made) {
+      from.made = from.point ?? `${id}.start`;
+      await this.second(from);
+    }
     to.made = to.point ?? `${id}.end`;
     if (!to.point) await this.align(to, to.made);
     const closed = to.point != null && to.point === (first.made ?? first.point);
@@ -983,7 +1014,9 @@ export class SketchTools {
     this.emit();
   }
 
-  private async addRect(a: Vec2, b: Vec2, construction?: boolean) {
+  private async addRect(from: Snap, to: Snap, construction?: boolean) {
+    // Corners on a curve stay on it; the engine joins the ones on a point itself.
+    const [a, b] = [from, to].map((s) => (s.on ? s.ref : s.at));
     const center = this.tool === 'rectCenter';
     const { result, detail } = await this.run(
       center ? 'sketch.rectangle.center' : 'sketch.rectangle.two_point',
@@ -993,6 +1026,7 @@ export class SketchTools {
     const lines = (detail?.curves || []).filter((c) => made.has(String(c.id)) && linePair(c) && (construction || !c.construction));
     const level = lines.filter((c) => Math.abs(c.start_at![1] - c.end_at![1]) < 1e-6).sort((p, q) => p.start_at![1] - q.start_at![1]);
     const plumb = lines.filter((c) => Math.abs(c.start_at![0] - c.end_at![0]) < 1e-6).sort((p, q) => p.start_at![0] - q.start_at![0]);
+    await this.second(from, to);
     this.points = [];
     this.pending = [level[0], plumb[0]].filter(Boolean).map((c) => ({ curve: String(c.id) }));
     // A corner rectangle keeps its height on the far side once the width is set.
@@ -1007,7 +1041,7 @@ export class SketchTools {
       construction,
     });
     const id = result.created?.curves?.[0];
-    if (c.kind === 'free') await this.align(c, `${id}.center`);
+    if (!c.point) await this.align(c, `${id}.center`);
     this.done([id]);
     if (this.pending[0]) this.pending[0].rim = norm2(sub2(rim.at, c.at));
   }

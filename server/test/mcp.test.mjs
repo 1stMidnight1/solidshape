@@ -1,0 +1,147 @@
+/** Working through the Model Context Protocol, as AI assistants do. */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { startServer } from './run.mjs';
+
+let s;
+let token;
+before(async () => {
+  s = await startServer();
+  token = (await s.post('/api/account/connect', { name: 'Assistant' })).token;
+});
+after(() => s.stop());
+
+const post = (message, { headers = {}, as = token } = {}) =>
+  fetch(`${s.base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(as && { authorization: `Bearer ${as}` }), ...headers }, body: JSON.stringify(message) });
+let n = 0;
+let chat = {};
+const ask = async (method, params = {}, how = {}) => (await post({ jsonrpc: '2.0', id: ++n, method, params }, { ...how, headers: { ...chat, ...how.headers } })).json();
+/** The text a tool answers with. */
+const use = async (name, args = {}, how) => {
+  const { result, error } = await ask('tools/call', { name, arguments: args }, how);
+  assert.ok(result, JSON.stringify(error));
+  const text = result.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+  if (result.isError) throw new Error(text);
+  return Object.assign(new String(text), { content: result.content });
+};
+
+test('says hello to clients of the earlier versions', async () => {
+  const r = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } });
+  chat = { 'mcp-session-id': r.headers.get('mcp-session-id') };
+  const { result } = await r.json();
+  assert.equal(result.protocolVersion, '2025-06-18');
+  assert.equal(result.serverInfo.name, 'solidshape');
+  assert.match(result.instructions, /open_document/);
+  assert.equal((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
+  assert.deepEqual((await ask('ping')).result, {});
+  assert.equal((await ask('initialize', { protocolVersion: '2020-01-01' })).result.protocolVersion, '2025-11-25');
+  const { tools } = (await ask('tools/list')).result;
+  for (const t of tools) assert.ok(/^[a-z_]{1,64}$/.test(t.name) && t.description && t.inputSchema.type === 'object', t.name);
+  assert.equal(new Set(tools.map((t) => t.name)).size, tools.length);
+  assert.equal((await ask('nothing/here')).error.code, -32601);
+  assert.equal((await ask('tools/call', { name: 'nothing' })).error.code, -32602);
+  assert.equal((await fetch(`${s.base}/mcp`, { headers: { authorization: `Bearer ${token}` } })).status, 405);
+  assert.equal((await fetch(`${s.base}/.well-known/oauth-protected-resource`)).status, 404);
+});
+
+test('serves clients in whose version every request stands on its own', async () => {
+  const version = '2026-07-28';
+  const say = (method, params = {}, { headers, meta } = {}) =>
+    post({ jsonrpc: '2.0', id: 5, method, params: { ...params, _meta: { 'io.modelcontextprotocol/protocolVersion': version, 'io.modelcontextprotocol/clientCapabilities': {}, ...meta } } }, { headers: { 'mcp-protocol-version': version, 'mcp-method': method, ...(params.name && { 'mcp-name': params.name }), ...headers } });
+  const found = (await (await say('server/discover')).json()).result;
+  assert.ok(found.supportedVersions.includes(version) && found.resultType === 'complete' && found.ttlMs > 0);
+  assert.ok((await (await say('tools/list')).json()).result.tools.length > 25);
+  assert.equal((await (await say('tools/call', { name: 'list_documents', arguments: {} })).json()).result.resultType, 'complete');
+  const refused = async (r, status, code) => {
+    assert.equal(r.status, status);
+    assert.equal((await r.json()).error.code, code);
+  };
+  await refused(await say('tools/list', {}, { headers: { 'mcp-method': 'ping' } }), 400, -32020);
+  await refused(await say('tools/list', {}, { headers: { 'mcp-protocol-version': '2025-06-18' } }), 400, -32020);
+  await refused(await say('tools/call', { name: 'list_documents' }, { headers: { 'mcp-name': 'undo' } }), 400, -32020);
+  await refused(await say('tools/list', {}, { headers: { 'mcp-protocol-version': '2031-01-01' }, meta: { 'io.modelcontextprotocol/protocolVersion': '2031-01-01' } }), 400, -32022);
+  await refused(await say('nothing/here'), 404, -32601);
+  await refused(await post({ jsonrpc: '2.0', id: 5, method: 'tools/list', params: {} }, { headers: { 'mcp-protocol-version': version } }), 400, -32602);
+});
+
+test('lets nobody in without a token, and an app no further than documents', async () => {
+  assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'ping' }, { as: null })).status, 401);
+  const r = await post({ jsonrpc: '2.0', id: 1, method: 'ping' }, { as: 'x'.repeat(43) });
+  assert.equal(r.status, 401);
+  assert.match(r.headers.get('www-authenticate'), /^Bearer/);
+  // The sign-in of a browser is not for apps.
+  assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'ping' }, { as: s.cookie().split('=')[1] })).status, 401);
+  assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'ping' }, { headers: { origin: 'https://elsewhere.example' } })).status, 403);
+  const cookie = `${s.cookie().split('=')[0]}=${token}`;
+  const at = async (method, url) => (await fetch(s.base + url, { method, headers: { cookie, 'content-type': 'application/json' }, ...(method === 'POST' && { body: '{}' }) })).status;
+  assert.equal(await at('GET', '/api/library'), 200);
+  for (const [method, url] of [['POST', '/api/account/connect'], ['POST', '/api/account/devices'], ['POST', '/api/account/password'], ['GET', '/api/users'], ['POST', '/api/users/invite'], ['GET', '/api/host'], ['POST', '/api/host/set'], ['POST', '/api/host/restart'], ['POST', '/api/hosts/drop'], ['POST', '/api/library/share'], ['POST', '/api/library/destroy'], ['POST', '/api/prefs'], ['GET', '/api/people'], ['GET', '/api/host/folders']])
+    assert.equal(await at(method, url), 403, url);
+});
+
+test('builds a part from variables, a sketch and features', async () => {
+  await assert.rejects(use('get_overview'), /open_document/);
+  assert.match(String(await use('create_document', { name: 'Bracket' })), /Document id: [\w-]+/);
+  await use('variables', { set: [{ name: 'width', value: 60 }] });
+  const sketch = await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', center: 'origin', width: '#width', height: 40, id: 'base' }, { op: 'circle', center: 'origin', diameter: 10 }] });
+  assert.match(sketch.toString(), /fully defined/i);
+  await use('add_feature', { type: 'extrude', name: 'Plate', options: { depth: 8 }, selections: { profiles: 'region:Base@20,0' } });
+  const volume = async () => Number(/volume ([\d.]+)/.exec(await use('mass_properties'))[1]);
+  assert.ok(Math.abs((await volume()) - (60 * 40 - Math.PI * 25) * 8) < 0.5);
+  assert.match(String(await use('find_geometry', { kind: 'edge', part: 'Part 1', direction: 'z' })), /(edge:.*\n?){4}/);
+  await use('add_feature', { type: 'fillet', options: { radius: 5 }, selections: { edges: { kind: 'edge', part: 'Part 1', direction: 'z', shape: 'line' } } });
+  await use('variables', { set: [{ name: 'width', value: 80 }] });
+  assert.ok(Math.abs((await volume()) - (80 * 40 - (4 - Math.PI) * 25 - Math.PI * 25) * 8) < 0.5);
+  const { content } = await use('view_model', { view: 'iso', width: 400, height: 300 });
+  assert.equal(Buffer.from(content[0].data, 'base64').toString('latin1', 1, 4), 'PNG');
+  await use('undo');
+  assert.ok(Math.abs((await volume()) - (60 * 40 - (4 - Math.PI) * 25 - Math.PI * 25) * 8) < 0.5);
+  await assert.rejects(use('add_feature', { type: 'fillet', options: { radius: 5 } }), /Still needed: edges/);
+  // Others see who did it.
+  s.turn(/\/d\/([\w-]+)/.exec(await use('open_document', { document: 'bracket' }))[1]);
+  const by = async () => (await s.get('/api/history')).entries.flatMap((e) => e.by ?? []);
+  for (let i = 0; i < 100 && !(await by()).length; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual([...new Set(await by())], ['owner (Assistant)']);
+});
+
+test('takes in files and gives them out', async () => {
+  const link = String(await use('export', { format: 'step', name: 'Plate' })).match(/http\S+/)[0];
+  const step = Buffer.from(await (await fetch(link)).arrayBuffer());
+  assert.match(step.toString('latin1', 0, 20), /ISO-10303/);
+  const dxf = String(await use('export', { format: 'dxf', what: 'face', of: { part: 'Part 1', direction: '+z' } })).match(/http\S+/)[0];
+  assert.match(await (await fetch(dxf)).text(), /ENTITIES/);
+  // A large one goes to a link, as curl does it.
+  const [, to, handle] = /(http\S+)\n.*?(file-[\w-]{32})/s.exec(await use('send_file', { name: 'plate.step' }));
+  await assert.rejects(use('create_document', { file: handle }), /not arrived/);
+  assert.equal((await fetch(`${to}plate.step`, { method: 'PUT', body: step })).status, 200);
+  assert.equal((await fetch(to, { method: 'PUT', body: step })).status, 409);
+  assert.match(String(await use('create_document', { file: handle, name: 'From STEP' })), /Part/);
+  // A small one comes along: a picture twice as wide as it is high.
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><path d="M0 0H20V10H0Z"/></svg>').toString('base64');
+  const picture = /file-[\w-]{32}/.exec(await use('send_file', { name: 'logo.svg', data: svg }))[0];
+  await use('create_sketch', { on: 'Top', name: 'Logo', steps: [{ op: 'image', file: picture, at: [0, 0], width: 40 }] });
+  assert.match(String(await use('list_documents')), /From STEP[\s\S]*Bracket/);
+  await use('manage_documents', { action: 'trash', documents: ['From STEP'] });
+  assert.match(String(await use('list_documents', { trash: true })), /From STEP/);
+});
+
+test('reaches no files of the host', async () => {
+  await use('open_document', { document: 'Bracket' });
+  const outside = path.join(s.dir, 'outside.sc');
+  for (const [command, params] of [['component.save_part', { path: outside }], ['file.save_as', { path: outside }], ['canvas.create', { path: path.join(s.dir, 'history', 'accounts.json') }]]) await assert.rejects(use('run_command', { command, params }), command);
+  await assert.rejects(use('export', { format: 'step', folder: s.dir }), /not available/);
+  assert.ok(!fs.existsSync(outside));
+});
+
+test('ends with the connection', async () => {
+  const { devices } = await s.post('/api/account/devices');
+  const app = devices.find((d) => d.app);
+  assert.equal(app.device, 'Assistant');
+  // Signing out other devices leaves apps alone.
+  await s.post('/api/account/signoutdevice', {});
+  assert.ok((await ask('ping')).result);
+  await s.post('/api/account/signoutdevice', { id: app.id });
+  assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'ping' })).status, 401);
+});

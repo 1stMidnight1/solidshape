@@ -53,7 +53,7 @@ function goodPassword(password) {
 export class Accounts {
   /** Id -> { name, display, role, password, created, seen, folder, picture }. */
   users = new Map();
-  /** Hash of the token -> { user, created, seen, device, address }. */
+  /** Hash of the token -> { user, created, seen, device, address }, and `app` if it is not a browser that was signed in but an app that was connected. */
   sessions = new Map();
   /** Hash of the code -> { kind: 'invite' | 'reset', role, user, by, created }. */
   links = new Map();
@@ -115,10 +115,10 @@ export class Accounts {
   /* -------------------------------------------------------------- signing in */
 
   /** Starts a sign-in and gives its token, which only the browser keeps. */
-  begin(user, { device, address }) {
+  begin(user, { device, address, app }) {
     const token = crypto.randomBytes(32).toString('base64url');
     const now = Date.now();
-    this.sessions.set(sha(token), { user, created: now, seen: now, device, address });
+    this.sessions.set(sha(token), { user, created: now, seen: now, device, address, ...(app && { app }) });
     this.get(user).seen = now;
     return token;
   }
@@ -135,7 +135,15 @@ export class Accounts {
       s.seen = user.seen = now;
       this.#saving ??= setTimeout(() => void this.save().catch((e) => console.warn('[Accounts]', e.message)), 2000);
     }
-    return { id, user: s.user, role: user.role, renew };
+    return { id, user: s.user, role: user.role, renew, app: s.app ? s.device : null };
+  }
+  /** Lets an app work for a person. Its token is told once. */
+  async connect(user, name, address) {
+    const device = String(name ?? '').trim().slice(0, 40);
+    if (!device) throw fail(400, 'Enter a name.');
+    const token = this.begin(user, { device, address, app: true });
+    await this.changed();
+    return token;
   }
   /** Whose name and password these are. */
   async check(name, password, from) {
@@ -173,11 +181,11 @@ export class Accounts {
     }
   }
   devices(user, mine) {
-    return [...this.sessions].filter(([, s]) => s.user === user).map(([id, s]) => ({ id: id.slice(0, 16), device: s.device, seen: s.seen, created: s.created, current: id === mine })).sort((a, b) => b.current - a.current || b.seen - a.seen);
+    return [...this.sessions].filter(([, s]) => s.user === user).map(([id, s]) => ({ id: id.slice(0, 16), device: s.device, app: Boolean(s.app), seen: s.seen, created: s.created, current: id === mine })).sort((a, b) => b.current - a.current || b.seen - a.seen);
   }
-  /** Signs out one device of a person, or with no id all but the one asking. */
+  /** Signs out one device or app of a person, or with no id all devices but the one asking. */
   async signOutDevice(user, id, mine) {
-    this.#end((h, s) => s.user === user && (id ? h.startsWith(id) && id.length === 16 : h !== mine));
+    this.#end((h, s) => s.user === user && (id ? h.startsWith(id) && id.length === 16 : h !== mine && !s.app));
     await this.save();
   }
 

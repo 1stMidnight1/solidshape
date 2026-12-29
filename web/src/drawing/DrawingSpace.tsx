@@ -84,7 +84,7 @@ export const DrawingSpace: React.FC<DrawingSpaceProps> = (p) => {
   const addSheet = () => {
     const [w, h] = sheet.size;
     // It starts with the title block texts of the sheet before it, except those that are its own.
-    const texts = Object.fromEntries(sheet.cells.filter((c) => c.own && c.text).map((c) => [c.name, c.text]));
+    const texts = Object.fromEntries(sheet.cells.filter((c) => c.own).map((c) => [c.name, c.text]));
     void run('drawing.sheet.add', { after: d.sheet, orientation: w >= h ? 'landscape' : 'portrait', ...(Object.keys(texts).length ? { title_block_overrides: texts } : {}) })
       .then((r) => toSheet(r.result.sheet))
       .catch(fail);

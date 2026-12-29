@@ -29,6 +29,7 @@ Host (the computer SolidShape is installed on)
 | `web/src/app/` | What the window does: `usePicking` (selecting), `useCommands` (menus, toolbars, shortcuts), `useShown` (what the view gets), `Panels`, `Windows` and `banners` |
 | `web/src/features/` | The features and their dialog |
 | `web/src/viewer/` | The 3D view and sketching |
+| `server/src/mcp.mjs`, `mcp-worker.mjs`, `web/src/mcp/` | What AI assistants use, see [mcp.md](mcp.md) |
 | `server/src/engine.mjs` | Which SolidCraft it is, where it is, and getting it |
 | `desktop/` | The app |
 

@@ -9,6 +9,7 @@
  *   /api/library/…    the list and what is done in it
  *   /api/account/…    signing in and what belongs to an account; /api/users/… for those who look after the others
  *   /ws               tells windows that the list changed
+ *   /mcp              for AI assistants (mcp.mjs)
  *
  * Without signing in there is only the page itself, and what it needs to sign in.
  */
@@ -28,6 +29,7 @@ import { isAsBefore, packFor, receive, stateOf, unbundle } from './sync.mjs';
 import { backUp, backups, inBackup } from './backup.mjs';
 import { DATA, HOST_NAME, host, oldPrefs, saveHost } from './host.mjs';
 import { Library } from './library.mjs';
+import { Mcp } from './mcp.mjs';
 import { FRAME } from './pack.mjs';
 import { Pool } from './pool.mjs';
 import { readOwn, readZip, writeWithOwn, zip } from './scfile.mjs';
@@ -132,7 +134,9 @@ const owned = (id, me) => {
 
 const headersFor = (req, me, studio) => {
   const { display, picture } = accounts.card(me);
-  const headers = { ...req.headers, 'x-solidshape-user': `${me} ${encodeURIComponent(display)} ${picture ?? ''}` };
+  // Others should know when it is not the person who changes something.
+  const app = accounts.session(tokenOf(req))?.app;
+  const headers = { ...req.headers, 'x-solidshape-user': `${me} ${encodeURIComponent(app ? `${display} (${app})` : display)} ${picture ?? ''}` };
   delete headers.cookie;
   delete headers['x-forwarded-for'];
   if (!isNear(req) || studio.remote) headers['x-forwarded-for'] = addressOf(req);
@@ -210,6 +214,7 @@ function cutOff(which, studios = pool.open.values()) {
   for (const s of studios) for (const socket of [...s.windows]) if (which(socket.who)) socket.destroy();
 }
 accounts.onEnd = (session) => {
+  mcp.end(session);
   cutOff((who) => who.session === session);
   for (const ws of wss.clients) if (ws.who?.session === session) ws.terminate();
 };
@@ -690,6 +695,11 @@ const tokenOf = (req) => new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]+)`).exec(req.h
 const keepToken = (req, res, token) =>
   res.setHeader('Set-Cookie', `${COOKIE}=${token ?? ''}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${token ? SIGNED_IN / 1000 : 0}${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`);
 
+const mcp = new Mcp({ base: `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`, cookie: COOKIE, version: VERSION, sessionOf: (token) => accounts.session(token) });
+/** An app that was connected works in documents. Accounts, hosts, sharing and deleting for good are left to people. */
+const forApps = (method, pathname) =>
+  /^\/d\/[\w-]+\/api\//.test(pathname) || (method === 'GET' ? /^\/api\/(me|prefs|health|devices|library(\/.*)?)$/.test(pathname) : /^\/api\/library\/(new|import|rename|duplicate|star|move|trash|restore|newfolder|folder|dropfolder)$/.test(pathname));
+
 const about = (user) => ({ ...accounts.card(user), role: accounts.get(user).role });
 const adminOnly = (me) => {
   if (accounts.get(me).role === 'member') throw Object.assign(new Error('Only admins of this host can do this.'), { status: 403 });
@@ -740,6 +750,11 @@ const ACCOUNT = {
   password: ({ old, password }, { user, session }) => accounts.changePassword(user, old, password, session),
   devices: (_, { user, session }) => ({ devices: accounts.devices(user, session) }),
   signoutdevice: ({ id = null }, { user, session }) => accounts.signOutDevice(user, id, session),
+  connect: async ({ name }, { user }, req) => {
+    const token = await accounts.connect(user, name, addressOf(req));
+    note(user, `Connected the app ${String(name).trim()}`);
+    return { token };
+  },
   nopicture: (_, { user }) => (fs.rmSync(accounts.pictureFile(user), { force: true }), accounts.profile(user, { picture: null })),
 };
 
@@ -995,13 +1010,17 @@ const server = http.createServer(async (req, res) => {
     res.packed = !isNear(req) && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
     if (req.method !== 'GET' && req.method !== 'HEAD' && isForeign(req)) return sendJson(res, 403, { error: 'Forbidden' });
 
+    if (/^\/mcp(\/|$)/.test(pathname)) return await mcp.answer(req, res, url);
+    // Programs look here for what this host does not offer, and would take the page for an answer.
+    if (pathname.startsWith('/.well-known/')) return sendJson(res, 404, { error: 'Not found' });
     if (!/^\/(d\/[^/]+\/)?api\//.test(pathname)) return await sendPage(res, pathname);
 
     const linked = host.home ? null : hosts.who(req);
     const token = linked ? null : tokenOf(req);
     const who = linked ? { user: linked.user, id: `host-${linked.host}` } : accounts.session(token);
     const me = who?.user;
-    if (who?.renew) keepToken(req, res, token);
+    if (who?.app && !forApps(req.method, pathname)) return sendJson(res, 403, { error: 'Connected apps can’t do this.' });
+    if (who?.renew && !who.app) keepToken(req, res, token);
 
     if (pathname === '/api/health') return sendJson(res, 200, { ok: true, engineConnected: Boolean(pool.spare || pool.open.size), open: pool.open.size, since: STARTED });
     if (pathname === '/api/me') {
@@ -1349,6 +1368,7 @@ const stop = () =>
   (stopping ??= (async () => {
     server.close();
     for (const ws of wss.clients) ws.close();
+    mcp.stop();
     await pool.stop();
     if (host.home) await home.stop();
     await Promise.all([library.save(), accounts.save()]);

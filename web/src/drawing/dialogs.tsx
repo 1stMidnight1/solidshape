@@ -3,6 +3,7 @@ import { api, save } from '../api';
 import { Modal } from '../components/Modal';
 import { DialogFrame, Dropdown } from '../features/FeatureDialog';
 import type { AppState, DrawingState, SheetInfo, SheetObject } from '../types';
+import { FINISHES, finishPieces } from './finish';
 import type { Holds } from './SheetView';
 
 type P2 = [number, number];
@@ -524,14 +525,6 @@ export const DatumDialog: React.FC<Shared & { id: string }> = ({ id, run, fail, 
 
 /* ------------------------------------------------------------------ surface finish */
 
-const line = (a: P2, b: P2) => ({ type: 'line', a, b });
-const HOOK = { stroke: { path: [line([-2.5, 4.33], [0, 0]), line([0, 0], [5, 8.66]), line([5, 8.66], [19, 8.66])], line: 'thin' } };
-/** The symbols of ISO 21920, drawn for the engine, which has none of its own. */
-const FINISHES = [
-  { id: 'Surface finish, machined', label: 'Machined', extra: [{ stroke: { path: [line([-2.5, 4.33], [2.5, 4.33])], line: 'thin' } }] },
-  { id: 'Surface finish, any process', label: 'Any process', extra: [] },
-  { id: 'Surface finish, not machined', label: 'Not machined', extra: [{ stroke: { path: [{ type: 'arc', center: [0, 2.9], radius: 1.44, start: 0, sweep: 2 * Math.PI }], closed: true, line: 'thin' } }] },
-];
 export type FinishPlace = { anchor: Record<string, unknown>; at: P2; angle: number };
 const LAST_FINISH = 'solidshape.finish';
 export const FinishDialog: React.FC<Shared & { id?: string; place?: FinishPlace; drawing: DrawingState }> = ({ id, place, drawing, run, fail, onClose }) => {
@@ -549,8 +542,7 @@ export const FinishDialog: React.FC<Shared & { id?: string; place?: FinishPlace;
       localStorage.setItem(LAST_FINISH, value.trim());
       const gesture = `finish-${Date.now()}`;
       const made = drawing.symbols.find((s) => s.name === kind)?.id;
-      const pieces = [HOOK, ...FINISHES.find((f) => f.id === kind)!.extra, { text: { at: [5.8, 5], cap_mm: 2.5, align: 'left', content: [{ field: { source: 'prompt', key: 'value' } }] } }];
-      const symbol = made ?? (await run('drawing.symbol.define', { name: kind, pieces }, gesture)).result.symbol;
+      const symbol = made ?? (await run('drawing.symbol.define', { name: kind, pieces: finishPieces(kind) }, gesture)).result.symbol;
       await run('drawing.symbol.place', { symbol, ...place, answers }, gesture);
     })().then(onClose, fail);
   };

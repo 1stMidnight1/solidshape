@@ -1,28 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
-import { jointValues } from './joints';
-import type { AppState, BodySnapshot, CompositePart, DialogKind, JointItem, PreviewResponse, SelectionItem, TimelineItem } from '../types';
+import type { AppState, CompositePart, DialogKind, JointItem, PreviewResponse, SelectionItem, TimelineItem } from '../types';
 import { bodyModel, ownerFeature } from '../viewer/bodyModel';
-import { asNow, followAll, signature } from './follow';
-import { FEATURES, allFields, holeSize, hostBody, requiredBoxes, type Build, type Ctx, type Field, type Sels, type Values } from './defs';
-import { bodyItem } from '../viewer/bodyModel';
-import { turned } from '../viewer/pick';
-import { startIn } from './common';
-
-export interface Session {
-  kind: DialogKind;
-  name: string;
-  renamed: boolean;
-  values: Values;
-  sels: Sels;
-  /** The selection box that takes clicks. */
-  focus: string | null;
-  touched: Set<string>;
-  /** Something was selected at least once, so empty boxes show as errors. */
-  started: boolean;
-  editing: { id: number; position: number; featurePos: number } | null;
-  base: BodySnapshot[] | null;
-}
+import { accepts, begin, boxFields, buildOf, commit, contextOf, missingIn, reopen, reopenComposite, reopenJoint, settle, withValue, type Session } from './dialog';
+import { asNow } from './follow';
+import { FEATURES, allFields, type Build, type Ctx, type Values } from './defs';
 
 /** Sizes that carry over to the next feature of the same kind; an extrude always starts afresh. */
 const CARRY: DialogKind[] = ['fillet', 'chamfer', 'shell', 'thicken', 'draft', 'rib'];
@@ -38,34 +20,6 @@ const lastSizes: Partial<Record<DialogKind, Values>> = (() => {
 /** Sizes typed in another unit stay behind. */
 const carried = (kind: DialogKind, unit: string): Values =>
   Object.fromEntries(Object.entries(lastSizes[kind] ?? {}).filter(([, v]) => !/^[-\d.]+ (mm|in)$/.test(String(v)) || String(v).endsWith(unit)));
-
-export function nextName(timeline: Array<{ name: string }>, title: string): string {
-  let n = 0;
-  for (const t of timeline) {
-    const m = t.name.match(/^(.*) (\d+)$/);
-    if (m && m[1] === title) n = Math.max(n, Number(m[2]));
-  }
-  return `${title} ${n + 1}`;
-}
-
-const boxFields = (fields: Field[], v: Values) => allFields(fields, v).filter((f): f is Extract<Field, { t: 'box' }> => f.t === 'box');
-
-export function accepts(f: Extract<Field, { t: 'box' }>, s: SelectionItem): boolean {
-  const a = f.accept;
-  // A curve in space has no regions and no plane.
-  if (s.kind === 'sketch') return Boolean(f.whole) && !(s.space && (a.flat || !a.kinds.some((k) => k === 'sketchCurve' || k === 'sketchPoint')));
-  if (!a.kinds.includes(s.kind)) return false;
-  if (s.kind === 'face') {
-    if (a.planar && s.surfaceType !== 'plane') return false;
-    if (a.axial && !s.axis) return false;
-    if (a.round && !turned(s.surfaceType)) return false;
-  }
-  if ((s.kind === 'edge' || s.kind === 'sketchCurve') && a.straight && !s.dir) return false;
-  if (s.kind === 'edge' && a.round && !s.axis) return false;
-  if ((s.kind === 'edge' || s.kind === 'sketchCurve') && a.axial && !s.axis && !s.dir) return false;
-  if (a.flat && s.space) return false;
-  return true;
-}
 
 export function useFeature(state: AppState, onState: (s: AppState) => void, onError: (m: string) => void) {
   const [session, setSession] = useState<Session | null>(null);
@@ -83,19 +37,14 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const quiet = useRef(0);
 
   const ctx = useMemo<Ctx>(
-    () => ({ state, bodies: session?.base ?? state.bodies, editing: Boolean(session?.editing) }),
+    () => contextOf(state, session),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [state, session?.base, session?.editing]
   );
   const def = session ? FEATURES[session.kind] ?? null : null;
   const fields = useMemo(() => (session && def ? def.fields(session.values, session.sels, ctx) : []), [session, def, ctx]);
-  const missing = useMemo(
-    () => (session ? requiredBoxes(fields, session.values).filter((f) => !session.sels[f.key]?.length).map((f) => f.key) : []),
-    [fields, session]
-  );
-  const built = useMemo<Build | string | null>(
-    () => (session && def && !missing.length ? def.build(session.values, session.kind === 'joint' ? asNow(session.sels, ctx.bodies.map(bodyModel), state) : session.sels, ctx) : null),
-    [session, def, missing, ctx, state]
-  );
+  const missing = useMemo(() => (session ? missingIn(session, fields).map((f) => f.key) : []), [fields, session]);
+  const built = useMemo<Build | string | null>(() => (session && !missing.length ? buildOf(session, ctx) : null), [session, missing, ctx]);
   const build = built && typeof built !== 'string' ? built : null;
 
   const stopPreview = useCallback(() => {
@@ -190,116 +139,19 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     setFinal(false);
   }, [stopPreview]);
 
-  /** Applies what follows from a new set of selections: operation, scope, titles. */
-  const settle = useCallback(
-    (s: Session, c: Ctx): Session => {
-      const d = FEATURES[s.kind]!;
-      let values = s.values;
-      if (d.adapt && (!s.editing || s.kind === 'thread' || s.kind === 'advancedThread')) values = { ...values, ...d.adapt(values, s.sels, c, s.touched) };
-      let sels = s.sels;
-      if (!s.editing && !s.touched.has('scope') && 'op' in values && values.op !== 'new') {
-        const host = hostBody(s.sels.profiles, c) ?? Object.values(s.sels).flat().find((x) => x.body)?.body ?? c.bodies.filter((b) => b.visible)[0]?.name;
-        // Faces to thicken bring all the parts they are on.
-        const all = s.kind === 'thicken' ? [...new Set((s.sels.seeds || []).filter((x) => x.kind === 'face').map((x) => x.body!))] : [];
-        const hosts = all.length ? all : host ? [host] : [];
-        if (hosts.length && (sels.scope?.[0]?.body !== hosts[0] || (all.length && sels.scope.length !== all.length))) sels = { ...sels, scope: hosts.map(bodyItem) };
-      }
-      if (s.kind === 'hole' && !s.touched.has('scope') && sels.points?.length && !sels.scope?.length) {
-        const all = c.bodies.filter((b) => b.visible);
-        if (all.length === 1) sels = { ...sels, scope: [bodyItem(all[0].name)] };
-      }
-      const name = d.autoTitle && !s.renamed ? d.autoTitle(values, c, s.name) : s.name;
-      return { ...s, values, sels, name };
-    },
-    []
-  );
-
+  const show = useCallback((s: Session | null) => {
+    if (!s) return;
+    setPreview(null);
+    setFinal(false);
+    setSession(s);
+  }, []);
   const open = useCallback(
-    (kind: DialogKind, picked: SelectionItem[], from: AppState = state, preset: Values = {}) => {
-      const d = FEATURES[kind];
-      if (!d) return;
-      const values = { ...startIn(d.defaults, kind, from.doc.units), ...carried(kind, from.doc.units), ...preset };
-      const c: Ctx = { state: from, bodies: from.bodies, editing: false };
-      const boxes = boxFields(d.fields(values, {}, c), values);
-      const sels: Sels = {};
-      for (const item of picked) {
-        const box = boxes.find((b) => b.key !== 'scope' && accepts(b, item) && !(b.max && (sels[b.key]?.length ?? 0) >= b.max));
-        if (box) sels[box.key] = [...(sels[box.key] || []), item];
-      }
-      const focus = boxes.find((b) => b.key !== 'scope' && !sels[b.key]?.length)?.key ?? boxes[0]?.key ?? null;
-      const started = Object.keys(sels).length > 0;
-      setPreview(null);
-      setFinal(false);
-      setSession(
-        settle(
-          { kind, name: nextName([...from.timeline, ...from.composites], d.title), renamed: false, values, sels, focus: started ? (boxes[0]?.key ?? focus) : focus, touched: new Set(), started, editing: null, base: null },
-          c
-        )
-      );
-    },
-    [state, settle]
+    (kind: DialogKind, picked: SelectionItem[], from: AppState = state, preset: Values = {}) => show(begin(kind, picked, from, { ...carried(kind, from.doc.units), ...preset })),
+    [state, show]
   );
-
-  const editComposite = useCallback(
-    (c: CompositePart) => {
-      setPreview(null);
-      setFinal(false);
-      const parts = c.bodies.filter((n) => state.bodies.some((b) => b.name === n)).map(bodyItem);
-      setSession({ kind: 'compositePart', name: c.name, renamed: true, values: { id: c.id, closed: c.closed }, sels: { parts }, focus: 'parts', touched: new Set(), started: true, editing: null, base: null });
-    },
-    [state]
-  );
-
-  const editJoint = useCallback(
-    (j: JointItem) => {
-      setPreview(null);
-      setFinal(false);
-      setSession({
-        kind: 'joint',
-        name: j.name,
-        renamed: false,
-        values: jointValues(j, state),
-        sels: j.ui ? asNow(j.ui.sels, state.bodies.map(bodyModel), state) : {},
-        focus: 'a',
-        touched: new Set(),
-        started: true,
-        editing: { id: j.id, position: 0, featurePos: Infinity },
-        base: null,
-      });
-    },
-    [state]
-  );
-
-  const edit = useCallback(
-    async (item: TimelineItem) => {
-      const r = await api.inspectFeature(item.id);
-      const ui = r.ui;
-      const kind = ui?.kind;
-      const d = kind && FEATURES[kind];
-      if (/^Import /.test(item.name) && !ui) throw new Error(`${item.name} holds an imported shape. There is nothing to edit in it, but other features can change it.`);
-      if (!ui || !kind || !d) throw new Error(`${item.name} was not made in SolidShape, so its dialog cannot be reopened.`);
-      const models = r.baseBodies.map(bodyModel);
-      const sels = asNow(ui.sels, models, state);
-      const values = { ...d.defaults, ...ui.values };
-      const c: Ctx = { state, bodies: r.baseBodies, editing: true };
-      const boxes = boxFields(d.fields(values, sels, c), values);
-      setPreview(null);
-      setFinal(false);
-      setSession({
-        kind,
-        name: item.name,
-        renamed: d.autoTitle?.(values, c, item.name) !== item.name,
-        values,
-        sels,
-        focus: boxes[0]?.key ?? null,
-        touched: new Set(['op', 'scope', 'flip', 'size', 'pitch', 'diameter']),
-        started: true,
-        editing: { id: item.id, position: r.position ?? item.pos, featurePos: r.featurePos ?? item.pos },
-        base: r.baseBodies,
-      });
-    },
-    [state]
-  );
+  const editComposite = useCallback((c: CompositePart) => show(reopenComposite(c, state)), [state, show]);
+  const editJoint = useCallback((j: JointItem) => show(reopenJoint(j, state)), [state, show]);
+  const edit = useCallback(async (item: TimelineItem) => show(await reopen(item, state)), [state, show]);
 
   // What an edited feature is built on may be changed by somebody else, and the feature itself deleted.
   const based = useRef(state.doc.revision);
@@ -322,37 +174,9 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.doc.revision]);
 
-  const update = useCallback(
-    (fn: (s: Session) => Session) => setSession((s) => (s ? settle(fn(s), { state, bodies: s.base ?? state.bodies, editing: Boolean(s.editing) }) : s)),
-    [settle, state]
-  );
+  const update = useCallback((fn: (s: Session) => Session) => setSession((s) => (s ? settle(fn(s), contextOf(state, s)) : s)), [state]);
 
-  const setValue = useCallback(
-    (key: string, value: unknown) =>
-      update((s) => {
-        const values: Values = { ...s.values, [key]: value };
-        const touched = new Set(s.touched).add(key);
-        // A cut goes into the material, so choosing Remove turns the arrow round until the user turns it back.
-        if (key === 'op' && s.kind === 'extrude' && !touched.has('flip')) values.flip = value === 'remove' || value === 'intersect';
-        if (s.kind === 'hole' && ['standard', 'type', 'size', 'bolt', 'fit', 'pitch', 'tap'].includes(key)) Object.assign(values, holeSize(values, key));
-        const had = boxFields(FEATURES[s.kind]!.fields(s.values, s.sels, ctx), s.values);
-        const fs = boxFields(FEATURES[s.kind]!.fields(values, s.sels, ctx), values);
-        // A box that now asks for something else lets go of what it held.
-        const sels = { ...s.sels };
-        for (const f of fs) {
-          const before = had.find((h) => h.key === f.key);
-          if (before && before.label !== f.label && sels[f.key]?.length) sels[f.key] = sels[f.key].filter((x) => accepts(f, x));
-        }
-        const next = { ...s, values, touched, sels };
-        // What a choice asks for is picked next.
-        const asked = fs.find((f) => f.key !== 'scope' && !f.optional && !sels[f.key]?.length && had.find((h) => h.key === f.key)?.label !== f.label);
-        if (asked && (sels[s.focus!]?.length || !fs.some((f) => f.key === s.focus))) return { ...next, focus: asked.key };
-        const keep = fs.some((f) => f.key === s.focus);
-        const empty = fs.find((f) => f.key !== 'scope' && !s.sels[f.key]?.length);
-        return { ...next, focus: keep && !(empty && !['depth', 'flip'].includes(key) && !s.sels[s.focus!]?.length) ? s.focus : empty?.key ?? fs[0]?.key ?? null };
-      }),
-    [update, ctx]
-  );
+  const setValue = useCallback((key: string, value: unknown) => update((s) => withValue(s, key, value, ctx)), [update, ctx]);
 
   /** A click in the view or the feature list, while a dialog is open. */
   const pick = useCallback(
@@ -393,37 +217,16 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     waiting.current = null;
     window.clearTimeout(quiet.current);
     try {
-      if (build.keep) {
-        const r = await api.updateMeta({ composite: { ...build.keep, name: session.name } });
-        onState(r.state);
-        close();
-        return r.state;
-      }
       const f = allFields(fields, session.values);
-      lastSizes[session.kind] = {
-        ...lastSizes[session.kind],
-        ...Object.fromEntries(f.filter((x) => x.t === 'num' && x.unit !== '').map((x) => [(x as { key: string }).key, session.values[(x as { key: string }).key]])),
-      };
-      if (!CARRY.includes(session.kind)) delete lastSizes[session.kind];
-      localStorage.setItem(SIZES_KEY, JSON.stringify(lastSizes));
-      const gesture = `feature-${Date.now()}`;
-      const r = await api.commitFeature({
-        command: build.command,
-        params: build.params,
-        name: session.name,
-        ui: { kind: session.kind, values: session.values, sels: session.sels },
-        consumes: build.consumes,
-        before: build.before,
-        or: build.or,
-        steps: build.steps,
-        setup: build.setup,
-        editing: session.editing?.id ?? null,
-        sig: signature(build),
-        gesture,
-      });
-      onState(r.state);
-      close();
-      return session.editing ? await followAll(r.state, r.state.timeline.find((t) => t.id === (r.result.feature ?? session.editing!.id))?.pos ?? 0, gesture, onState, onError) : r.state;
+      if (!build.keep) {
+        lastSizes[session.kind] = {
+          ...lastSizes[session.kind],
+          ...Object.fromEntries(f.filter((x) => x.t === 'num' && x.unit !== '').map((x) => [(x as { key: string }).key, session.values[(x as { key: string }).key]])),
+        };
+        if (!CARRY.includes(session.kind)) delete lastSizes[session.kind];
+        localStorage.setItem(SIZES_KEY, JSON.stringify(lastSizes));
+      }
+      return (await commit(session, build, onState, onError, close)).state;
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
       setPreview((p) => ({ ...(p || {}), ok: false, error: m }));

@@ -1,5 +1,5 @@
 import type { AppState, CompositePart, DialogKind, FolderItem, InstanceItem, JointItem, MenuEntry, SelectionItem, TimelineItem } from './types';
-import { isCurve, isPlane, isSketch, rowItem } from './components/LeftPanel';
+import { isCurve, isPlane, isSketch, rowItem } from './app/rows';
 import { bodyItem } from './viewer/bodyModel';
 import { planeItem } from './viewer/pick';
 import { keyOf } from './keys';

@@ -1,0 +1,212 @@
+/** The feature dialogs, filled in by an AI. */
+import { FEATURES, allFields, tidy, type Field, type Values } from '../features/defs';
+import { accepts, begin, boxFields, buildOf, commit, contextOf, fieldsOf, missingIn, reopen, reopenComposite, reopenJoint, settle, withValue, type BoxField, type Session } from '../features/dialog';
+import { LAB } from '../features/lab';
+import type { AppState, DialogKind, SelectionItem } from '../types';
+import { readable } from '../wording';
+import { changes } from './describe';
+import { featureNamed, refOf, resolve, type Ref } from './refs';
+import { exact, say, take } from './window';
+
+export type Selections = Record<string, Array<Ref | Picked> | Ref | Picked>;
+/** Some features keep something of their own with what was picked, such as how many or which way round. */
+type Picked = { ref: Ref; [more: string]: unknown };
+
+const kindNamed = (type: string): DialogKind => {
+  const t = String(type ?? '').trim();
+  const hit = (Object.keys(FEATURES) as DialogKind[]).find((k) => k === t) ?? (Object.keys(FEATURES) as DialogKind[]).find((k) => k.toLowerCase() === t.toLowerCase().replace(/[ _-]/g, '') || FEATURES[k]!.title.toLowerCase() === t.toLowerCase());
+  if (!hit) throw new Error(/^sketch$/i.test(t) ? 'A sketch is made with create_sketch.' : `There is no feature “${t}”. There are: ${Object.keys(FEATURES).join(', ')}.`);
+  return hit;
+};
+
+/* ------------------------------------------------------------------ what a dialog asks for */
+
+const NAMES: Partial<Record<SelectionItem['kind'], string>> = { body: 'parts', sketchCurve: 'sketch curves', sketchPoint: 'sketch points', region: 'sketch regions', vertex: 'vertices', origin: 'the origin' };
+function takes(f: BoxField): string {
+  const a = f.accept;
+  const kinds = a.kinds.map((k) => NAMES[k] ?? `${k}s`);
+  const only = [a.planar && 'flat faces only', a.straight && 'straight ones only', a.axial && 'only with an axis', a.round && 'round ones only'].filter(Boolean);
+  return `${kinds.join(', ')}${f.whole ? ', whole sketches' : ''}${only.length ? ` (${only.join(', ')})` : ''}${f.max ? `, at most ${f.max}` : ''}`;
+}
+const shown = (v: unknown) => (v && typeof v === 'object' ? ((v as { name?: string }).name ?? JSON.stringify(v)) : String(v ?? ''));
+function fieldLines(fields: Field[], s: Session, state: AppState, deep = 0): string[] {
+  const pad = '  '.repeat(deep + 1);
+  const { values: v } = s;
+  const flip = (key?: string) => (key ? [`${pad}${key}: true or false — turns it round — ${Boolean(v[key])}`] : []);
+  return fields.flatMap((f): string[] => {
+    switch (f.t) {
+      case 'box': {
+        const now = s.sels[f.key] ?? [];
+        return [`${pad}${f.key} (selection): ${f.label} — takes ${takes(f)}${f.optional ? ', optional' : f.key === 'scope' ? ', chosen by itself if left out' : ''}${now.length ? ` — ${now.map((i) => refOf(i, state)).join('; ')}` : ''}`, ...flip(f.flip)];
+      }
+      case 'tabs':
+      case 'select':
+        return [`${pad}${f.key}: ${f.t === 'select' && f.label ? `${f.label}, ` : ''}one of ${f.options.map((o) => (o.label.toLowerCase() === o.id.toLowerCase() ? o.id : `${o.id} (${o.label})`)).join(', ')} — ${shown(v[f.key])}`, ...(f.t === 'select' ? flip(f.flip) : [])];
+      case 'num':
+        return [`${pad}${f.key}: ${f.label}, ${(f.unit ?? 'mm') === 'mm' ? 'length' : f.unit === 'deg' ? 'angle' : 'number'} — ${shown(v[f.key] ?? f.preset ?? '')}`, ...flip(f.flip)];
+      case 'check':
+        return [`${pad}${f.key}: ${f.label}, true or false — ${Boolean(v[f.key])}`, ...(f.kids && v[f.key] ? fieldLines(f.kids, s, state, deep + 1) : [])];
+      case 'facing':
+        return [`${pad}${f.key}: true or false — turns it over — ${Boolean(v[f.key])}`, `${pad}${f.quarter}: quarter turns, 0 to 3 — ${Number(v[f.quarter]) || 0}`];
+      case 'text':
+        return [`${pad}${f.key}: ${f.label}, text${f.hint ? ` such as ${f.hint}` : ''} — ${shown(v[f.key])}`];
+      case 'file':
+        return [`${pad}${f.key}: ${f.label.replace('…', '')}, a file from send_file — ${shown(v[f.key]) || 'none'}`];
+      case 'group':
+        return fieldLines(f.kids, s, state, deep);
+      default:
+        return [];
+    }
+  });
+}
+export function describe(type: string | undefined, options: Values | undefined, state: AppState): string {
+  if (!type) {
+    const line = (k: DialogKind) => {
+      const d = FEATURES[k]!;
+      const boxes = boxFields(d.fields(d.defaults, {}, contextOf(state, null)), d.defaults).filter((b) => b.key !== 'scope');
+      return `${k} — ${d.title}${k in LAB ? ' (experimental)' : ''}${k === 'joint' ? ' (in an assembly)' : ''}: ${boxes.map((b) => `${b.key} = ${b.label}`).join('; ') || 'options only'}`;
+    };
+    return `${(Object.keys(FEATURES) as DialogKind[]).map(line).join('\n')}\n\nAsk again with a type for its options.`;
+  }
+  const kind = kindNamed(type);
+  let s = begin(kind, [], state)!;
+  if (options) s = fill(s, options, {}, state);
+  return `${FEATURES[kind]!.title} (${kind}). Options, with what they are now; others may appear when one of these changes:\n${fieldLines(fieldsOf(s, contextOf(state, s)), s, state).join('\n')}`;
+}
+
+/* ------------------------------------------------------------------ filling it in */
+
+/** Every key that can be set now, and what a given value means for it. Undefined: there is no such key. */
+function setterOf(key: string, fields: Field[]): ((v: unknown) => unknown) | undefined {
+  const bool = (v: unknown) => {
+    if (v === true || v === 'true' || v === 1) return true;
+    if (v === false || v === 'false' || v === 0 || v == null) return false;
+    throw new Error(`${key} is true or false.`);
+  };
+  for (const f of fields) {
+    if ('flip' in f && f.flip === key) return bool;
+    if (f.t === 'facing' && f.quarter === key) return (v) => String((((Number(v) || 0) % 4) + 4) % 4);
+    if (!('key' in f) || f.key !== key) continue;
+    if (f.t === 'check' || f.t === 'facing') return bool;
+    if (f.t === 'tabs' || f.t === 'select')
+      return (v) => {
+        const t = String(v).trim();
+        const o = f.options.find((x) => x.id === t) ?? f.options.find((x) => x.label.toLowerCase() === t.toLowerCase() || x.id.toLowerCase() === t.toLowerCase());
+        if (!o) throw new Error(`${key} cannot be “${t}”. It is one of: ${f.options.slice(0, 60).map((x) => x.id).join(', ')}.`);
+        return o.id;
+      };
+    if (f.t === 'num')
+      return (v) => {
+        const t = tidy(String(v), f.unit ?? 'mm');
+        if (t == null) throw new Error(`${key} cannot be “${String(v)}”. Give a number, one with a unit such as “12 mm”, or an expression such as “width / 2”.`);
+        return t;
+      };
+    if (f.t === 'text') return (v) => String(v ?? '');
+    if (f.t === 'file') return (v) => v;
+  }
+  return undefined;
+}
+
+function wrongFor(f: BoxField, i: SelectionItem, state: AppState): string {
+  return `${refOf(i, state)} cannot go into ${f.key} (${f.label}). It takes ${takes(f)}.`;
+}
+/** Values and picks go in one by one, since each can bring up others. */
+function fill(start: Session, options: Values, selections: Selections, state: AppState): Session {
+  let s = start;
+  const values = new Map(Object.entries(options));
+  const boxes = new Map(Object.entries(selections));
+  const c = () => contextOf(state, s);
+  const model = { ...state, bodies: c().bodies };
+  for (let moved = true; moved && (values.size || boxes.size); ) {
+    moved = false;
+    for (const [key, v] of values) {
+      const set = setterOf(key, allFields(fieldsOf(s, c()), s.values));
+      if (!set) continue;
+      s = settle(withValue(s, key, set(v), c()), c());
+      values.delete(key);
+      moved = true;
+      break;
+    }
+    if (moved) continue;
+    for (const [key, refs] of boxes) {
+      const f = boxFields(fieldsOf(s, c()), s.values).find((x) => x.key === key);
+      if (!f) continue;
+      const list = (refs == null ? [] : Array.isArray(refs) ? refs : [refs]).flatMap((r) => {
+        if (!r || typeof r !== 'object' || !('ref' in r)) return resolve(r as Ref, model);
+        const { ref, ...more } = r as Picked;
+        return resolve(ref, model).map((i) => ({ ...i, ...more }) as SelectionItem);
+      });
+      const unique = list.filter((i, n) => list.findIndex((x) => x.kind === i.kind && x.id === i.id) === n);
+      for (const i of unique) if (!accepts(f, i)) throw new Error(wrongFor(f, i, model));
+      if (f.max && unique.length > f.max) throw new Error(`${key} (${f.label}) takes ${f.max === 1 ? 'one thing' : `at most ${f.max}`}, but ${unique.length} were given: ${unique.slice(0, 8).map((i) => refOf(i, model)).join('; ')}.`);
+      s = settle({ ...s, sels: { ...s.sels, [key]: unique }, touched: key === 'scope' ? new Set(s.touched).add('scope') : s.touched, started: true }, c());
+      boxes.delete(key);
+      moved = true;
+      break;
+    }
+  }
+  const [bad] = [...values.keys(), ...boxes.keys()];
+  if (bad) {
+    const fields = allFields(fieldsOf(s, c()), s.values);
+    if (boxes.has(bad) && setterOf(bad, fields)) throw new Error(`${bad} is an option, not a selection.`);
+    if (values.has(bad) && fields.some((f) => f.t === 'box' && f.key === bad)) throw new Error(`${bad} is a selection, not an option.`);
+    throw new Error(`${FEATURES[s.kind]!.title} has no ${boxes.has(bad) ? 'selection' : 'option'} “${bad}” with these options. There is:\n${fieldLines(fieldsOf(s, c()), s, model).join('\n')}`);
+  }
+  return s;
+}
+
+async function build(start: Session, before: AppState): Promise<string> {
+  let s = start;
+  let state = before;
+  for (let tries = 0; ; tries++) {
+    const c = contextOf(state, s);
+    const fields = fieldsOf(s, c);
+    const missing = missingIn(s, fields);
+    if (missing.length) throw new Error(`Still needed: ${missing.map((f) => `${f.key} — ${f.label}, takes ${takes(f)}`).join('; ')}.`);
+    const b = buildOf(s, c);
+    if (typeof b === 'string') throw new Error(b);
+    if (!b) throw new Error(`This does not make a ${FEATURES[s.kind]!.title.toLowerCase()} yet. It holds:\n${fieldLines(fields, s, { ...state, bodies: c.bodies }).join('\n')}`);
+    try {
+      const { result } = await commit(s, b, take, say);
+      if (typeof result.warning === 'string') say(readable(result.warning));
+      break;
+    } catch (e) {
+      const more = tries < 4 && FEATURES[s.kind]!.mend?.(s.values, s.sels, c, (e as Error).message);
+      if (!more) throw e;
+      s = { ...s, values: { ...s.values, ...more } };
+      state = await exact();
+    }
+  }
+  return changes(before, await exact());
+}
+
+export async function add(type: string, name: string | undefined, options: Values = {}, selections: Selections = {}): Promise<string> {
+  const state = await exact();
+  const kind = kindNamed(type);
+  if ((kind === 'joint') !== Boolean(state.assembly)) throw new Error(kind === 'joint' ? 'Joints are made in an assembly. Open one, or add one with the tabs tool.' : 'An assembly has no features of its own but joints. Open a Part Studio for this.');
+  let s = fill(begin(kind, [], state)!, options, selections, state);
+  if (name) s = { ...s, name, renamed: true };
+  return build(s, state);
+}
+
+/** The dialog of something that is there: a feature, a joint or a composite part. */
+async function opened(name: string, state: AppState): Promise<Session> {
+  const own = name.replace(/^(feature|joint|part):/, '');
+  const joint = state.assembly?.joints.find((j) => j.name === own || `#${j.id}` === own);
+  if (joint) return reopenJoint(joint, state);
+  const group = state.composites.find((c) => c.name === own);
+  if (group) return reopenComposite(group, state);
+  return reopen(featureNamed(state, own), state);
+}
+export async function edit(feature: string, name: string | undefined, options: Values = {}, selections: Selections = {}): Promise<string> {
+  const state = await exact();
+  let s = fill(await opened(feature, state), options, selections, state);
+  if (name) s = { ...s, name, renamed: true };
+  return build(s, state);
+}
+export async function look(feature: string): Promise<string> {
+  const state = await exact();
+  const s = await opened(feature, state);
+  const c = contextOf(state, s);
+  return `${s.name} — ${FEATURES[s.kind]!.title} (${s.kind})\n${fieldLines(fieldsOf(s, c), s, { ...state, bodies: c.bodies }).join('\n')}`;
+}

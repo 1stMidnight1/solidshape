@@ -56,6 +56,7 @@ This downloads everything it needs (about 250 MB) into `solidshape` in your home
 - **Files:** STEP, IGES, Rhino, STL, 3MF, OBJ, GLB and USD out; STEP and meshes in.
 - **Autosave and version history**, sharing, and several people in one document at the same time.
 - **37 themes**, your own colors, toolbars and keyboard shortcuts, mouse schemes, and a layout that fits laptops and trackpads.
+- **AI assistants** can design with you through a built-in MCP server.
 - **Experimental features**, off until you turn them on in the settings: Fill pattern and Advanced thread.
 
 What Onshape has and SolidShape leaves out is listed in [`docs/left-out.md`](docs/left-out.md).
@@ -74,6 +75,16 @@ The first time, SolidShape asks for an owner account; this works on the host com
 ## Working together
 
 Several people can have a document open, each at a tab of their own or together at the same one. Pictures in the top bar and on the tabs show who is where; a click goes there. Changes show up for everyone at once, assemblies and drawings follow the parts others change, and undo is shared. A tab has one open sketch at a time: others can join in or go on with other features meanwhile.
+
+## AI assistants
+
+SolidShape is an MCP server too, so Claude Code and other assistants can build in your documents: sketches, features, assemblies, drawings and exports, with the same tools and dialogs you have. You see every step live and can go on with it, edit it or undo it.
+
+In **Settings**, Account, select **Connect app…** and give it a name. For Claude Code, run the command shown there in a terminal. Other apps need the address, such as `http://localhost:4040/mcp`, and the token, sent as `Authorization: Bearer <token>`. Then ask for something like “Open Bracket in SolidShape and add four M4 holes”.
+
+A connected app can open and change the documents you can. It can’t share or permanently delete them, or reach accounts, settings and other files of the host. Its changes show up under your name with the name of the app. **Disconnect** ends its access at once.
+
+Apps that run on other computers reach SolidShape over Tailscale. Assistants in the cloud, such as claude.ai in the browser, can’t.
 
 ## Host settings
 
@@ -110,6 +121,7 @@ GitHub runs the same setup and tests on Windows, macOS and Linux for every pull 
 
 ## Docs
 
+- [`docs/mcp.md`](docs/mcp.md) — the tools assistants have, and how they work
 - [`docs/architecture.md`](docs/architecture.md) — how the server, the engine and the page work together
 - [`docs/design-tokens.md`](docs/design-tokens.md) — colors, sizes and type of the page
 - [`docs/onshape-part-studio-audit.md`](docs/onshape-part-studio-audit.md) — what Onshape’s Part Studio looks like, measured

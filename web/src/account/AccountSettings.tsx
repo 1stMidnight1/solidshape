@@ -3,6 +3,7 @@ import { chooseFiles } from '../api';
 import { Line } from '../components/Line';
 import { account, useSession, type SignIn } from '../session';
 import { Avatar } from './Avatar';
+import { ConnectedApps } from './ConnectedApps';
 import { when } from './when';
 
 /** The middle of a picture, small enough for its place. */
@@ -25,8 +26,9 @@ export const AccountSettings: React.FC<{ onError: (e: unknown) => void; onNotice
   const [name, setName] = useState(me?.name ?? '');
   const [display, setDisplay] = useState(me?.display ?? '');
   const [pass, setPass] = useState<{ old: string; next: string; again: string } | null>(null);
-  const [devices, setDevices] = useState<SignIn[] | null>(null);
-  const load = useCallback(() => void account.devices().then(setDevices, onError), [onError]);
+  const [all, setAll] = useState<SignIn[] | null>(null);
+  const devices = (all ?? []).filter((d) => !d.app);
+  const load = useCallback(() => void account.devices().then(setAll, onError), [onError]);
   useEffect(load, [load]);
   if (!me) return null;
   const done = (job: Promise<unknown>, text?: string, then?: () => void) => void job.then(() => (text && onNotice(text), then?.()), onError);
@@ -47,7 +49,7 @@ export const AccountSettings: React.FC<{ onError: (e: unknown) => void; onNotice
   const off = !pass || !pass.old || pass.next.length < 8 || pass.next !== pass.again;
   const change = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!off) done(account.password(pass.old, pass.next), 'Password changed. Other devices have been signed out.', () => (setPass(null), load()));
+    if (!off) done(account.password(pass.old, pass.next), 'Password changed. Other devices and apps have been signed out.', () => (setPass(null), load()));
   };
   return (
     <>
@@ -68,7 +70,7 @@ export const AccountSettings: React.FC<{ onError: (e: unknown) => void; onNotice
       <Line label="Username" note="Used to sign in.">
         <input type="text" className="ss-input" aria-label="Username" maxLength={32} spellCheck={false} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => keep({ name })} onKeyDown={enter} />
       </Line>
-      <Line label="Password" note="Changing it signs out your other devices.">
+      <Line label="Password" note="Changing it signs out your other devices and apps.">
         <button type="button" className="ss-secondary-btn" onClick={() => setPass(pass ? null : { old: '', next: '', again: '' })}>
           {pass ? 'Cancel' : 'Change password…'}
         </button>
@@ -97,20 +99,21 @@ export const AccountSettings: React.FC<{ onError: (e: unknown) => void; onNotice
         </form>
       ) : null}
       <h3>Signed-in devices</h3>
-      {(devices ?? []).map((d) => (
+      {devices.map((d) => (
         <Line key={d.id} label={d.device} note={d.current ? 'This device' : `Last active: ${when(d.seen)}`}>
           <button type="button" className="ss-secondary-btn" onClick={() => done(d.current ? account.signOut() : account.signOutDevice(d.id), undefined, load)}>
             Sign out
           </button>
         </Line>
       ))}
-      {devices && devices.length > 2 ? (
+      {devices.length > 2 ? (
         <Line label="All other devices">
           <button type="button" className="ss-secondary-btn" onClick={() => done(account.signOutDevice(null), 'Other devices have been signed out.', load)}>
             Sign out all
           </button>
         </Line>
       ) : null}
+      <ConnectedApps apps={(all ?? []).filter((d) => d.app)} onChange={load} onError={onError} />
     </>
   );
 };

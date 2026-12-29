@@ -1,7 +1,7 @@
 import React from 'react';
 import { api } from '../api';
 import { BillOfMaterials, InsertParts, Interference, JointValues, Relation } from '../components/AssemblyDialogs';
-import { rowItem } from '../components/LeftPanel';
+import { rowItem } from './rows';
 import { CutList } from '../components/CutList';
 import { UtilityPanel } from '../components/UtilityPanels';
 import { Dependencies, MassPanel, MaterialPanel, MeasurePanel, NO_SECTION, SectionPanel, TimesPanel } from '../components/Analysis';

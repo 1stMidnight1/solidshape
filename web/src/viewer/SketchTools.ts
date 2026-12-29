@@ -1544,7 +1544,7 @@ export class SketchTools {
       await this.attach(corners[0], c[`${p[1] > q[1] ? 'top' : 'bottom'}_${p[0] > q[0] ? 'right' : 'left'}`]);
     });
   }
-  private async addPicture(path: string, [a, b]: [Vec2, Vec2], first: Snap) {
+  async addPicture(path: string, [a, b]: [Vec2, Vec2], first: Snap) {
     const [x0, x1, y0, y1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[1], b[1])];
     const made = await this.run('canvas.insert', { path, plane: this.detail!.plane, center: [(x0 + x1) / 2, (y0 + y1) / 2], width: x1 - x0, opacity: 1, frame: true });
     const { result } = made;
@@ -1831,11 +1831,11 @@ export class SketchTools {
   }
 
   /** A slot is an offset to both sides with an arc round each end. */
-  private async makeSlot(curves: SketchCurve[], size: number) {
+  async makeSlot(curves: SketchCurve[], size: number, text = len(size)) {
     for (const chain of chainsOf(curves)) {
       await this.run('sketch.offset', {
         curves: chain.map((r) => r.c.id),
-        distance: halved(len(size)),
+        distance: halved(text),
         chain: false,
         symmetric: true,
         construction: this.construction || undefined,
@@ -2423,7 +2423,7 @@ export class SketchTools {
   }
 
   /** The name of a pick inside this sketch. Things outside it are projected first, and stay invisible. */
-  private async hold(item: SelectionItem, made: string[] = []): Promise<string> {
+  async hold(item: SelectionItem, made: string[] = []): Promise<string> {
     if (item.kind === 'origin') return 'origin';
     if (this.isOwn(item)) return item.ref!;
     const flat = this.asPick(item);

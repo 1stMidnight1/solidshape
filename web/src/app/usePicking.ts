@@ -3,7 +3,7 @@ import { docId, go, library } from '../library';
 import { api, chooseFiles } from '../api';
 import type { ConstraintTool } from '../toolbars';
 import type { SettingsTab } from '../components/Settings';
-import { accepts } from '../features/useFeature';
+import { accepts } from '../features/dialog';
 import type { Accept, SelectionItem, TabItem } from '../types';
 import { bodyItem, bodyModel, findEdge, findFace } from '../viewer/bodyModel';
 import { toThree } from '../viewer/rig';

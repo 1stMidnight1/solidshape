@@ -57,7 +57,7 @@ export const SHORTCUTS: Shortcut[] = [
     ['export', 'Export'],
     ['docDetails', 'Document details'],
     ['units', 'Switch between mm and inch'],
-    ['settings', 'Settings'],
+    ['settings', 'Settings', 'ctrl+,'],
   ]),
   ...S('General', 'Tabs', [
     ['tabs', 'Tab manager', 'alt+t'],

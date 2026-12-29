@@ -3,8 +3,7 @@ import { steady } from '../steady';
 import { Icon } from '../icons';
 import { keyOf } from '../keys';
 import type { MenuEntry } from '../types';
-import { Devices, type DeviceMenu } from './Devices';
-import type { SavedThemeConfig } from '../themes';
+import { Devices } from './Devices';
 
 interface TopBarProps {
   docName: string;
@@ -22,10 +21,9 @@ interface TopBarProps {
   onToggleUnits: () => void;
   onHelp: () => void;
   projectsDir: string;
-  device: DeviceMenu;
-  onDevice: (m: DeviceMenu) => void;
-  theme: SavedThemeConfig;
-  onTheme: (cfg: SavedThemeConfig) => void;
+  host: boolean;
+  onHost: (open: boolean) => void;
+  onSettings: () => void;
   onError: (m: string) => void;
 }
 
@@ -45,10 +43,9 @@ const TopBarView: React.FC<TopBarProps> = ({
   onToggleUnits,
   onHelp,
   projectsDir,
-  device,
-  onDevice,
-  theme,
-  onTheme,
+  host,
+  onHost,
+  onSettings,
   onError,
 }) => {
   const [editing, setEditing] = useState(false);
@@ -78,6 +75,7 @@ const TopBarView: React.FC<TopBarProps> = ({
       { label: 'Copy workspace…', tooltip: 'Save it under another name', onClick: onOpenSave },
       { label: 'Switch to view only mode', disabled: true, tooltip: 'Not available' },
       { separator: true, label: '' },
+      { label: 'Settings…', shortcut: keyOf('settings'), onClick: onSettings },
       { label: 'Keyboard shortcuts', shortcut: keyOf('help'), onClick: onHelp },
     ]);
   };
@@ -128,7 +126,7 @@ const TopBarView: React.FC<TopBarProps> = ({
         <span className="ss-branch-badge" title="Active workspace">Main</span>
       </div>
 
-      <Devices connected={connected} engine={`SolidCraft ${engineVersion}`} projectsDir={projectsDir} menu={device} onMenu={onDevice} theme={theme} onTheme={onTheme} onKeys={onHelp} onError={onError} />
+      <Devices connected={connected} engine={`SolidCraft ${engineVersion}`} projectsDir={projectsDir} open={host} onOpen={onHost} onSettings={onSettings} onError={onError} />
     </header>
   );
 };

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { settings } from '../settings';
 import type { Callout, Frame, PictureItem, SelectionItem, SketchCurve, SketchDetail, Vec3, VisualStyle } from '../types';
 import { findEdge, findFace, ownerFeature, type BodyModel } from './bodyModel';
 import { definedCurves } from './defined';
@@ -13,6 +14,8 @@ export interface SceneTheme {
   part: string;
   edge: string;
   planeBorder: string;
+  /** A light background asks for dark lines and letters. */
+  light: boolean;
 }
 
 export const COLORS = {
@@ -24,7 +27,13 @@ export const COLORS = {
   sketchPlane: '#8fc1e8',
   ghostAdd: '#e8b45c',
   ghostCut: '#d98a6a',
+  /** Letters, and the tint over closed regions. */
+  ink: '#ffffff',
 };
+/** Chooses the colors that have to stand out from the background. */
+export const setInk = (light: boolean) => void Object.assign(COLORS, light ? { hover: '#d77f12', sketchFree: '#2a6fc9', sketchDefined: '#101311', sketchDone: '#6d7470', sketchPlane: '#3f86c2', ink: '#2b302c' } : { hover: '#f5c48a', sketchFree: '#4a90e2', sketchDefined: '#ffffff', sketchDone: '#8c8f91', sketchPlane: '#8fc1e8', ink: '#ffffff' });
+/** Pixels drawn for each one of the page. */
+const density = () => Math.min(window.devicePixelRatio || 1, { sharp: 2.5, balanced: 1.5, fast: 1 }[settings().quality]);
 
 export interface PlaneDraw {
   name: string;
@@ -451,7 +460,7 @@ export class StudioScene {
   constructor(canvas: HTMLCanvasElement, private rig: CameraRig) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
     this.renderer.localClippingEnabled = true;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
+    this.renderer.setPixelRatio(density());
     for (const name of ['bodies', 'images', 'ghosts', 'silhouette', 'planes', 'sketches', 'wires', 'active', 'marks', 'hover', 'marksTurn', 'hoverTurn', 'callout']) {
       this.layers[name] = new THREE.Group();
       this.scene.add(this.layers[name]);
@@ -464,7 +473,7 @@ export class StudioScene {
   }
 
   resize(w: number, h: number) {
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
+    this.renderer.setPixelRatio(density());
     this.renderer.setSize(w, h, false);
     ASPECT.value = w / Math.max(1, h);
     this.dirty = true;
@@ -602,7 +611,7 @@ export class StudioScene {
     const { tex, w, h } = labelTexture(label);
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
-      new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false })
+      new THREE.MeshBasicMaterial({ map: tex, color: COLORS.ink, transparent: true, side: THREE.DoubleSide, depthWrite: false })
     );
     mesh.userData.named = true;
     mesh.renderOrder = 5;
@@ -620,7 +629,7 @@ export class StudioScene {
     const { tex, w, h } = calloutTexture(note.text);
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
-      new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false, depthTest: false })
+      new THREE.MeshBasicMaterial({ map: tex, color: COLORS.ink, transparent: true, side: THREE.DoubleSide, depthWrite: false, depthTest: false })
     );
     mesh.renderOrder = 13;
     mesh.frustumCulled = false;
@@ -652,7 +661,7 @@ export class StudioScene {
     this.clear('sketches');
     for (const s of list) {
       for (const r of sketchRegions(s.detail)) {
-        this.add('sketches', flatFill(regionGeometry(r, s.basis, 0), '#ffffff', 0.13, { order: 3 }));
+        this.add('sketches', flatFill(regionGeometry(r, s.basis, 0), COLORS.ink, 0.13, { order: 3 }));
       }
       const solid: number[] = [];
       const dashed: number[] = [];
@@ -705,7 +714,7 @@ export class StudioScene {
     if (!s) return;
     this.addPlane('active', s.name, s.basis, rect, COLORS.sketchPlane, 0);
     for (const r of sketchRegions(s.detail)) {
-      this.add('active', flatFill(regionGeometry(r, s.basis, 0), '#ffffff', 0.17, { order: 8, through: true }));
+      this.add('active', flatFill(regionGeometry(r, s.basis, 0), COLORS.ink, 0.17, { order: 8, through: true }));
     }
     const lines = { free: [] as number[], done: [] as number[], freeDash: [] as number[], doneDash: [] as number[] };
     const defined = definedCurves(s.detail);

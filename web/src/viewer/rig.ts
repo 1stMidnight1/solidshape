@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { settings } from '../settings';
 import type { Vec3 } from '../types';
 
 /** CAD is Z-up, three.js is Y-up: (x, y, z) -> (x, z, -y). */
@@ -151,6 +152,7 @@ export class CameraRig {
   }
 
   animateTo(to: Partial<Pose>, ms = 320) {
+    if (!settings().animate) return this.jump(to);
     const from: Pose = { q: this.pose.q.clone(), target: this.pose.target.clone(), ppm: this.pose.ppm };
     this.anim = {
       from,
@@ -203,7 +205,7 @@ export class CameraRig {
 
   /** Orbit drag about a point: that point stays where it is on screen. */
   orbitAbout(pivot: THREE.Vector3, dxPx: number, dyPx: number) {
-    const k = 0.4;
+    const k = 0.4 * settings().turnSpeed;
     const d = new THREE.Quaternion().setFromEuler(
       new THREE.Euler(THREE.MathUtils.degToRad(-dyPx * k), THREE.MathUtils.degToRad(-dxPx * k), 0, 'YXZ')
     );

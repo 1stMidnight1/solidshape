@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, type DimensionLayout as Layout } from '../api';
 import type { DrawingState, SheetObject } from '../types';
+import { wheelOf } from '../viewer/navigation';
 
 type P2 = [number, number];
 export type SheetTool = 'insertView' | 'projectedView' | 'auxiliaryView' | 'sectionView' | 'detailView' | 'dimension' | 'note' | 'centerMark' | 'centerLine' | 'balloon' | 'tolerance' | 'frame' | 'datum' | 'finish';
@@ -221,12 +222,13 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       const r = el.getBoundingClientRect();
-      const unit = e.deltaMode === 1 ? 30 : 1;
-      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-        cam.current.x -= e.deltaX * unit;
+      const { pan, zoom } = wheelOf(e);
+      if (pan || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        cam.current.x += pan ? pan[0] : -e.deltaX * (e.deltaMode === 1 ? 30 : 1);
+        cam.current.y += pan ? pan[1] : 0;
         return show();
       }
-      zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp((-e.deltaY * unit) / (e.ctrlKey ? 100 : 500)));
+      zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(zoom / (e.ctrlKey ? 100 : 500)));
     };
     el.addEventListener('wheel', wheel, { passive: false });
     return () => {

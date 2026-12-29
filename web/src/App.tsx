@@ -4,7 +4,6 @@ import { api, chooseFiles, connectWebSocket, download, onServer, shapeOfImage } 
 import { ExportDialog } from './components/ExportDialog';
 import { Properties } from './components/Properties';
 import { TopBar } from './components/TopBar';
-import type { DeviceMenu } from './components/Devices';
 import { LeftRail } from './components/LeftRail';
 import { VariableStudio } from './components/VariableStudio';
 import { DrawingSpace } from './drawing/DrawingSpace';
@@ -22,7 +21,7 @@ import { SearchPalette } from './components/SearchPalette';
 import { followAll } from './features/follow';
 import { UtilityPanel } from './components/UtilityPanels';
 import { Dependencies, MassPanel, MaterialPanel, MeasurePanel, NO_SECTION, SectionPanel, TimesPanel, type Section } from './components/Analysis';
-import { ShortcutHelp } from './components/ShortcutHelp';
+import { Settings, type SettingsTab } from './components/Settings';
 import { SelectOther, ShortcutBar, TabList } from './components/Popups';
 import { NO_MODEL, SHORTCUTS, actionsOf, comboOf, keyOf, setOwnKeys, tipOf, toolId, useKeys } from './keys';
 import { allPlanes, allSketches, bodyMenu, compositeMenu, canvasMenu, featureMenu, folderMenu, planeMenu, instanceMenu, jointMenu, type Actions } from './menus';
@@ -33,7 +32,8 @@ import { TextDialog } from './features/TextDialog';
 import { SketchDialog } from './features/SketchDialog';
 import { ConstraintManager, looseEnds, ProfileInspector } from './features/SketchInspect';
 import { accepts, nextName, useFeature } from './features/useFeature';
-import { applyThemeConfig, loadThemeConfig, saveThemeConfig, type SavedThemeConfig } from './themes';
+import { settings, useSettings } from './settings';
+import { applyTheme } from './themes';
 import type {
   Accept,
   AppState,
@@ -156,7 +156,7 @@ function mergeState(prev: AppState, next: AppState): AppState {
 export const App: React.FC = () => {
   const [state, setRawState] = useState<AppState>(EMPTY);
   const [online, setOnline] = useState(false);
-  const [themeConfig, setThemeConfig] = useState<SavedThemeConfig>(loadThemeConfig);
+  const prefs = useSettings();
   const [selection, setSelection] = useState<SelectionItem[]>([]);
   const [listHover, setListHover] = useState<SelectionItem | null>(null);
   /** What a new drawing is of, by key; null while its dialog is closed. */
@@ -167,7 +167,8 @@ export const App: React.FC = () => {
   const [exporting, setExporting] = useState<string[] | null>(null);
   /** The part whose properties are open, or '' for the studio. */
   const [describing, setDescribing] = useState<string | null>(null);
-  const [device, setDevice] = useState<DeviceMenu>(null);
+  /** The popup with the settings of the host. */
+  const [host, setHost] = useState(false);
   const [utility, setUtility] = useState<DialogKind | null>(null);
   const [waiting, setWaiting] = useState<string | null>(null);
   /** An existing sketch that let go of its plane and waits for another one. */
@@ -177,8 +178,8 @@ export const App: React.FC = () => {
   const [searching, setSearching] = useState(false);
   const [leftWidth, setLeftWidth] = useState(206);
   const [leftClosed, setLeftClosed] = useState(false);
-  const [perspective, setPerspective] = useState(false);
-  const [visualStyle, setVisualStyle] = useState<VisualStyle>('shadedEdges');
+  const [perspective, setPerspective] = useState(prefs.perspective);
+  const [visualStyle, setVisualStyle] = useState<VisualStyle>(prefs.visualStyle);
   const [section, setSection] = useState<Section>(NO_SECTION);
   /** What it was before its panel opened. */
   const sectionWas = useRef<Section>(NO_SECTION);
@@ -189,15 +190,20 @@ export const App: React.FC = () => {
   const viewing = state.doc.viewing;
   /** What kind of tab is open; only a Part Studio has the feature tools. */
   const place = state.tabs.find((t) => t.id === state.activeTabId)?.type ?? 'part-studio';
-  const [popup, setPopup] = useState<{ kind: 'tools' | 'help' | 'tabs'; x: number; y: number } | null>(null);
+  const [popup, setPopup] = useState<{ kind: 'tools' | 'settings' | 'tabs'; x: number; y: number; tab?: SettingsTab } | null>(null);
   const [others, setOthers] = useState<SelectionItem[] | null>(null);
   /** What the material or dependencies panel is about. */
   const [subject, setSubject] = useState<{ bodies: string[]; feature: number | null }>({ bodies: [], feature: null });
   const [tool, setTool] = useState<SketchTool>('select');
   const [construction, setConstruction] = useState(false);
   const [constraint, setConstraint] = useState<ConstraintTool | null>(null);
-  const [showConstraints, setShowConstraints] = useState(false);
-  const [showExpressions, setShowExpressions] = useState(false);
+  const [showConstraints, setShowConstraints] = useState(prefs.showConstraints);
+  const [showExpressions, setShowExpressions] = useState(prefs.showExpressions);
+  // What changes in the settings shows at once.
+  useEffect(() => setPerspective(prefs.perspective), [prefs.perspective]);
+  useEffect(() => setVisualStyle(prefs.visualStyle), [prefs.visualStyle]);
+  useEffect(() => setShowConstraints(prefs.showConstraints), [prefs.showConstraints]);
+  useEffect(() => setShowExpressions(prefs.showExpressions), [prefs.showExpressions]);
   const [final, setFinal] = useState(false);
   const [inspector, setInspector] = useState<'profile' | 'constraints' | null>(null);
   const [endAt, setEndAt] = useState(-1);
@@ -392,10 +398,10 @@ export const App: React.FC = () => {
   }, [setState, fail, notify]);
 
   const theme = useMemo<SceneTheme>(() => {
-    const { vars } = applyThemeConfig(themeConfig);
-    return { background: vars['--ss-viewport-bg'], part: vars['--ss-part-default'], edge: vars['--ss-edge-color'], planeBorder: vars['--ss-plane-border'] };
-  }, [themeConfig]);
-  useEffect(() => saveThemeConfig(themeConfig), [themeConfig]);
+    const { vars, light } = applyTheme(prefs.theme, prefs);
+    return { light, background: vars['--ss-viewport-bg'], part: vars['--ss-part-default'], edge: vars['--ss-edge-color'], planeBorder: vars['--ss-plane-border'] };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefs.theme, prefs.accent, prefs.viewColor, prefs.partColor]);
   useEffect(() => rig.setPerspective(perspective), [rig, perspective]);
 
   // Each Part Studio keeps its own view; a new one opens on the default view.
@@ -413,6 +419,9 @@ export const App: React.FC = () => {
   setLength(state.doc.units);
   const inSketch = state.activeSketch != null;
   const sketchItem = state.timeline.find((t) => t.id === state.activeSketch) ?? null;
+  useEffect(() => {
+    if (state.activeSketch != null && settings().faceSketch) view.current?.normalTo();
+  }, [state.activeSketch]);
 
   const createSketch = useCallback(
     async (on: SelectionItem) => {
@@ -764,9 +773,10 @@ export const App: React.FC = () => {
       })
       .catch(fail);
   };
+  const openSettings = (tab?: SettingsTab) => setPopup({ kind: 'settings', x: 0, y: 0, tab });
   const newDoc = () => {
     resetDialogs();
-    api.newFile('Untitled document', state.doc.units).then((r) => setState(r.state)).catch(fail);
+    api.newFile('Untitled document', prefs.newUnits === 'same' ? state.doc.units : prefs.newUnits).then((r) => setState(r.state)).catch(fail);
     if (state.doc.dirty) notify(`“${state.doc.name}” is kept under Open and save.`);
   };
 
@@ -891,7 +901,7 @@ export const App: React.FC = () => {
         void open('openSave');
         return true;
       case 'help':
-        setPopup((v) => (v?.kind === 'help' ? null : { kind: 'help', x: 0, y: 0 }));
+        openSettings('keys');
         return true;
       case 'tabs':
       case 'quickTabs':
@@ -996,7 +1006,7 @@ export const App: React.FC = () => {
         void run('document.units', { units: state.doc.units === 'mm' ? 'in' : 'mm' }).catch(fail);
         return true;
       case 'settings':
-        setDevice((d) => (d === 'client' ? null : 'client'));
+        openSettings();
         return true;
       case 'export':
         setExporting([...new Set(selected.current.map((s) => s.body).filter((b): b is string => Boolean(b)))]);
@@ -1079,7 +1089,7 @@ export const App: React.FC = () => {
     // The keys of a text box itself: copying, undoing, moving by words.
     if (typing && /^(ctrl\+(shift\+)?([acvxyz]|left|right|up|down|home|end|delete|backspace)|alt\+(left|right|up|down))$/.test(combo)) return;
     // A button that has the focus is pressed by these itself.
-    if (el?.tagName === 'BUTTON' && el.closest('.ss-dlg, .ss-menu, .ss-help') && (combo === 'enter' || combo === 'space') && !session) return;
+    if (el?.tagName === 'BUTTON' && el.closest('.ss-dlg, .ss-menu, .ss-settings') && (combo === 'enter' || combo === 'space') && !session) return;
     if (inSketch && !moving && sketch.key(e)) {
       e.preventDefault();
       return;
@@ -1560,12 +1570,11 @@ export const App: React.FC = () => {
         onDocDetails={() => void open('docDetails')}
         onToggleUnits={() => void perform('units')}
         projectsDir={state.doc.defaultProjectsDir}
-        device={device}
-        onDevice={setDevice}
-        theme={themeConfig}
-        onTheme={setThemeConfig}
+        host={host}
+        onHost={setHost}
+        onSettings={() => openSettings()}
         onError={(m) => notify(m, true)}
-        onHelp={() => setPopup({ kind: 'help', x: 0, y: 0 })}
+        onHelp={() => openSettings('keys')}
       />
 
       <div className="ss-body">
@@ -2085,7 +2094,18 @@ export const App: React.FC = () => {
           onAction={(id) => void perform(id)}
         />
       ) : null}
-      {popup?.kind === 'help' ? <ShortcutHelp onError={fail} onClose={() => setPopup(null)} /> : null}
+      {popup?.kind === 'settings' ? (
+        <Settings
+          tab={popup.tab}
+          onHost={() => {
+            setPopup(null);
+            setHost(true);
+          }}
+          onError={fail}
+          onNotice={notify}
+          onClose={() => setPopup(null)}
+        />
+      ) : null}
       {popup?.kind === 'tabs' ? (
         <TabList
           tabs={state.tabs}

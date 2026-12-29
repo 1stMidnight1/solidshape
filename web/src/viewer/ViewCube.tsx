@@ -282,12 +282,12 @@ const ViewCubeView: React.FC<ViewCubeProps> = (props) => {
       </svg>
       <button type="button" className="ss-vc-menu" title="Camera and display options" onClick={openMenu}>
         <svg width="18" height="20" viewBox="0 0 18 20" aria-hidden="true">
-          <path d="M9 1.2L17 4.6L9 8.2L1 4.6Z" fill="#fff" />
-          <path d="M1 4.6L9 8.2V19L1 15.4Z" fill="#dcdcdc" />
-          <path d="M17 4.6L9 8.2V19L17 15.4Z" fill="#a8a8a8" />
+          <path d="M9 1.2L17 4.6L9 8.2L1 4.6Z" fill="currentColor" />
+          <path d="M1 4.6L9 8.2V19L1 15.4Z" fill="currentColor" fillOpacity="0.84" />
+          <path d="M17 4.6L9 8.2V19L17 15.4Z" fill="currentColor" fillOpacity="0.62" />
         </svg>
         <svg width="9" height="6" viewBox="0 0 9 6" aria-hidden="true">
-          <path d="M0 .5H9L4.5 5.5Z" fill="#fff" />
+          <path d="M0 .5H9L4.5 5.5Z" fill="currentColor" />
         </svg>
       </button>
     </div>

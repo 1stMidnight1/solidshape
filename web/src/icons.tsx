@@ -35,6 +35,10 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="m12.5 5.5-5 4.5 5 4.5" /></svg>;
     case 'host':
       return <svg {...s}><rect x="3" y="3.5" width="14" height="5.6" rx="1" /><rect x="3" y="11" width="14" height="5.6" rx="1" /><path d="M6 6.3h.01M6 13.8h.01M9.5 6.3h4.5M9.5 13.8h4.5" /></svg>;
+    case 'mouse':
+      return <svg {...s}><rect x="5.5" y="2.5" width="9" height="15" rx="4.5" /><path d="M10 5.5v3" /></svg>;
+    case 'keyboard':
+      return <svg {...s}><rect x="2" y="5" width="16" height="10" rx="1.5" /><path d="M5 8h.01M8.3 8h.01M11.7 8h.01M15 8h.01M6.5 12h7" /></svg>;
     case 'client':
       return <svg {...s}><rect x="4" y="4" width="12" height="8.5" rx="1" /><path d="M2 15.5h16" /></svg>;
     case 'arrowRight':
@@ -220,7 +224,7 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
     case 'export':
       return <svg {...s}><path d="M10 3v9m0-9-3 3m3-3 3 3M4 13v4h12v-4" /></svg>;
     case 'settings':
-      return <svg {...s}><circle cx="10" cy="10" r="2.8" /><path d="M10 3v2M10 15v2M3 10h2M15 10h2M5 5l1.5 1.5M13.5 13.5 15 15M15 5l-1.5 1.5M6.5 13.5 5 15" /></svg>;
+      return <svg {...s}><circle cx="10" cy="10" r="2.5" /><path d="M8.5 4.6L8.7 2.5L11.3 2.5L11.5 4.6L12.8 5.1L14.4 3.8L16.2 5.6L14.9 7.2L15.4 8.5L17.5 8.7L17.5 11.3L15.4 11.5L14.9 12.8L16.2 14.4L14.4 16.2L12.8 14.9L11.5 15.4L11.3 17.5L8.7 17.5L8.5 15.4L7.2 14.9L5.6 16.2L3.8 14.4L5.1 12.8L4.6 11.5L2.5 11.3L2.5 8.7L4.6 8.5L5.1 7.2L3.8 5.6L5.6 3.8L7.2 5.1Z" /></svg>;
     case 'panelList':
       return <svg {...s}><path d="M4 5h12M4 10h12M4 15h8" /></svg>;
     case 'section':

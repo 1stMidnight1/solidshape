@@ -26,7 +26,14 @@ const EditKey: React.FC<{ about: Shortcut; onKeys: (keys: string[] | null) => vo
     onClose();
   };
   return (
-    <div className="ss-modal-backdrop" onMouseDown={(e) => (e.stopPropagation(), onClose())}>
+    <div
+      className="ss-modal-backdrop"
+      onMouseDown={(e) => (e.stopPropagation(), onClose())}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') onClose();
+      }}
+    >
       <div className="ss-modal ss-key-edit" role="dialog" aria-label={`Edit shortcut: ${about.label}`} onMouseDown={(e) => e.stopPropagation()}>
         <h2>Edit shortcut: {about.label}</h2>
         <label>
@@ -78,7 +85,7 @@ const EditKey: React.FC<{ about: Shortcut; onKeys: (keys: string[] | null) => vo
 };
 
 /** Every action with its keys, to look up and to change. */
-export const ShortcutHelp: React.FC<{ onError: (e: unknown) => void; onClose: () => void }> = ({ onError, onClose }) => {
+export const ShortcutList: React.FC<{ onError: (e: unknown) => void }> = ({ onError }) => {
   const own = useKeys();
   const [section, setSection] = useState<Shortcut['section']>('General');
   const [find, setFind] = useState('');
@@ -95,15 +102,9 @@ export const ShortcutHelp: React.FC<{ onError: (e: unknown) => void; onClose: ()
     save(keys && JSON.stringify(keys) !== JSON.stringify(s.keys) ? { ...rest, [s.id]: keys } : rest);
   };
   return (
-    <div className="ss-modal-backdrop" onMouseDown={onClose}>
-      <div className="ss-help" role="dialog" aria-label="Keyboard shortcuts" onMouseDown={(e) => e.stopPropagation()}>
-        <header>
-          <b>Keyboard shortcuts</b>
-          <input className="ss-input" type="search" placeholder="Search actions or keys" value={find} onChange={(e) => setFind(e.target.value)} />
-          <button type="button" className="ss-icon-btn" title="Close" onClick={onClose}>
-            <Icon name="x" size={18} />
-          </button>
-        </header>
+    <>
+      <div className="ss-help">
+        <input className="ss-input" type="search" placeholder="Search actions or keys" value={find} onChange={(e) => setFind(e.target.value)} />
         <div className="ss-dlg-tabs" role="tablist">
           {SECTIONS.map((s) => (
             <button
@@ -174,12 +175,13 @@ export const ShortcutHelp: React.FC<{ onError: (e: unknown) => void; onClose: ()
           <span className="ss-keys">
             <b className="clash">!</b> Has conflict
           </span>
+          <span>Same on every device</span>
           <button type="button" className="ss-secondary-btn" disabled={!Object.keys(own).length} onClick={() => window.confirm('Reset every keyboard shortcut to its default?') && save({})}>
-            Reset all to default
+            Restore defaults
           </button>
         </footer>
       </div>
       {editing ? <EditKey about={editing} onKeys={(keys) => change(editing, keys)} onClose={() => setEditing(null)} /> : null}
-    </div>
+    </>
   );
 };

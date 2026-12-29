@@ -7,7 +7,7 @@ import { isPlane } from '../components/LeftPanel';
 import { NO_MODEL, SHORTCUTS, actionsOf, comboOf } from '../keys';
 import { allPlanes, allSketches, type Actions } from '../menus';
 import { FEATURES } from '../features/defs';
-import { nextName } from '../features/useFeature';
+import { nextName } from '../features/dialog';
 import { setSettings, settings } from '../settings';
 import type { DialogKind, SketchTool } from '../types';
 import { bodyItem } from '../viewer/bodyModel';

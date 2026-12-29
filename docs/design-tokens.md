@@ -2,7 +2,7 @@
 
 Measured directly from the live logged-in Onshape Part Studio (`1440×900`, dark mode) on `2026-12-27`.
 
-> **Theme-editor ready:** Every component in SolidShape MUST reference semantic `--ss-*` tokens (never raw hex literals). v1 ships with the **Dark (Default)** preset below; post-v1 Settings can expose live color pickers / presets simply by overriding `--ss-*` on `:root` and persisting overrides.
+> Components use the semantic `--ss-*` tokens, never raw colors. Themes set these tokens; the values below are those of the theme that matches Onshape’s dark mode.
 
 ## Surface & Chrome Colors (exact measured values)
 

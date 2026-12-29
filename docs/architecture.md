@@ -3,72 +3,26 @@
 ## Overview
 
 ```text
-Client (Laptop / Desktop Browser / PWA; Tauri wrapper post-v1)
-  ├── SolidShape Web UI (React + TypeScript + semantic CSS theme tokens)
-  ├── Local 3D Viewport (Three.js / WebGL or WebGPU)
-  └── Local topology picking (per-triangle faceId, edgeId, vertexId buffers)
-            │
-            │  HTTP + WebSocket (localhost or Tailscale via `tailscale serve`)
+Browser (this computer, a laptop, a tablet)
+  └── web/        React, TypeScript, three.js: the page, the 3D view, picking and sketching
+            │  HTTP and WebSocket, on localhost or over Tailscale
             ▼
-Desktop Compute Host (This Windows PC)
-  ├── solidshape-server (Rust, pinned SolidCraft crates: engine, doc, kernel)
-  ├── Executes B-rep rebuilds, booleans, fillets, STEP/STL/3MF exports
-  ├── Runs optional photorealistic/product renders (streams PNG back)
-  └── Stores SolidCraft native project files in a dedicated local folder
+Host (the computer SolidShape is installed on)
+  └── server/     Node.js
+        ├── server.mjs   one process: accounts, library, settings, other hosts
+        └── studio.mjs   one process for each open document
+              └── two SolidCraft engines: one holds the document, the other makes previews and files
 ```
 
-## Key Design Decisions
+- **Files** stay in SolidCraft's own `.sc` format. One file holds one design, so the studio that is open goes into the file itself and the others into a folder beside it, `<name> studios/`. Move or copy the two together. What SolidCraft has no field for is stored as document metadata: `app.solidshape.ui` holds dialog values, hidden items, colours and dimension text positions; `app.solidshape.studios` lists the studios in tab order. The engine accepts only an object under a reverse-DNS key, at most 64 KiB each; larger studio data is deflated.
+- **The 3D view runs in the browser.** The server sends triangles, edges and faces, never pictures, so turning, hovering and selecting do not wait for the network.
+- **Network.** The server listens on the computer itself only. Remote access goes through Tailscale (Host settings, Remote access). The engine's own port is never reachable.
+- **Colors** are semantic CSS variables (`--ss-*`). `web/src/themes.ts` sets them; most themes are made by `make()` from seven or eight colors, and it darkens or lightens a color until it can be read. A new theme is one line in `THEMES`.
+- **Install and update:** `install.ps1` and `install.sh` get Node.js if it is missing and the newest version of the program, then `setup.mjs` gets the engine, builds the page and starts the server in the background (`--start`).
 
-1. **Web UI for 1:1 Part Studio ergonomics**
-   - Onshape is a web app; CSS layout, floating draggable feature dialogs, dropdowns, SVG icons, and keyboard shortcuts map cleanly and accurately without `egui` immediate-mode compromises.
-   - Zero proprietary Onshape assets, logos, or trademarks; original geometric SVG icons organized to match Part Studio muscle memory.
+## Features
 
-2. **Theme Token Architecture**
-   - All colors, borders, elevations, typography, and active/hover/error/preview states live in semantic CSS custom properties (e.g., `--ss-bg-canvas`, `--ss-bg-panel`, `--ss-bg-dialog`, `--ss-border`, `--ss-accent`, `--ss-selection-active`, `--ss-viewport-bg`, `--ss-preview-add`, `--ss-preview-remove`).
-   - v1 ships with the dark theme matching the audited Onshape dark mode.
-   - `web/src/themes.ts` overrides those root variables. Most themes are made by `make()` from seven or eight colors (bars, panel, text, accent, fill, 3D view, part); it works out the rest and darkens or lightens a color until it can be read. A new theme is one line in `THEMES`.
-
-3. **Networking & Security**
-   - Server binds only to loopback (and Tailscale as configured), never publicly.
-   - Remote laptop access uses `tailscale serve` for automatic HTTPS and Tailscale network identity without a separate app login.
-   - Raw SolidCraft `--control` TCP port is never exposed directly; `solidshape-server` provides a typed HTTP + WebSocket API.
-
-4. **File Storage & Units**
-   - Default units: **metric** (`mm`, `deg`, `g`).
-   - Users can save CAD projects **anywhere on disk** (picker/path configurable).
-   - Default save location during development: `projects/` inside the `solidshape` project folder (git-ignored). For installed builds later, default to the app's configured projects directory (note: on Windows, `Program Files` requires admin rights to write, so use a user-writable default like `%LOCALAPPDATA%\SolidShape\Projects` or a portable `data/projects/` folder next to the executable).
-   - Files remain in SolidCraft's native format so they stay compatible with stock SolidCraft.
-
-   - A `.sc` file holds one design, so the studio that is open goes into the file itself and the others go into a folder beside it, `<name> studios/`. Move or copy the two together.
-   - What SolidCraft has no field for is stored as document metadata. `app.solidshape.ui` holds dialog values, hidden items, colours and dimension text positions; `app.solidshape.studios` lists the studios in tab order. The engine accepts only an object under a reverse-DNS key, at most 64 KiB each; larger studio data is deflated.
-
-5. **Input & Laptop Compatibility**
-   - Support both classic Onshape mouse bindings (right-drag orbit, middle-drag pan, scroll zoom) **and** laptop trackpad ergonomics (two-finger scroll/pan, pinch-to-zoom, modifier-drag orbit options).
-   - Responsive layout tuned for laptop viewports (e.g. 1280×720–1440×900) as well as large desktop monitors.
-
-5. **Viewport & Picking Contract**
-   - Do **not** stream rendered pixels/video for camera interaction.
-   - The server streams compact tessellated meshes alongside topology ID buffers (`faceId` per triangle, `edgeId` polylines, `vertexId` points) so hover/selection/orbit stay instantaneous on the laptop GPU.
-   - Sketching starts over WebSocket; if remote dragging latency ever feels noticeable, the 2D sketch solver slice can be compiled to WASM on the client post-v1.
-
-## Delivery Phases
-
-1. **Phase 0 — Full Onshape Part Studio Audit**
-   - Walk through the logged-in Onshape Part Studio (dark mode): shell/chrome, toolbars, dropdowns, context menus, sketch mode, feature dialogs, right-edge panels, and bottom tab bar.
-   - Capture screenshots into `docs/screenshots/` (git-ignored, kept inside this project) and record every control/field in `docs/onshape-part-studio-audit.md`.
-   - Clone SolidCraft shallowly (in `upstream/solidcraft`, git-ignored) and map every audited control to SolidCraft commands/crates to build the full **supported vs. unsupported gap list**.
-2. **Phase 1 — Toolchain & Core Backend (`solidshape-server`)**
-   - Install Rust + Visual Studio C++ Build Tools on this PC (with user go-ahead).
-   - Build thin adapter wrapping SolidCraft's pinned `engine`/`doc`/`kernel` with HTTP/WS endpoints, file management, and mesh + topology ID streaming.
-3. **Phase 2 — Part Studio Core MVP (Web UI + PWA)**
-   - Shell chrome, dark mode token system, Three.js viewport + view cube + local face/edge/vertex picking.
-   - Core features: Sketch, Extrude, Revolve, Fillet, Chamfer, Shell, Boolean, Mirror, Pattern, Plane, Measure, Export.
-   - Unsupported audited controls hidden or grayed out with tooltips per the gap list.
-   - Configure PWA manifest + `tailscale serve` runbook.
-4. **Phase 3 — Post-V1**
-   - Settings UI with themes, own colors, mouse schemes and shortcuts (done).
-   - Case-by-case decisions on unsupported Onshape features from the audit gap list.
-   - Optional Tauri desktop wrapper & WASM sketch solver acceleration.
+Every tool is a `FeatureDef` in `web/src/features`: its fields, and a `build` that turns what was typed and picked into engine commands. One dialog, preview and edit path (`useFeature.ts`, `FeatureDialog.tsx`) serves them all. Fill pattern and Advanced thread (`lab.ts`) are such definitions too; they only show when they are turned on in the settings.
 
 ## Autosave and version history
 
@@ -160,7 +114,7 @@ What is left for heavy parts is the engine's own time: cutting through a plate w
 
 The top bar shows the computer that runs the CAD engine (host) and the one with the browser (client), from `/api/devices`. The host's popup holds what is the same for every device, for now only automatic saving.
 
-The client button (or Ctrl+,) opens the settings window (`web/src/components/Settings.tsx`): General, Appearance, 3D view, Mouse and touchpad, Toolbars, Keyboard shortcuts, Experimental features (Fill Pattern and Advanced Threads are placeholders; check `experimental` along with the feature). Every change holds at once.
+The client button (or Ctrl+,) opens the settings window (`web/src/components/Settings.tsx`): General, Appearance, 3D view, Mouse and touchpad, Toolbars, Keyboard shortcuts, Experimental features (`isOffered` in `keys.ts` says which tools show). Every change holds at once.
 
 - **Kept in the browser:** everything but the shortcuts, in `localStorage` under `solidshape.settings`. `web/src/settings.ts` has the list, the defaults and a check for each value, used for stored settings and imported files alike.
 - **Kept on the host:** the keyboard shortcuts (`/api/prefs`), so they are the same on every device.

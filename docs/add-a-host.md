@@ -13,37 +13,11 @@ On the main host:
 
 On the new computer, install [Tailscale](https://tailscale.com/download) and sign in to the same Tailscale account.
 
-## Mac
+## Install
 
-1. Install [Node.js](https://nodejs.org) (the LTS version, macOS Installer).
-2. Open **Terminal** and run:
+Use the line for your system from the [README](../README.md#install). It installs SolidShape, starts it in the background and sets it to start when you sign in.
 
-   ```sh
-   git clone https://github.com/1stMidnight1/solidshape.git ~/solidshape
-   cd ~/solidshape
-   node setup.mjs
-   ```
-
-   If macOS offers to install the command line developer tools, accept, wait until that's done, and run the first line again. Setup downloads the SolidCraft engine (about 180 MB) and builds the app.
-3. Start it:
-
-   ```sh
-   npm --prefix server start
-   ```
-
-4. Open `http://localhost:4040`, select **Connect to an existing host**, enter the address of the main host, and sign in with your account.
-5. In **Host settings… → General**, turn on **Start automatically**. It takes effect the next time you sign in to the Mac; after that you no longer need the Terminal.
-
-## Windows
-
-The same steps in PowerShell, with [Git](https://git-scm.com/download/win) and [Node.js](https://nodejs.org) installed:
-
-```powershell
-git clone https://github.com/1stMidnight1/solidshape.git $HOME\solidshape
-cd $HOME\solidshape
-node setup.mjs
-npm --prefix server start
-```
+Then open `http://localhost:4040`, select **Connect to an existing host**, enter the address of the main host, and sign in with your account.
 
 ## Using it
 
@@ -59,12 +33,4 @@ Friends don't need your Tailscale account. In the Tailscale admin console, open 
 
 ## Update
 
-Update all hosts together. On each one:
-
-```sh
-cd ~/solidshape
-git pull
-node setup.mjs
-```
-
-Then **Host settings… → General → Restart**.
+Update all hosts together: run the install line again on each one.

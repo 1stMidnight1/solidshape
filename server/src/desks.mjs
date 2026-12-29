@@ -69,6 +69,8 @@ export class Desk {
     this.faceCount = new Map();
     /** Parts the engine did not hand over directly. */
     this.tooLarge = new Set();
+    /** Key of such a part -> its triangles, from the first look at it until it is read in full. */
+    this.largeMeshes = new Map();
     /** Plane -> { key, frame }; the key names every feature up to the plane, so later ones do not matter. */
     this.planeFrames = new Map();
     /** Feature -> steps the engine needs for it that the feature list leaves out, as of the last look at the model. */

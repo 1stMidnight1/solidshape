@@ -127,6 +127,8 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M2.5 3h15v14h-15Z" strokeOpacity="0.45" /><circle cx="6.5" cy="6.6" r="1.4" /><g stroke="var(--ss-accent)"><circle cx="11" cy="6.6" r="1.4" /><circle cx="8.8" cy="10.4" r="1.4" /><circle cx="13.3" cy="10.4" r="1.4" /><circle cx="6.5" cy="14" r="1.4" /><circle cx="11" cy="14" r="1.4" /></g></svg>;
     case 'threadPlus':
       return <svg {...s}><rect x="3" y="3" width="8" height="14" rx="1" /><path d="m3 6 8 2m-8 2 8 2m-8 2 8 2M15.5 4v5M13 6.5h5" stroke="var(--ss-accent)" /></svg>;
+    case 'belt':
+      return <svg {...s}><circle cx="5.5" cy="12" r="1.7" /><circle cx="14" cy="8.500" r="2.6" /><path d="M4 8.800 12.200 3.700a5 5 0 1 1 1.600 9.800L6.100 15.700A3.700 3.700 0 0 1 4 8.800Z" stroke="var(--ss-accent)" /></svg>;
     case 'patternCircular':
       return <svg {...s}><circle cx="10" cy="4" r="1.8" /><circle cx="15.2" cy="13" r="1.8" stroke="var(--ss-accent)" /><circle cx="4.8" cy="13" r="1.8" stroke="var(--ss-accent)" /><circle cx="10" cy="10.5" r="5.5" strokeDasharray="2 2" strokeOpacity="0.45" /></svg>;
     case 'mirror':

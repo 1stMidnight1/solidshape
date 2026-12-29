@@ -182,6 +182,8 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
             onFocus={() => f.update((q) => ({ ...q, focus: x.key }))}
             onRemove={(i) => f.removePick(x.key, i)}
             inside={x.list}
+            turns={x.turns}
+            onTurn={(i) => f.update((q) => ({ ...q, sels: { ...q.sels, [x.key]: q.sels[x.key].map((k, n) => (n === i ? { ...k, flip: !k.flip } : k)) } }))}
             onMove={(from, to) =>
               f.update((q) => {
                 const next = [...(q.sels[x.key] || [])];
@@ -241,6 +243,13 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
             }}
           />
         </label>
+      );
+    case 'info':
+      return (
+        <div className="ss-dlg-row info" title={x.tip}>
+          <span className="lbl">{x.label}</span>
+          <output>{x.text}</output>
+        </div>
       );
     case 'file':
       return <FileRow f={f} x={x} />;
@@ -325,6 +334,8 @@ export const SelectBox: React.FC<{
   onRemove?: (index: number) => void;
   inside?: string;
   onMove?: (from: number, to: number) => void;
+  turns?: string;
+  onTurn?: (index: number) => void;
 }> = ({ inside, ...p }) => (inside && p.items.length ? <ListBox {...p} inside={inside} /> : <PlainBox {...p} />);
 
 type BoxProps = Omit<React.ComponentProps<typeof SelectBox>, 'inside'>;
@@ -345,7 +356,7 @@ const RemoveButton: React.FC<{ onClick: () => void }> = ({ onClick }) => (
 );
 
 /** Rows that open to show what they hold, and can be put in another order. */
-const ListBox: React.FC<BoxProps & { inside: string }> = ({ label, items, active, onFocus, onRemove, onMove, inside }) => {
+const ListBox: React.FC<BoxProps & { inside: string }> = ({ label, items, active, onFocus, onRemove, onMove, turns, onTurn, inside }) => {
   const [open, setOpen] = useState<string | null>(null);
   const [ordering, setOrdering] = useState(false);
   const from = useRef<number | null>(null);
@@ -385,6 +396,11 @@ const ListBox: React.FC<BoxProps & { inside: string }> = ({ label, items, active
                 <span className={`chev ${open === id ? 'open' : ''}`} />
               </button>
               <span title={s.label}>{s.label}</span>
+              {turns && !ordering ? (
+                <button type="button" tabIndex={-1} className={`turn ${s.flip ? 'on' : ''}`} title={turns} onClick={() => onTurn?.(i)}>
+                  <Icon name="flipArrow" size={16} />
+                </button>
+              ) : null}
               {ordering ? <i className="grip" /> : onRemove ? <RemoveButton onClick={() => onRemove(i)} /> : null}
             </div>
             {open === id ? (

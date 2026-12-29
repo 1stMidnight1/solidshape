@@ -72,6 +72,8 @@ export const autoLayout: FeatureDef = {
     if (!(t > 0)) return 'Material thickness must be more than 0.';
     if (gap < 0 || edge < 0) return 'Spacing and edge margin cannot be negative.';
     if (!(width > 2 * edge && length > 2 * edge)) return 'The sheet must be larger than its edge margins.';
+    // Which edges are curved, and which parts are copies, is known a moment later.
+    if (c.bodies.some((b) => b.rough)) return null;
     const picks = s.parts ?? [];
     const items: Array<{ body: string; flat: Flat; segs: Flat['segs']; count: number }> = [];
     for (const { body: b, times } of picks.length ? picks.map((p) => ({ body: bodyOf(c, p.body), times: p.count ?? '1' })) : stock(c).map((body) => ({ body, times: v.quantity }))) {

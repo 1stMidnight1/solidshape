@@ -6,9 +6,10 @@ import { startServer } from './run.mjs';
 const s = await startServer();
 after(() => s.stop());
 
-/** The parts with their real shapes. */
+/** The parts, once their real faces and edges are there. */
 const parts = async () => {
-  const st = await s.state();
+  let st = await s.state();
+  while (st.bodies.some((b) => b.rough)) st = await new Promise((r) => setTimeout(r, 50)).then(s.state);
   return st.bodies.map((b) => ({ ...(typeof b.shape === 'number' ? st.shapes[b.shape] : b.shape), name: b.name, volume: b.volumeMm3 }));
 };
 const boxOf = (b) => [0, 1, 2].map((k) => {

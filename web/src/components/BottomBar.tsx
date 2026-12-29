@@ -46,17 +46,13 @@ const BottomBarView: React.FC<BottomBarProps> = ({
 
   const openPlus = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const off = (label: string, icon: string, tooltip: string): MenuEntry => ({ label, icon, disabled: true, tooltip });
     onOpenMenu(r.left, r.top - 268, [
-      off('Applications', 'customFeature', 'Cloud applications do not exist here'),
       { label: 'Material library…', icon: 'appearance', tooltip: 'Your own materials, for every document', onClick: onMaterials },
-      off('Create Feature Studio', 'script', 'FeatureScript does not run in SolidCraft'),
       { separator: true, label: '' },
       { label: 'Create Part Studio', icon: 'cube', onClick: () => onAddTab('part-studio') },
       { label: 'Create Assembly', icon: 'assembly', onClick: () => onAddTab('assembly') },
       { label: 'Create Variable Studio', icon: 'variable', onClick: () => onAddTab('variable-studio') },
       { label: 'Create Drawing…', icon: 'drawing', onClick: () => onDraw(null) },
-      off('Create folder', 'folder', 'Not available'),
       { separator: true, label: '' },
       { label: 'Import…', icon: 'export', tooltip: 'STEP, STL, 3MF or OBJ, into a new Part Studio', onClick: onImport },
     ]);
@@ -89,7 +85,7 @@ const BottomBarView: React.FC<BottomBarProps> = ({
                 },
               },
               { label: 'Properties…', onClick: () => onTabProperties(tab.id) },
-              { label: 'Export…', disabled: tab.type === 'variable-studio', onClick: () => onExportTab(tab.id) },
+              ...(tab.type === 'variable-studio' ? [] : [{ label: 'Export…', onClick: () => onExportTab(tab.id) }]),
               ...(drawable ? [{ label: `Create drawing of ${tab.name}…`, onClick: () => onDraw(tab.key) }] : []),
               { label: 'Duplicate', onClick: () => onDuplicateTab(tab.id) },
               {

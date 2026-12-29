@@ -134,5 +134,4 @@ Looks:
 - A long selection name with an error is not cut short with an icon.
 - The dimension tool does not highlight the row of the feature that owns the picked edge.
 
-Options inside a dialog that SolidCraft has no equivalent for are greyed out, with the reason in their
-tooltip.
+Options that SolidCraft has no equivalent for do not show; [left-out.md](left-out.md) lists them.

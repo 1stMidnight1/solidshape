@@ -873,7 +873,7 @@ const SizeBoxes: React.FC<{ sketch: SketchTools; basis: Basis; rig: CameraRig }>
   const box = sketch.box;
   if (!box || box.mode === 'pending') return null;
   const s = rig.project(basis.to3(box.at));
-  return <DimPopup plain={box.mode === 'rho'} key={box.mode + (box.mode === 'edit' ? box.id : '')} x={s.x} y={s.y} value={box.value} sketch={sketch} />;
+  return <DimPopup key={box.mode + (box.mode === 'edit' ? box.id : '')} x={s.x} y={s.y} value={box.value} sketch={sketch} />;
 };
 
 const SizeInput: React.FC<{
@@ -937,7 +937,7 @@ const TallyInput: React.FC<{ x: number; y: number; value: string; onEnd: (text?:
   );
 };
 
-const DimPopup: React.FC<{ x: number; y: number; value: string; sketch: SketchTools; plain?: boolean }> = ({ x, y, value, sketch, plain }) => {
+const DimPopup: React.FC<{ x: number; y: number; value: string; sketch: SketchTools }> = ({ x, y, value, sketch }) => {
   const [text, setText] = useState(value);
   const ref = useRef<HTMLInputElement>(null);
   const [moved, setMoved] = useState({ x: 0, y: 0 });
@@ -960,11 +960,6 @@ const DimPopup: React.FC<{ x: number; y: number; value: string; sketch: SketchTo
         <i />
         <i />
       </span>
-      {plain ? null : (
-        <span className="more" title="Expression options are planned">
-          <Icon name="chevronRight" size={15} />
-        </span>
-      )}
       <input
         ref={ref}
         autoFocus
@@ -976,11 +971,6 @@ const DimPopup: React.FC<{ x: number; y: number; value: string; sketch: SketchTo
           if (e.key === 'Escape') sketch.closeBox();
         }}
       />
-      {plain ? null : (
-        <span className="tol" title="Tolerances are planned">
-          <Icon name="tolerance" size={17} />
-        </span>
-      )}
       <button type="button" className="ok" title="Accept" onClick={() => sketch.acceptBox(text)}>
         <Icon name="check" size={15} />
       </button>

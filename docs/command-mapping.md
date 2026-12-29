@@ -1,7 +1,7 @@
 # Onshape tools and the SolidCraft commands behind them
 
 Every tool of Onshape's Part Studio, what SolidShape runs for it, and what SolidCraft 0.76.0 cannot do.
-Greyed-out entries stay visible in the menus and say why in their tooltip; [greyed-out-options.md](greyed-out-options.md) lists them all.
+What is missing does not show in the app; [left-out.md](left-out.md) lists it.
 
 ## Part tools
 

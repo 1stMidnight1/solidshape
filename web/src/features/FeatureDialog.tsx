@@ -161,7 +161,7 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
       return (
         <div className={`ss-dlg-tabs ${x.tight ? 'tight' : ''}`} role="tablist">
           {x.options.map((o) => (
-            <button key={o.id} type="button" role="tab" className={v[x.key] === o.id ? 'on' : ''} disabled={Boolean(o.off)} title={o.off} onClick={() => f.setValue(x.key, o.id)}>
+            <button key={o.id} type="button" role="tab" className={v[x.key] === o.id ? 'on' : ''} onClick={() => f.setValue(x.key, o.id)}>
               {o.label}
             </button>
           ))}
@@ -169,15 +169,6 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
       );
     case 'box': {
       const s = f.session!;
-      if (x.off) {
-        return (
-          <div className="ss-dlg-row box" title={x.off}>
-            <div className="ss-selbox off">
-              <div className="cap">{x.label}</div>
-            </div>
-          </div>
-        );
-      }
       const items = s.sels[x.key] || [];
       const empty = f.missing.includes(x.key);
       const active = s.focus === x.key;
@@ -218,15 +209,9 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
       );
     case 'num':
       return (
-        <div className={`ss-dlg-row num ${x.plusMinus ? 'pair' : ''} ${x.icon ? 'pic' : ''} ${x.off ? 'off' : ''}`} title={x.off ?? (x.icon ? x.label : undefined)}>
-          {x.plusMinus ? <span className="chev dim" /> : null}
+        <div className={`ss-dlg-row num ${x.icon ? 'pic' : ''}`} title={x.icon ? x.label : undefined}>
           {x.icon ? <Picture name={x.icon} /> : <span className="lbl">{x.label}</span>}
-          <NumberField value={String(v[x.key] ?? x.preset ?? '')} unit={(x.unit ?? 'mm') === 'mm' ? f.unit : x.unit!} off={Boolean(x.off)} onCommit={(t) => f.setValue(x.key, t)} onAccept={() => void f.accept()} />
-          {x.plusMinus ? (
-            <span className="ss-dlg-side off" title="Tolerances are planned">
-              <Icon name="tolerance" size={17} />
-            </span>
-          ) : null}
+          <NumberField value={String(v[x.key] ?? x.preset ?? '')} unit={(x.unit ?? 'mm') === 'mm' ? f.unit : x.unit!} onCommit={(t) => f.setValue(x.key, t)} onAccept={() => void f.accept()} />
           {x.flip ? <FlipButton on={Boolean(v[x.flip])} turn={x.turn} onClick={() => f.setValue(x.flip!, !v[x.flip!])} /> : null}
         </div>
       );
@@ -243,14 +228,13 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
       );
     case 'text':
       return (
-        <label className={`ss-dlg-row num text ${x.off ? 'off' : ''}`} title={x.off}>
+        <label className="ss-dlg-row num text">
           <span className="lbl">{x.label}</span>
           <input
             type="text"
             className="ss-num"
             placeholder={x.hint}
             defaultValue={String(v[x.key] ?? '')}
-            disabled={Boolean(x.off)}
             onChange={(e) => f.setValue(x.key, e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') e.currentTarget.blur();
@@ -263,12 +247,12 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
     case 'group':
       return <Group f={f} x={x} />;
     case 'check': {
-      const on = Boolean(v[x.key]) && !x.off;
+      const on = Boolean(v[x.key]);
       return (
         <>
-          <label className={`ss-dlg-row check ${x.off ? 'off' : ''} ${x.expand ? 'expand' : ''}`} title={x.off}>
+          <label className={`ss-dlg-row check ${x.expand ? 'expand' : ''}`}>
             {x.expand ? <span className={`chev ${on ? (x.kids ? 'open' : '') : 'dim'}`} /> : null}
-            <input type="checkbox" checked={on} disabled={Boolean(x.off)} onChange={(e) => f.setValue(x.key, e.target.checked)} />
+            <input type="checkbox" checked={on} onChange={(e) => f.setValue(x.key, e.target.checked)} />
             <span>{x.label}</span>
           </label>
           {on && x.kids?.length ? (
@@ -431,7 +415,7 @@ const PlainBox: React.FC<BoxProps> = ({ label, items, active, state = '', onFocu
   </div>
 );
 
-export const Dropdown: React.FC<{ value: string; options: Array<{ id: string; label: string; off?: string }>; onChange: (id: string) => void }> = ({ value, options, onChange }) => {
+export const Dropdown: React.FC<{ value: string; options: Array<{ id: string; label: string }>; onChange: (id: string) => void }> = ({ value, options, onChange }) => {
   // The list hangs outside the scrolling part of the dialog, so it is placed relative to the dialog itself.
   const [open, setOpen] = useState<React.CSSProperties | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -474,8 +458,6 @@ export const Dropdown: React.FC<{ value: string; options: Array<{ id: string; la
               role="option"
               aria-selected={o.id === value}
               className={o.id === value ? 'on' : ''}
-              disabled={Boolean(o.off)}
-              title={o.off}
               onClick={() => {
                 setOpen(null);
                 onChange(o.id);
@@ -491,7 +473,7 @@ export const Dropdown: React.FC<{ value: string; options: Array<{ id: string; la
 };
 
 /** Selects everything on focus. Enter applies the number; Enter again accepts the dialog. */
-export const NumberField: React.FC<{ value: string; unit: string; off?: boolean; onCommit: (text: string) => void; onAccept: () => void }> = ({ value, unit, off, onCommit, onAccept }) => {
+export const NumberField: React.FC<{ value: string; unit: string; onCommit: (text: string) => void; onAccept: () => void }> = ({ value, unit, onCommit, onAccept }) => {
   const [draft, setDraft] = useState<string | null>(null);
   const [bad, setBad] = useState(false);
   useEffect(() => {
@@ -515,7 +497,6 @@ export const NumberField: React.FC<{ value: string; unit: string; off?: boolean;
       type="text"
       className={`ss-num ${bad ? 'bad' : ''}`}
       value={draft ?? value}
-      disabled={off}
       spellCheck={false}
       onFocus={(e) => e.target.select()}
       onChange={(e) => {

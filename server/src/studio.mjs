@@ -10,10 +10,10 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { WebSocketServer } from 'ws';
-import { ENGINE, PARAMETERS, WHOLE, findSolidCraftCli } from './solidcraft-bridge.mjs';
+import { ENGINE, PARAMETERS, SOLVER, WHOLE, findSolidCraftCli } from './solidcraft-bridge.mjs';
 import { readImages, readWires } from './images.mjs';
-import { STUDIOS_KEY as STUDIOS_METADATA_KEY, gist, readOwn, readZip, writeWhole, writeWithDrawings, writeWithOwn } from './scfile.mjs';
-import { Shape, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, renumber, rememberFile, shapesBy } from './cache.mjs';
+import { STUDIOS_KEY as STUDIOS_METADATA_KEY, gist, readOwn, readZip, solvedBy, writeWhole, writeWithDrawings, writeWithOwn } from './scfile.mjs';
+import { Shape, encode, findRough, findShape, forgetBrowser, keepRough, keepShape, marksOf, nextId, recallFile, renumber, rememberFile, shapesBy } from './cache.mjs';
 import { classifyBodyGeometry, guessGeometry, readStl, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
 import { Desk, apart, at, desk, desks, later, thisDesk, withDocument, hasDocument, inside } from './desks.mjs';
@@ -289,9 +289,10 @@ function noteRev(tab, design) {
   tab.revAt = design.revision;
 }
 
-/** Writes the tab at this desk as it is now, for whoever needs it as a file. */
-async function saveActiveTabSnapshot() {
+/** Writes the tab at this desk as it is now, for whoever needs it as a file. With `older` as it was written ahead. Gives the revision that is in the file. */
+async function saveActiveTabSnapshot(older = false, whole = true) {
   const tab = activeTab();
+  const { bare } = tab;
   const snap = tabSnapshotPath(tab.id);
   const design = await desk.bridge.inspect();
   tab.unsaved ||= isChanged(tab, design);
@@ -303,19 +304,43 @@ async function saveActiveTabSnapshot() {
     const marks = marksOf(desk.bridge, design);
     await writeWithOwn(from, snap, own);
     rememberFile(snap, marks);
-  } else await writeStudio(snap, own);
+    tab.filePath = snap;
+    tab.mark = null;
+    return design.revision;
+  }
+  const revision = await writeStudio(snap, own, older, whole);
+  // The document's file does not have the shapes yet.
+  if (bare && !tab.bare) tab.unsaved = true;
   tab.filePath = snap;
   tab.mark = null;
-  return design.revision;
+  return revision;
 }
 
-/** Writes the open studio with the data that belongs to it. */
-async function writeStudio(target, own) {
-  // The list of studios goes into the design itself too, where other programs leave it alone.
-  await syncPreviewFile(undefined, own.studios?.length > 1 ? { id: own.id, list: own.studios.map(({ rev, ...is }) => is) } : null);
+/** The list of tabs that goes into the design itself, where other programs leave it alone. */
+const listOfTabs = (id, studios) => (studios?.length > 1 ? { id, list: studios.map(({ rev, ...is }) => is) } : null);
+
+const SLOW = Number(process.env.SOLIDSHAPE_SLOW ?? 700);
+/** Writing a large design with its solved shapes takes seconds, and the preview engine can do nothing else meanwhile. Until things are quiet its file goes without them. */
+const isSlow = (d) => d.saveTook > SLOW && !isDrawing(d.tab);
+
+/** Writes the open studio with the data that belongs to it, a slow one only with `whole` with its shapes. Gives the revision that is in the file. */
+async function writeStudio(target, own, older = false, whole = true) {
+  const list = listOfTabs(own.id, own.studios);
+  const usable = (a) => a && a.list === JSON.stringify(list) && !(whole && a.bare);
+  if (!whole && isSlow(thisDesk()) && !usable(written(thisDesk(), older))) await writeAhead(list, { bare: true, inside: true }).catch(() => {});
+  const ahead = written(thisDesk(), older);
+  activeTab().bare = usable(ahead) ? ahead.bare : false;
+  if (usable(ahead)) {
+    await writeWithOwn(desk.aheadFile, target, own);
+    rememberFile(target, ahead.marks);
+    return ahead.revision;
+  }
+  const { revision } = await desk.bridge.inspect();
+  await syncPreviewFile(undefined, list);
   await writeWithOwn(desk.syncFile, target, own);
   const marks = recallFile(desk.syncFile);
   if (marks) rememberFile(target, marks);
+  return revision;
 }
 
 /** What is hidden, coloured and named is in the saved file too, so changing it leaves the file behind. */
@@ -345,18 +370,19 @@ async function loadTab(tab) {
   tab.savedRevision = tab.revAt = tab.warmAt = design?.revision ?? null;
   tab.loaded = { file: tab.filePath, revision: design?.revision };
   tab.known = known(design);
+  if (tab.warm) restLater();
 }
 
 /**
  * Writes every part studio: the open one into the file itself, the others next to it. The file
  * lists them in order, so opening it brings the whole document back.
  */
-async function saveDocument(target) {
+async function saveDocument(target, older = false, whole = false) {
   noteRev(activeTab(), await desk.bridge.inspect());
   for (const d of working()) {
     if (d === thisDesk() || !(d.tab.unsaved || d.bridge.revision !== d.tab.savedRevision)) continue;
     await at(d, async () => {
-      d.tab.savedRevision = await saveActiveTabSnapshot();
+      d.tab.savedRevision = await saveActiveTabSnapshot(older, whole);
       d.tab.unsaved = true;
     });
   }
@@ -364,7 +390,7 @@ async function saveDocument(target) {
   // What is changed from here on is not in the file.
   for (const t of unsaved) t.unsaved = false;
   try {
-    await writeDocument(target);
+    await writeDocument(target, older, whole);
   } catch (e) {
     for (const t of unsaved) t.unsaved = true;
     throw e;
@@ -372,29 +398,32 @@ async function saveDocument(target) {
   metaState.fileTime = stampOf(target);
   metaState.outside = null;
   lead().keptAll = false;
+  if (metaState.tabs.some((t) => t.bare)) restLater();
 }
-async function writeDocument(target) {
-  const folder = studiosFolder(target);
+/** The tabs as the file lists them, with the names of the files next to it. `copy` is where such a tab is now. */
+function tabsFor(older = false) {
   const taken = new Set();
-  const studios = metaState.tabs.map((t) => {
-    const is = factsOf(t);
+  return metaState.tabs.map((t) => {
+    const d = deskWith(t);
+    const is = (d && written(d, older)?.facts) ?? factsOf(t);
     if (t === activeTab()) return { ...is, file: null };
     const base = t.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'Part Studio';
     let file = `${base}.sc`;
     for (let i = 2; taken.has(file.toLowerCase()); i++) file = `${base} (${i}).sc`;
     taken.add(file.toLowerCase());
-    return { ...is, file, copy: t.filePath };
-  });
-  if (taken.size) fs.mkdirSync(folder, { recursive: true });
-  for (const s of studios) {
-    if (!s.file) continue;
     // A studio that was never drawn in has no snapshot: it comes back empty.
-    if (s.copy && fs.existsSync(s.copy)) fs.copyFileSync(s.copy, path.join(folder, s.file));
-    else s.file = '';
-    delete s.copy;
-  }
-  const { revision } = await desk.bridge.inspect();
-  await writeStudio(target, { id: metaState.docId, ui: packTabMeta(tm()), studios });
+    const copy = t.filePath && fs.existsSync(t.filePath) ? t.filePath : null;
+    return { ...is, file: copy || (d && isChanged(t, { revision: d.bridge.revision })) ? file : '', copy };
+  });
+}
+async function writeDocument(target, older = false, whole = false) {
+  const folder = studiosFolder(target);
+  const files = tabsFor(older);
+  const taken = new Set(files.filter((s) => s.file).map((s) => s.file.toLowerCase()));
+  if (taken.size) fs.mkdirSync(folder, { recursive: true });
+  for (const { file, copy } of files) if (file) fs.copyFileSync(copy, path.join(folder, file));
+  const studios = files.map(({ copy, ...s }) => s);
+  const revision = await writeStudio(target, { id: metaState.docId, ui: packTabMeta(tm()), studios }, older, whole);
   activeTab().savedRevision = revision;
   // Tabs that were renamed or deleted leave no files behind.
   for (const f of metaState.files) if (!taken.has(f.toLowerCase())) fs.rmSync(path.join(folder, f), { force: true });
@@ -412,16 +441,23 @@ function renameDocument(name) {
 const WARM_DIR = path.join(DATA_DIR, 'warm');
 async function openWarm(tab, file) {
   tab.warm = null;
+  const t0 = performance.now();
+  const open = async (from) => {
+    const res = await desk.bridge.execute('doc.open', { path: from });
+    // Writing the shapes takes about as long as reading them.
+    desk.saveTook = 0.7 * (performance.now() - t0);
+    return res;
+  };
   // Written by this process, or known to it.
-  if (recallFile(file)) return desk.bridge.execute('doc.open', { path: file });
-  const warm = path.join(WARM_DIR, `${ENGINE}-${crypto.createHash('sha1').update(await fs.promises.readFile(file)).digest('hex')}.sc`);
+  if (recallFile(file)) return open(file);
+  const data = await fs.promises.readFile(file);
+  const warm = path.join(WARM_DIR, `${ENGINE}-${crypto.createHash('sha1').update(data).digest('hex')}.sc`);
   if (fs.existsSync(warm)) {
     fs.utimesSync(warm, new Date(), new Date());
-    return desk.bridge.execute('doc.open', { path: warm });
+    return open(warm);
   }
-  const t0 = performance.now();
-  const res = await desk.bridge.execute('doc.open', { path: file });
-  if (performance.now() - t0 > 1500) tab.warm = warm;
+  const res = await open(file);
+  if (performance.now() - t0 > 1500 && solvedBy(data) !== SOLVER) tab.warm = warm;
   return res;
 }
 
@@ -483,6 +519,7 @@ async function openDocument(filePath) {
   activeTab().known = known(design);
   activeTab().warm = about.warm;
   activeTab().warmAt = design?.revision;
+  if (about.warm) restLater();
 }
 
 /* ---------------------------------------------------------------- autosave and history */
@@ -603,17 +640,17 @@ async function noteState() {
   const [by, last] = [[...desk.doers.values()], [...desk.doers.keys()].at(-1)];
   if (what) desk.doers.clear();
   const copy = path.join(TAB_CACHE_DIR, `_keep-${++keepSeq}.sc`);
+  // The history goes without the solved shapes, which take the engine by far the longest.
+  const job = { path: copy, overwrite: true, cache: false, preview: false };
   // The preview engine writes it, so nobody waits.
-  const { done } = isDrawing() ? { done: desk.bridge.execute('file.save_as', { path: copy, overwrite: true }) } : await desk.twin.start(() => desk.copy.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
+  const { done } = isDrawing() ? { done: desk.bridge.execute('file.save_as', job) } : await desk.twin.start(() => desk.copy.execute('file.save_as', job), { aside: true });
   // If that fails, the first engine does, unless it has gone on already. It cannot be waited for: whoever has it may wait for the history.
   const written = done.catch((e) => {
     if (d.bridge.revision !== design.revision || d.bridge.writing) throw e;
-    return d.bridge.execute('file.save_as', { path: copy, overwrite: true });
+    return d.bridge.execute('file.save_as', job);
   });
   written.catch(() => {});
   const own = { ui: JSON.parse(JSON.stringify(packTabMeta(tab.meta))) };
-  const warm = tab.warmAt === design?.revision ? tab.warm : null;
-  tab.warm = null;
   const facts = factsOf(tab);
   const undo = { load: tab.load, depth: depthOf(design), ...(tab.to != null ? { to: tab.to } : {}) };
   // Changes from here on are for the next time.
@@ -652,7 +689,6 @@ async function noteState() {
       undo: gone ? undefined : undo,
       studios,
     };
-    if (warm) await fs.promises.mkdir(WARM_DIR, { recursive: true }).then(() => fs.promises.rename(copy, warm)).catch((e) => console.warn('[Warm]', e.message));
     await fs.promises.rm(copy, { force: true });
     await history.write(now, what, by);
     d.keptAll = all && !d.keepTimer;
@@ -672,11 +708,17 @@ function touch() {
   clearTimeout(d.keepTimer);
   d.keepSince ??= Date.now();
   d.keepTimer = later(() => apart(d, () => void keepNow().catch((e) => console.warn('[History]', e.message))), Math.max(0, Math.min(1000, d.keepSince + 10000 - Date.now())));
+  touchFile();
+}
+/** The file is written when things have been quiet for longer. */
+function touchFile() {
   clearTimeout(fileTimer);
   if (!metaState.currentFilePath) return;
+  const slow = Math.max(0, ...desks.filter((d) => !isSlow(d)).map((d) => d.saveTook));
+  const quiet = Math.max(6000, Math.min(60000, 10 * slow));
   // While several people work there may never be a quiet moment.
   fileSince ??= Date.now();
-  const wait = [...seats.values()].filter((s) => s.sockets.size).length > 1 ? Math.max(0, Math.min(6000, fileSince + 60000 - Date.now())) : 6000;
+  const wait = [...seats.values()].filter((s) => s.sockets.size).length > 1 ? Math.max(0, Math.min(quiet, fileSince + Math.max(60000, 20 * slow) - Date.now())) : quiet;
   fileTimer = later(() => void saveFileNow().catch((e) => tell({ type: 'notice', text: `The document could not be saved to its file: ${e.message}` })), wait);
 }
 /** Notes the state of the tab at this desk. */
@@ -685,10 +727,11 @@ async function keepNow() {
   await (write ? history.then(write) : history.queue);
   void bringOthers();
 }
-/** Everything is in the file and in the history afterwards. It needs the document. */
-async function settle() {
+/** Everything is in the file and in the history afterwards, with `whole` the solved shapes too. It needs the document. */
+async function settle(whole = false) {
   clearTimeout(fileTimer);
-  await at(lead(), autoSave).catch((e) => console.warn('[Autosave]', e.message));
+  if (whole) for (const t of metaState.tabs) t.unsaved ||= Boolean(t.bare);
+  await at(lead(), () => autoSave(false, whole)).catch((e) => console.warn('[Autosave]', e.message));
   for (const d of working()) {
     const write = await at(d, noteState);
     if (write) await history.then(write).catch(() => {});
@@ -699,18 +742,61 @@ async function settle() {
 let fileTimer = null;
 let fileSince = null;
 /** Brings the document's own file up to date. It needs the document and the desk that leads. */
-async function autoSave() {
+async function autoSave(older = false, whole = false) {
   const file = metaState.currentFilePath;
   if (!file || desk.old || metaState.outside || desk.sketch != null || !isDirty()) return false;
   if (await lookOutside()) return false;
-  await saveDocument(file);
+  await saveDocument(file, older, whole);
   return true;
 }
-async function saveFileNow() {
-  fileSince = null;
-  // Nobody has to wait for a tab because another one is being built.
-  await Promise.all(desks.map((d) => d.bridge.queue));
-  if (await withDocument(() => at(lead(), autoSave))) await apart(lead(), keepNow);
+let saving = false;
+async function saveFileNow(whole = false) {
+  // Again when that is done.
+  if (saving) return touchFile();
+  saving = true;
+  try {
+    if (whole) for (const t of metaState.tabs) t.unsaved ||= Boolean(t.bare);
+    fileSince = null;
+    // Nobody has to wait for a tab because another one is being built.
+    await Promise.all(desks.map((d) => d.bridge.queue));
+    const main = lead();
+    if (metaState.currentFilePath && !main.old && !metaState.outside && main.sketch == null && isDirty()) {
+      // What takes long is done before anyone has to wait. Changes made meanwhile are for the next time.
+      for (const d of working()) {
+        if (isDrawing(d.tab) || (d !== main && !d.tab.unsaved && d.bridge.revision === d.tab.savedRevision)) continue;
+        await apart(d, () => writeAhead(d === main ? listOfTabs(metaState.docId, tabsFor(true)) : null, { bare: !whole && isSlow(d) })).catch((e) => console.warn('[Autosave]', e.message));
+      }
+    }
+    if (await withDocument(() => at(lead(), () => autoSave(true, whole)))) await apart(lead(), keepNow);
+  } finally {
+    saving = false;
+  }
+}
+
+let restTimer = null;
+/** When something was last asked for. */
+let lastAsked = 0;
+/** What takes long and can wait is done when nobody has worked for a minute, or everybody has left. */
+function restLater() {
+  restTimer ??= later(() => {
+    restTimer = null;
+    if ([...seats.values()].some((s) => s.sockets.size) && Date.now() - lastAsked < 60000) return restLater();
+    void solveFiles().catch((e) => console.warn('[Shapes]', e.message));
+  }, 10000);
+  restTimer.unref();
+}
+/** Puts the solved shapes into the files that went without them, so that they open quickly. */
+async function solveFiles() {
+  for (const d of working()) {
+    const { warm, warmAt } = d.tab;
+    d.tab.warm = null;
+    if (!warm || warmAt !== d.bridge.revision || isDrawing(d.tab)) continue;
+    const copy = path.join(TAB_CACHE_DIR, `_warm-${nextId()}.sc`);
+    await d.twin.use(() => d.copy.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
+    await fs.promises.mkdir(WARM_DIR, { recursive: true });
+    await fs.promises.rename(copy, warm);
+  }
+  if (metaState.tabs.some((t) => t.bare)) await saveFileNow(true);
 }
 
 /**
@@ -726,8 +812,7 @@ async function bringOthers() {
       const state = await withDocument(() =>
         at(d, async () => {
           if (d.old || !metaState.tabs.includes(d.tab) || !isStale(d.tab) || !rests()) return null;
-          await saveActiveTabSnapshot();
-          await showTab(d.tab);
+          await renew();
           return collectFullState();
         })
       );
@@ -736,6 +821,12 @@ async function bringOthers() {
       .catch((e) => console.warn('[Links]', e.message))
       .finally(() => (d.bringing = false));
   }
+}
+
+/** Loads the tab at this desk again, with what it takes from others as that is now. */
+async function renew() {
+  await saveActiveTabSnapshot();
+  await showTab(desk.tab);
 }
 
 /** A state of the file that could not be read; it may only be half written. */
@@ -982,13 +1073,25 @@ async function openDesk(warm = false) {
 
 /** Where a tab is open now, if it is. */
 const deskWith = (tab) => desks.find((d) => !d.old && d.tab === tab);
-/** A desk that can be had for another tab: the window's own if nobody else is there, or one that everybody has left. */
-const spareDesk = (seat) => (present(deskOf(seat)).every((s) => s === seat) ? deskOf(seat) : desks.find((d) => !present(d).length));
+/** Whether this computer has memory to spare for tabs that nobody looks at. */
+const hasRoom = () => desks.length < 6 && os.freemem() > Math.max(4e9, os.totalmem() / 5);
+/** Tabs that everybody has left, the one left first in front. They stay in their engines for a while, so that going back to one takes no time. */
+const leftDesks = () => desks.filter((d) => !present(d).length).sort((a, b) => a.leftAt - b.leftAt);
+/** A desk that can be had for another tab, or null for a new one. */
+function spareDesk(seat) {
+  const own = deskOf(seat);
+  const alone = present(own).every((s) => s === seat);
+  // An older state of the document is not gone back to.
+  if (alone && (own.old || !own.tab || !metaState.tabs.includes(own.tab))) return own;
+  const left = leftDesks().filter((d) => d !== own);
+  const empty = left.find((d) => d.old || !metaState.tabs.includes(d.tab));
+  return empty ?? (hasRoom() ? null : left[0] ?? (alone ? own : null));
+}
 
-/** The window leaves the sketch it draws in. If nobody else does, the sketch is closed for those who stay. */
+/** The window leaves the sketch it draws in. If nobody else does, the sketch is closed. */
 async function leaveSketch(seat, d) {
   d.drawers.delete(seat.browser);
-  if (d.sketch == null || d.drawers.size || !present(d).some((s) => s !== seat)) return;
+  if (d.sketch == null || d.drawers.size) return;
   await at(d, () => desk.bridge.execute('sketch.finish', {}));
   await refresh(d);
 }
@@ -1001,6 +1104,7 @@ async function leaveSketch(seat, d) {
 async function goTo(seat, tab, { old = null, first = null } = {}) {
   const from = desks.includes(seat.desk) ? seat.desk : null;
   let d = old ? null : deskWith(tab);
+  for (const other of working()) noteRev(other.tab, { revision: other.bridge.revision });
   if (!d) {
     const made = !(d = spareDesk(seat)) && (d = await openDesk());
     await at(d, async () => {
@@ -1026,24 +1130,51 @@ async function goTo(seat, tab, { old = null, first = null } = {}) {
       throw e;
     });
   }
-  if (from && from !== d) await leaveSketch(seat, from).catch((e) => console.warn('[Sketch]', e.message));
+  // What it takes from other tabs may have changed since everybody left it.
+  else if (!present(d).length && (isStale(tab) || Object.keys(tab.meta.uses).length)) await at(d, renew);
+  if (from && from !== d) {
+    await leaveSketch(seat, from).catch((e) => console.warn('[Sketch]', e.message));
+    from.leftAt = Date.now();
+  }
   seat.desk = d;
   seat.open = null;
+  if (!d.old && !present(lead()).length) await takeLead(d);
   tidy();
   tellPeople();
   return d;
 }
 
+/** The tab at this desk is written into the document's own file from now on, as the one that was opened last. It needs the document. */
+async function takeLead(d) {
+  const { tab, bridge } = lead();
+  if (tab === d.tab) return;
+  leading = d;
+  // What is not in the file yet gets a file next to it when the document is saved. The rest has to get out of there.
+  if (!metaState.tabs.includes(tab) || tab.unsaved || isChanged(tab, { revision: bridge.revision })) return;
+  const file = metaState.currentFilePath;
+  try {
+    if (!file || stampOf(file) !== metaState.fileTime) throw new Error('not the file it was');
+    const snap = tabSnapshotPath(tab.id);
+    await writeWithOwn(file, snap, { ui: packTabMeta(tab.meta) });
+    const marks = recallFile(file);
+    if (marks) rememberFile(snap, marks);
+    tab.filePath = snap;
+  } catch {
+    tab.unsaved = true;
+  }
+}
+
 let tidying = null;
-/** Desks that nobody has been at for a while are cleared. */
+const STAY = 10 * 60e3;
+/** Desks that nobody has been at for a while are cleared, earlier if memory runs short. */
 function tidy() {
   tidying ??= later(() => {
     tidying = null;
-    const idle = desks.filter((d) => !present(d).length);
-    if (desks.length < 2 || !idle.length) return;
+    if (desks.length < 2 || !leftDesks().length) return;
     void withDocument(async () => {
-      for (const d of idle) {
+      for (const d of leftDesks()) {
         if (desks.length < 2 || present(d).length) continue;
+        if (!d.old && metaState.tabs.includes(d.tab) && Date.now() - d.leftAt < STAY && hasRoom()) continue;
         if (!d.old && metaState.tabs.includes(d.tab)) {
           await at(d, async () => {
             const write = await noteState();
@@ -1054,6 +1185,7 @@ function tidy() {
         } else if (d.old) dropSnapshots(d.old.tabs);
         void d.close();
       }
+      tidy();
     }).catch((e) => console.warn('[Desks]', e.message));
   }, 30000);
   tidying.unref();
@@ -1518,14 +1650,20 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
   };
   look();
   if (probe) return { design, open: open.map((b) => b.name) };
+  const quick = async (list) => {
+    const have = new Map(list.map((b) => [b.key, findRough(b.key)]));
+    const missing = list.filter((b) => !have.get(b.key));
+    for (const [i, b] of (missing.length ? await readQuickly(br, missing) : []).entries()) {
+      have.set(missing[i].key, b);
+      keepRough(missing[i].key, b);
+    }
+    return list.map((b) => ({ ...have.get(b.key), name: b.name, ...(soon && { rough: true }) }));
+  };
+  if (read === readQuickly) {
+    for (const b of await quick(open.filter((b) => b.key))) found.set(b.name, b);
+    open = open.filter((b) => !b.key);
+  }
   if (soon && open.length) {
-    const quick = async (list) => {
-      const missing = list.filter((b) => !roughs.has(b.key));
-      const have = new Map(list.map((b) => [b.key, roughs.get(b.key)]));
-      for (const [i, b] of (await readQuickly(br, missing)).entries()) have.set(missing[i].key, { ...b, rough: true });
-      for (const [key, body] of have) keepRough(key, body);
-      return list.map((b) => ({ ...have.get(b.key), name: b.name }));
-    };
     for (const b of await quick(open.filter((b) => b.key && !desk.faceCount.has(b.name)))) desk.faceCount.set(b.name, b.shape.faces.length);
     const slow = open.filter((b) => b.key);
     if (slow.reduce((ms, b) => ms + readingTime(b.name), 0) > 40) {
@@ -1625,35 +1763,45 @@ const readingTime = (name) => 5 + 3.5 * (desk.faceCount.get(name) ?? 0);
  * one while the two are in step, so that the next change does not wait at all.
  */
 async function readInSteps(br, names, valid) {
-  const steps = [];
-  let ms = Infinity;
-  for (const name of names) {
-    for (const [command, each] of QUESTIONS) {
-      const own = each * (desk.faceCount.get(name) ?? 5);
-      if (ms + own > 40) steps.push([]), (ms = 0);
-      ms += own;
-      steps.at(-1).push([command, command === 'inspect.measure' ? { bodies: [name] } : { body: name }]);
-    }
-  }
-  for (const step of steps) {
+  const left = names.flatMap((name) => QUESTIONS.map(([command, each]) => ({ ms: each * (desk.faceCount.get(name) ?? 5), question: [command, command === 'inspect.measure' ? { bodies: [name] } : { body: name }] })));
+  // Taking a preview away and putting it back for a step takes time too, and is only worth it for as much reading.
+  let room = 40;
+  while (left.length) {
+    const step = [];
+    let ms = 0;
+    do {
+      ms += left[0].ms * pace;
+      step.push(left.shift().question);
+    } while (left.length && ms + left[0].ms * pace < room);
+    let took = 0;
+    const ask = async (from) => {
+      const t0 = performance.now();
+      const answers = await from.ask(step);
+      took = performance.now() - t0;
+      return answers;
+    };
     if (br === desk.bridge && desk.twin.ok && valid()) {
-      const answers = await desk.twin.use(() => desk.copy.ask(step), { reads: true, aside: true }).catch(() => []);
+      const answers = await desk.twin
+        .use(
+          () => {
+            room = Math.max(40, Math.min(150, 2 * desk.twin.shift));
+            return ask(desk.copy);
+          },
+          { reads: true, aside: true }
+        )
+        .catch(() => []);
       if (!valid()) return false;
       step.forEach((question, i) => answers[i] && br.keep(question, answers[i]));
     }
     // Only what is not known yet is asked.
+    else if (!(await br.runSerial(async () => valid() && (await ask(br), true)))) return false;
     if (!(await br.runSerial(async () => valid() && (await br.ask(step), true)))) return false;
+    if (ms > 5) pace = Math.max(0.05, Math.min(2, pace * (0.6 + 0.4 * Math.min(4, took / ms))));
   }
   return true;
 }
-
-/** Parts by their triangles only, until they are read in full. */
-const roughs = new Map();
-function keepRough(key, body) {
-  roughs.delete(key);
-  roughs.set(key, body);
-  if (roughs.size > 200) roughs.delete(roughs.keys().next().value);
-}
+/** How long the engine really takes to answer, of what `QUESTIONS` says. */
+let pace = 1;
 
 /** Reads in full what a state had to show by its triangles, and sends it to everyone. */
 async function refine() {
@@ -2034,7 +2182,7 @@ async function collectFullState(exact = false) {
   activeTab().vars = isDrawing() ? [] : params.filter((p) => p.source === 'user').map(({ name, expression, unit, comment }) => ({ name, expression, unit, comment, was: activeTab().vars?.find((v) => v.name === name)?.was }));
   const lookAt = async (list) => {
     const wired = list.filter((d) => d?.wires?.length);
-    if (wired.length) await addWires(desk.bridge, wired, syncPreviewFile, desk.syncFile);
+    if (wired.length) await addWires(desk.bridge, wired);
   };
 
   let activeSketchDetail = null;
@@ -2088,10 +2236,10 @@ async function collectFullState(exact = false) {
   let images = pictured === desk.pictures.key ? desk.pictures.list : [];
   if (tm().pictures && pictured !== desk.pictures.key) {
     try {
-      await syncPreviewFile();
+      const file = await lightFile();
       const all = await desk.bridge.ask(listOf.map((s) => ['sketch.inspect', { sketch: s.id }]));
       const byId = new Map([...listOf.map((s, i) => [s.id, all[i]]), [desk.sketch, activeSketchDetail]]);
-      images = readImages(desk.syncFile, UPLOAD_DIR, (id) => byId.get(id));
+      images = readImages(file, UPLOAD_DIR, (id) => byId.get(id));
       desk.pictures = { key: pictured, list: images };
     } catch (e) {
       console.warn('[images]', e.message);
@@ -2198,15 +2346,26 @@ async function matchConfig(command, params) {
 }
 
 /** Gives curves in space their points. */
-async function addWires(br, details, save, file) {
+async function addWires(br, details) {
   if (!details.some((d) => d?.wires?.length)) return;
   try {
-    await save();
-    const wires = readWires(file);
+    const wires = readWires(await lightFile(br));
     for (const d of details) for (const w of d?.wires || []) Object.assign(w, { pts: [w.start, w.end], ...wires[d.id]?.[w.id] });
   } catch (e) {
     console.warn('[wires]', e.message);
   }
+}
+
+/** A file of the design without its solved shapes, which takes next to no time. For what only a file tells: points of curves, pictures. */
+async function lightFile(br = desk.bridge) {
+  const own = br === desk.bridge;
+  const file = own ? desk.lightFile : desk.wiresFile;
+  const key = `${activeTab().load}:${(await br.inspect())?.revision}`;
+  if (own && desk.light === key) return file;
+  if (own) desk.light = null;
+  await br.execute('file.save_as', { path: file, overwrite: true, cache: false, preview: false });
+  if (own) desk.light = key;
+  return file;
 }
 
 /** Puts in what earlier steps of the same feature made: "$0" is the first curve of the first step. */
@@ -2248,10 +2407,8 @@ async function drawSteps(br, steps) {
   };
   for (const s of steps) {
     if (!wires && JSON.stringify(s.params).includes('"along"')) {
-      const file = br === desk.bridge ? desk.syncFile : desk.wiresFile;
       const open = (await br.inspect())?.active_sketch;
-      await br.execute('file.save_as', { path: file, overwrite: true });
-      wires = readWires(file)[open];
+      wires = readWires(await lightFile(br))[open];
     }
     try {
       const r = await br.execute(s.command, fillIn(s.params, made, places));
@@ -2581,25 +2738,55 @@ async function redraw(id, steps) {
   return old;
 }
 
+/** Lets an engine write its design, with all its shapes unless it is to be `bare`, and with the list of tabs if one is given. */
+async function writeShapes(br, file, list = null, bare = false) {
+  const t0 = performance.now();
+  if (list) await br.run([['document.metadata.set', { key: STUDIOS_METADATA_KEY, value: list }]], { also: LOOK });
+  try {
+    await br.execute('file.save_as', { path: file, overwrite: true, ...(bare && { cache: false, preview: false }) });
+  } finally {
+    if (list) await br.run([['edit.undo', {}]], { also: LOOK }).catch(() => desk.twin.drop('the list of tabs stayed in it'));
+  }
+  if (!bare) desk.saveTook = performance.now() - t0;
+}
+const holds = (design, list) => !list || JSON.stringify(design.metadata?.[STUDIOS_METADATA_KEY]) === JSON.stringify(list);
+
+/** The preview engine writes the tab at this desk while everybody goes on. Saving the document takes it from there. With `inside` a job of the main engine waits for it. */
+async function writeAhead(list = null, { bare = false, inside = false } = {}) {
+  const d = thisDesk();
+  let is = null;
+  let whole = true;
+  const now = await (inside ? d.bridge.inspect() : d.bridge.runSerial(() => d.bridge.inspect()));
+  if (written(d, false)?.list === JSON.stringify(list) && (bare || !d.ahead.bare)) return;
+  await d.twin[inside ? 'wait' : 'use'](
+    async () => {
+      d.ahead = null;
+      await writeShapes(d.copy, d.aheadFile, whole ? null : list, bare);
+      d.ahead = is;
+    },
+    {
+      // With the list to put in, a preview that stands cannot be put back.
+      aside: holds(now, list),
+      first: (design) => {
+        noteRev(d.tab, design);
+        whole = holds(design, list);
+        is = { tab: d.tab, load: d.tab.load, revision: design.revision, facts: factsOf(d.tab), list: JSON.stringify(list), marks: marksOf(d.bridge, design), bare };
+      },
+    }
+  );
+}
+/** What was written ahead for a desk, if its tab is still the same. With `older` it may lack the last changes. */
+const written = (d, older) => (d.ahead && d.ahead.tab === d.tab && d.ahead.load === d.tab.load && (older || d.ahead.revision === d.bridge.revision) ? d.ahead : null);
+
 /** Brings the sync file up to date with the document, from inside a job of the main engine. */
 async function syncPreviewFile(br = isDrawing() ? desk.bridge : null, list = null) {
   const d = await desk.bridge.inspect();
   let revKey = `${activeTab().id}:${d.revision};`;
-  const noted = br || !list || JSON.stringify(d.metadata?.[STUDIOS_METADATA_KEY]) === JSON.stringify(list) ? '' : JSON.stringify(list);
+  const noted = br || holds(d, list) ? '' : JSON.stringify(list);
   if (noted ? desk.synced === revKey + noted : desk.synced?.startsWith(revKey)) return;
   revKey += noted;
-  const file = ['file.save_as', { path: desk.syncFile, overwrite: true }];
-  if (br) await br.execute(...file);
-  else
-    await desk.twin.wait(async () => {
-      if (!noted) return desk.copy.execute(...file);
-      await desk.copy.run([['document.metadata.set', { key: STUDIOS_METADATA_KEY, value: list }]], { also: LOOK });
-      try {
-        await desk.copy.execute(...file);
-      } finally {
-        await desk.copy.run([['edit.undo', {}]], { also: LOOK }).catch(() => desk.twin.drop('the list of tabs stayed in it'));
-      }
-    });
+  if (br) await writeShapes(br, desk.syncFile);
+  else await desk.twin.wait(() => writeShapes(desk.copy, desk.syncFile, noted ? list : null));
   desk.synced = revKey;
   rememberFile(desk.syncFile, marksOf(desk.bridge, d));
 }
@@ -2675,16 +2862,16 @@ async function runPreview({ command, params = {}, again = null, always = false, 
   let drawn = null;
   let picture = null;
   if (command === 'canvas.decal') {
-    await br.execute('file.save_as', { path: desk.wiresFile, overwrite: true });
+    const file = await lightFile(br);
     const detail = await br.execute('sketch.inspect', { sketch: result.feature });
     fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-    picture = readImages(desk.wiresFile, UPLOAD_DIR, (id) => (id === result.feature ? detail : null)).find((i) => i.sketch === result.feature) || null;
+    picture = readImages(file, UPLOAD_DIR, (id) => (id === result.feature ? detail : null)).find((i) => i.sketch === result.feature) || null;
   }
   const known = new Set(d.timeline.map((t) => t.id));
   const isoCurves = iso ? await isoCurvesOn(br, bodies, iso, (id) => !known.has(id) || id === editing?.id) : [];
   if (steps) {
     drawn = structuredClone(await br.execute('sketch.inspect', { sketch: result.feature }));
-    await addWires(br, [drawn], () => br.execute('file.save_as', { path: desk.wiresFile, overwrite: true }), desk.wiresFile);
+    await addWires(br, [drawn]);
     markDrawn(drawn);
   }
   return {
@@ -2820,6 +3007,7 @@ const server = http.createServer(async (req, res) => {
     const person = personOf(req);
     const seat = (req.seat = seatOf(res.browser));
     if (person) seat.person = person;
+    if (req.method === 'POST') lastAsked = Date.now();
     return await apart(deskOf(seat), () => answer(req, res, url, pathname, person));
   } catch (err) {
     if (process.env.SOLIDSHAPE_DEBUG) console.error(err);
@@ -3821,7 +4009,7 @@ const JOBS = {
     }
   },
   /** Everything is in the file afterwards. */
-  settle: () => opened.then(() => withDocument(settle)).then(() => {}),
+  settle: () => opened.then(() => withDocument(() => settle())).then(() => {}),
   /** Whether nobody is in the middle of something, so that windows can load anew. */
   quiet: () => opened.then(() => desks.every((d) => (d.sketch == null || !present(d).length) && !present(d).some((s) => s.open))),
   /** For the performance page. `changes`: milliseconds the last ones took. */
@@ -3842,8 +4030,10 @@ const JOBS = {
     clearInterval(watching);
     // A process that waited for a document in vain has nothing to write.
     if (openAsked) await opened.then(async () => {
-      await withDocument(settle);
+      await withDocument(() => settle());
       await writeView();
+      // Should this take too long, everything is saved already.
+      if (metaState.tabs.some((t) => t.bare)) await withDocument(() => settle(true));
     }).catch(() => {});
     await leave();
   },

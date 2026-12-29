@@ -18,6 +18,8 @@ export const WHOLE = ['document.inspect', { measure: false }];
 
 /** The engine every host runs. Shapes one version saved are worked out again by another. */
 export const ENGINE = '0.76.0';
+/** As the engine writes it into files with solved shapes, for `solvedBy`. */
+export const SOLVER = `${ENGINE} ${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-${{ win32: 'windows', darwin: 'macos' }[process.platform] ?? process.platform}`;
 
 /** As `setup.mjs` puts it there. */
 const SYSTEM = { win32: `windows-${process.arch}`, darwin: `macos-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}` }[process.platform] ?? `${process.platform}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`;

@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { docId, downloadDoc, go, library, onHost } from './library';
+import { useElsewhere } from './account/Presence';
+import { names, persons, type Present } from './present';
+import { useSession } from './session';
 import { NewDocument } from './documents/NewDocument';
 import { Share } from './documents/Share';
-import { api, chooseFiles, connectWebSocket, download, onServer, shapeOfImage } from './api';
+import { api, chooseFiles, connectWebSocket, download, joinSketch, onServer, sayOpen, shapeOfImage } from './api';
 import { ExportDialog } from './components/ExportDialog';
 import { Properties } from './components/Properties';
 import { TopBar } from './components/TopBar';
@@ -227,6 +230,8 @@ export const App: React.FC = () => {
   selected.current = selection;
   const view = useRef<ViewportHandle | null>(null);
   const rig = useMemo(() => new CameraRig(), []);
+  const { me } = useSession();
+  const elsewhere = useElsewhere(state.tabs.find((t) => t.id === state.activeTabId)?.key);
   const setState = useCallback((next: AppState) => {
     setOpening(false);
     setRawState((prev) => mergeState(prev, next));
@@ -401,6 +406,8 @@ export const App: React.FC = () => {
   useEffect(() => {
     const off = onServer((m) => {
       if (m.type === 'notice' && m.text) notify(m.text, true);
+      // Something about the document changed at another tab. If it was this one, its new state is on the way.
+      if (m.type === 'doc') setRawState((s) => ({ ...s, doc: { ...s.doc, name: m.name!, path: m.path!, outside: m.outside }, tabs: m.tabs!.some((t) => t.id === s.activeTabId) ? m.tabs! : s.tabs }));
       if (m.type === 'failed') setClosed({ title: 'This document can’t be opened', text: readable(new Error(m.text)), retry: true });
       if (m.type === 'bye') setClosed({ title: 'This document was closed', text: m.text ?? '', retry: false });
     });
@@ -501,6 +508,36 @@ export const App: React.FC = () => {
     return (await run('sketch.finish')).state;
   }, [run, sketch]);
 
+  /* ------------------------------------------------------------ other people */
+
+  /** The sketch somebody else draws in at this tab. */
+  const watched = state.watched == null ? null : state.timeline.find((t) => t.id === state.watched) ?? null;
+  const drawers = elsewhere.filter((p) => state.drawers?.includes(p.window));
+  const isMe = (list: Present[]) => list.length > 0 && list.every((p) => p.id === me?.id);
+  const who = isMe(drawers) ? 'You are' : `${names(drawers) || 'Someone'} ${drawers.length > 1 ? 'are' : 'is'}`;
+  const join = () => {
+    setNotice(null);
+    setSelection([]);
+    joinSketch();
+  };
+  const oneSketch = () => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setNotice(null), 6000);
+    setNotice({ text: `${who} editing ${watched?.name}${isMe(drawers) ? ' in another window' : ''}. Only one sketch can be open in a tab at a time.`, error: true, action: { label: 'Join', run: join } });
+  };
+  const openId = session ? session.editing?.id ?? null : state.activeSketch;
+  const openName = session ? (session.editing ? state.timeline.find((t) => t.id === openId)?.name ?? session.name : session.name) : inSketch ? sketchItem?.name ?? 'Sketch' : null;
+  const openKind = session ? (session.editing ? 'feature' : 'new') : 'sketch';
+  useEffect(() => sayOpen(openName == null ? null : { kind: openKind, id: openId, name: openName }), [openName, openId, openKind]);
+  const alongside = openId == null ? [] : elsewhere.filter((p) => p.open?.id === openId);
+  const alsoOpen = !alongside.length
+    ? null
+    : inSketch && !session
+    ? `${isMe(alongside) ? 'You are' : `${names(alongside)} ${persons(alongside).length > 1 ? 'are' : 'is'}`} also editing this sketch${isMe(alongside) ? ' in another window' : ''}.`
+    : isMe(alongside)
+    ? 'This is also open in another window. The last change accepted is kept.'
+    : `${names(alongside)} also ${persons(alongside).length > 1 ? 'have' : 'has'} this open. The last change accepted is kept.`;
+
   /* ------------------------------------------------------------ opening things */
 
   const resetDialogs = useCallback(() => {
@@ -554,6 +591,7 @@ export const App: React.FC = () => {
         }
         if (kind === 'sketch') {
           if (inSketch) return;
+          if (watched) return oneSketch();
           const on = session ? undefined : selection.find((s) => s.kind === 'plane' || (s.kind === 'face' && s.surfaceType === 'plane'));
           if (on) await createSketch(on);
           else {
@@ -584,6 +622,7 @@ export const App: React.FC = () => {
   const edit = useCallback(
     async (t: TimelineItem) => {
       if (latest.current.doc.viewing) return notify(READ_ONLY, true);
+      if (watched && isSketch(t)) return t.id === watched.id ? join() : oneSketch();
       try {
         if (session) feature.close();
         setWaiting(null);
@@ -1622,7 +1661,18 @@ export const App: React.FC = () => {
       </button>
     </div>
   ) : null;
-  const banner = viewingBanner ?? fileBanner;
+  const sketchBanner = watched ? (
+    <div className="ss-viewing" role="status">
+      <span>
+        {who} editing <b>{watched.name}</b>
+        {isMe(drawers) ? ' in another window' : ''}.{state.timeline.some((t) => t.rolled_back) ? ' Later features are hidden until it’s finished.' : ''}
+      </span>
+      <button type="button" className="ss-secondary-btn" onClick={join}>
+        Join
+      </button>
+    </div>
+  ) : null;
+  const banner = viewingBanner ?? fileBanner ?? sketchBanner;
   const bubble = notice ? (
     <div className={`ss-bubble ${notice.error ? 'error' : ''}`} role="status">
       <b>{notice.error ? '!' : 'i'}</b> {notice.text}
@@ -1679,6 +1729,11 @@ export const App: React.FC = () => {
         onHelp={() => openSettings('keys')}
         onAccount={() => openSettings('account')}
         onShare={() => setSharing(true)}
+        tabs={state.tabs}
+        onGo={(key) => {
+          const there = state.tabs.find((t) => t.key === key);
+          if (there) void toTab(there.id);
+        }}
         onError={fail}
       />
 
@@ -1793,6 +1848,7 @@ export const App: React.FC = () => {
               />
             ) : (
             <LeftPanel
+              tab={state.tabs.find((t) => t.id === state.activeTabId)!.key}
               width={leftWidth}
               collapsed={leftClosed}
               onWidthChange={setLeftWidth}
@@ -1932,11 +1988,12 @@ export const App: React.FC = () => {
                 onOpenMenu={openMenu}
               />
 
-              {session ? <FeatureDialog f={feature} /> : null}
+              {session ? <FeatureDialog f={feature} note={alsoOpen} /> : null}
               {lettering ? (
                 <TextDialog key={lettering.link ?? 'new'} start={lettering} onAccept={(v) => sketch.writeText(v)} onCancel={() => sketch.cancelText()} />
               ) : inSketch || waiting ? (
                 <SketchDialog
+                  note={alsoOpen}
                   name={waiting ?? sketchItem?.name ?? 'Sketch'}
                   plane={waiting || moving ? null : sketchItem?.ui?.sels?.plane?.[0] ?? { kind: 'plane', id: '?', label: 'Sketch plane' }}
                   showConstraints={showConstraints}

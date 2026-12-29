@@ -16,7 +16,7 @@ import { gist, readOwn, readZip, writeWhole, writeWithDrawings, writeWithOwn } f
 import { Shape, encode, findShape, forgetBrowser, keepShape, marksOf, nextId, recallFile, renumber, rememberFile, shapesBy } from './cache.mjs';
 import { classifyBodyGeometry, guessGeometry, readStl, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
-import { Desk, apart, at, desk, desks, thisDesk, withDocument, hasDocument, inside } from './desks.mjs';
+import { Desk, apart, at, desk, desks, later, thisDesk, withDocument, hasDocument, inside } from './desks.mjs';
 import { drawingOf, holdAt, measure, openDrawing, pickLine } from './drawing.mjs';
 import { modelDimensions } from './model-dimensions.mjs';
 import { Links, stateOf } from './links.mjs';
@@ -125,8 +125,8 @@ let links = null;
 const people = new Map();
 /** Who asks, as the front server says it. */
 const personOf = (req) => {
-  const [id, name] = String(req.headers['x-solidshape-user'] ?? '').split(' ');
-  return id ? { id, name: decodeURIComponent(name ?? '') } : null;
+  const [id, name, picture] = String(req.headers['x-solidshape-user'] ?? '').split(' ');
+  return id ? { id, name: decodeURIComponent(name ?? ''), picture: Number(picture) || null } : null;
 };
 const took = [];
 
@@ -256,12 +256,12 @@ function broadcast(payload, answer = null) {
   tellCommon();
 }
 /** Reads the state at a desk and shows it to everyone there. */
-const refresh = (d) => apart(d, async () => broadcast({ type: 'state', state: await at(d, () => collectFullState()) }));
+const refresh = (d) => apart(d, async () => broadcast({ type: 'state', state: await at(d, () => collectFullState()) })).catch((e) => console.warn('[State]', e.message));
 
 let peopleTimer = null;
 /** Tells every window who is there, at which tab and with what open. */
 function tellPeople() {
-  peopleTimer ??= setTimeout(() => {
+  peopleTimer ??= later(() => {
     peopleTimer = null;
     const people = [...seats.values()].filter((s) => s.sockets.size && s.desk && s.person).map((s) => ({ window: s.browser, ...s.person, tab: s.desk.old ? null : s.desk.tab?.key ?? null, open: s.open }));
     tell({ type: 'present', people });
@@ -561,7 +561,8 @@ function describe(design) {
   const steps = new Set([...desk.helpersOf.values()].flat());
   tab.helpers = new Set([...(tab.helpers || []), ...steps]);
   const lines = [];
-  if (!desk.told.has('Undo') && !desk.told.has('Redo')) {
+  const back = desk.told.has('Undo') || desk.told.has('Redo');
+  if (!back || desk.built) {
     for (const [id, f] of now) {
       const old = was.get(id);
       if (steps.has(id)) continue;
@@ -572,6 +573,8 @@ function describe(design) {
     }
     for (const [id, f] of was) if (!now.has(id) && !tab.helpers.has(id)) lines.push(`Delete : ${f.name}`);
   }
+  if (lines.length) for (const t of ['Undo', 'Redo']) desk.told.delete(t);
+  desk.built = false;
   const tabs = [...desk.told].filter((t) => /tab|file|^(Import|Copy|Restore)/.test(t));
   lines.push(...[...desk.told].filter((t) => !tabs.includes(t)));
   desk.told.clear();
@@ -599,7 +602,12 @@ async function noteState() {
   const copy = path.join(TAB_CACHE_DIR, `_keep-${++keepSeq}.sc`);
   // The preview engine writes it, so nobody waits.
   const { done } = isDrawing() ? { done: desk.bridge.execute('file.save_as', { path: copy, overwrite: true }) } : await desk.twin.start(() => desk.copy.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
-  const written = done.catch(() => desk.bridge.runSerial(() => desk.bridge.execute('file.save_as', { path: copy, overwrite: true })));
+  // If that fails, the first engine does, unless it has gone on already. It cannot be waited for: whoever has it may wait for the history.
+  const written = done.catch((e) => {
+    if (d.bridge.revision !== design.revision || d.bridge.writing) throw e;
+    return d.bridge.execute('file.save_as', { path: copy, overwrite: true });
+  });
+  written.catch(() => {});
   const own = { ui: JSON.parse(JSON.stringify(packTabMeta(tab.meta))) };
   const warm = tab.warmAt === design?.revision ? tab.warm : null;
   tab.warm = null;
@@ -628,6 +636,8 @@ async function noteState() {
         studios.push({ ...factsOf(t), mark });
       } else studios.push({ ...factsOf(t), mark: t.mark ?? null });
     }
+    // Deleted while this was waiting.
+    const gone = !tabs.includes(tab);
     const now = {
       t: Date.now(),
       name: metaState.displayName,
@@ -636,7 +646,7 @@ async function noteState() {
       units: metaState.units,
       dirty: Boolean(metaState.outside) || isDirty(),
       active: Math.max(0, tabs.indexOf(tab)),
-      undo,
+      undo: gone ? undefined : undo,
       studios,
     };
     if (warm) await fs.promises.mkdir(WARM_DIR, { recursive: true }).then(() => fs.promises.rename(copy, warm)).catch((e) => console.warn('[Warm]', e.message));
@@ -658,13 +668,13 @@ function touch() {
   if (d.old) return;
   clearTimeout(d.keepTimer);
   d.keepSince ??= Date.now();
-  d.keepTimer = setTimeout(() => apart(d, () => void keepNow().catch((e) => console.warn('[History]', e.message))), Math.max(0, Math.min(1000, d.keepSince + 10000 - Date.now())));
+  d.keepTimer = later(() => apart(d, () => void keepNow().catch((e) => console.warn('[History]', e.message))), Math.max(0, Math.min(1000, d.keepSince + 10000 - Date.now())));
   clearTimeout(fileTimer);
   if (!metaState.currentFilePath) return;
   // While several people work there may never be a quiet moment.
   fileSince ??= Date.now();
   const wait = [...seats.values()].filter((s) => s.sockets.size).length > 1 ? Math.max(0, Math.min(6000, fileSince + 60000 - Date.now())) : 6000;
-  fileTimer = setTimeout(() => void saveFileNow().catch((e) => tell({ type: 'notice', text: `The document could not be saved to its file: ${e.message}` })), wait);
+  fileTimer = later(() => void saveFileNow().catch((e) => tell({ type: 'notice', text: `The document could not be saved to its file: ${e.message}` })), wait);
 }
 /** Notes the state of the tab at this desk. */
 async function keepNow() {
@@ -678,7 +688,7 @@ async function settle() {
   await at(lead(), autoSave).catch((e) => console.warn('[Autosave]', e.message));
   for (const d of working()) {
     const write = await at(d, noteState);
-    if (write) await history.then(write);
+    if (write) await history.then(write).catch(() => {});
   }
   await history.queue;
 }
@@ -785,7 +795,7 @@ async function follow(main) {
     const tab = metaState.tabs.find((t) => t.key === d.tab?.key) ?? main.tab;
     if (taken.has(tab)) {
       for (const s of seats.values()) if (s.desk === d) s.desk = taken.get(tab);
-      await d.close();
+      void d.close();
       continue;
     }
     taken.set(tab, d);
@@ -838,7 +848,7 @@ async function travel(way) {
   try {
     for (const [i, entry] of list.entries()) {
       const s = history.studioIn(entry, tab);
-      const file = s.mark && history.file(s.mark);
+      const file = s?.mark && history.file(s.mark);
       if (!file || !fs.existsSync(file)) continue;
       const { name, type, key, ...facts } = { ...factsOf(s) };
       fs.copyFileSync(file, tabSnapshotPath(tab.id));
@@ -997,7 +1007,7 @@ async function goTo(seat, tab, { old = null, first = null } = {}) {
       }
       if (was.old && was.old !== old) dropSnapshots(was.old.tabs);
     }).catch(async (e) => {
-      if (made) await d.close();
+      if (made) void d.close();
       throw e;
     });
   }
@@ -1012,7 +1022,7 @@ async function goTo(seat, tab, { old = null, first = null } = {}) {
 let tidying = null;
 /** Desks that nobody has been at for a while are cleared. */
 function tidy() {
-  tidying ??= setTimeout(() => {
+  tidying ??= later(() => {
     tidying = null;
     const idle = desks.filter((d) => !present(d).length);
     if (desks.length < 2 || !idle.length) return;
@@ -1027,7 +1037,7 @@ function tidy() {
           });
           if (present(d).length) continue;
         } else if (d.old) dropSnapshots(d.old.tabs);
-        await d.close();
+        void d.close();
       }
     }).catch((e) => console.warn('[Desks]', e.message));
   }, 30000);
@@ -1044,6 +1054,7 @@ async function stepIn(seat) {
   const others = sketchers();
   if (!others.length || others.includes(seat)) return;
   const id = desk.sketch;
+  desk.atEnd = (await desk.bridge.inspect()).timeline.at(-1)?.id === id;
   await desk.bridge.execute('sketch.finish', {});
   desk.reopen = id;
   desk.sketch = null;
@@ -1051,7 +1062,11 @@ async function stepIn(seat) {
 async function stepOut() {
   const id = desk.reopen;
   desk.reopen = null;
-  if (id == null || !(await desk.bridge.inspect()).timeline.some((t) => t.id === id)) return;
+  if (id == null) return;
+  const { timeline } = await desk.bridge.inspect();
+  if (!timeline.some((t) => t.id === id)) return;
+  // What comes after an open sketch is not shown, so the last one stays the last, unless something is made from it already.
+  if (desk.atEnd && timeline.at(-1).id !== id) await desk.bridge.execute('timeline.move_many', { features: withHelpers([id]), after: timeline.at(-1).id }).catch(() => {});
   await desk.bridge.execute('sketch.edit', { sketch: id });
   desk.interrupted = true;
 }
@@ -1059,7 +1074,7 @@ async function stepOut() {
 function checkSketch(seat, command) {
   const others = sketchers();
   if (!others.length || others.includes(seat) || !/^(sketch|edit)\./.test(command)) return;
-  const [who, what] = [callOf(others[0]), activeTab().known?.get(desk.sketch)?.name ?? 'a sketch'];
+  const [who, what] = [callOf(others[0]), desk.sketchName ?? 'a sketch'];
   throw refuse(/^edit/.test(command) ? `Undo and redo are available again when ${who} finishes ${what}.` : `${who} is editing ${what}. Only one sketch can be open in a tab at a time.`);
 }
 
@@ -1080,7 +1095,7 @@ async function addTab(seat, tab, after, first) {
 }
 
 /** Answers a request that changes the open tab: does it, shows it to everyone at the desk and gives the one who asked the new state. `whole`: it concerns other tabs too. */
-async function change(req, res, work, whole = false) {
+async function change(req, res, work, { whole = false, command = '' } = {}) {
   const { seat } = req;
   const job = () =>
     at(thisDesk(), async () => {
@@ -1088,6 +1103,7 @@ async function change(req, res, work, whole = false) {
       if (seen && seen !== activeTab().id) throw refuse('This tab was changed in the meantime. Try again.');
       desk.by = seat;
       try {
+        checkSketch(seat, command);
         await stepIn(seat);
         return await work();
       } catch (e) {
@@ -1932,6 +1948,7 @@ async function collectFullState(exact = false) {
   if (desk.reopen != null) await stepOut();
   const design = await desk.bridge.inspect();
   desk.sketch = design.active_sketch ?? null;
+  desk.sketchName = design.timeline?.find((t) => t.id === desk.sketch)?.name;
   if (desk.sketch == null) {
     desk.drawers.clear();
     desk.interrupted = false;
@@ -2535,7 +2552,7 @@ async function syncPreviewFile(br = isDrawing() ? desk.bridge : null, list = nul
       try {
         await desk.copy.execute(...file);
       } finally {
-        await desk.copy.run([['edit.undo', {}]], { also: LOOK });
+        await desk.copy.run([['edit.undo', {}]], { also: LOOK }).catch(() => desk.twin.drop('the list of tabs stayed in it'));
       }
     });
   desk.synced = revKey;
@@ -2575,16 +2592,13 @@ async function computePreview(job, seat) {
 async function runPreview({ command, params = {}, again = null, always = false, name = null, before = [], or, steps, setup, editing = null, finalPreview = false, ghost = null, iso = 0 }, d, late) {
   const br = desk.copy;
   // A sketch that is open would be finished by the feature, which undo does not take back.
-  if (d.active_sketch != null) {
-    await br.execute('sketch.finish', {}).catch(() => {});
-    desk.twin.drop('a sketch was open');
-  }
+  await desk.twin.shutSketch(d.active_sketch);
   // Others may have changed what stands before it since the dialog was opened.
   const place = editing && d.timeline.findIndex((t) => t.id === editing.id);
   if (place >= 0 && editing) editing = { ...editing, position: place + 1 - (desk.helpersOf.get(Number(editing.id))?.length ?? 0) };
   const whole = editing && (always || finalPreview) && !steps && !before.length;
   const position = editing && !whole ? editing.position - 1 : null;
-  const simple = !before.length && !steps && !setup?.length && !or && command !== 'canvas.decal' && d.active_sketch == null;
+  const simple = !before.length && !steps && !setup?.length && !or && command !== 'canvas.decal';
   const read = iso ? readShapes : readQuickly;
 
   let ghostBodies = [];
@@ -2748,9 +2762,12 @@ function sendJson(res, status, data) {
   zlib.gzip(body, { level: 3 }, (_, data) => res.end(data));
 }
 
+/** Only the front server may ask here. */
+const isFront = (req) => req.headers['x-solidshape-key'] === process.env.SOLIDSHAPE_KEY;
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
+  if (!isFront(req)) return res.writeHead(403).end();
   res.browser = req.headers['x-browser'] || null;
   res.packed = !isNear(req) && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
 
@@ -2861,6 +2878,7 @@ async function answer(req, res, url, pathname, person) {
           if (body.name) await (result.joint != null ? desk.bridge.execute('joint.edit', { joint: id, name: body.name }) : desk.bridge.execute('timeline.rename', { feature: id, name: body.name })).catch(() => {});
         } else {
           result = await runFeature(desk.bridge, body, body.name);
+          desk.built = true;
           id = result?.feature ?? result?.joint;
           if (result?.joint != null) desk.told.add(`Insert joint : ${body.name}`);
           if (result.parts?.length) {
@@ -2888,7 +2906,7 @@ async function answer(req, res, url, pathname, person) {
         const state = await collectFullState();
         noteGesture('feature', body.gesture || `feature-${Date.now()}`, depth, state.doc.undo);
         return { result: { ...result, feature: id }, state };
-      }, takesFrom(asked));
+      }, { whole: takesFrom(asked) });
     }
 
     if (pathname === '/api/feature/edit' && req.method === 'POST') {
@@ -2999,7 +3017,6 @@ async function answer(req, res, url, pathname, person) {
       // Where the engine knows no further the tab is loaded as it was, with what it takes from others.
       const design = way && (await desk.bridge.runSerial(() => desk.bridge.inspect()));
       return change(req, res, async () => {
-        checkSketch(seat, command);
         const depth = tm().undoDepth;
         if (way && tm().adopted.at(-1)?.[0] !== depth) {
           const design = await desk.bridge.inspect();
@@ -3042,7 +3059,15 @@ async function answer(req, res, url, pathname, person) {
         const run = tm().gestures.find(([from, to]) => (command === 'edit.undo' ? to === depth : command === 'edit.redo' && from === depth));
         const first = command === 'sketch.redefine' && desk.sketch != null ? await keepOutline(desk.sketch) : [];
         if (first.length) body.gesture ||= `plane-${Date.now()}`;
+        // Someone else changed the model meanwhile, so the engine only knows the sketch as it was then.
+        const cut = command === 'sketch.cancel' && desk.interrupted ? { fresh: desk.fresh === desk.sketch, id: desk.sketch } : null;
         const result = await desk.bridge.run([...first, ...Array(run ? run[1] - run[0] : 1).fill([command, params])], { also: lookAfter(command) });
+        if (/^sketch\.create(3d)?$/.test(command)) desk.fresh = result?.sketch ?? null;
+        else if (/^sketch\.(edit|open)$/.test(command)) desk.fresh = null;
+        if (cut?.fresh) {
+          body.gesture ||= `cancel-${Date.now()}`;
+          await desk.bridge.execute('timeline.delete', { features: [cut.id] }).catch(() => {});
+        } else if (cut) tell({ type: 'notice', text: 'Someone else changed the model while the sketch was open. Changes from before that were kept.' }, [seat]);
         if (renaming) {
           tm().renames = tm().renames.filter((r) => r.on);
           tm().renames.push({ ...renaming, depth: depthOf(await desk.bridge.inspect()), on: true });
@@ -3113,7 +3138,7 @@ async function answer(req, res, url, pathname, person) {
         }
         if (way) tell({ type: 'notice', text: `${callOf(seat)} used ${way < 0 ? 'Undo' : 'Redo'}.` }, present(thisDesk()).filter((s) => s.person?.id !== seat.person?.id));
         return { result, state };
-      }, Boolean(way && canTravel(way, design)));
+      }, { command, whole: Boolean(way && canTravel(way, design)) });
     }
 
     /** Puts a studio of the document, or another instance of one that is there, into the open assembly. */
@@ -3141,7 +3166,7 @@ async function answer(req, res, url, pathname, person) {
         const state = await collectFullState();
         noteGesture('insert', `insert-${Date.now()}`, depth, state.doc.undo);
         return { result, state };
-      }, asked.occurrence == null);
+      }, { whole: asked.occurrence == null });
     }
 
     if (pathname === '/api/tabs/create' && req.method === 'POST') {
@@ -3593,7 +3618,7 @@ async function answer(req, res, url, pathname, person) {
   }
 }
 
-const wss = new WebSocketServer({ server, path: '/ws', perMessageDeflate: { threshold: 2048, zlibDeflateOptions: { level: 3 } } });
+const wss = new WebSocketServer({ server, verifyClient: ({ req }) => isFront(req), path: '/ws', perMessageDeflate: { threshold: 2048, zlibDeflateOptions: { level: 3 } } });
 wss.on('connection', async (ws, req) => {
   ws.browser = new URL(req.url, 'http://localhost').searchParams.get('browser');
   ws.near = isNear(req);
@@ -3637,12 +3662,12 @@ wss.on('connection', async (ws, req) => {
 /** What a window says by itself: which dialog is on its screen, or that it draws along in the open sketch. */
 function heard(seat, { type, open }) {
   const d = seat.desk;
-  if (!d) return;
   if (type === 'open') {
-    seat.open = open && typeof open === 'object' ? { kind: String(open.kind), id: open.id ?? null, name: String(open.name ?? '').slice(0, 80) } : null;
+    seat.open = open && typeof open === 'object' ? { kind: String(open.kind), id: Number(open.id) || null, name: String(open.name ?? '').slice(0, 80) } : null;
+    if (!d) return;
     if (!seat.open) void bringOthers();
     tellPeople();
-  } else if (type === 'join' && d.sketch != null) {
+  } else if (type === 'join' && d && d.sketch != null) {
     d.drawers.add(seat.browser);
     void refresh(d).catch(() => {});
   }
@@ -3654,7 +3679,7 @@ function gone(seat) {
   if (d?.drawers.has(seat.browser)) {
     d.drewLast = seat.person?.id;
     // A sketch that nobody draws in any more is in the way of the others.
-    setTimeout(() => {
+    later(() => {
       if (desks.includes(d) && d.sketch != null && !sketchers(d).length && present(d).length) void apart(d, () => at(d, () => desk.bridge.execute('sketch.finish', {})).then(() => refresh(d))).catch(() => {});
     }, 20000).unref();
   }
@@ -3696,7 +3721,7 @@ let viewTimer = null;
 function keepView(state) {
   if (desk.old || thisDesk() !== lead()) return;
   view = state;
-  viewTimer ??= setTimeout(() => void writeView().catch((e) => console.warn('[View]', e.message)), 15000);
+  viewTimer ??= later(() => void writeView().catch((e) => console.warn('[View]', e.message)), 15000);
 }
 async function writeView() {
   clearTimeout(viewTimer);
@@ -3796,9 +3821,11 @@ if (!cliPath) {
   console.error('solidcraft-cli was not found in bin/');
   process.exit(1);
 }
-server.listen(process.env.SOLIDSHAPE_PIPE);
+// The front server keeps its connections and must not find one closed just as it uses it.
+server.keepAliveTimeout = 0;
+const listens = new Promise((r) => server.listen(0, '127.0.0.1', r));
 const started = openDesk(true);
-started.then(() => process.send({ ready: true }), (e) => {
+Promise.all([started, listens]).then(() => process.send({ ready: server.address().port }), (e) => {
   console.error('[Engine]', e.message);
   process.exit(1);
 });

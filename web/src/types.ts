@@ -284,6 +284,10 @@ export interface AppState {
   tabs: TabItem[];
   activeTabId: string;
   activeSketch: number | null;
+  /** The windows that draw in it. */
+  drawers?: string[];
+  /** The sketch somebody else draws in at this tab. */
+  watched?: number;
   activeSketchDetail: SketchDetail | null;
   timeline: TimelineItem[];
   sketches: SketchSummary[];

@@ -115,8 +115,9 @@ const owned = (id, me) => {
 
 /* ---------------------------------------------------------------- passing on */
 
-const headersFor = (req, me) => {
-  const headers = { ...req.headers, 'x-solidshape-user': `${me} ${encodeURIComponent(accounts.card(me).display)}` };
+const headersFor = (req, me, studio) => {
+  const { display, picture } = accounts.card(me);
+  const headers = { ...req.headers, 'x-solidshape-user': `${me} ${encodeURIComponent(display)} ${picture ?? ''}`, 'x-solidshape-key': studio.key };
   delete headers.cookie;
   delete headers['x-forwarded-for'];
   if (!isNear(req)) headers['x-forwarded-for'] = addressOf(req);
@@ -132,7 +133,7 @@ function introduce(studio, me, again = false) {
 
 function pass(req, res, studio, to, me) {
   introduce(studio, me);
-  const out = http.request({ socketPath: studio.pipe, path: to, method: req.method, headers: headersFor(req, me), agent: studio.agent }, (back) => {
+  const out = http.request({ host: '127.0.0.1', port: studio.port, path: to, method: req.method, headers: headersFor(req, me, studio), agent: studio.agent }, (back) => {
     res.writeHead(back.statusCode, back.headers);
     back.pipe(res);
     back.on('error', () => res.destroy());
@@ -150,7 +151,7 @@ function pass(req, res, studio, to, me) {
 function passSocket(req, socket, head, studio, to, who) {
   introduce(studio, who.user);
   socket.who = who;
-  const out = http.request({ socketPath: studio.pipe, path: to, headers: headersFor(req, who.user), agent: false });
+  const out = http.request({ host: '127.0.0.1', port: studio.port, path: to, headers: headersFor(req, who.user, studio), agent: false });
   out.on('upgrade', (back, far, rest) => {
     const lines = [`HTTP/1.1 101 Switching Protocols`];
     for (let i = 0; i < back.rawHeaders.length; i += 2) lines.push(`${back.rawHeaders[i]}: ${back.rawHeaders[i + 1]}`);

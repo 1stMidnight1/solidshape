@@ -2,8 +2,9 @@ import React, { useRef, useState } from 'react';
 import { steady } from '../steady';
 import { Icon } from '../icons';
 import { keyOf, tipOf } from '../keys';
-import type { MenuEntry } from '../types';
+import type { MenuEntry, TabItem } from '../types';
 import { AccountButton } from '../account/AccountButton';
+import { Presence } from '../account/Presence';
 import { Devices } from './Devices';
 
 interface TopBarProps {
@@ -27,6 +28,9 @@ interface TopBarProps {
   onSettings: () => void;
   onAccount: () => void;
   onShare: () => void;
+  tabs: TabItem[];
+  /** Goes to the tab with this key. */
+  onGo: (key: string) => void;
   onError: (e: unknown) => void;
 }
 
@@ -51,6 +55,8 @@ const TopBarView: React.FC<TopBarProps> = ({
   onSettings,
   onAccount,
   onShare,
+  tabs,
+  onGo,
   onError,
 }) => {
   const [editing, setEditing] = useState(false);
@@ -138,6 +144,7 @@ const TopBarView: React.FC<TopBarProps> = ({
       </div>
 
       <div className="ss-topbar-right">
+        <Presence tabs={tabs} onGo={onGo} />
         <button type="button" className="ss-secondary-btn ss-share-btn" title="Share document" onClick={onShare}>
           <Icon name="people" size={15} />
           <span>Share</span>

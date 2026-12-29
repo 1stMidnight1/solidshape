@@ -178,8 +178,9 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         running.current = false;
       })();
     }
+    // Somebody else may change the model under an open dialog.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, state.doc.revision]);
 
   const close = useCallback(() => {
     stopPreview();
@@ -297,6 +298,27 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     },
     [state]
   );
+
+  // What an edited feature is built on may be changed by somebody else, and the feature itself deleted.
+  const based = useRef(state.doc.revision);
+  useEffect(() => {
+    const was = based.current;
+    based.current = state.doc.revision;
+    const id = session?.base ? session.editing?.id : null;
+    if (id == null || was === state.doc.revision) return;
+    if (!state.timeline.some((t) => t.id === id)) {
+      close();
+      return onError(`${session!.name} was deleted.`);
+    }
+    void api.inspectFeature(id).then(
+      (r) => {
+        const models = r.baseBodies.map(bodyModel);
+        setSession((s) => (s?.editing?.id === id ? { ...s, base: r.baseBodies, sels: asNow(s.sels, models, state), editing: { ...s.editing, position: r.position ?? s.editing.position, featurePos: r.featurePos ?? s.editing.featurePos } } : s));
+      },
+      () => {}
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.doc.revision]);
 
   const update = useCallback(
     (fn: (s: Session) => Session) => setSession((s) => (s ? settle(fn(s), { state, bodies: s.base ?? state.bodies, editing: Boolean(s.editing) }) : s)),

@@ -12,7 +12,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Slots } from './cache.mjs';
-import { SolidCraftBridge } from './solidcraft-bridge.mjs';
+import { GONE, SolidCraftBridge } from './solidcraft-bridge.mjs';
 
 /** { desk, held: desks whose engine this job has, whole: whether it has the document } */
 const running = new AsyncLocalStorage();
@@ -42,12 +42,17 @@ export class Desk {
     this.drawers = new Set();
     /** Someone else changes the model meanwhile: this sketch is closed for a moment. */
     this.reopen = null;
-    /** Whether that happened since the sketch was opened. */
+    /** Whether that happened since the sketch was opened, and the sketch if it is a new one. */
     this.interrupted = false;
+    this.fresh = null;
+    /** The last person to draw in it who went away. */
+    this.drewLast = null;
     this.slots = new Slots();
     /** What was done since the last line of the history, as far as the features themselves do not tell, and who did it: id -> name. */
     this.told = new Set();
     this.doers = new Map();
+    /** Whether a feature was made since then. */
+    this.built = false;
     /** What the assembly calls its instances, joints and relations. */
     this.calls = { instances: new Map(), joints: new Map(), links: [] };
     /** Part -> its volume when it was last read, null for surfaces. */
@@ -72,11 +77,15 @@ export class Desk {
     this.keepTimer = this.keepSince = null;
     this.keptAll = false;
     this.revived = 0;
+    this.closed = false;
   }
-  async close() {
+  /** Changes that wait are refused from now on; what is being read or written is finished first. With `now` nothing is waited for. */
+  async close(now = false) {
+    this.closed = true;
     clearTimeout(this.keepTimer);
     const at = desks.indexOf(this);
     if (at >= 0) desks.splice(at, 1);
+    if (!now) await Promise.all([this.bridge.queue, this.copy.queue]);
     await Promise.all([this.bridge.close(), this.copy.close()]);
     fs.rm(this.folder, { recursive: true, force: true, maxRetries: 3 }, () => {});
   }
@@ -90,11 +99,19 @@ export const thisDesk = here;
 /** Runs something about a desk that does not belong to the job that starts it. */
 export const apart = (d, fn) => running.run({ desk: d, held: [], whole: false }, fn);
 
+/** A timer. What it starts is a job of its own, with nothing of the one that set it. */
+export const later = (fn, ms) => setTimeout(() => running.exit(fn), ms);
+
 /** Runs a job with the engine of a desk. From inside such a job it goes on at once; another desk may be asked for only by a job that has the document. */
 export function at(d, fn) {
   const now = running.getStore() ?? { held: [], whole: false };
   if (now.held.includes(d)) return now.desk === d ? fn() : running.run({ ...now, desk: d }, fn);
-  return running.run({ ...now, desk: d, held: [...now.held, d] }, () => d.bridge.runSerial(fn));
+  return running.run({ ...now, desk: d, held: [...now.held, d] }, () =>
+    d.bridge.runSerial(() => {
+      if (d.closed) throw GONE;
+      return fn();
+    })
+  );
 }
 
 let line = Promise.resolve();

@@ -43,6 +43,8 @@ export class Twin {
     /** Undo steps between the copy and the document: { position, steps } of a dialog that rolled it back, and of the preview after that. */
     this.rolled = null;
     this.left = 0;
+    /** The sketch that is open in the document and was finished here for a preview. That is no step to undo. */
+    this.shut = null;
     /** What a preview left in the copy: { steps, revision }. */
     this.standing = null;
     /** Previews used up feature numbers, so the two engines would number the next feature differently. */
@@ -113,7 +115,9 @@ export class Twin {
         this.left = 0;
         return 1;
       }
-      if (!opens) await this.back();
+      // Previews that were still under way when this was asked for have left something meanwhile.
+      if (opens) Object.assign(this, { left: 0, rolled: null, standing: null, shut: null });
+      else await this.back();
       if (number != null) await copy.renumber(number);
       return copy.run(steps, { also: drawing ? [] : LOOK }).then(
         () => copy.done,
@@ -156,10 +160,25 @@ export class Twin {
   /** Takes back what previews left. With `rolled` only as far as the dialog's place in the feature list. */
   async back(toRolled = false) {
     const steps = this.left + (toRolled ? 0 : this.rolled?.steps ?? 0);
-    if (steps) await this.copy.run(Array(steps).fill(UNDO), { also: LOOK });
+    try {
+      if (steps) await this.copy.run(Array(steps).fill(UNDO), { also: LOOK, all: true });
+    } catch (e) {
+      this.drop(`${steps} steps could not be taken back: ${e.message}`);
+      throw OUT_OF_STEP;
+    }
     this.left = 0;
     this.standing = null;
-    if (!toRolled) this.rolled = null;
+    if (toRolled) return;
+    this.rolled = null;
+    if (this.shut != null) await this.copy.run([['sketch.edit', { sketch: this.shut }]], { also: LOOK });
+    this.shut = null;
+  }
+  /** A feature would finish the open sketch, so that is done first. */
+  async shutSketch(sketch) {
+    if (sketch == null || this.shut != null) return;
+    await this.back();
+    await this.copy.run([['sketch.finish', {}]], { also: LOOK });
+    this.shut = sketch;
   }
 
   /**
@@ -179,10 +198,12 @@ export class Twin {
     const done = this.copy.runSerial(async () => {
       if (load) {
         await this.copy.execute('doc.open', { path: this.file });
+        // A file does not tell that a sketch is open.
+        if (design.active_sketch != null && (await this.copy.inspect()).active_sketch !== design.active_sketch) await this.copy.run([['sketch.edit', { sketch: design.active_sketch }]], { also: LOOK });
         this.ahead = true;
       }
-      const { left, rolled, standing } = this;
-      const steps = aside && !load && this.at === design.revision ? left + (rolled?.steps ?? 0) : 0;
+      const { left, rolled, standing, shut } = this;
+      const steps = aside && shut == null && !load && this.at === design.revision ? left + (rolled?.steps ?? 0) : 0;
       if (!keep || load || this.at !== design.revision) {
         if (!load) await this.back();
         const own = await this.copy.inspect();

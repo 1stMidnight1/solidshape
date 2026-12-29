@@ -2,7 +2,6 @@
 import { fork } from 'node:child_process';
 import crypto from 'node:crypto';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 
 const STUDIO = path.join(import.meta.dirname, 'studio.mjs');
@@ -21,12 +20,12 @@ class Studio {
   #jobs = new Map();
 
   constructor(dir) {
-    const name = `solidshape-${crypto.randomUUID()}`;
-    this.pipe = process.platform === 'win32' ? `\\\\.\\pipe\\${name}` : path.join(os.tmpdir(), `${name}.sock`);
+    // A port of this computer alone, and only for who has the key. Named pipes of Windows end by themselves now and then.
+    this.key = crypto.randomUUID();
     this.agent = new http.Agent({ keepAlive: true, maxSockets: 64 });
-    this.proc = fork(STUDIO, [], { env: { ...process.env, SOLIDSHAPE_PIPE: this.pipe, SOLIDSHAPE_DATA: dir }, stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true });
+    this.proc = fork(STUDIO, [], { env: { ...process.env, SOLIDSHAPE_KEY: this.key, SOLIDSHAPE_DATA: dir }, stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true });
     this.ready = new Promise((ok, no) => {
-      this.proc.on('message', (m) => m.ready && ok());
+      this.proc.on('message', (m) => m.ready && ((this.port = m.ready), ok()));
       this.proc.on('exit', () => no(new Error('The process for this document stopped.')));
     });
     this.ready.catch(() => {});
@@ -38,8 +37,9 @@ class Studio {
       } else if (m.news) this.onNews?.(m.news);
       else if (m.ask) void Promise.resolve(this.onAsk?.(m)).then((a) => this.proc.connected && this.proc.send({ answer: m.ask, ...a }));
     });
-    this.proc.on('exit', () => {
+    this.proc.on('exit', (code, signal) => {
       this.gone = true;
+      if (!this.closing) console.warn(`[Document] the process stopped with ${code ?? signal}`);
       this.agent.destroy();
       for (const j of this.#jobs.values()) j.no(new Error('The process for this document stopped.'));
       this.#jobs.clear();

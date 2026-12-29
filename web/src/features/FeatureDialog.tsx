@@ -14,12 +14,14 @@ interface FrameProps {
   onAccept?: () => void;
   onCancel: () => void;
   onRename?: (name: string) => void;
+  /** Something to know about before anything is changed. */
+  note?: string | null;
   footer?: React.ReactNode;
   children?: React.ReactNode;
 }
 
 /** The dialog shell: title, accept, cancel. Drags by its header, sits at the left edge of the canvas. */
-export const DialogFrame: React.FC<FrameProps> = ({ title, invalid, canAccept = true, wide, cls = '', onAccept, onCancel, onRename, footer, children }) => {
+export const DialogFrame: React.FC<FrameProps> = ({ title, invalid, canAccept = true, wide, cls = '', onAccept, onCancel, onRename, note, footer, children }) => {
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [draft, setDraft] = useState<string | null>(null);
   const startDrag = (e: React.PointerEvent) => {
@@ -68,18 +70,20 @@ export const DialogFrame: React.FC<FrameProps> = ({ title, invalid, canAccept = 
           <Icon name="x" size={18} />
         </button>
       </header>
+      {note ? <div className="ss-dlg-note" role="status">{note}</div> : null}
       <div className="body">{children}</div>
       {footer ? <footer>{footer}</footer> : null}
     </div>
   );
 };
 
-export const FeatureDialog: React.FC<{ f: FeatureApi }> = ({ f }) => {
+export const FeatureDialog: React.FC<{ f: FeatureApi; note: string | null }> = ({ f, note }) => {
   const s = f.session!;
   return (
     <DialogFrame
       key={`${s.kind}-${s.editing?.id ?? 'new'}`}
       title={s.name}
+      note={note}
       // Accepted: it only comes back if the engine refuses.
       cls={f.busy && !f.error ? 'leaving' : ''}
       invalid={f.invalid}

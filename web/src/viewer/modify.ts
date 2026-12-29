@@ -103,7 +103,7 @@ export function beyond(c: SketchCurve, at: Vec2, keep: Vec2): Vec2 | null {
 }
 
 /** Where the lines beside a rounded corner would have met. */
-export function sharpCorners(detail: SketchDetail): Vec2[] {
+export function sharpCorners(detail: SketchDetail): Array<{ at: Vec2; on: [string, string] }> {
   const lines = (detail.curves || []).filter((c) => c.type === 'line' && editable(c) && c.start_at && c.end_at);
   return (detail.curves || []).flatMap((arc) => {
     if (arc.type !== 'arc' || arc.offset || !editable(arc) || !arc.start_at || !arc.end_at) return [];
@@ -115,7 +115,7 @@ export function sharpCorners(detail: SketchDetail): Vec2[] {
       });
     const [p, q] = [beside(arc.start_at), beside(arc.end_at)];
     const at = p && q && p !== q && arcSweep(arc).sweep < Math.PI - 1e-3 ? meet(p, q, arc.start_at) : null;
-    return at ? [at] : [];
+    return at ? [{ at, on: [String(p!.id), String(q!.id)] as [string, string] }] : [];
   });
 }
 

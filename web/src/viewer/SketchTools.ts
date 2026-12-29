@@ -37,6 +37,7 @@ import {
   startSize,
   editable,
   crossingOf,
+  sharpCorners,
   extension,
   freeEnd,
   legText,
@@ -476,6 +477,7 @@ export class SketchTools {
         if (x) offer(x.at, { ref: `${x.exact ? `x:${a.id}+${b.id}` : `on:${a.id}`}:${x.at[0]},${x.at[1]}`, kind: 'cross', on: [String(a.id), String(b.id)] }, POINT_PX);
       }
     });
+    for (const { at, on } of sharpCorners(this.detail)) offer(at, { ref: `on:${on[0]}:${at[0]},${at[1]}`, kind: 'cross', on }, POINT_PX);
     if (best) return (best as { snap: Snap }).snap;
     for (const { c, at } of near) offer(at, { ref: `on:${c.id}:${at[0]},${at[1]}`, kind: 'curve', on: [String(c.id)] }, CURVE_PX);
     if (best) return (best as { snap: Snap }).snap;

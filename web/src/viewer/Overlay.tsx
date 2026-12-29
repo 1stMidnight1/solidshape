@@ -238,7 +238,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   const hidden = hiddenPoints(detail);
 
   const cut = (detail.points || []).flatMap((p) => (p.at && /^corner/.test(String(p.id)) ? [p.at] : []));
-  const corners = [...cut, ...sharpCorners(detail).filter((c) => !cut.some((p) => Math.hypot(p[0] - c[0], p[1] - c[1]) < 1e-4))];
+  const corners = [...cut, ...sharpCorners(detail).map((c) => c.at).filter((c) => !cut.some((p) => Math.hypot(p[0] - c[0], p[1] - c[1]) < 1e-4))];
   const snap = sketch.snap;
   const drafts = sketch.draft();
   const target = sketch.tool === 'select' ? null : sketch.hoverRef;

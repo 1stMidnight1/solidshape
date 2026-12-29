@@ -130,3 +130,7 @@ GitHub runs the same setup and tests on Windows, macOS and Linux for every pull 
 - [`docs/five-parts-comparison.md`](docs/five-parts-comparison.md) — five parts built by hand in Onshape and SolidShape, step by step, and what still differs
 - [`docs/add-a-host.md`](docs/add-a-host.md) — another computer (Mac or PC) as a host with synced copies
 - [`docs/tailscale-setup.md`](docs/tailscale-setup.md) — using it from another device
+
+## License
+
+MIT OR Apache-2.0, at your option, the same as SolidCraft ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).

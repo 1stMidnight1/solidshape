@@ -84,7 +84,7 @@ export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern', e
     '|',
     tool('boolean', 'boolean', 'Boolean'),
     tool('split', 'split', 'Split'),
-    tool('transform', 'transform', 'Transform', [go('Transform', 'transform'), go('Wrap', 'wrap'), go('Decal', 'decal')]),
+    tool('transform', 'transform', 'Transform', [go('Transform', 'transform'), ...(extra.layout ? [go('Auto layout', 'autoLayout')] : []), go('Wrap', 'wrap'), go('Decal', 'decal')]),
     tool('deletePart', 'deletePart', 'Delete part'),
     '|',
     tool('moveFace', 'modifyFillet', 'Move face', [

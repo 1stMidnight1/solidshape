@@ -6,6 +6,7 @@ import { Basis, sketchFrame, sketchRegions } from '../viewer/sketchGeom';
 import { toCad } from '../viewer/rig';
 import { approx, bodyNames, count, detailOf, direction, patternFields, seedBox, seeds, type Ctx, type FeatureDef, type Field, type Option, type Sels, type Values } from './common';
 import { BELT } from './beltDialog';
+import { autoLayout } from './layout';
 import { fillGrid, hull, type Line, type P } from './fill';
 import { ISO, UNIFIED, inch, major } from './more';
 import { add, bodyOf, cross, dot, size, sub, unit, wallOf } from './shape';
@@ -135,6 +136,8 @@ function threadFit(v: Values, s: Sels, c: Ctx, touched: Set<string>): Values {
 export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: FeatureDef } = {
   belt: BELT,
 
+export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; autoLayout: FeatureDef } = {
+  autoLayout,
   fillPattern: {
     title: 'Fill pattern',
     icon: 'patternFill',

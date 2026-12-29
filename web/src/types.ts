@@ -452,6 +452,8 @@ export interface SelectionItem {
   feature?: number;
   /** Turned over in a list that allows it. */
   flip?: boolean;
+  /** How many, in a box that asks for it. */
+  count?: string;
 }
 
 /** What a selection box takes. */
@@ -501,6 +503,7 @@ export type DialogKind =
   | 'fillPattern'
   | 'advancedThread'
   | 'belt'
+  | 'autoLayout'
   | 'wrap'
   | 'decal'
   | 'modifyFillet'

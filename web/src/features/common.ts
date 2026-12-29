@@ -74,6 +74,8 @@ export interface Build {
   /** The number the arrow drags, and which way is positive. */
   drag?: string;
   flip?: string;
+  /** Lines its preview shows besides the parts. */
+  outline?: Vec3[][];
   /** Isoparametric curves to show on its faces: how many each way. */
   iso?: number;
   /** Sketches the feature uses up: hidden once it is accepted. */

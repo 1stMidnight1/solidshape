@@ -345,6 +345,9 @@ const Experimental: React.FC<{ s: All }> = ({ s }) => (
         <Line label="Belt" note="A flat belt around two or more pulleys, with its length. In the sweep menu.">
           <Tick label="Belt" on={s.belt} onChange={(belt) => setSettings({ belt })} />
         </Line>
+        <Line label="Auto Layout" note="Lays copies of flat parts onto sheets for cutting. In the transform menu.">
+          <Tick label="Auto Layout" on={s.autoLayout} onChange={(autoLayout) => setSettings({ autoLayout })} />
+        </Line>
       </>
     ) : null}
   </>

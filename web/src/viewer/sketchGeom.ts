@@ -242,6 +242,16 @@ function touchedPoints(c: SketchCurve, touch: Vec2[]): Vec2[] {
   return [...drawn, ...on].sort((a, b) => a.u - b.u).map((x) => x.p);
 }
 
+/** Of circles that lie on one another only one bounds anything: a drawn one, when there is any. */
+function single(curves: SketchCurve[]): SketchCurve[] {
+  const kept: SketchCurve[] = [];
+  for (const c of [...curves].sort((a, b) => Number(isImprint(a)) - Number(isImprint(b)))) {
+    const same = c.type === 'circle' && c.center_at && kept.some((k) => k.type === 'circle' && k.center_at && dist2(k.center_at, c.center_at!) < 1e-6 && Math.abs(k.radius! - c.radius!) < 1e-6);
+    if (!same) kept.push(c);
+  }
+  return kept;
+}
+
 const regionCache = new WeakMap<SketchDetail, Region[]>();
 
 /**
@@ -254,7 +264,7 @@ export function sketchRegions(detail: SketchDetail | null | undefined): Region[]
   if (cached) return cached;
 
   const segs: Array<{ a: Vec2; b: Vec2; id: string; cuts: number[] }> = [];
-  const bounds = (detail.curves || []).filter((c) => !c.construction);
+  const bounds = single((detail.curves || []).filter((c) => !c.construction));
   const touch = touches(bounds);
   for (const c of bounds) {
     const pts = touchedPoints(c, touch);

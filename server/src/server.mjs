@@ -752,14 +752,12 @@ async function freshDocument(name, units = metaState.units) {
 
 /** Brings the parts of a STEP or mesh file into the open studio, as one feature. */
 async function insertShape(file, called = path.basename(file)) {
-  const had = ((await bridge.inspect())?.bodies || []).map((b) => b.name);
   const r = await bridge.execute(/\.st(e?)p$/i.test(file) ? 'file.insert_step' : 'file.insert_mesh', { path: file }, { timeout: 600000 }).catch((e) => {
     const why = String(e.message).replaceAll(file, '').replace(/^[\s:]*(invalid input[\s:]*)?/i, '');
     throw new Error(`${called} could not be read: ${why}`);
   });
   const n = ((await bridge.inspect())?.timeline || []).filter((t) => /^Import \d+$/.test(t.name)).length + 1;
   await bridge.execute('timeline.rename', { feature: r.feature, name: `Import ${n}` }).catch(() => {});
-  await nameParts(r.feature, had);
 }
 
 /** Runs what replaces the whole document. If that fails, the old document comes back. */
@@ -959,11 +957,9 @@ async function showTab(tab) {
   await loadTab(tab);
   if (metaState.viewing || !(isStale(tab) || Object.keys(tab.meta.uses).length)) return;
   if (isDrawing(tab)) await bridge.execute('drawing.close', {});
-  const had = ((await bridge.inspect()).bodies || []).map((b) => b.name);
   await syncTab(bridge, tab);
   const now = await bridge.inspect();
   if (now.revision === tab.loaded.revision) return;
-  if (tab.type === 'part-studio') await nameParts(null, had, [], true);
   // It is no step of the user's that could be undone.
   await saveActiveTabSnapshot();
   await loadTab(tab);
@@ -1076,13 +1072,13 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
   const alone = names.some((n) => tm().isolated?.includes(n)) ? tm().isolated : null;
   const marks = twin.marks(br, design);
   const { makers, threads } = await makersOf(br, design, marks);
-  // Parts go by the features they come from and their place among those with the same ones, since names change.
-  const keyOf = (made, own, at, marked) => JSON.stringify([metaState.activeTabId, made.map(marked), at, own]);
+  // Parts go by the features they come from. A feature can make several, and only some of them may be changed later or
+  // be gone, so the name says which one it is; after a new name the part is read again.
+  const keyOf = (made, own, name, marked) => JSON.stringify([metaState.activeTabId, made.map(marked), name, own]);
   const taken = br === bridge ? twin.taken : null;
   const found = new Map();
   let open = [];
   const look = () => {
-    const count = new Map();
     open = [];
     for (const name of names) {
       const made = makers.get(name);
@@ -1091,16 +1087,14 @@ async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, 
         open.push({ name, key: null, threads: own, home: home?.get(name) });
         continue;
       }
-      const at = count.get(made.join()) ?? 0;
-      count.set(made.join(), at + 1);
-      const key = keyOf(made, own, at, (id) => marks.get(id));
+      const key = keyOf(made, own, name, (id) => marks.get(id));
       let known = findShape(key);
       // The preview before this change has read it already.
       // Only for as long as the feature is that build: the first look is right after the change.
       const mine = taken && made.includes(taken.first) && (taken.own ??= marks.get(taken.first)) === marks.get(taken.first);
       const both = mine || (br === bridge && twin.ok && twin.opened);
       if (!known && mine) {
-        known = findShape(keyOf(made, own, at, (id) => (id === taken.first ? taken.mark : marks.get(id))));
+        known = findShape(keyOf(made, own, name, (id) => (id === taken.first ? taken.mark : marks.get(id))));
         if (known) keepShape(key, known);
       }
       if (known) found.set(name, known);
@@ -1433,6 +1427,27 @@ function markOffsets(detail) {
 }
 
 /** Keeps which undo steps belong to one click or drag in the sketcher. */
+/**
+ * A sketch on a face gets the outline of that face, which the engine lets go when the sketch moves to another plane.
+ * What was tied to it is kept tied: the outline is first made an ordinary projection.
+ */
+async function keepOutline(sketch) {
+  const d = await bridge.call('sketch.inspect', { sketch });
+  const steps = [];
+  for (const link of d?.links || []) {
+    if (!link.auto_face || !link.source?.at) continue;
+    const mine = (list) => new Set((list || []).flatMap((c, i) => (c.link === link.id ? [i] : [])));
+    const [points, curves] = [mine(d.points), mine(d.curves)];
+    const ids = new Set([...points].map((i) => d.points[i].id));
+    const held =
+      (d.constraints || []).some((k) => [k.p, k.q].some((i) => points.has(i)) || [k.a, k.b, k.c, k.l].some((i) => curves.has(i))) ||
+      (d.curves || []).some((c) => c.link !== link.id && [c.start, c.end, c.center].some((id) => ids.has(id))) ||
+      (tm().used[d.id ?? sketch] || []).some((id) => ids.has(id) || d.curves.some((c) => c.link === link.id && c.id === id));
+    if (held) steps.push(['sketch.repair_link', { link: link.id, ref: { face: link.source.at, body: link.source.body } }]);
+  }
+  return steps;
+}
+
 function noteGesture(command, id, before, after) {
   const meta = tm();
   if (command === 'edit.undo' || command === 'edit.redo' || after <= before) return;
@@ -1976,8 +1991,11 @@ function syncRenames(depth) {
   for (const r of tm().renames) if (!r.on && depth >= r.depth) carryName(r), (r.on = true);
 }
 
-/** Calls new bodies "Part 2" or "Surface 1"; the engine names them after the body or the profile they come from. */
-async function nameParts(id, had, remade = [], linked = false) {
+/**
+ * Calls new bodies "Part 2" or "Surface 1"; the engine names them after the body or the profile they come from.
+ * Parts of files and of other studios keep the names they come with.
+ */
+async function nameParts(id, had, remade = []) {
   const now = (await bridge.inspect()).bodies || [];
   const used = new Set(now.map((b) => b.name));
   if (!now.some((b) => remade.includes(b.name) || !had.includes(b.name))) return;
@@ -1987,8 +2005,6 @@ async function nameParts(id, had, remade = [], linked = false) {
     const kind = sizes.get(b.name) ? 'Part' : 'Surface';
     const plain = b.name.match(/^(Part|Surface) \d+$/)?.[1];
     if (remade.includes(b.name) ? !plain || plain === kind : had.includes(b.name) || plain) continue;
-    // Parts of other studios keep their names, unless there is one of that name already.
-    if (linked && !/ \(\d+\)$/.test(b.name)) continue;
     let n = 1;
     while (used.has(`${kind} ${n}`)) n++;
     const name = `${kind} ${n}`;
@@ -2510,7 +2526,7 @@ const server = http.createServer(async (req, res) => {
           if (id != null) (tm().hid[id] ??= []).push(sid);
         }
         const had = (before?.bodies || []).map((b) => b.name);
-        if (id != null && activeTab().type !== 'assembly') await nameParts(id, had, result?.remade, Boolean(body.source));
+        if (id != null && !body.source && activeTab().type !== 'assembly') await nameParts(id, had, result?.remade);
         // A new part may get the name of one that was hidden or coloured and is gone.
         if (body.editing == null) for (const { name } of (await bridge.inspect())?.bodies || []) if (!had.includes(name)) forgetLook(name);
         const state = await collectFullState();
@@ -2671,7 +2687,9 @@ const server = http.createServer(async (req, res) => {
         const steps = /^edit\.(undo|redo)$/.test(command) ? new Set((await bridge.inspect())?.timeline?.map((t) => t.id)) : null;
         const was = activeTab().type === 'assembly' && !steps ? (await placements(bridge)).list : null;
         const run = tm().gestures.find(([from, to]) => (command === 'edit.undo' ? to === depth : command === 'edit.redo' && from === depth));
-        const result = await bridge.run(Array(run ? run[1] - run[0] : 1).fill([command, params]), { also: lookAfter(command) });
+        const first = command === 'sketch.redefine' && openSketch != null ? await keepOutline(openSketch) : [];
+        if (first.length) body.gesture ||= `plane-${Date.now()}`;
+        const result = await bridge.run([...first, ...Array(run ? run[1] - run[0] : 1).fill([command, params])], { also: lookAfter(command) });
         if (renaming) {
           tm().renames = tm().renames.filter((r) => r.on);
           tm().renames.push({ ...renaming, depth: depthOf(await bridge.inspect()), on: true });

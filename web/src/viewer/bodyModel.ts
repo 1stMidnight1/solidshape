@@ -266,7 +266,7 @@ function asDrawn(snap: BodySnapshot): BodyModel {
         vmap.set(`${Math.round(v.x * 1e3)},${Math.round(v.y * 1e3)},${Math.round(v.z * 1e3)}`, v);
       }
     }
-    edges.push({ info, segs, dir, axis: dir ? null : circleAxis(segs) });
+    edges.push({ info, segs, dir, axis: dir ? null : exactAxis(info, circleAxis(segs), snap.faces) });
   }
 
   const model: BodyModel = {
@@ -329,6 +329,28 @@ function circleAxis(segs: THREE.Vector3[]): { origin: Vec3; dir: Vec3 } | null {
   const r = center.distanceTo(a);
   for (const p of segs) if (Math.abs(p.distanceTo(center) - r) > r * 0.01 + 1e-3) return null;
   return { origin: toCad(center), dir: toCad(n.normalize()) };
+}
+
+/** The axis from the engine's own numbers: what is drawn is rounded, and parts placed by it would be off a little. */
+function exactAxis(info: EdgeInfo, drawn: { origin: Vec3; dir: Vec3 } | null, all: FaceInfo[]): { origin: Vec3; dir: Vec3 } | null {
+  if (!drawn || !info.start || !info.end || !info.mid) return drawn;
+  const [a, m, b] = [info.start, info.mid, info.end].map(toThree);
+  if (a.distanceTo(b) > 1e-6) {
+    const k = circleAxis([a, a, m, m, b, b]);
+    if (!k) return drawn;
+    return toThree(k.dir).dot(toThree(drawn.dir)) < 0 ? { origin: k.origin, dir: k.dir.map((x) => -x) as Vec3 } : k;
+  }
+  const center = a.clone().add(m).multiplyScalar(0.5);
+  if (center.distanceTo(toThree(drawn.origin)) > 1e-2) return drawn;
+  // Which way a whole circle faces, the flat or round face beside it tells.
+  const d = toThree(drawn.dir);
+  const names = splitTopLevel(info.name || '');
+  for (const f of all) {
+    const n = names.includes(f.name) && (f.plane_normal ?? f.cylinder?.axis);
+    const way = n && toThree(n).normalize();
+    if (way && Math.abs(way.dot(d)) > 0.9999) return { origin: toCad(center), dir: toCad(way.dot(d) < 0 ? way.negate() : way) };
+  }
+  return { origin: toCad(center), dir: drawn.dir };
 }
 
 /** Topology names embed the features that made them; the latest one owns the entity. */

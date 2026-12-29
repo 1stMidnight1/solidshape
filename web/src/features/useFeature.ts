@@ -115,6 +115,12 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     }
     const mine = ++seq.current;
     const now = era.current;
+    /** Whether there is another way to build it, which is tried next. */
+    const mend = (error?: string | null) => {
+      const more = session && def?.mend?.(session.values, session.sels, ctx, error ?? '');
+      if (more) setSession((s) => (s?.kind === session.kind ? { ...s, values: { ...s.values, ...more } } : s));
+      return Boolean(more);
+    };
     const ask = async () => {
       const tool = ['add', 'remove', 'intersect'].includes(build.op) && !final && 'operation' in build.params;
       const { targets, ...rest } = build.params;
@@ -144,6 +150,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         // The engine still holds the name for the rolled-back part and answers with "Part 1 (2)".
         const made = own && r.created?.length === 1 ? r.created[0] : null;
         const named = (list: PreviewResponse['bodies']) => (made ? list?.map((b) => (b.name === made ? { ...b, name: own! } : b)) : list);
+        if (r.ok === false && mine === seq.current && mend(r.error)) return;
         const shown = { ...r, bodies: named(r.bodies), created: made ? [own!] : r.created, op: build.op };
         setPreview(shown);
         if (!r.rough || mine !== seq.current) return;
@@ -155,7 +162,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
           if (f?.bodies && mine === seq.current) setPreview((p) => (p === shown ? { ...shown, bodies: named(f.bodies) } : p));
         }, 50);
       } catch (e) {
-        if (mine === seq.current) setPreview({ ok: false, error: (e as Error).message });
+        if (mine === seq.current && !mend((e as Error).message)) setPreview({ ok: false, error: (e as Error).message });
       }
     };
     // One at a time, always the newest: the next starts the moment the last is back.
@@ -189,7 +196,10 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       let sels = s.sels;
       if (!s.editing && !s.touched.has('scope') && 'op' in values && values.op !== 'new') {
         const host = hostBody(s.sels.profiles, c) ?? Object.values(s.sels).flat().find((x) => x.body)?.body ?? c.bodies.filter((b) => b.visible)[0]?.name;
-        if (host && sels.scope?.[0]?.body !== host) sels = { ...sels, scope: [bodyItem(host)] };
+        // Faces to thicken bring all the parts they are on.
+        const all = s.kind === 'thicken' ? [...new Set((s.sels.seeds || []).filter((x) => x.kind === 'face').map((x) => x.body!))] : [];
+        const hosts = all.length ? all : host ? [host] : [];
+        if (hosts.length && (sels.scope?.[0]?.body !== hosts[0] || (all.length && sels.scope.length !== all.length))) sels = { ...sels, scope: hosts.map(bodyItem) };
       }
       if (s.kind === 'hole' && !s.touched.has('scope') && sels.points?.length && !sels.scope?.length) {
         const all = c.bodies.filter((b) => b.visible);

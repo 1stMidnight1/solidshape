@@ -2112,7 +2112,7 @@ export class SketchTools {
         const pair = { a: now.get(k.pair.a) ?? k.pair.a, b: now.get(k.pair.b) ?? k.pair.b };
         corners.push(tool === 'sketchFillet' && typeof k.target === 'string' ? k.target : k.side ? { ...pair, at: k.side } : pair);
       }
-      const { result, detail } =
+      let { result, detail } =
         tool === 'offset'
           ? await this.run('sketch.offset', {
               curves: picks.map((p) => p.ref),
@@ -2124,6 +2124,11 @@ export class SketchTools {
           : tool === 'sketchFillet'
           ? await this.run('sketch.fillet', { points: corners, radius: len(size) })
           : await this.run('sketch.chamfer.two_distance', { points: corners, distance: size, distance2: size });
+      if (tool !== 'offset' && result.created?.curves?.length === cut.length) {
+        // Between construction lines it is construction as well.
+        const thin = result.created.curves.filter((_: string, i: number) => [cut[i].pair.a, cut[i].pair.b].every((r) => curves.find((c) => String(c.id) === r)?.construction ?? this.curve(r)?.construction));
+        if (thin.length) detail = (await this.run('sketch.construction', { curves: thin, value: true })).detail;
+      }
       const made: string[] = result.created?.dimensions || [];
       const free = tool === 'offset' ? { source: picks.map((p) => p.ref), made: result.created?.curves || [] } : undefined;
       if (free && this.tool !== tool && made[0]) await this.freeOffset(made[0], free);

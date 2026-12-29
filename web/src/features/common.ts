@@ -32,7 +32,9 @@ export type Field =
   | { t: 'box'; key: string; label: string; accept: Accept; max?: number; optional?: boolean; clock?: boolean; flip?: string; whole?: boolean; off?: string; /** Items as expandable rows in an order that can be changed; the caption of what is inside one. */ list?: string }
   | { t: 'select'; key: string; options: Option[]; label?: string; flip?: string; /** Caption above a full-width list. */ stack?: boolean; /** Caption right-aligned next to a fixed-width list. */ right?: boolean; /** A drawing instead of a caption. */ icon?: string }
   | { t: 'num'; key: string; label: string; unit?: 'mm' | 'deg' | ''; flip?: string; turn?: boolean; plusMinus?: boolean; /** A drawing instead of the caption, which becomes its tooltip. */ icon?: string; off?: string; /** Shown until something is typed. */ preset?: string }
-  | { t: 'text'; key: string; label: string; off?: string }
+  /** Two buttons for how one mate connector sits on another: turned over, and turned round by quarters. */
+  | { t: 'facing'; key: string; quarter: string }
+  | { t: 'text'; key: string; label: string; hint?: string; off?: string }
   | { t: 'file'; key: string; label: string; types: string }
   | { t: 'group'; key: string; label: string; kids: Field[] }
   | { t: 'check'; key: string; label: string; off?: string; kids?: Field[]; expand?: boolean };
@@ -85,6 +87,8 @@ export interface FeatureDef {
   defaults: Values;
   fields: (v: Values, s: Sels, c: Ctx) => Field[];
   build: (v: Values, s: Sels, c: Ctx) => Build | string | null;
+  /** The engine refused what was built: values to try instead, if any. */
+  mend?: (v: Values, s: Sels, c: Ctx, error: string) => Values | null;
   /** Reacts to a first selection, the way Onshape switches New to Add. */
   adapt?: (v: Values, s: Sels, c: Ctx, touched: Set<string>) => Values;
   /** Title that follows the values. */
@@ -328,6 +332,23 @@ export function edgeRefs(list: SelectionItem[] | undefined, c: Ctx): Array<{ bod
   }
   return out.filter((e, i) => out.findIndex((x) => x.body === e.body && x.index === e.index) === i);
 }
+/**
+ * Edges that are worked on in turns, one turn after the other: what each step takes. A step gives the edges of its part
+ * new numbers, so later steps find theirs by place, one part at a time.
+ */
+export function inTurns(turns: Array<Array<{ body: string; index: number }>>, c: Ctx): Array<{ turn: number; edges: unknown[]; body?: string }> {
+  const changed = new Set<string>();
+  const out: Array<{ turn: number; edges: unknown[]; body?: string }> = [];
+  for (const [turn, list] of turns.entries()) {
+    const names = [...new Set(list.map((e) => e.body))];
+    for (const body of names.filter((n) => changed.has(n))) out.push({ turn, body, edges: list.filter((e) => e.body === body).map((e) => edgeMid(e, c)).filter(Boolean) });
+    const rest = list.filter((e) => !changed.has(e.body));
+    if (rest.length) out.push({ turn, edges: rest });
+    names.forEach((n) => changed.add(n));
+  }
+  return out;
+}
+export const edgeMid = (e: { body: string; index: number }, c: Ctx): Vec3 | undefined => c.bodies.find((b) => b.name === e.body)?.edges.find((x) => x.index === e.index)?.mid;
 /** The fillet and chamfer arrow starts at an edge and leans into the part's corner. */
 export function edgeArrow(s: SelectionItem | undefined, c: Ctx): PreviewArrow | null {
   if (!s?.point) return null;

@@ -40,7 +40,9 @@ export function cornerAt(detail: SketchDetail, at: Vec2): Corner | null {
   if (ends.length !== 2 || ends[0].c === ends[1].c) return null;
   const [a, b] = ends.sort((p, q) => Math.abs(p.dir[1]) - Math.abs(q.dir[1]));
   if (Math.abs(a.dir[0] * b.dir[1] - a.dir[1] * b.dir[0]) < 1e-3) return null;
-  const shared = a.id != null && a.id === b.id;
+  // The diagonals of a rectangle drawn from its middle end there too: then the engine wants the two sides named.
+  const crowded = (detail.curves || []).some((c) => !editable(c) && a.id != null && (c.start === a.id || c.end === a.id));
+  const shared = a.id != null && a.id === b.id && !crowded;
   const pair = { a: String(a.c.id), b: String(b.c.id) };
   return { at, target: shared ? String(a.id) : pair, pair, dirs: [a.dir, b.dir], lines: a.c.type === 'line' && b.c.type === 'line' };
 }

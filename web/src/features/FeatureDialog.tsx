@@ -111,10 +111,13 @@ export const FeatureDialog: React.FC<{ f: FeatureApi }> = ({ f }) => {
       {f.fields.map((x) => (
         <FieldRow key={`${x.t}-${x.key}`} f={f} x={x} />
       ))}
-      {f.error ? <div className="ss-dlg-error">{f.error}</div> : f.preview?.warning && !/goes right through/.test(f.preview.warning) ? <div className="ss-dlg-warn">{f.preview.warning}</div> : null}
+      {f.error ? <div className="ss-dlg-error">{f.error}</div> : f.preview?.warning && !HARMLESS.test(f.preview.warning) ? <div className="ss-dlg-warn">{f.preview.warning}</div> : null}
     </DialogFrame>
   );
 };
+
+/** Warnings about what is meant to be so; smooth edges around a picked face are left as they are. */
+const HARMLESS = /goes right through|^\d+ edges? skipped: their faces meet tangentially, so there is nothing to blend[^;]*$/;
 
 const FlipButton: React.FC<{ on: boolean; turn?: boolean; onClick: () => void }> = ({ on, turn, onClick }) => (
   <button type="button" tabIndex={-1} className={`ss-dlg-side ${on ? 'on' : ''}`} title="Opposite direction" onClick={onClick}>
@@ -222,13 +225,25 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
           {x.flip ? <FlipButton on={Boolean(v[x.flip])} turn={x.turn} onClick={() => f.setValue(x.flip!, !v[x.flip!])} /> : null}
         </div>
       );
+    case 'facing':
+      return (
+        <div className="ss-dlg-row facing">
+          <button type="button" tabIndex={-1} className={`ss-dlg-side ${v[x.key] ? 'on' : ''}`} title="Flip primary axis" onClick={() => f.setValue(x.key, !v[x.key])}>
+            <Icon name="flipArrow" size={18} />
+          </button>
+          <button type="button" tabIndex={-1} className={`ss-dlg-side ${Number(v[x.quarter]) ? 'on' : ''}`} title="Reorient secondary axis" onClick={() => f.setValue(x.quarter, String((Number(v[x.quarter] || 0) + 90) % 360))}>
+            <Icon name="flipTurn" size={18} />
+          </button>
+        </div>
+      );
     case 'text':
       return (
-        <label className={`ss-dlg-row num ${x.off ? 'off' : ''}`} title={x.off}>
+        <label className={`ss-dlg-row num text ${x.off ? 'off' : ''}`} title={x.off}>
           <span className="lbl">{x.label}</span>
           <input
             type="text"
             className="ss-num"
+            placeholder={x.hint}
             defaultValue={String(v[x.key] ?? '')}
             disabled={Boolean(x.off)}
             onChange={(e) => f.setValue(x.key, e.target.value)}

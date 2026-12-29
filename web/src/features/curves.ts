@@ -185,6 +185,23 @@ export function connectorFrame(c: Ctx, s: SelectionItem | undefined): ConnectorF
   return { origin: w[0].start, x, y, z };
 }
 
+/** How far a mate connector is moved and turned from where it was put, in its own directions. */
+export interface Shift {
+  dx: string;
+  dy: string;
+  dz: string;
+  about: 'x' | 'y' | 'z';
+  angle: string;
+}
+export function shifted(c: Ctx, f: ConnectorFrame, v: Shift): ConnectorFrame {
+  const origin = add(add(add(f.origin, f.x, approx(v.dx, c, 0)), f.y, approx(v.dy, c, 0)), f.z, approx(v.dz, c, 0));
+  const [x, y, z] = [f.x, f.y, f.z].map((d) => turn(d, f[v.about], rad(v.angle, c)));
+  return { origin, x, y, z };
+}
+
+/** A mate connector that was picked, or the one that anything else on the model makes by itself. */
+export const connectorAt = (c: Ctx, s: SelectionItem | undefined): ConnectorFrame | null => (s ? connectorFrame(c, s) ?? frameOn(c, s) : null);
+
 /** The natural frame of what a mate connector is put on. */
 function frameOn(c: Ctx, s: SelectionItem): ConnectorFrame | null {
   let z: Vec3 = [0, 0, 1];
@@ -734,11 +751,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       if (v.flip) z = z.map((k) => -k) as Vec3;
       x = turn(x, z, (Number(v.quarter) * Math.PI) / 180);
       let y = cross(z, x);
-      if (v.move) {
-        origin = add(add(add(origin, x, approx(v.dx, c, 0)), y, approx(v.dy, c, 0)), z, approx(v.dz, c, 0));
-        const a = { x, y, z }[v.about as 'x' | 'y' | 'z'];
-        [x, y, z] = [x, y, z].map((d) => turn(d, a, rad(v.angle, c)));
-      }
+      if (v.move) ({ origin, x, y, z } = shifted(c, { origin, x, y, z }, v as Shift));
       // Large enough to see and pick next to the parts.
       const pts = c.bodies.filter((b) => b.visible && !isSurface(b)).flatMap((b) => b.positions);
       const span = pts.length ? Math.max(...[0, 1, 2].map((k) => pts.reduce((m, p) => Math.max(m, p[k]), -Infinity) - pts.reduce((m, p) => Math.min(m, p[k]), Infinity))) : 50;

@@ -24,6 +24,10 @@ export interface FaceInfo {
   point?: Vec3;
   surface_type?: string;
   cylinder?: { axis: Vec3; origin: Vec3; radius: number };
+  /** `axis` points from the tip into the cone. */
+  cone?: { apex: Vec3; axis: Vec3; half_angle_deg: number };
+  sphere?: { center: Vec3; radius: number };
+  torus?: { center: Vec3; axis: Vec3; major: number; minor: number };
 }
 
 export interface EdgeInfo {
@@ -587,7 +591,15 @@ export type SketchTool =
   | 'text'
   | 'image';
 
-export type VisualStyle = 'shadedEdges' | 'shaded' | 'wireframe';
+export type VisualStyle = 'shadedEdges' | 'shaded' | 'unshaded' | 'translucent';
+export type TangentEdges = 'visible' | 'phantom' | 'removed';
+/** How the 3D view draws parts. */
+export interface Look {
+  visualStyle: VisualStyle;
+  /** Edges behind something show as faint lines. */
+  hiddenEdges: boolean;
+  tangentEdges: TangentEdges;
+}
 
 export interface MenuEntry {
   id?: string;
@@ -601,6 +613,8 @@ export interface MenuEntry {
   separator?: boolean;
   danger?: boolean;
   tooltip?: string;
+  /** Opens beside the entry. */
+  menu?: MenuEntry[];
   onClick?: () => void;
 }
 

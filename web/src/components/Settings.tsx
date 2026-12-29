@@ -14,7 +14,7 @@ export type SettingsTab = 'general' | 'appearance' | 'view' | 'mouse' | 'sketch'
 const TABS: Array<{ id: SettingsTab; label: string; icon: string; holds: Array<keyof All> }> = [
   { id: 'general', label: 'General', icon: 'settings', holds: ['deviceName', 'newUnits'] },
   { id: 'appearance', label: 'Appearance', icon: 'appearance', holds: ['theme', 'accent', 'viewColor', 'partColor'] },
-  { id: 'view', label: '3D view', icon: 'cube', holds: ['perspective', 'visualStyle', 'animate', 'quality'] },
+  { id: 'view', label: '3D view', icon: 'cube', holds: ['perspective', 'visualStyle', 'hiddenEdges', 'tangentEdges', 'animate', 'quality'] },
   { id: 'mouse', label: 'Mouse and touchpad', icon: 'mouse', holds: ['mouse', 'scroll', 'reverseZoom', 'zoomSpeed', 'turnSpeed'] },
   { id: 'sketch', label: 'Sketching', icon: 'sketch', holds: ['faceSketch', 'showConstraints', 'showExpressions'] },
   { id: 'keys', label: 'Keyboard shortcuts', icon: 'keyboard', holds: [] },
@@ -292,12 +292,23 @@ const SaveTheme: React.FC<{ s: All; theme: OwnTheme; kept: boolean }> = ({ s, th
 
 const View: React.FC<{ s: All }> = ({ s }) => (
   <>
-    <p className="lead">The first two are what a window opens with. The menu under the view cube changes them until the page is loaded again.</p>
+    <p className="lead">The first four are what a window opens with. The menu under the view cube changes them until the page is loaded again.</p>
     <Line label="Projection">
       <Choice label="Projection" value={s.perspective ? 'perspective' : 'flat'} list={[['flat', 'Orthographic'], ['perspective', 'Perspective']]} onPick={(v) => setSettings({ perspective: v === 'perspective' })} />
     </Line>
     <Line label="Display">
-      <Choice label="Display" value={s.visualStyle} list={[['shadedEdges', 'Shaded'], ['shaded', 'Without edges'], ['wireframe', 'Wireframe']]} onPick={(visualStyle) => setSettings({ visualStyle })} />
+      <select className="ss-input" aria-label="Display" value={s.visualStyle} onChange={(e) => setSettings({ visualStyle: e.target.value as All['visualStyle'] })}>
+        <option value="shadedEdges">Shaded with edges</option>
+        <option value="shaded">Shaded without edges</option>
+        <option value="unshaded">Unshaded</option>
+        <option value="translucent">Translucent</option>
+      </select>
+    </Line>
+    <Line label="Hidden edges" note="Edges behind something show as faint lines.">
+      <Choice label="Hidden edges" value={s.hiddenEdges ? 'on' : 'off'} list={[['off', 'Removed'], ['on', 'Visible']]} onPick={(v) => setSettings({ hiddenEdges: v === 'on' })} />
+    </Line>
+    <Line label="Tangent edges" note="Where a fillet or another smooth face begins. Phantom is dashed.">
+      <Choice label="Tangent edges" value={s.tangentEdges} list={[['visible', 'Visible'], ['phantom', 'Phantom'], ['removed', 'Removed']]} onPick={(tangentEdges) => setSettings({ tangentEdges })} />
     </Line>
     <Line label="Animate view changes" note="Off, the view jumps to its new position.">
       <Switch label="Animate view changes" on={s.animate} onChange={(animate) => setSettings({ animate })} />
@@ -344,8 +355,8 @@ const Mouse: React.FC<{ s: All }> = ({ s }) => (
 
 const Sketching: React.FC<{ s: All }> = ({ s }) => (
   <>
-    <Line label="Turn to the sketch plane" note="Looks straight at the plane whenever a sketch opens.">
-      <Switch label="Turn to the sketch plane" on={s.faceSketch} onChange={(faceSketch) => setSettings({ faceSketch })} />
+    <Line label="Orient normal to sketch on edit" note="Looks straight at the plane whenever a sketch opens.">
+      <Switch label="Orient normal to sketch on edit" on={s.faceSketch} onChange={(faceSketch) => setSettings({ faceSketch })} />
     </Line>
     <Line label="Show constraints" note="The sketch dialog has the same box, for the moment only.">
       <Switch label="Show constraints" on={s.showConstraints} onChange={(showConstraints) => setSettings({ showConstraints })} />

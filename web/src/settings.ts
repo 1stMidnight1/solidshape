@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react';
 import { THEME_PRESETS, type OwnTheme, type ThemeChoice } from './themes';
-import type { VisualStyle } from './types';
+import type { Look } from './types';
 
 /** What belongs to this browser. The keys are apart, in `keys.ts`: those are the same on every device. */
-export interface Settings extends ThemeChoice {
+export interface Settings extends ThemeChoice, Look {
   /** Shown in the top bar; empty for what the network calls it. */
   deviceName: string;
   /** Units of a new document. */
@@ -11,7 +11,6 @@ export interface Settings extends ThemeChoice {
 
   /** What a window opens with. The view menu changes it for the moment only. */
   perspective: boolean;
-  visualStyle: VisualStyle;
   animate: boolean;
   quality: 'sharp' | 'balanced' | 'fast';
 
@@ -37,6 +36,8 @@ export const DEFAULTS: Settings = {
   saved: [],
   perspective: false,
   visualStyle: 'shadedEdges',
+  hiddenEdges: false,
+  tangentEdges: 'visible',
   animate: true,
   quality: 'sharp',
   mouse: 'onshape',
@@ -69,7 +70,8 @@ const FITS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   partColor: color,
   custom: (v) => v === null || ownTheme(v) !== null,
   saved: (v) => Array.isArray(v) && v.every((t) => ownTheme(t)?.name),
-  visualStyle: oneOf('shadedEdges', 'shaded', 'wireframe'),
+  visualStyle: oneOf('shadedEdges', 'shaded', 'unshaded', 'translucent'),
+  tangentEdges: oneOf('visible', 'phantom', 'removed'),
   quality: oneOf('sharp', 'balanced', 'fast'),
   mouse: oneOf('onshape', 'solidworks', 'fusion', 'blender'),
   scroll: oneOf('zoom', 'pan'),
@@ -78,7 +80,9 @@ const FITS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
 };
 /** Keeps what can be used of something read from a file or an older version. */
 export function sane(raw: unknown): Settings {
-  const from = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const from = { ...(raw && typeof raw === 'object' ? raw : {}) } as Record<string, unknown>;
+  // What the first versions called this.
+  if (from.visualStyle === 'wireframe') Object.assign(from, { visualStyle: 'unshaded', hiddenEdges: true });
   const good = (Object.keys(DEFAULTS) as Array<keyof Settings>).filter((k) => typeof from[k] === typeof DEFAULTS[k] && (FITS[k]?.(from[k]) ?? true));
   return { ...DEFAULTS, ...Object.fromEntries(good.map((k) => [k, from[k]])) };
 }

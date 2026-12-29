@@ -32,7 +32,7 @@ import { TextDialog } from './features/TextDialog';
 import { SketchDialog } from './features/SketchDialog';
 import { ConstraintManager, looseEnds, ProfileInspector } from './features/SketchInspect';
 import { accepts, nextName, useFeature } from './features/useFeature';
-import { settings, useSettings } from './settings';
+import { setSettings, settings, useSettings } from './settings';
 import { applyTheme } from './themes';
 import type {
   Accept,
@@ -48,7 +48,7 @@ import type {
   SketchTool,
   TimelineItem,
   TabItem,
-  VisualStyle,
+  Look,
 } from './types';
 import { bodyItem, bodyModel, findEdge, findFace, ownerFeature } from './viewer/bodyModel';
 import { LENGTHS, show } from './viewer/measure';
@@ -179,7 +179,8 @@ export const App: React.FC = () => {
   const [leftWidth, setLeftWidth] = useState(206);
   const [leftClosed, setLeftClosed] = useState(false);
   const [perspective, setPerspective] = useState(prefs.perspective);
-  const [visualStyle, setVisualStyle] = useState<VisualStyle>(prefs.visualStyle);
+  const { visualStyle, hiddenEdges, tangentEdges } = prefs;
+  const [look, setLook] = useState<Look>({ visualStyle, hiddenEdges, tangentEdges });
   const [section, setSection] = useState<Section>(NO_SECTION);
   /** What it was before its panel opened. */
   const sectionWas = useRef<Section>(NO_SECTION);
@@ -201,7 +202,7 @@ export const App: React.FC = () => {
   const [showExpressions, setShowExpressions] = useState(prefs.showExpressions);
   // What changes in the settings shows at once.
   useEffect(() => setPerspective(prefs.perspective), [prefs.perspective]);
-  useEffect(() => setVisualStyle(prefs.visualStyle), [prefs.visualStyle]);
+  useEffect(() => setLook({ visualStyle, hiddenEdges, tangentEdges }), [visualStyle, hiddenEdges, tangentEdges]);
   useEffect(() => setShowConstraints(prefs.showConstraints), [prefs.showConstraints]);
   useEffect(() => setShowExpressions(prefs.showExpressions), [prefs.showExpressions]);
   const [final, setFinal] = useState(false);
@@ -419,9 +420,18 @@ export const App: React.FC = () => {
   setLength(state.doc.units);
   const inSketch = state.activeSketch != null;
   const sketchItem = state.timeline.find((t) => t.id === state.activeSketch) ?? null;
+  /** The view a sketch was opened in, to go back to when it is no longer to be turned. */
+  const unturned = useRef<CameraRig['pose'] | null>(null);
   useEffect(() => {
-    if (state.activeSketch != null && settings().faceSketch) view.current?.normalTo();
-  }, [state.activeSketch]);
+    if (state.activeSketch == null) unturned.current = null;
+    else if (prefs.faceSketch) {
+      unturned.current = rig.pose;
+      view.current?.normalTo();
+    } else if (unturned.current) {
+      rig.animateTo(unturned.current);
+      unturned.current = null;
+    }
+  }, [state.activeSketch, prefs.faceSketch, rig]);
 
   const createSketch = useCallback(
     async (on: SelectionItem) => {
@@ -1064,8 +1074,15 @@ export const App: React.FC = () => {
         return true;
       case 'shadedEdges':
       case 'shaded':
-      case 'wireframe':
-        setVisualStyle(id);
+      case 'unshaded':
+      case 'translucent':
+        setLook((l) => ({ ...l, visualStyle: id }));
+        return true;
+      case 'hiddenEdges':
+        setLook((l) => ({ ...l, hiddenEdges: !l.hiddenEdges }));
+        return true;
+      case 'faceSketch':
+        setSettings({ faceSketch: !settings().faceSketch });
         return true;
       case 'perspective':
         setPerspective((v) => !v);
@@ -1524,7 +1541,6 @@ export const App: React.FC = () => {
           quick(k, k === 'sketch' ? 'Sketch' : FEATURES[k]?.title ?? k, () => void open(k), k)
         ),
       ];
-  const planesShown = ['Top', 'Front', 'Right'].some((n) => !state.hiddenPlanes.includes(n));
 
   /* What stands beside or over the model and over a drawing alike. */
   const pastPanel = past ? <HistoryPanel viewing={viewing} onVersion={setVersionForm} onMenu={openMenu} onState={setState} onNotice={notify} onError={fail} onClose={() => setPast(false)} /> : null;
@@ -1769,7 +1785,7 @@ export const App: React.FC = () => {
                 shownSketches={drawnSketches}
                 activeSketch={inSketch && !moving ? state.activeSketchDetail : null}
                 theme={theme}
-                visualStyle={visualStyle}
+                look={look}
                 cut={cut}
                 selection={marks}
                 listHover={listHover}
@@ -1809,21 +1825,21 @@ export const App: React.FC = () => {
               <ViewCube
                 rig={rig}
                 perspective={perspective}
-                visualStyle={visualStyle}
+                look={look}
+                faceSketch={prefs.faceSketch}
                 sectionEnabled={section.on}
-                showPlanes={planesShown}
                 onView={(q) => view.current?.view(q)}
                 onStandardView={(v) => view.current?.standard(v)}
                 onFit={() => view.current?.fit()}
-                onNormalTo={() => view.current?.normalTo()}
+                onZoomWindow={() => view.current?.zoomWindow()}
                 onTogglePerspective={() => setPerspective((v) => !v)}
-                onSetVisualStyle={setVisualStyle}
+                onToggleFaceSketch={() => setSettings({ faceSketch: !settings().faceSketch })}
+                onLook={(change) => setLook((l) => ({ ...l, ...change }))}
                 onToggleSection={() => {
                   if (!section.on) return void open('sectionView');
                   setSection(NO_SECTION);
                   setUtility((u) => (u === 'sectionView' ? null : u));
                 }}
-                onToggleAllPlanes={() => act.show({ planes: ['Top', 'Front', 'Right'] }, !planesShown)}
                 onOpenMenu={openMenu}
               />
 

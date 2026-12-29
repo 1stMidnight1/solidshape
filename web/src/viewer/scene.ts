@@ -3,8 +3,8 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { settings } from '../settings';
-import type { Callout, Frame, PictureItem, SelectionItem, SketchCurve, SketchDetail, Vec3, VisualStyle } from '../types';
-import { findEdge, findFace, ownerFeature, type BodyModel } from './bodyModel';
+import type { Callout, Frame, PictureItem, SelectionItem, SketchCurve, SketchDetail, Look, Vec3 } from '../types';
+import { partOutline, findEdge, findFace, ownerFeature, type BodyModel } from './bodyModel';
 import { definedCurves } from './defined';
 import { toThree, type CameraRig } from './rig';
 import { Basis, curvePoints, hiddenPoints, isDrawn, isImprint, ownRegions, regionGeometry, sketchRegions } from './sketchGeom';
@@ -159,6 +159,10 @@ function shade(base: string, opacity: number, clip: THREE.Plane[], soft: number)
   });
 }
 
+/** Faces without shading: they only cover what is behind them. */
+const blank = (color: string, clip: THREE.Plane[]) =>
+  material(['blank', color, clipKey(clip)], () => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2, clippingPlanes: clip }));
+
 /** Millimetres between the lines that hatch a cut face; follows the zoom. */
 const GRAIN = { value: 1 };
 
@@ -247,6 +251,10 @@ interface LineOpts {
   opacity?: number;
   through?: boolean;
   dashed?: boolean;
+  /** Longer dashes, for tangent edges. */
+  phantom?: boolean;
+  /** Only where something is in front. */
+  hidden?: boolean;
   order?: number;
   clip?: THREE.Plane[];
   /** Drawn after the see-through planes, which would tint it otherwise. */
@@ -272,7 +280,7 @@ function fatLines(pos: number[], color: string, o: LineOpts = {}): LineSegments2
   const over = Boolean(late) || (order ?? 5) >= 8;
   const mat = material(['line', color, over, { ...look, clip: clipKey(o.clip) }], () => lineMaterial(color, o, over));
   const line = new LineSegments2(geo, mat);
-  if (o.dashed) line.computeLineDistances();
+  if (o.dashed || o.phantom) line.computeLineDistances();
   line.userData.shared = Boolean(kept);
   line.renderOrder = order ?? 5;
   line.frustumCulled = false;
@@ -286,11 +294,12 @@ function lineMaterial(color: string, o: LineOpts, over: boolean): LineMaterial {
     opacity: o.opacity ?? 1,
     depthTest: !o.through,
     depthWrite: false,
-    dashed: Boolean(o.dashed),
-    dashSize: 6,
+    dashed: Boolean(o.dashed || o.phantom),
+    dashSize: o.phantom ? 11 : 6,
     gapSize: 4,
     clippingPlanes: o.clip ?? [],
   });
+  if (o.hidden) mat.depthFunc = THREE.GreaterDepth;
   if (o.covered) covered(mat);
   return mat;
 }
@@ -446,8 +455,8 @@ export class StudioScene {
   private layers: Record<string, THREE.Group> = {};
   private labels: Array<{ mesh: THREE.Mesh; anchor: THREE.Vector3; x: THREE.Vector3; y: THREE.Vector3; w: number; h: number; dx: number; dy: number; /** Name of a plane, dimmed by the planes in front of it. */ shade?: number; /** Largest model size of a pixel of the label: from there on it shrinks with its plane. */ most?: number }> = [];
   private planeQuads: Array<{ basis: Basis; half: number }> = [];
-  private silhouetteModels: Array<{ m: BodyModel; edge: string; order?: number }> = [];
-  private ghostModels: Array<{ m: BodyModel; edge: string; order?: number }> = [];
+  private silhouetteModels: Array<{ m: BodyModel; edge: string; order?: number; hidden?: [string, LineOpts] }> = [];
+  private ghostModels: StudioScene['silhouetteModels'] = [];
   private markOutlines: Array<{ layer: string; m: BodyModel; test: (f: number) => boolean; color: string; width: number }> = [];
   private seen = -1;
   private viewed = -1;
@@ -516,31 +525,44 @@ export class StudioScene {
     this.dirty = true;
   }
 
-  setBodies(list: Array<{ m: BodyModel; color: string; opacity: number }>, style: VisualStyle, edge: string) {
+  setBodies(list: Array<{ m: BodyModel; color: string; opacity: number }>, { visualStyle: style, hiddenEdges, tangentEdges }: Look, edge: string) {
     this.clear('bodies');
     this.seen = -1;
     this.silhouetteModels = [];
-    for (const { m, color, opacity } of list) {
-      if (style !== 'wireframe') {
-        const mesh = new THREE.Mesh(m.geometry, shaded(color, opacity, cutsOf(this.cut, m)));
+    const flat = style === 'unshaded';
+    const back = `#${(this.scene.background as THREE.Color).getHexString()}`;
+    const line = flat ? COLORS.ink : edge;
+    // Light on shaded faces, faint on blank ones.
+    const hidden: [string, LineOpts] | undefined = hiddenEdges && (flat || style === 'shadedEdges') ? [flat ? COLORS.ink : '#e4e8ea', { hidden: true, order: 3.9, width: 1.1, opacity: flat ? 0.28 : 0.5 }] : undefined;
+    for (const { m, color, opacity: own } of list) {
+      const clip = cutsOf(this.cut, m);
+      const opacity = style === 'translucent' ? Math.min(own, 0.35) : own;
+      if (!flat || opacity === 1) {
+        const mesh = new THREE.Mesh(m.geometry, flat ? blank(back, clip) : shaded(color, opacity, clip));
         mesh.userData.shared = true;
         mesh.frustumCulled = false;
         mesh.renderOrder = opacity < 1 ? 2 : 0;
         this.add('bodies', mesh);
       }
+      const look: LineOpts = { kept: true, clip, order: 4, opacity: style === 'translucent' ? 0.85 : own < 1 ? Math.max(0.35, own) : 1 };
       if (style !== 'shaded') {
-        const line = style === 'wireframe' ? color : edge;
-        this.add('bodies', lift(fatLines(m.outline, line, { kept: true, clip: cutsOf(this.cut, m), order: 4, opacity: opacity < 1 ? Math.max(0.35, opacity) : 1 })));
-        this.silhouetteModels.push({ m, edge: line });
+        const edges = tangentEdges === 'visible' ? { sharp: m.outline, tangent: [] } : partOutline(m);
+        this.add('bodies', lift(fatLines(edges.sharp, line, look)));
+        if (hidden) this.add('bodies', lift(fatLines(edges.sharp, hidden[0], { ...look, ...hidden[1] })));
+        if (tangentEdges === 'phantom') {
+          this.add('bodies', lift(fatLines(edges.tangent, line, { ...look, phantom: true })));
+          if (hidden) this.add('bodies', lift(fatLines(edges.tangent, hidden[0], { ...look, ...hidden[1], phantom: true })));
+        }
+        this.silhouetteModels.push({ m, edge: line, hidden });
       }
-      if (style !== 'wireframe') this.add('bodies', lift(fatLines(m.threads, edge, { kept: true, clip: cutsOf(this.cut, m), order: 4, width: 1, opacity: 0.5 * opacity })));
+      this.add('bodies', lift(fatLines(m.threads, line, { ...look, width: 1, opacity: 0.5 * opacity })));
     }
-    if (this.cut.planes.length) this.addCaps(list, style, edge);
+    if (this.cut.planes.length) this.addCaps(list, line);
     this.tidy();
     this.lastQ.set(9, 9, 9, 9);
   }
 
-  private addCaps(list: Array<{ m: BodyModel; color: string; opacity: number }>, style: VisualStyle, edge: string) {
+  private addCaps(list: Array<{ m: BodyModel; color: string; opacity: number }>, edge: string) {
     let order = -0.9;
     for (const { m, color } of list) {
       const cuts = cutsOf(this.cut, m);
@@ -549,7 +571,7 @@ export class StudioScene {
         const line = slice(m, plane);
         if (line.length) {
           // An open surface has no inside to close.
-          if (m.snap.volumeMm3 != null && style !== 'wireframe') this.add('bodies', ...cap(line, plane, others, color, (order += 0.002)));
+          if (m.snap.volumeMm3 != null) this.add('bodies', ...cap(line, plane, others, color, (order += 0.002)));
           this.add('bodies', lift(fatLines(line, edge, { width: 1.9, order: 4.1, clip: others })));
         }
         if (this.cut.ghost) {
@@ -832,8 +854,11 @@ export class StudioScene {
 
   private updateSilhouettes() {
     this.clear('silhouette');
-    for (const { m, edge, order } of [...this.silhouetteModels, ...this.ghostModels]) {
-      this.add('silhouette', lift(fatLines(this.turnLines(m), edge, { order: order ?? 4, clip: cutsOf(this.cut, m), opacity: order ? 0.8 : 1 })));
+    for (const { m, edge, order, hidden } of [...this.silhouetteModels, ...this.ghostModels]) {
+      const turns = this.turnLines(m);
+      const clip = cutsOf(this.cut, m);
+      this.add('silhouette', lift(fatLines(turns, edge, { order: order ?? 4, clip, opacity: order ? 0.8 : 1 })));
+      if (hidden) this.add('silhouette', lift(fatLines(turns, hidden[0], { ...hidden[1], clip })));
     }
     this.updateMarkOutlines('marks');
     this.updateMarkOutlines('hover');

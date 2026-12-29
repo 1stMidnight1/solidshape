@@ -4,6 +4,7 @@ import { Icon } from '../icons';
 import type { SelectionItem } from '../types';
 import { tidy, type Field } from './defs';
 import type { FeatureApi } from './useFeature';
+import { readable } from '../wording';
 
 interface FrameProps {
   title: string;
@@ -115,7 +116,7 @@ export const FeatureDialog: React.FC<{ f: FeatureApi; note: string | null }> = (
       {f.fields.map((x) => (
         <FieldRow key={`${x.t}-${x.key}`} f={f} x={x} />
       ))}
-      {f.error ? <div className="ss-dlg-error">{f.error}</div> : f.preview?.warning && !HARMLESS.test(f.preview.warning) ? <div className="ss-dlg-warn">{f.preview.warning}</div> : null}
+      {f.error ? <div className="ss-dlg-error">{readable(f.error)}</div> : f.preview?.warning && !HARMLESS.test(f.preview.warning) ? <div className="ss-dlg-warn">{readable(f.preview.warning)}</div> : null}
     </DialogFrame>
   );
 };

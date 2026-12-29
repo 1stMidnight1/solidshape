@@ -3,6 +3,7 @@ import { steady } from '../steady';
 import { OnFeature } from '../account/Presence';
 import { Icon } from '../icons';
 import { FEATURES } from '../features/defs';
+import { readable } from '../wording';
 import type { BodySnapshot, CompositePart, ConfigTable, FolderItem, SelectionItem, TimelineItem } from '../types';
 import { bodyItem } from '../viewer/bodyModel';
 import { ORIGIN_ITEM, planeItem } from '../viewer/pick';
@@ -360,7 +361,7 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
       back ? 'back' : '',
       t.error || t.failed || (active && p.active!.invalid) ? 'error' : '',
     ].join(' ');
-    const tip = t.error || (loose ? `${t.name} is not fully defined` : `${t.name}${t.kind === 'hole' ? ' [Hole]' : ''}${t.parents?.length ? ` <- ${t.parents.join(', ')}` : ''}`);
+    const tip = (t.error && readable(t.error)) || (loose ? `${t.name} is not fully defined` : `${t.name}${t.kind === 'hole' ? ' [Hole]' : ''}${t.parents?.length ? ` <- ${t.parents.join(', ')}` : ''}`);
     return (
       <React.Fragment key={t.id}>
         <div

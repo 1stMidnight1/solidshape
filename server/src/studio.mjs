@@ -14,6 +14,7 @@ import { ENGINE, PARAMETERS, SOLVER, WHOLE, findSolidCraftCli } from './solidcra
 import { readImages, readWires } from './images.mjs';
 import { STUDIOS_KEY as STUDIOS_METADATA_KEY, gist, readOwn, readZip, solvedBy, writeWhole, writeWithDrawings, writeWithOwn } from './scfile.mjs';
 import { Shape, encode, findRough, findShape, forgetBrowser, keepRough, keepShape, marksOf, nextId, recallFile, renumber, rememberFile, shapesBy } from './cache.mjs';
+import { restSorting, sortApart } from './sorting.mjs';
 import { classifyBodyGeometry, guessGeometry, readStl, sizeOfMesh, unplace } from './geometry.mjs';
 import { LOOK, Twin } from './twin.mjs';
 import { Desk, apart, at, desk, desks, later, thisDesk, withDocument, hasDocument, inside } from './desks.mjs';
@@ -1743,6 +1744,7 @@ async function largeMesh(br, name) {
   }
 }
 
+const meshKey = (body) => `model.mesh${JSON.stringify({ body })}`;
 /** Triangles of parts. They stay in the engine's memory until the next change, like its other answers. */
 async function readMeshes(br, names) {
   const question = (body) => ['model.mesh', { body }];
@@ -1823,6 +1825,13 @@ async function readInSteps(br, names, valid) {
   }
   return true;
 }
+/** Reads parts whose answers are there already. Only that takes the engine; the work on them does not hold up a change. */
+async function readAside(group, valid) {
+  const parts = await desk.bridge.runSerial(async () => valid() && askShapes(desk.bridge, group));
+  if (!parts) return false;
+  for (const part of parts) partOf(part, await shapeApart(part), valid());
+  return valid();
+}
 /** How long the engine really takes to answer, of what `QUESTIONS` says. */
 let pace = 1;
 
@@ -1844,7 +1853,7 @@ async function refine() {
       while (fine && open.length) {
         const group = [open.shift()];
         for (let ms = readingTime(group[0].name); open.length && (ms += readingTime(open[0].name)) < 150; ) group.push(open.shift());
-        fine = (await readInSteps(desk.bridge, group.map((b) => b.name), valid)) && (await desk.bridge.runSerial(async () => valid() && (await readShapes(desk.bridge, group), true)));
+        fine = (await readInSteps(desk.bridge, group.map((b) => b.name), valid)) && (await readAside(group, valid));
         if (!fine || !open.length || performance.now() - shown < 1000) continue;
         const state = await desk.bridge.runSerial(() => valid() && collectFullState());
         if (state) broadcast({ type: 'state', state });
@@ -1861,36 +1870,51 @@ async function refine() {
     console.warn('[Parts]', e.message);
   } finally {
     desk.refining = false;
+    if (!desks.some((d) => d.refining)) restSorting();
   }
 }
 
 /** Reads parts: { name, key, threads } each. Those with a key are remembered under it. */
 async function readShapes(br, list) {
+  return (await askShapes(br, list)).map((part) => partOf(part, shapeOf(part)));
+}
+
+/** What the engine says of these parts. */
+async function askShapes(br, list) {
   const names = list.map((b) => b.name);
+  for (const { name, key } of list) if (desk.largeMeshes.has(key) && !br.memo.has(meshKey(name))) br.keep(['model.mesh', { body: name }], desk.largeMeshes.get(key));
   const meshes = await readMeshes(br, names);
   const read = await br.ask(names.flatMap((body) => [['model.faces', { body }], ['model.edges', { body }]]));
   const faceLists = names.map((_, i) => read[2 * i]?.faces || []);
   const sizes = await sizesOf(br, names, faceLists.map((f) => f.length));
   return names.map((name, i) => {
     let [mesh, faces, edges] = [meshes[i], faceLists[i], read[2 * i + 1]?.edges || []];
-    const size = sizes.get(name);
-    let shape = NO_SHAPE;
     const { home } = list[i];
     if (home) {
       [faces, edges] = [unplace(home, faces), unplace(home, edges)];
       if (mesh && desk.tooLarge.has(name)) mesh = { ...mesh, positions: mesh.positions.map((p) => unplace(home, p)) };
     }
-    if (mesh) {
-      const { positions = [], triangles = [] } = mesh;
-      const parted = classifyBodyGeometry(positions, triangles, faces, edges);
-      shape = new Shape({ faces, edges, threads: list[i].threads.filter((t) => faces.some((f) => isCut(f, t))) }, { positions, triangles, ...parted });
-    }
-    const body = { name, volumeMm3: size.volume_mm3 ?? null, areaMm2: size.area_mm2 ?? null, bounds: home && mesh ? boundsOf(mesh.positions) : size.bbox ?? null, shape };
-    if (list[i].key && mesh) keepShape(list[i].key, body);
+    const threads = list[i].threads.filter((t) => faces.some((f) => isCut(f, t)));
+    return { ...list[i], mesh: mesh && { positions: mesh.positions ?? [], triangles: mesh.triangles ?? [] }, faces, edges, threads, size: sizes.get(name) };
+  });
+}
+const shapeOf = ({ mesh, faces, edges, threads }) => (mesh ? new Shape({ faces, edges, threads }, { ...mesh, ...classifyBodyGeometry(mesh.positions, mesh.triangles, faces, edges) }) : NO_SHAPE);
+/** The same without holding up everything else. */
+async function shapeApart(part) {
+  if (!(part.mesh?.triangles.length > 3000)) return shapeOf(part);
+  const mesh = await sortApart(part.mesh, part.faces, part.edges).catch(() => null);
+  if (!mesh) return shapeOf(part);
+  return new Shape({ faces: part.faces, edges: part.edges, threads: part.threads }, mesh);
+}
+function partOf({ name, key, home, mesh, faces, size }, shape, now = true) {
+  const body = { name, volumeMm3: size.volume_mm3 ?? null, areaMm2: size.area_mm2 ?? null, bounds: home && mesh ? boundsOf(mesh.positions) : size.bbox ?? null, shape };
+  if (key && mesh) keepShape(key, body);
+  if (key) desk.largeMeshes.delete(key);
+  if (now) {
     desk.faceCount.set(name, faces.length);
     desk.volumes.set(name, body.volumeMm3);
-    return body;
-  });
+  }
+  return body;
 }
 
 const boundsOf = (points) => ({ min: [0, 1, 2].map((k) => points.reduce((m, p) => Math.min(m, p[k]), Infinity)), max: [0, 1, 2].map((k) => points.reduce((m, p) => Math.max(m, p[k]), -Infinity)) });
@@ -1898,6 +1922,12 @@ const boundsOf = (points) => ({ min: [0, 1, 2].map((k) => points.reduce((m, p) =
 /** Reads parts by their triangles: how they look, and nothing else. */
 async function readQuickly(br, list) {
   const meshes = await readMeshes(br, list.map((b) => b.name));
+  // Exporting it again for the full reading would take the engine as long once more.
+  for (const [i, { name, key }] of list.entries()) if (key && meshes[i] && desk.tooLarge.has(name)) desk.largeMeshes.set(key, meshes[i]);
+  for (const key of desk.largeMeshes.keys()) {
+    if ([...desk.largeMeshes.values()].reduce((n, m) => n + m.triangles.length, 0) <= 600000) break;
+    desk.largeMeshes.delete(key);
+  }
   return Promise.all(
     list.map(async ({ name, threads, home }, i) => {
       let { positions = [], triangles = [] } = meshes[i] ?? {};

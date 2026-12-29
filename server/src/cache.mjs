@@ -20,7 +20,7 @@ export class Shape {
   constructor(data, mesh = null, json = JSON.stringify(data)) {
     this.id = nextId();
     this.json = json;
-    this.mesh = mesh && packMesh(mesh);
+    this.mesh = Buffer.isBuffer(mesh) ? mesh : mesh && packMesh(mesh);
     this.faces = data?.faces;
     this.size = this.json.length + (this.mesh?.length ?? 0);
   }

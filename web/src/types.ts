@@ -450,6 +450,8 @@ export interface SelectionItem {
   regionKey?: string;
   regionPoint?: Vec2;
   feature?: number;
+  /** How many, in a box that asks for it. */
+  count?: string;
 }
 
 /** What a selection box takes. */
@@ -498,6 +500,7 @@ export type DialogKind =
   | 'curvePattern'
   | 'fillPattern'
   | 'advancedThread'
+  | 'autoLayout'
   | 'wrap'
   | 'decal'
   | 'modifyFillet'

@@ -53,7 +53,7 @@ export interface PartProps extends Shared {
   active: DialogKind | null;
   onOpen: (k: DialogKind) => void;
 }
-export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern', extra: { fill?: boolean; threads?: boolean } = {}): Row[] {
+export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern', extra: { fill?: boolean; threads?: boolean; layout?: boolean } = {}): Row[] {
   const tool = (kind: DialogKind, icon: string, name: string, menu?: MenuEntry[]): Tool => ({ id: menu ? `${kind}+` : kind, name, icon, key: kind, menu, active: p.active === kind, run: () => p.onOpen(kind) });
   const go = (label: string, kind: DialogKind): MenuEntry => ({ id: kind, label, icon: kind === 'variables' ? 'variable' : kind === 'cutList' ? 'bom' : FEATURES[kind]?.icon, shortcut: keyOf(kind), checked: p.active === kind, onClick: () => p.onOpen(kind) });
   return [
@@ -84,7 +84,7 @@ export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern', e
     '|',
     tool('boolean', 'boolean', 'Boolean'),
     tool('split', 'split', 'Split'),
-    tool('transform', 'transform', 'Transform', [go('Transform', 'transform'), go('Wrap', 'wrap'), go('Decal', 'decal')]),
+    tool('transform', 'transform', 'Transform', [go('Transform', 'transform'), ...(extra.layout ? [go('Auto layout', 'autoLayout')] : []), go('Wrap', 'wrap'), go('Decal', 'decal')]),
     tool('deletePart', 'deletePart', 'Delete part'),
     '|',
     tool('moveFace', 'modifyFillet', 'Move face', [

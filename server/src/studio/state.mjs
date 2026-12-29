@@ -294,7 +294,9 @@ export async function collectFullState(exact = false) {
   // A sketch is read again when it was built again, or when what is noted about it changed.
   const sizes = new Map();
   for (const p of params) if (p.feature != null) sizes.set(p.feature, [...(sizes.get(p.feature) || []), p.name, p.expression]);
-  const listOf = (design.sketches || []).filter((s) => !autoIds.has(Number(s.id)));
+  // The sheets of a layout are drawn by a hidden step of it, which is there to be seen.
+  const sheets = new Set(timeline.filter((t) => t.partOf != null && tm().featureUi[t.partOf]?.values?.showSheets).map((t) => t.id));
+  const listOf = (design.sketches || []).filter((s) => !autoIds.has(Number(s.id)) || sheets.has(Number(s.id)));
   const details = new Map();
   const open = [];
   for (const s of listOf) {

@@ -182,6 +182,7 @@ const FieldRow: React.FC<{ f: FeatureApi; x: Field }> = ({ f, x }) => {
             onFocus={() => f.update((q) => ({ ...q, focus: x.key }))}
             onRemove={(i) => f.removePick(x.key, i)}
             inside={x.list}
+            onCount={x.counts ? (i, count) => f.update((q) => ({ ...q, sels: { ...q.sels, [x.key]: q.sels[x.key].map((s, k) => (k === i ? { ...s, count } : s)) } })) : undefined}
             onMove={(from, to) =>
               f.update((q) => {
                 const next = [...(q.sels[x.key] || [])];
@@ -325,6 +326,8 @@ export const SelectBox: React.FC<{
   onRemove?: (index: number) => void;
   inside?: string;
   onMove?: (from: number, to: number) => void;
+  /** Items have a quantity of their own. */
+  onCount?: (index: number, count: string) => void;
 }> = ({ inside, ...p }) => (inside && p.items.length ? <ListBox {...p} inside={inside} /> : <PlainBox {...p} />);
 
 type BoxProps = Omit<React.ComponentProps<typeof SelectBox>, 'inside'>;
@@ -403,12 +406,13 @@ const ListBox: React.FC<BoxProps & { inside: string }> = ({ label, items, active
   );
 };
 
-const PlainBox: React.FC<BoxProps> = ({ label, items, active, state = '', onFocus, onRemove }) => (
+const PlainBox: React.FC<BoxProps> = ({ label, items, active, state = '', onFocus, onRemove, onCount }) => (
   <div className={`ss-selbox ${active ? 'active' : ''} ${state}`} onPointerDown={onFocus}>
     <div className="cap">{label}</div>
     {items.map((s, i) => (
       <div key={`${s.kind}-${s.id}`} className="item">
         <span title={s.label}>{s.label}</span>
+        {onCount ? <label title="Quantity">×<NumberField value={s.count ?? '1'} unit="" onCommit={(t) => onCount(i, t)} onAccept={() => {}} /></label> : null}
         {onRemove ? <RemoveButton onClick={() => onRemove(i)} /> : null}
       </div>
     ))}

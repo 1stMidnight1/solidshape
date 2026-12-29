@@ -25,7 +25,7 @@ export interface Session {
 }
 
 /** Sizes that carry over to the next feature of the same kind; an extrude always starts afresh. */
-const CARRY: DialogKind[] = ['fillet', 'chamfer', 'shell', 'thicken', 'draft', 'rib'];
+const CARRY: DialogKind[] = ['fillet', 'chamfer', 'shell', 'thicken', 'draft', 'rib', 'autoLayout'];
 const SIZES_KEY = 'solidshape.lastSizes';
 const lastSizes: Partial<Record<DialogKind, Values>> = (() => {
   try {

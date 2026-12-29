@@ -26,7 +26,7 @@ export interface Option {
 }
 export type Field =
   | { t: 'tabs'; key: string; options: Option[]; tight?: boolean }
-  | { t: 'box'; key: string; label: string; accept: Accept; max?: number; optional?: boolean; clock?: boolean; flip?: string; whole?: boolean; /** Items as expandable rows in an order that can be changed; the caption of what is inside one. */ list?: string }
+  | { t: 'box'; key: string; label: string; accept: Accept; max?: number; optional?: boolean; clock?: boolean; flip?: string; whole?: boolean; /** Items as expandable rows in an order that can be changed; the caption of what is inside one. */ list?: string; /** Each item with a quantity. */ counts?: boolean }
   | { t: 'select'; key: string; options: Option[]; label?: string; flip?: string; /** Caption above a full-width list. */ stack?: boolean; /** Caption right-aligned next to a fixed-width list. */ right?: boolean; /** A drawing instead of a caption. */ icon?: string }
   | { t: 'num'; key: string; label: string; unit?: 'mm' | 'deg' | ''; flip?: string; turn?: boolean; /** A drawing instead of the caption, which becomes its tooltip. */ icon?: string; /** Shown until something is typed. */ preset?: string }
   /** Two buttons for how one mate connector sits on another: turned over, and turned round by quarters. */
@@ -72,6 +72,8 @@ export interface Build {
   /** The number the arrow drags, and which way is positive. */
   drag?: string;
   flip?: string;
+  /** Lines its preview shows besides the parts. */
+  outline?: Vec3[][];
   /** Isoparametric curves to show on its faces: how many each way. */
   iso?: number;
   /** Sketches the feature uses up: hidden once it is accepted. */

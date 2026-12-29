@@ -1454,7 +1454,8 @@ async function freshen(tab, seen = new Set()) {
   seen.add(tab);
   const there = desk.old ? null : deskWith(tab);
   if (there && there !== thisDesk()) {
-    // Someone works on it; it is taken as it is at this moment.
+    // Someone works on it; it is taken as it is at this moment. One that everybody left is still as they left it.
+    if (!present(there).length && isStale(tab)) await at(there, renew);
     if (tab.unsaved || there.bridge.revision !== tab.loaded?.revision) await at(there, saveActiveTabSnapshot);
     return;
   }
@@ -1984,7 +1985,8 @@ async function annotateTimeline(timeline) {
     const own = faceSketches(d);
     if (own.length) desk.helpersOf.set(f.id, [...own, ...(desk.helpersOf.get(f.id) || [])]);
   }
-  const autoSketches = new Set([...desk.helpersOf.values()].flat());
+  const partOf = new Map([...desk.helpersOf].flatMap(([id, list]) => list.map((h) => [h, id])));
+  const autoSketches = new Set(partOf.keys());
   return timeline.map((item, i) => {
     const f = defs.get(item.id);
     const d = f?.definition || {};
@@ -1998,6 +2000,7 @@ async function annotateTimeline(timeline) {
       ms: undefined,
       pos: i + 1,
       auto: autoSketches.has(item.id),
+      partOf: partOf.get(item.id),
       parents: [...parents].filter((id) => !autoSketches.has(id)).map((id) => nameById.get(id)).filter(Boolean),
       parentIds: [...parents].filter((id) => !autoSketches.has(id)),
       kind: f?.type || null,
@@ -3775,15 +3778,15 @@ async function answer(req, res, url, pathname, person) {
     // Runs on the preview worker, so the document can be worked on meanwhile. With `folder` the file stays there.
     if (pathname === '/api/file/export' && req.method === 'POST') {
       const body = await readJsonBody(req);
+      const [home, ...others] = body.folder ? (people.get(person?.id)?.folders ?? []) : [];
+      const folder = body.folder && path.resolve(home ?? '', String(body.folder));
+      if (folder && (!home || !within(folder, [home, ...others]))) return sendJson(res, 403, { error: 'This folder is not available on the host. Add it to the host’s folders first.' });
       const meta = tm();
       const looks = Object.fromEntries(
         Object.keys({ ...meta.bodyColors, ...meta.bodyOpacity }).map((n) => [n, { color: meta.bodyColors[n] ?? '#8cb8d4', opacity: meta.bodyOpacity[n] ?? 1 }])
       );
       let file = await onLoan(() => exportModel(desk.copy, EXPORT_DIR, { ...body, looks }));
-      if (body.folder) {
-        const [home, ...others] = people.get(person?.id)?.folders ?? [];
-        const folder = path.resolve(home ?? '', String(body.folder));
-        if (!home || !within(folder, [home, ...others])) return sendJson(res, 403, { error: 'This folder is not available on the host. Add it to the host’s folders first.' });
+      if (folder) {
         fs.mkdirSync(folder, { recursive: true });
         const target = path.join(folder, path.basename(file));
         if (fs.existsSync(target) && !body.overwrite) return sendJson(res, 409, { error: `${path.basename(target)} already exists in ${folder}.`, exists: true });

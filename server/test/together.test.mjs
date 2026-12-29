@@ -165,3 +165,18 @@ test('everything is there after the document was closed', async () => {
   again.close();
   other.close();
 });
+
+test('a tab nobody has open passes on what it takes from others', async () => {
+  s.as('anna');
+  const w = await open(await s.create('Chain'), 'anna');
+  const derive = (name) => w.post('/api/feature/commit', { command: 'component.insert_design', params: { path: `@studio:${w.state.tabs.find((t) => t.name === name).key}` }, name: 'Derived 1', ui: { values: {}, picks: {} }, consumes: [], editing: null });
+  await w.box('One', 10);
+  await w.post('/api/tabs/create', { type: 'part-studio', name: 'Middle' });
+  await derive('Part Studio 1');
+  assert.equal(volume(w.state), 1000);
+  await w.go('Part Studio 1');
+  await w.box('Two', 10, 50);
+  await w.post('/api/tabs/create', { type: 'part-studio', name: 'Last' });
+  await derive('Middle');
+  assert.equal(volume(w.state), 2000);
+});

@@ -17,6 +17,9 @@ after(() => s?.stop());
 
 const open = (doc, user, how) => openWindow(s, doc, user, how);
 
+/** The line in the history about a change; it comes when things have been quiet for a moment. */
+const noted = (what, by) => until(async () => (await s.get('/api/history')).entries.findLast((e) => what.test(e.what) && (!by || e.by?.includes(by))));
+
 let doc, anna, ben;
 test('two people see each other and each other’s changes', async () => {
   s.as('anna');
@@ -63,11 +66,9 @@ test('each can be at a tab of their own', async () => {
 
 test('work at both tabs is saved and noted', async () => {
   await anna.post('/api/file/save');
-  await wait(1300);
   s.as('anna');
-  const { entries } = await s.get('/api/history');
-  assert.ok(entries.some((e) => /Second :: .*Small/.test(e.what) && e.by.includes('Ben')), JSON.stringify(entries));
-  assert.ok(entries.some((e) => /Part Studio 1 :: .*Three/.test(e.what) && e.by.includes('Anna')));
+  await noted(/Second :: .*Small/, 'Ben');
+  await noted(/Part Studio 1 :: .*Three/, 'Anna');
 });
 
 test('a sketch is drawn by one person while others go on', async () => {
@@ -119,9 +120,9 @@ test('an assembly follows the parts somebody changes at another tab', async () =
 });
 
 test('an older state is seen by one, a restored one by all', async () => {
-  await wait(1500);
   s.as('ben');
-  const entry = (await s.get('/api/history')).entries.findLast((e) => /Small/.test(e.what));
+  await noted(/Bigger/);
+  const entry = await noted(/Small/);
   await ben.post('/api/history/show', { id: entry.id });
   assert.ok(ben.state.doc.viewing);
   assert.ok(!anna.state.doc.viewing);

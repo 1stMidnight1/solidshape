@@ -80,7 +80,7 @@ function walls(v: Values, s: Sels, c: Ctx, command: string, params: Record<strin
   const first = [...(more.before || []), { command, params: { ...params, body_name: tmp } }];
   if (!v.mid && approx(v.thick2, c) > 0) {
     // Each side grows from the walls by itself.
-    if (v.op === 'intersect') return 'SolidCraft cannot intersect with walls of two thicknesses. Set Thickness 2 to 0.';
+    if (v.op === 'intersect') return 'Intersect takes one thickness. Set Thickness 2 to 0.';
     const side = (thickness: string, op: Record<string, any>) => ({ command: 'surface.thicken', params: { bodies: [tmp], thickness, ...op } });
     const [out, back] = [signed(v.thick, v.thinFlip), signed(v.thick2, !v.thinFlip)];
     const drop = { command: 'solid.remove', params: { bodies: [tmp] } };
@@ -496,17 +496,17 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
           const b = bodyOf(c, item.body);
           const f = item.kind === 'face' && b?.faces.find((x) => x.name === item.ref || x.index === item.index);
           const walls = b && f ? edgesOf(b, f.name).flatMap((e) => (e.mid ? facesBeside(b, e).filter((x) => x.name !== f.name).map((x) => normalAt(b, x, e.mid!)) : [])) : [];
-          if (walls.some((n) => Math.abs(dot(n, item.normal!)) > 0.02)) return 'SolidCraft matches the walls of a part only where they stand square to the profile.';
+          if (walls.some((n) => Math.abs(dot(n, item.normal!)) > 0.02)) return 'Match conditions need walls that are square to the profile.';
         } else if (how[i] === 'normal' && item.kind === 'edge') return 'For edges of a part, use Match tangent.';
       }
       const ends = how.map((x) => (x === 'matchCurvature' ? 'g2' : x === 'normal' || x === 'matchTangent' ? 'g1' : 'g0'));
       const smoothEnds = ends.some((x) => x !== 'g0');
       if (how.includes('angle')) {
-        if (smoothEnds) return 'SolidCraft cannot combine At an angle with another end condition.';
+        if (smoothEnds) return 'At an angle cannot be combined with another end condition.';
         params.leave = (['start', 'end'] as const).map((k, i) => (how[i] === 'angle' ? { angle: approx(v[`${k}Angle`], c, 0), strength: Math.min(2.99, Math.max(0.01, approx(v[`${k}Mag`], c, 1))) } : null));
       }
       if (smoothEnds || params.leave) {
-        if (v.guides && s.rails?.length) return 'SolidCraft cannot combine guides with end conditions.';
+        if (v.guides && s.rails?.length) return 'Guides cannot be combined with end conditions.';
         if (smoothEnds) params.continuity = ends;
         const crown = [v.startMag, v.endMag].map((m, i) => (ends[i] === 'g0' ? 0 : Math.min(3, Math.max(-0.9, approx(m, c, 1) - 1))));
         if (smoothEnds && v.body !== 'solid' && crown.some(Boolean)) params.crown = crown;
@@ -527,7 +527,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       }
       if (v.path) {
         if (!s.center?.length) return null;
-        if (params.rails || params.continuity || params.leave) return 'SolidCraft cannot combine a path with guides or end conditions.';
+        if (params.rails || params.continuity || params.leave) return 'A path cannot be combined with guides or end conditions.';
         const p = pathOf(c, s.center);
         if (p.path.some((x: unknown) => typeof x !== 'string')) return 'The path must come from one sketch.';
         params.centerline = { sketch: p.path_sketch, curves: p.path };
@@ -597,7 +597,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const side = (bodies: string[], thickness: string, op: Record<string, any>) => ({ command: 'surface.thicken', params: { bodies, thickness, symmetric: v.both || undefined, ...op } });
       let steps: Step[];
       if (t2 <= 0 || t1 <= 0) steps = [side(from, t2 <= 0 ? out : back, operation(v, s, c))];
-      else if (v.op === 'intersect') return 'SolidCraft cannot intersect with walls of two thicknesses. Set Thickness 2 to 0.';
+      else if (v.op === 'intersect') return 'Intersect takes one thickness. Set Thickness 2 to 0.';
       else if (v.op !== 'new') steps = [side(from, out, operation(v, s, c)), side(from, back, operation(v, s, c))];
       else
         steps = from.flatMap((b, i) => {
@@ -654,7 +654,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const edges = edgeRefs(s.edges, c);
       if (!edges.length) return null;
       const params: Record<string, any> = { edges, radius: v.radius, tangent_chain: v.tangent, overflow: v.overflow ? 'keep_edges' : 'roll_past', ...(v.smooth ? { corner: 'g2' } : {}) };
-      if ([v.asym, v.variable, v.measure === 'width', v.control === 'curvature'].filter(Boolean).length > 1) return 'SolidCraft takes one of Width, Curvature, Asymmetric and Variable at a time.';
+      if ([v.asym, v.variable, v.measure === 'width', v.control === 'curvature'].filter(Boolean).length > 1) return 'Use only one of Width, Curvature, Asymmetric and Variable.';
       if (v.measure === 'width') params.type = 'chord';
       if (v.control === 'curvature') params.type = 'curvature';
       if (v.asym) {
@@ -722,7 +722,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
           const b = bodyOf(c, x.body);
           const e = b?.edges.find((q) => q.index === x.index);
           const bent = b && e ? facesBeside(b, e).some((f) => f.surface_type !== 'plane' && !(x.axis && /cylinder|cone/.test(String(f.surface_type)))) : false;
-          if (bent) return 'Next to a rounded face SolidCraft measures along the face: use Offset.';
+          if (bent) return 'Next to a rounded face, use Offset.';
         }
       }
       const cut = (list: unknown[], flip: boolean, body?: string): Step => ({

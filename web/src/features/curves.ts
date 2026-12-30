@@ -397,7 +397,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const targets = facesOf(c, s.targets);
       if (!curves.length || !targets.length) return null;
       const d = s.dir?.[0] && direction(s.dir[0], c);
-      if (d && sketchIds(s.edges).some((id) => Math.abs(dot(unit(d), frameNormal(sketchFrame(detailOf(c, id))!))) < 0.9999)) return 'SolidCraft projects square to the sketch only.';
+      if (d && sketchIds(s.edges).some((id) => Math.abs(dot(unit(d), frameNormal(sketchFrame(detailOf(c, id))!))) < 0.9999)) return 'The direction must be square to the sketch.';
       return curve(targets.map((t) => ({ command: 'sketch.project_to_surface', params: { curves, face: t.point, body: t.body, direction: 'curve' }, may: true })), sketchIds(s.edges));
     },
   },
@@ -422,7 +422,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const d = far(a.p, b.p);
       if (d < 1e-6) return 'These ends already meet.';
       if (v.cont0 === 'g3' || v.cont1 === 'g3') {
-        if (v.cont0 !== v.cont1) return 'SolidCraft matches flow at both ends or at neither.';
+        if (v.cont0 !== v.cont1) return 'Match flow works at both ends or at neither.';
         // Between copies of the two curves, which go again. Each copy is found by the end the bridge starts at.
         const [ta, tb] = [traceAt(c, i, a.p), traceAt(c, j, b.p)];
         if (!ta || !tb) return 'Match flow needs a curve at both ends.';

@@ -258,7 +258,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       const [ba, bb] = [bodyOf(c, a.body), bodyOf(c, b.body)];
       const alone = v.detach || v.trim === 'none';
       if (a.body !== b.body || alone) {
-        if (v.asym && v.control !== 'chamfer') return 'Between separate surfaces, SolidCraft blends are symmetric.';
+        if (v.asym && v.control !== 'chamfer') return 'Asymmetric needs two faces of one part.';
         if (a.body !== b.body && !isSurface(ba) && !isSurface(bb)) return 'Both sides must be on the same part, or one of them on a surface.';
         const blend = (p: { body?: string; point?: Vec3 }, q: { body?: string; point?: Vec3 }, trim: string) =>
           v.control === 'chamfer'
@@ -276,11 +276,11 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       }
       if (v.control === 'chamfer') {
         const edges = ba ? edgesOf(ba, a.ref).filter((e) => facesBeside(ba, e).some((f) => f.name === b.ref)) : [];
-        if (!edges.length) return 'SolidCraft chamfers faces of one part only where they share an edge.';
+        if (!edges.length) return 'Pick two faces that share an edge.';
         return { command: 'solid.chamfer', params: { edges: edges.map((e) => ({ body: a.body, index: e.index })), distance: v.radius, tangent_chain: false, ...(v.asym ? { distance2: v.radius2, flip: v.flip } : {}) }, op: 'modify', flip: 'flip', consumes: [] };
       }
       if (v.asym) {
-        if (type) return 'SolidCraft takes one of Width, Curvature and Asymmetric at a time.';
+        if (type) return 'Use only one of Width, Curvature and Asymmetric.';
         return { command: 'solid.fillet', params: { between_faces: [a.point, b.point], body: a.body, type: 'two_distance', distance: v.radius, distance2: v.radius2, flip: v.flip }, op: 'modify', flip: 'flip', consumes: [], ...isoOf(v) };
       }
       return { command: 'solid.fillet', params: { between_faces: [a.point, b.point], body: a.body, radius: v.radius, type }, op: 'modify', consumes: [], ...isoOf(v) };
@@ -313,7 +313,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       // The engine drafts a whole part, but for the walls it is told to leave.
       const left = v.scope === 'faces' ? (bodyOf(c, body)?.faces || []).filter((f) => !s.only.some((o) => o.ref === f.name) && !(f.plane_normal && Math.abs(dot(f.plane_normal, p.normal)) > 0.9999)).map((f) => f.point ?? f.centroid) : (s.skip || []).map((f) => f.point);
       const pull = s.pull?.[0] ? direction(s.pull[0], c) : null;
-      if (pull && Math.abs(dot(pull, p.normal)) < 0.9999) return 'SolidCraft drafts square to the parting entity: pick a pull direction that points out of it.';
+      if (pull && Math.abs(dot(pull, p.normal)) < 0.9999) return 'Pick a pull direction square to the parting entity.';
       return {
         command: 'solid.parting_draft',
         params: {

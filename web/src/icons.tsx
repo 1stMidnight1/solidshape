@@ -327,8 +327,6 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="m6 8 4 4 4-4" /></svg>;
     case 'arrowLeft':
       return <svg {...s}><path d="m12 6-4 4 4 4" /></svg>;
-    case 'arrowRight':
-      return <svg {...s}><path d="m8 6 4 4-4 4" /></svg>;
     case 'trash':
       return <svg {...s}><path d="M4 6h12M7 6V4h6v2M6 6l1 11h6l1-11" /></svg>;
     case 'recent':
@@ -360,8 +358,6 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M13.6 15.2A6.4 6.4 0 1 1 12.8 4.2" strokeWidth={2.2} /><path d="M11.6 1.2 17.4 5l-5.4 3.4Z" fill="currentColor" stroke="none" /><path d="M16.6 7.6a6.4 6.4 0 0 1-.6 5" opacity={0.45} /></svg>;
     case 'clock':
       return <svg {...s}><circle cx="10" cy="10" r="6.5" /><path d="M10 10V3.5A6.5 6.5 0 0 1 16.5 10Z" fill="currentColor" stroke="none" /></svg>;
-    case 'tolerance':
-      return <svg {...s}><path d="M10 3v6M7 6h6M7 10.8h6" /><path d="M3 13v4M17 13v4M3 15h14" stroke="var(--ss-accent)" /></svg>;
     case 'errorDot':
       return <svg {...s}><circle cx="10" cy="10" r="8" fill="#d9484f" stroke="none" /><path d="M10 5.5v5M10 13.8v.4" stroke="#fff" strokeWidth={2.2} /></svg>;
     case 'planeSolid':

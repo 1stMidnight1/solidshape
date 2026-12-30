@@ -268,7 +268,7 @@ export const api = {
   prefs: () => requestJson<Prefs>('/api/prefs'),
   setPrefs: (prefs: Partial<Prefs>) => requestJson<Prefs>('/api/prefs', { method: 'POST', body: JSON.stringify(prefs) }),
   /** Writes what is not in the file yet. */
-  saveFile: () => requestJson<{ ok: true }>('/api/file/save', { method: 'POST', body: '{}' }),
+  saveFile: () => requestJson<{ all: boolean }>('/api/file/save', { method: 'POST', body: '{}' }),
   /** Something else wrote the file: what is here replaces it, or it is read again. */
   settleFile: (keep: boolean) => requestJson<{ state: AppState }>('/api/file/outside', { method: 'POST', body: JSON.stringify({ keep }) }),
   exportFile: (job: ExportJob) => replacing((overwrite) => requestJson<{ path: string; name: string }>('/api/file/export', { method: 'POST', body: JSON.stringify({ ...job, overwrite }) })),

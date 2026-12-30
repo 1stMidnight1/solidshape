@@ -113,7 +113,10 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
 
   const [over, setOver] = useState<SheetObject | null>(null);
   /** Clicks of a tool so far, and where the pointer is. */
-  const [clicks, setClicks] = useState<Array<{ p: P2; pick?: Pick; view?: string; holds?: Holds; along?: P2 }>>([]);
+  const viewOf = (id: string | undefined) => d.objects.find((o) => o.id === id);
+  const [taken, setClicks] = useState<Array<{ p: P2; pick?: Pick; view?: string; holds?: Holds; along?: P2 }>>([]);
+  // A view that was clicked may be deleted, by undo or by somebody else, before the tool is done.
+  const clicks = taken.every((c) => !c.view || viewOf(c.view)) ? taken : [];
   const [pointer, setPointer] = useState<P2 | null>(null);
   const [snap, setSnap] = useState<{ corner: P2 } | { point: P2 } | null>(null);
   const [ghost, setGhost] = useState<{ layout?: Layout | null; text?: string; box?: { min: P2; max: P2 }; label?: string; place?: Record<string, unknown>; side?: string } | null>(null);
@@ -327,10 +330,9 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
 
   /* -------------------------------------------------------------- tools */
 
-  const viewOf = (id: string | undefined) => d.objects.find((o) => o.id === id);
   const lineFor = async (q: P2) => {
     const { line } = await api.drawingLine({ sheet: d.sheet, at: q, band: 0.6 });
-    if (!line) throw new Error('Click on a line of a view.');
+    if (!line?.edge) throw new Error('Click on a line of a view.');
     return line;
   };
   /** The section line from one click to another, straight and across the whole view. */

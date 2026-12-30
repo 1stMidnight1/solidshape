@@ -60,7 +60,7 @@ const moveConnector = (key: 'from' | 'to'): Field => ({
   ],
 });
 
-const WALLS: Accept = { kinds: ['sketchCurve', 'region'] };
+const WALLS: Accept = { kinds: ['sketchCurve', 'region'], flat: true };
 const wallBox = (v: Values, verb: string): Field =>
   v.body === 'solid'
     ? { t: 'box', key: 'profiles', label: `Faces and sketch regions to ${verb}`, accept: PROFILES, whole: true }
@@ -798,7 +798,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     icon: 'rib',
     defaults: { thick: '5 mm', dir: 'in_plane', flip: false, extend: true, merge: true },
     fields: () => [
-      { t: 'box', key: 'curves', label: 'Sketch profiles', accept: { kinds: ['sketchCurve'] }, whole: true },
+      { t: 'box', key: 'curves', label: 'Sketch profiles', accept: { kinds: ['sketchCurve'], flat: true }, whole: true },
       { t: 'num', key: 'thick', label: 'Thickness', unit: 'mm' },
       {
         t: 'select', key: 'dir', flip: 'flip',

@@ -15,7 +15,19 @@ const SHORT: [RegExp, string][] = [
   [/is where earlier rounds meet/, 'Pick the edge that runs into this corner, not the edge between the fillets.'],
   [/fillet executive failed|variable fillet: operation/, 'The fillet cannot be made here. Try a smaller radius or fewer edges.'],
   [/the intersection of .* projects to nothing/, 'These do not meet.'],
+  [/the offset is refused: where it is tangent to an open face/, 'The shell cannot be made here. Try another thickness or other faces to remove.'],
+  [/a blend on a moved face could not be taken off/, 'The fillets beside this face cannot follow. Remove or suppress them first.'],
+  [/loft walls cross between sections/, 'The loft crosses itself between its profiles. Add a profile in between.'],
+  [/the picks lie on \d+ bodies/, 'Pick edges of one part at a time.'],
+  [/a drafted face is neither a plane nor a cone/, 'Only flat, cylindrical and conical faces can be drafted.'],
+  [/a G2 corner .*where an edge is not rounded/, 'Smooth fillet corners needs every edge at a corner to be selected.'],
+  [/the face is not on a frame member/, 'Pick the end face of a frame.'],
   [/face can't be moved by this amount/, 'The face cannot be moved this far. Try another distance.'],
+  [/positive integer from 1 to 500|at most 500 instances|too many stored pattern instances/, 'A pattern in a sketch can have up to 500 copies. For more, pattern the feature instead.'],
+  [/closed or zero-length rib curve/, 'Pick an open curve for the rib.'],
+  [/dimension line cannot be placed between the measu/, 'The dimension cannot be placed there.'],
+  [/^(?!.*that fits is).*the blend failed \(status/, 'This does not fit here. Try a smaller size or fewer edges.'],
+  [/^(?!.*that fits is).*\bfailed \(status \d+\)/, 'This cannot be built. Try other sizes or selections.'],
 ];
 
 /** What the engine says, without its own names for things. */
@@ -24,8 +36,14 @@ export function readable(e: unknown): string {
   const short = SHORT.find(([like]) => like.test(said));
   if (short) return short[1];
   const text = said
-    .replace(/\s*\(conflicts with [^)]*\)/, '')
+    .replace(/\s*\((it )?conflicts with [^)]*\)/, '')
+    .replace(/^.*\bthe (largest (?:\w+ )?that fits is )/i, 'This does not fit here: the $1')
     .replace(/^\s*invalid (input|parameters)( for `[^`]*`)?:\s*/i, '')
+    .replace(/(expression: )?unknown parameter `?([^`\s]+)`?/, 'there is no variable called "$2"')
+    // The engine's own word for the part of it that failed.
+    .replace(/^\s*SMLib [\w ]+: (SMLib rejected the input: |operation: )?/, '')
+    .replace(/\s*\([\w]+(::\w+)+\)/g, '')
+    .replace(/\bSMLib\b/g, 'the engine')
     .replace(/^not supported yet:\s*/i, 'Not possible yet: ')
     // Points are given in full, which tells nobody anything.
     .replace(/(,?\s+at)?\s*\((-?\d+(\.\d+)?, ){2}-?\d+(\.\d+)?\)/g, '')
@@ -34,6 +52,7 @@ export function readable(e: unknown): string {
     .replace(/^\s*`?[a-z]\d+`? is the wrong kind of entity for this:\s*/i, '')
     .replace(/shrink `?[a-z]\d+`? to a point: its constraints.*/i, 'shrink a curve to a point')
     .replace(/`([^`]*)`/g, '$1')
+    .replace(/\d+\.\d{4,}/g, (n) => String(Number(Number(n).toFixed(3))))
     .trim();
   const full = text.charAt(0).toUpperCase() + text.slice(1);
   return /[.!?]$/.test(full) ? full : `${full}.`;

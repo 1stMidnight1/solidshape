@@ -20,7 +20,7 @@ import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan }
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
 import { appearancesIn, countAndSize, lookAfter, placements, withHelpers } from './shapes.mjs';
 import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, matchConfig, noteGesture, notePattern, setAside } from './state.mjs';
-import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, noteState, saveFileNow, settle, tabsOf, tellOf, tooLong, travel } from './steps.mjs';
+import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, noteState, saveNow, settle, tabsOf, tellOf, tooLong, travel } from './steps.mjs';
 import { addTab, bringFor, callOf, change, deskWith, dropVariables, freshen, goTo, insertShape, moving, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
 import { broadcast, deskOf, lead, present, refreshAll, seats, tell, tellCommon } from './windows.mjs';
 
@@ -790,8 +790,7 @@ export async function answer(req, res, url, pathname, person) {
 
     // What was not written yet is written now.
     if (pathname === '/api/file/save' && req.method === 'POST') {
-      await saveFileNow();
-      return sendJson(res, 200, { ok: true });
+      return sendJson(res, 200, { all: await saveNow() });
     }
 
     // Something else wrote the file: `keep` writes over it, otherwise it is read again.

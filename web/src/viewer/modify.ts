@@ -299,6 +299,7 @@ export function middleOf(c: SketchCurve): { at: Vec2; left: Vec2 } {
   }
   if (c.type !== 'line') {
     const p = curvePoints(c);
+    if (p.length < 2) return { at: p[0] ?? [0, 0], left: [0, 1] };
     const i = p.length >> 1;
     const u = norm2(sub2(p[i + 1] ?? p[i], p[i - 1]));
     return { at: p.length > 2 ? p[i] : [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2], left: [-u[1], u[0]] };

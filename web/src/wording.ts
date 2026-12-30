@@ -29,7 +29,13 @@ const SHORT: [RegExp, string][] = [
   [/the view fits the sheet's drawing area, .* at no preset scale/, 'The view does not fit there. Place it further from the border.'],
   [/edges? skipped: .*meet tangentially/, 'Some edges were skipped because the faces beside them already meet smoothly.'],
   [/tolerance is finite, 1e-9 to 10000 mm/, 'Enter a tolerance between 0 and 10,000 mm.'],
-  [/unknown (curve|point|entity) `/, 'A picked item is no longer there. Pick it again.'],
+  [/no sketch is being edited/, 'This sketch is closed. Open it again to continue.'],
+  [/already (intersected|projected) into this sketch/, 'This is already in the sketch.'],
+  [/choose two distinct lines/, 'Pick two different lines.'],
+  [/deviation magnitude must be at most/, 'Enter a smaller tolerance.'],
+  [/the edge has no blend edge use/, 'This does not work with these edges. Try fewer edges.'],
+  [/wall may be too thick/, 'The wall is too thick for this part. Try a thinner one.'],
+  [/unknown (sketch )?(curve|point|entity) `/, 'A picked item is no longer there. Pick it again.'],
   [/valid parameter name|reserved parameter path/, 'A name starts with a letter and has only letters, digits and _.'],
   [/closed or zero-length rib curve/, 'Pick an open curve for the rib.'],
   [/dimension line cannot be placed between the measu/, 'The dimension cannot be placed there.'],
@@ -45,7 +51,8 @@ export function readable(e: unknown): string {
   const text = said
     .replace(/\s*\((it )?conflicts with [^)]*\)/, '')
     .replace(/^.*\bthe (largest (?:\w+ )?that fits is )/i, 'This does not fit here: the $1')
-    .replace(/^\s*invalid (input|parameters)( for `[^`]*`)?:\s*/i, '')
+    .replace(/^.*\bit builds at a radius of ([\d.]+) mm$/i, 'This radius is too large here. Up to $1 mm works')
+    .replace(/^\s*invalid (input|parameters|value)( for `[^`]*`)?:\s*/i, '')
     .replace(/(expression: )?unknown parameter `?([^`\s]+)`?/, 'there is no variable called "$2"')
     // The engine's own word for the part of it that failed.
     .replace(/^\s*SMLib [\w ]+: (SMLib rejected the input: |operation: )?/, '')

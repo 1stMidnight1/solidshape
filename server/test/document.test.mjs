@@ -303,6 +303,25 @@ test('the rollback bar stays where it is while an earlier feature is changed', a
   near(volume(other.state), 40 * 20 * 17 + 125);
 });
 
+test('rolling forward tells when features have yet to follow a change', async () => {
+  await s.create('Behind');
+  await plate();
+  const box = (x) => s.run('solid.box', { length: 5, width: 5, height: 5, corner: [x, 0, 0], operation: 'new' });
+  const roll = async (position) => Boolean((await s.run('timeline.roll_to', { position })).result.behind);
+  await box(100);
+  await box(200);
+  const all = (await box(300)).state.timeline.length;
+  assert.equal(await roll(all - 3), false);
+  assert.equal(await roll(all), false);
+  await roll(all - 3);
+  const now = (await box(400)).state.timeline.length;
+  assert.equal(now, all + 1);
+  assert.equal(await roll(now - 1), true);
+  assert.equal(await roll(now), true);
+  assert.equal(await roll(now - 1), false);
+  assert.equal(await roll(now), false);
+});
+
 test('a refused feature leaves nothing behind, a refused change neither', async () => {
   await s.create('Refused');
   await plate();

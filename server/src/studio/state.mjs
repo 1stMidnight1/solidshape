@@ -138,6 +138,16 @@ export function noteGesture(command, id, before, after) {
   else meta.gestures.push([before, after, id]);
 }
 
+/** Whether features this step brings back have yet to follow what changed while they were rolled back. */
+export async function noteBar(command) {
+  const meta = tm();
+  const off = (await desk.bridge.inspect()).timeline.some((t) => t.rolled_back);
+  const rolled = command === 'timeline.roll_to';
+  const due = rolled && meta.behind;
+  meta.behind = off && (meta.behind || !rolled);
+  return due;
+}
+
 const DIALOGS = ['featureUi', 'built', 'sig'];
 /** Remembers what the dialogs hold at this step, as undo of the engine knows nothing of it. */
 function keepDialogs(meta, design) {

@@ -113,6 +113,9 @@ const LOOK_AT_PICKS: DialogKind[] = ['transform', 'moveFace', 'deleteFace', 'rep
 const lookedAt = ({ kind, sels }: FeatureUi) =>
   !LOOK_AT_PICKS.includes(kind) ? undefined : [...new Set(Object.values(sels).flat().filter((s) => s.body && !(kind === 'transform' && s.kind === 'body')).map((s) => s.body!))];
 
+/** The place of the last feature that is not rolled back. */
+export const barAt = (timeline: TimelineItem[]) => Math.max(0, ...timeline.filter((t) => !t.rolled_back).map((t) => t.pos));
+
 /** Works out again what comes after a change. `from` is the place in the timeline of what changed. */
 export async function followAll(start: AppState, from: number, gesture: string, onState: (s: AppState) => void, onError: (m: string) => void) {
   let state = start;

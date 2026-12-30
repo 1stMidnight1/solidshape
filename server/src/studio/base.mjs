@@ -81,6 +81,8 @@ function freshTabMeta() {
     undoDepth: 0,
     /** The depth a refused change was taken back to: what the engine could redo from there is that change. */
     refused: null,
+    /** Something changed while features were rolled back: they have yet to follow it. */
+    behind: false,
     /** Whether a picture was ever put into this design; only then is it worth looking for them. */
     pictures: false,
   };

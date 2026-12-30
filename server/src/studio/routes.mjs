@@ -19,7 +19,7 @@ import { opened, report } from './front.mjs';
 import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan } from './previews.mjs';
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
 import { appearancesIn, countAndSize, lookAfter, placements, withHelpers } from './shapes.mjs';
-import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, matchConfig, noteGesture, notePattern, setAside, sketchesIn } from './state.mjs';
+import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, matchConfig, noteBar, noteGesture, notePattern, setAside, sketchesIn } from './state.mjs';
 import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, noteState, saveNow, settle, tabsOf, tellOf, tooLong, travel } from './steps.mjs';
 import { addTab, bringFor, callOf, change, deskWith, dropVariables, freshen, goTo, insertShape, moving, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
 import { broadcast, deskOf, lead, present, refreshAll, seats, tell, tellCommon } from './windows.mjs';
@@ -213,6 +213,7 @@ export async function answer(req, res, url, pathname, person) {
         if (body.editing == null) for (const { name } of (await desk.bridge.inspect())?.bodies || []) if (!had.includes(name)) forgetLook(name);
         const state = await collectFullState();
         noteGesture('feature', body.gesture || `feature-${Date.now()}`, depth, state.doc.undo);
+        await noteBar('feature');
         return { result: { ...result, feature: id }, state };
       }, { whole: takesFrom(asked) });
     }
@@ -279,6 +280,7 @@ export async function answer(req, res, url, pathname, person) {
         if (body.expression != null) await matchConfig('parameters.change');
         const state = await collectFullState();
         noteGesture('parameters', body.gesture ?? `config-${Date.now()}`, depth, state.doc.undo);
+        await noteBar('parameters');
         return { result, state };
       });
     }
@@ -426,6 +428,7 @@ export async function answer(req, res, url, pathname, person) {
         }
         const state = await collectFullState();
         noteGesture(command, body.gesture, depth, state.doc.undo);
+        if (await noteBar(command)) result.behind = true;
         if (command === 'sketch.rectangle.center' && state.activeSketchDetail) {
           const slanted = (c) => c.start_at && c.end_at && Math.abs(c.start_at[0] - c.end_at[0]) > 1e-9 && Math.abs(c.start_at[1] - c.end_at[1]) > 1e-9;
           const made = new Set(result?.created?.curves || []);

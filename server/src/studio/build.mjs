@@ -346,9 +346,11 @@ export async function changeFeature(id, job) {
         }
       const filled = fillParts(params, parts);
       // Changed and cleared up while it is rolled back, everything is worked out once instead of three times.
-      if (same && !or && tm().built[id]?.command === command) {
+      if (!or && tm().built[id]?.command === command) {
+        // The old steps go first: one of them may have used up a part that is needed now.
+        if (!same) await clear();
         await desk.bridge.execute('timeline.redefine', { feature: id, command, params: filled });
-        await clear();
+        if (same) await clear();
         await desk.bridge.execute('timeline.roll_to', { position: 'end' }, { also: lookAfter('feature') });
         const { error } = (await desk.bridge.inspect()).timeline.find((t) => t.id === id);
         if (error) throw new Error(error);
@@ -357,6 +359,8 @@ export async function changeFeature(id, job) {
         await roll('end');
         r = await redefine(parts);
         await clear();
+      }
+      if (!same) {
         // The part that another step makes now keeps its name.
         const now = (await desk.bridge.inspect()).bodies.map((b) => b.name);
         const [lost, fresh] = [was.bodies.filter((b) => !now.includes(b.name)), now.filter((n) => !was.bodies.some((b) => b.name === n))];

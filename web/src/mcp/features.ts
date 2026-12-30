@@ -47,7 +47,7 @@ function fieldLines(fields: Field[], s: Session, state: AppState, deep = 0): str
       case 'check':
         return [`${pad}${f.key}: ${f.label}, true or false — ${Boolean(v[f.key])}`, ...(f.kids && v[f.key] ? fieldLines(f.kids, s, state, deep + 1) : [])];
       case 'facing':
-        return [`${pad}${f.key}: true or false — turns it over — ${Boolean(v[f.key])}`, `${pad}${f.quarter}: quarter turns, 0 to 3 — ${Number(v[f.quarter]) || 0}`];
+        return [`${pad}${f.key}: true or false — turns it over — ${Boolean(v[f.key])}`, `${pad}${f.quarter}: quarter turns, 0 to 3 — ${Number(v[f.quarter]) / 90 || 0}`];
       case 'text':
         return [`${pad}${f.key}: ${f.label}, text${f.hint ? ` such as ${f.hint}` : ''} — ${shown(v[f.key])}`];
       case 'file':
@@ -87,7 +87,7 @@ function setterOf(key: string, fields: Field[]): ((v: unknown) => unknown) | und
   };
   for (const f of fields) {
     if ('flip' in f && f.flip === key) return bool;
-    if (f.t === 'facing' && f.quarter === key) return (v) => String((((Number(v) || 0) % 4) + 4) % 4);
+    if (f.t === 'facing' && f.quarter === key) return (v) => String((((Number(v) || 0) % 4) + 4) % 4 * 90);
     if (!('key' in f) || f.key !== key) continue;
     if (f.t === 'check' || f.t === 'facing') return bool;
     if (f.t === 'tabs' || f.t === 'select')

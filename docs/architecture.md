@@ -85,6 +85,8 @@ Some Onshape options have no single SolidCraft command. The dialog's `build` the
 
 A feature whose values were measured from other geometry (`follow.ts`, `isWorkedOut`) is built again when something above it changes. The windows do this, also after a change of variables or configurations. When a Variable Studio or another Part Studio changed while the studio was closed, the server brings it up to date alone, and such features keep their old values until something in the studio changes.
 
+**Large patterns in a sketch** (`server/src/studio/grid.mjs`). The engine takes 500 copies in one pattern. A linear one with more becomes a row and a pattern of that row, which windows and MCP see as one under the name of the row. A change to the row's count makes the second again, as the engine would let go of it. The solver takes about 1,300 connected circles.
+
 **Slow ones are set aside.** The engine needs about 5 ms for each hole of a pattern, and building it with its old values first would be for nothing. Features that take longer than 700 ms (`SOLIDSHAPE_HOLD`) and follow a change are therefore suppressed together with it, and come back with their new values in one build (`server/src/studio/held.mjs`). Windows and files never see them as suppressed: `held` marks them in the state, whatever saves the tab brings them back first, and if the window that works them out goes away the server does so after 20 seconds. All of it is one step to undo.
 
 ## Studios that use each other

@@ -232,3 +232,6 @@ export function unpackTabMeta(saved) {
 
 /** Opens in the engine what another build of it saved takes long, as everything is built again. A copy that this one saved opens at once. */
 export const WARM_DIR = path.join(DATA_DIR, 'warm');
+
+/** How the directions of a pattern in a sketch are given. */
+export const WAYS = ['direction', 'direction2', 'dir', 'dir2', 'reversed', 'reversed2', 'alignment', 'alignment2'];

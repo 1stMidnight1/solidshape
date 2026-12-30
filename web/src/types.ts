@@ -173,6 +173,8 @@ export interface SketchPoint {
 
 export interface SketchPattern {
   id: string;
+  /** The engine's second pattern, where one takes two of them. */
+  rows?: string;
   kind: 'linear' | 'circular';
   /** The curves it copies. */
   source: string[];

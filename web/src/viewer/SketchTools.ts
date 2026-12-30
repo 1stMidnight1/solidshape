@@ -1803,11 +1803,15 @@ export class SketchTools {
    */
   private dropped(refs: string[]): string[] {
     const { constraints = [], curves = [], points = [], patterns: made = [] } = this.detail!;
+    const name = (i: unknown) => String(points[Number(i)]?.id);
     const ends = (c: SketchCurve) => (c.start ? [c.start, c.end] : [c.center]).map(String);
     const held = constraints.filter((k) => k.type === 'pattern_point');
     return made.flatMap((p) => {
       const from = new Set([...p.source, ...curves.filter((c) => p.source.includes(String(c.id))).flatMap(ends)]);
-      const to = new Set(held.filter((k) => from.has(String(points[Number(k.p)]?.id))).map((k) => String(points[Number(k.q)]?.id)));
+      const next = (of: Set<string>) => held.filter((k) => of.has(name(k.p))).map((k) => name(k.q));
+      const to = new Set(next(from));
+      // The second direction copies the whole row.
+      if (p.rows) for (const q of next(to)) to.add(q);
       const copies = curves.filter((c) => !c.helper && !p.source.includes(String(c.id)) && ends(c).every((e) => to.has(e))).map((c) => String(c.id));
       copies.push(...this.loosePoints().map((q) => String(q.id)).filter((q) => to.has(q)));
       const out = copies.filter((c) => refs.includes(c));
@@ -2183,7 +2187,7 @@ export class SketchTools {
         if (what === 'count') {
           const n = countOf(text);
           if (n == null) return this.host.error('Enter a whole number of copies.');
-          if (n * (this.tool === 'patternCircular' ? 1 : now.counts[way ? 0 : 1]) > MOST) return this.host.error(TOO_MANY);
+          if (tooMany(n, this.tool === 'patternCircular' ? 1 : now.counts[way ? 0 : 1])) return this.host.error(TOO_MANY);
           this.pattern = { ...now, counts: way ? [now.counts[0], n] : [n, now.counts[1]] };
         } else {
           const v = lengthOf(text);
@@ -2204,7 +2208,7 @@ export class SketchTools {
       apply: (text) => {
         const n = countOf(text);
         if (n == null || n < 2) return this.host.error('Enter a whole number of copies, 2 or more.');
-        if (n > MOST) return this.host.error(TOO_MANY);
+        if (tooMany(n, circular ? 1 : this.detail?.patterns?.find((p) => p.id === id)?.counts[label.way ? 0 : 1] ?? 1)) return this.host.error(TOO_MANY);
         if (n === label.count) return;
         void this.enqueue(async () => void (await this.run(circular ? 'sketch.pattern.circular' : 'sketch.pattern.rectangular', { pattern: id, [label.way ? 'count2' : 'count']: n })));
       },
@@ -2994,9 +2998,9 @@ export function countOf(text: string): number | null {
   const v = numberOf(text);
   return v != null && Number.isInteger(v) && v >= 1 ? v : null;
 }
-/** The engine does not take more in one pattern of a sketch. */
-const MOST = 500;
-const TOO_MANY = 'A pattern in a sketch can have up to 500 copies. For more, pattern the feature instead.';
+/** The engine does not take more in one direction, nor solve many more circles than this at once. */
+const tooMany = (n: number, other: number) => n > 500 || n * other > 1300;
+const TOO_MANY = 'A pattern in a sketch can have up to 500 copies in one direction and 1,300 in total. For more, pattern the feature instead.';
 /** In mm; a bare number is in the unit of the document. */
 const signedLength = (text: string) => lengthIn(text, LENGTH.mm);
 const lengthOf = (text: string) => {

@@ -112,7 +112,7 @@ export async function reopen(item: TimelineItem, state: AppState): Promise<Sessi
     values,
     sels,
     focus: boxFields(d.fields(values, sels, c), values)[0]?.key ?? null,
-    touched: new Set(['op', 'scope', 'flip', 'size', 'pitch', 'diameter']),
+    touched: new Set(['op', 'scope', 'flip', 'size', 'pitch', ...(ui.values.standard === 'custom' ? ['diameter'] : [])]),
     started: true,
     editing: { id: item.id, position: r.position ?? item.pos, featurePos: r.featurePos ?? item.pos },
     base: r.baseBodies,

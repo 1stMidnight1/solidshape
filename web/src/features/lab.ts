@@ -161,7 +161,10 @@ const pitchOf = (std: Standard, id: string, p: number) => (std === STANDARDS.npt
 function threadFit(v: Values, s: Sels, c: Ctx, touched: Set<string>): Values {
   const std = STANDARDS[v.standard] ?? STANDARDS.iso;
   const w = s.faces?.[0] && wallOf(c, s.faces[0]);
-  if (!std.sizes) return w && !touched.has('diameter') ? { diameter: `${Number((2 * w.r + (w.inside ? 1.0825 * approx(v.customPitch, c, 1.5) : 0)).toFixed(3))} mm` } : {};
+  if (!std.sizes) {
+    const wide = w && 2 * w.r + (w.inside ? 1.0825 * approx(v.customPitch, c, 1.5) : 0);
+    return wide && !touched.has('diameter') ? { diameter: c.state.doc.units === 'in' ? `${Number((wide / 25.4).toFixed(4))} in` : `${Number(wide.toFixed(3))} mm` } : {};
+  }
   const out: Values = {};
   const ids = Object.keys(std.sizes);
   if (w && (!touched.has('size') || !ids.includes(v.size))) {

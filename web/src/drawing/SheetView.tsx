@@ -380,9 +380,12 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
     const aimed = LINE_TOOLS.has(tool!) ? aim(e, q) : null;
     const on = aimed && ('corner' in aimed ? aimed.corner : aimed.near);
     switch (tool) {
-      case 'insertView':
-        await p.run('drawing.view.base', { sheet: d.sheet, position_mm: q, ...p.insert });
+      case 'insertView': {
+        const view = { sheet: d.sheet, position_mm: q, ...p.insert };
+        // The engine finds no scale for a view close to the border.
+        await p.run('drawing.view.base', view).catch((e) => (/no preset scale/.test(String(e)) ? p.run('drawing.view.base', { ...view, scale: '1:1' }) : Promise.reject(e)));
         return p.onTool(null);
+      }
       case 'projectedView': {
         if (!n) {
           const view = viewAt(q);

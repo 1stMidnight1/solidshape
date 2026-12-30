@@ -653,8 +653,8 @@ export const App: React.FC = () => {
   const history = {
     canUndo: state.doc.canUndo,
     canRedo: state.doc.canRedo,
-    onUndo: () => void run('edit.undo').catch(fail),
-    onRedo: () => void run('edit.redo').catch(fail),
+    onUndo: () => void sketch.done().then(() => run('edit.undo')).catch(fail),
+    onRedo: () => void sketch.done().then(() => run('edit.redo')).catch(fail),
     onOpenMenu: openMenu,
     onSearch: () => setSearching(true),
     onCustomize: () => openSettings('toolbars'),
@@ -1013,7 +1013,9 @@ export const App: React.FC = () => {
                     const name = sketchItem?.name ?? 'Sketch';
                     const id = state.activeSketch;
                     const drawn = (state.activeSketchDetail?.curves || []).some(isDrawn);
-                    run('sketch.cancel')
+                    sketch
+                      .done()
+                      .then(() => run('sketch.cancel'))
                       .then((r) => {
                         if (!drawn || r.result.unchanged) return;
                         window.clearTimeout(timer.current);

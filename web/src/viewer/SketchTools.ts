@@ -908,6 +908,10 @@ export class SketchTools {
     });
     if (!closed) this.lay(drawn);
   }
+  /** What was drawn or changed so far is done. Undo waits for it, or it would take back what came before. */
+  done() {
+    return this.queue;
+  }
   /** Everything drawn is in the sketch. */
   settle() {
     this.endSpline();

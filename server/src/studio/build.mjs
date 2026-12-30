@@ -59,7 +59,10 @@ async function drawSteps(br, steps) {
   if (failed && !made.some((m) => m.length)) throw failed;
 }
 
-/** Puts in what the hidden steps before a feature made: "@0" is the first of them, "@0*" the curves drawn in it, "@0!" the body it made, "@0!*" all of them. */
+/**
+ * Puts in what the hidden steps before a feature made: "@0" is the first of them, "@0*" the curves drawn in it, "@0!" the body it made, "@0!*" all of them.
+ * A body that did not get the name it was to have, since the feature as it was still holds that, is found all the same.
+ */
 const fillParts = (value, parts) =>
   Array.isArray(value)
     ? value.flatMap((v) => {
@@ -72,6 +75,8 @@ const fillParts = (value, parts) =>
     ? parts[Number(value.slice(1))]?.feature ?? value
     : typeof value === 'string' && /^@\d+!$/.test(value)
     ? parts[Number(value.slice(1, -1))]?.bodies?.[0] ?? value
+    : typeof value === 'string'
+    ? parts.findLast((p) => p.asked === value)?.bodies[0] ?? value
     : value;
 
 /** What can be used of a hidden step that is there already. A pattern also keeps the names of copies that it no longer makes. */
@@ -90,7 +95,7 @@ async function runParts(br, before, parts) {
   for (const s of before) {
     const r = await br.execute(s.command, fillParts(s.params, parts));
     if (!s.draw) {
-      parts.push({ feature: r.feature, bodies: r.created_bodies || [] });
+      parts.push({ feature: r.feature, bodies: r.created_bodies || [], asked: s.params.body_name });
       continue;
     }
     parts.push({ feature: r.sketch });
@@ -283,7 +288,7 @@ export async function changeFeature(id, job) {
     return { joint: id };
   }
   if (job.again) return { ...(await desk.bridge.execute(job.again.command, job.again.params)), component: job.again.params.component };
-  const { command, params = {}, before = [], or, steps, setup = [] } = withNames(id, job);
+  let { command, params = {}, before = [], or, steps, setup = [] } = withNames(id, job);
   for (const s of setup) await desk.bridge.execute(s.command, s.params);
   const redefine = async (parts = []) => {
     const run = async (s) => {
@@ -311,6 +316,8 @@ export async function changeFeature(id, job) {
   const line = async () => ((await desk.bridge.inspect())?.timeline || []).map((t) => t.id);
   const order = await line();
   const same = had.length === before.length && (tm().partKinds[id] ?? kinds) === kinds && had.every((x) => order.includes(x));
+  // Bodies that are made anew do not have the names yet that the old ones were given.
+  if (!same) ({ params = {}, before = [], or } = job);
   if (!same || flat) {
     const was = await desk.bridge.inspect();
     const depth = depthOf(was);

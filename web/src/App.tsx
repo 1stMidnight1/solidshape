@@ -476,10 +476,11 @@ export const App: React.FC = () => {
       }
       if (latest.current.doc.viewing) return notify(READ_ONLY, true);
       const selection = chosen ?? selected.current;
+      let from = state;
       setUtility(null);
       try {
         if (session) {
-          if (feature.build && !feature.error) await feature.accept();
+          if (feature.build && !feature.error) from = (await feature.accept()) ?? from;
           else feature.close();
         }
         if (kind === 'sketch') {
@@ -489,13 +490,12 @@ export const App: React.FC = () => {
           if (on) await createSketch(on);
           else {
             setSelection([]);
-            setWaiting(nextName(state.timeline, 'Sketch'));
+            setWaiting(nextName(from.timeline, 'Sketch'));
           }
           return;
         }
         setWaiting(null);
         let picked = session ? [] : selection;
-        let from = state;
         if (inSketch) {
           const id = state.activeSketch!;
           const name = sketchItem?.name ?? 'Sketch';
@@ -653,8 +653,8 @@ export const App: React.FC = () => {
   const history = {
     canUndo: state.doc.canUndo,
     canRedo: state.doc.canRedo,
-    onUndo: () => void sketch.done().then(() => run('edit.undo')).catch(fail),
-    onRedo: () => void sketch.done().then(() => run('edit.redo')).catch(fail),
+    onUndo: () => void sketch.idle().then(() => run('edit.undo')).catch(fail),
+    onRedo: () => void sketch.idle().then(() => run('edit.redo')).catch(fail),
     onOpenMenu: openMenu,
     onSearch: () => setSearching(true),
     onCustomize: () => openSettings('toolbars'),
@@ -1014,7 +1014,7 @@ export const App: React.FC = () => {
                     const id = state.activeSketch;
                     const drawn = (state.activeSketchDetail?.curves || []).some(isDrawn);
                     sketch
-                      .done()
+                      .idle()
                       .then(() => run('sketch.cancel'))
                       .then((r) => {
                         if (!drawn || r.result.unchanged) return;

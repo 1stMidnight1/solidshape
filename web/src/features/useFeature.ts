@@ -27,14 +27,16 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const [opacity, setOpacity] = useState(0.7);
   const [final, setFinal] = useState(false);
   const [busy, setBusy] = useState(false);
-  /** The same at once, so that a double click does not build the feature twice. */
-  const sending = useRef(false);
+  /** The same at once, so that a double click does not build the feature twice; who asks again gets the same answer. */
+  const sending = useRef<Promise<AppState | undefined> | null>(null);
   const seq = useRef(0);
   /** The preview that is asked for next, whether one is on its way, and which dialog they are for. */
   const waiting = useRef<(() => Promise<void>) | null>(null);
   const running = useRef(false);
   const era = useRef(0);
   const quiet = useRef(0);
+  /** Counts the dialogs that were opened: a late answer closes only the one it is for. */
+  const dialogs = useRef(0);
 
   const ctx = useMemo<Ctx>(
     () => contextOf(state, session),
@@ -141,6 +143,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
 
   const show = useCallback((s: Session | null) => {
     if (!s) return;
+    dialogs.current++;
     setPreview(null);
     setFinal(false);
     setSession(s);
@@ -210,9 +213,9 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   );
 
   /** Gives the model as it is then, or nothing when it did not work. */
-  const accept = useCallback(async (): Promise<AppState | undefined> => {
-    if (!session || !build || sending.current) return;
-    sending.current = true;
+  const send = async (): Promise<AppState | undefined> => {
+    if (!session || !build) return;
+    const mine = dialogs.current;
     setBusy(true);
     waiting.current = null;
     window.clearTimeout(quiet.current);
@@ -226,17 +229,22 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         if (!CARRY.includes(session.kind)) delete lastSizes[session.kind];
         localStorage.setItem(SIZES_KEY, JSON.stringify(lastSizes));
       }
-      return (await commit(session, build, onState, onError, close)).state;
+      return (await commit(session, build, onState, onError, () => mine === dialogs.current && close())).state;
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
-      setPreview((p) => ({ ...(p || {}), ok: false, error: m }));
+      if (mine === dialogs.current) setPreview((p) => ({ ...(p || {}), ok: false, error: m }));
       onError(m);
     } finally {
       // The dialog is gone once React has drawn.
-      setTimeout(() => (sending.current = false), 50);
+      setTimeout(() => (sending.current = null), 50);
       setBusy(false);
     }
-  }, [session, build, fields, onState, onError, close]);
+  };
+  const accept = useCallback(
+    () => (sending.current ??= session && build ? send() : null) ?? Promise.resolve(undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [session, build, fields, onState, onError, close]
+  );
 
   const error = typeof built === 'string' ? built : preview && preview.ok === false ? preview.error || 'This cannot be built.' : null;
   const invalid = Boolean(session) && (!build || Boolean(error));

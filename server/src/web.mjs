@@ -17,6 +17,9 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
+/** What a picture sent by a window is: WebP, or JPEG from Safari. Nothing for anything else. */
+export const pictureType = (data) => (data.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : data.toString('latin1', 0, 3) === '\xff\xd8\xff' ? 'image/jpeg' : null);
+
 export function sendJson(res, status, data) {
   const body = JSON.stringify(data);
   const packed = res.packed && body.length > 2048;

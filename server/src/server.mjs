@@ -37,7 +37,7 @@ import { readOwn, readZip, writeWithOwn, zip } from './scfile.mjs';
 import { AGAIN, APP, folders, isKeptAwake, keepAwake, load, makeFolder, memoryOf, startAnew, startItself, startsItself } from './system.mjs';
 import { addressFor, remote, setRemote } from './tailscale.mjs';
 import { ENGINE } from './engine.mjs';
-import { builtScript, readBody, readJson, sendFile, sendJson, sendPage } from './web.mjs';
+import { builtScript, pictureType, readBody, readJson, sendFile, sendJson, sendPage } from './web.mjs';
 
 const PORT = Number(process.env.PORT || 4040);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -1094,7 +1094,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === '/api/account/picture' && req.method === 'POST') {
       const data = await readBody(req, 1 << 18);
-      if (data.toString('latin1', 8, 12) !== 'WEBP') return sendJson(res, 400, { error: 'This is no picture.' });
+      if (!pictureType(data)) return sendJson(res, 400, { error: 'This is no picture.' });
       if (host.home) {
         if (!home.online) throw home.off();
         await home.ask(pathname, data);
@@ -1109,8 +1109,9 @@ const server = http.createServer(async (req, res) => {
     if (/^\/api\/account\/picture\/[\w-]+$/.test(pathname)) {
       const file = accounts.pictureFile(pathname.slice(21));
       if (!fs.existsSync(file)) return void res.writeHead(404).end();
-      res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'private, max-age=31536000, immutable' });
-      return void fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+      const data = fs.readFileSync(file);
+      res.writeHead(200, { 'Content-Type': pictureType(data) ?? 'image/webp', 'Cache-Control': 'private, max-age=31536000, immutable' });
+      return void res.end(data);
     }
     if (pathname === '/api/people') return sendJson(res, 200, { people: [...accounts.users.keys()].map((id) => accounts.card(id)) });
     if (host.home && /^\/api\/users(\/|$)/.test(pathname)) return sendJson(res, 403, { error: `Accounts are managed on ${home.name}.` });
@@ -1225,7 +1226,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (call === '/api/picture' && req.method === 'POST') {
         const data = await readBody(req, 1 << 20);
-        if (data.toString('latin1', 8, 12) !== 'WEBP') return sendJson(res, 400, { error: 'This is no picture.' });
+        if (!pictureType(data)) return sendJson(res, 400, { error: 'This is no picture.' });
         fs.mkdirSync(path.join(DATA, doc), { recursive: true });
         fs.writeFileSync(path.join(DATA, doc, 'picture.webp'), data);
         library.set(doc, { pic: Date.now() });

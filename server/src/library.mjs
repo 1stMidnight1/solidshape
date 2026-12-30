@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DESIGN, deleteFiles, nameOf, readFile, renameFiles, within } from './files.mjs';
 import { readOwn, readZip, writeWhole } from './scfile.mjs';
+import { pictureType } from './web.mjs';
 
 const DAY = 24 * 3600e3;
 /** How long the trash keeps documents. */
@@ -245,7 +246,10 @@ export class Library {
   picture(id) {
     const d = this.get(id);
     const own = path.join(this.dir, id, 'picture.webp');
-    if (fs.existsSync(own)) return { type: 'image/webp', data: fs.readFileSync(own) };
+    if (fs.existsSync(own)) {
+      const data = fs.readFileSync(own);
+      return { type: pictureType(data) ?? 'image/webp', data };
+    }
     try {
       const data = readZip(d.path).get('cache/thumbnail.png')?.();
       if (data) return { type: 'image/png', data };

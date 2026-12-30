@@ -51,6 +51,7 @@ import { banners } from './app/banners';
 import { useCommands } from './app/useCommands';
 import { usePicking } from './app/usePicking';
 import { useShown } from './app/useShown';
+import { pictureOf } from './picture';
 
 export const App: React.FC = () => {
   const [state, setRawState] = useState<AppState>(EMPTY);
@@ -348,7 +349,7 @@ export const App: React.FC = () => {
       const picture = view.current?.picture();
       if (!picture) return;
       pictured.current = state.bodies;
-      picture.toBlob((b) => b && void api.setPicture(b).catch(() => {}), 'image/webp', 0.85);
+      void pictureOf(picture, 0.85).then((b) => b && api.setPicture(b)).catch(() => {});
     }, 2500);
     return () => window.clearTimeout(t);
   }, [opening, viewing, state.bodies, state.activeSketch, section]);

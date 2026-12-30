@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { chooseFiles } from '../api';
 import { Line } from '../components/Line';
+import { pictureOf } from '../picture';
 import { account, useSession, type SignIn } from '../session';
 import { Avatar } from './Avatar';
 import { ConnectedApps } from './ConnectedApps';
@@ -14,9 +15,8 @@ async function square(file: File): Promise<Blob> {
   const side = Math.min(img.width, img.height);
   const canvas = Object.assign(document.createElement('canvas'), { width: 192, height: 192 });
   canvas.getContext('2d')!.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 192, 192);
-  const made = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/webp', 0.88));
-  // Safari writes no WebP.
-  if (made?.type !== 'image/webp') throw new Error('This browser can’t convert the picture. Try another browser.');
+  const made = await pictureOf(canvas, 0.88);
+  if (!made) throw new Error('This browser can’t convert the picture. Try another browser.');
   return made;
 }
 

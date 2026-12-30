@@ -71,7 +71,7 @@ export const Share: React.FC<{ id: string; onError: (e: unknown) => void; onNoti
       {doc.mine ? (
         <>
           <h3 className="plain">Add people</h3>
-          {others.length > 5 ? <input className="ss-input" type="search" placeholder="Search people" aria-label="Search people" value={find} onChange={(e) => setFind(e.target.value)} /> : null}
+          {others.length > 5 ? <input className="ss-input" type="search" placeholder="Search people" aria-label="Search people" value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} /> : null}
           {others.length ? (
             <div className="ss-people">{shown.map((p) => row(p, button('Share', () => share(p, true))))}</div>
           ) : (

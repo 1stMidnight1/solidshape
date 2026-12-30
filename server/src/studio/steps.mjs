@@ -208,16 +208,23 @@ export async function keepNow() {
   await (write ? history.then(write) : history.queue);
   void bringOthers();
 }
-/** Everything is in the file and in the history afterwards, with `whole` the solved shapes too. It needs the document. */
+/** Everything is in the file and in the history afterwards, with `whole` the solved shapes too. It needs the document. Tells why the file could not be written. */
 export async function settle(whole = false) {
   clearTimeout(fileTimer);
   if (whole) for (const t of metaState.tabs) t.unsaved ||= Boolean(t.bare);
-  await at(lead(), () => autoSave(false, whole)).catch((e) => console.warn('[Autosave]', e.message));
+  let failed = null;
+  for (let tries = 1; tries <= 3; tries++) {
+    failed = await at(lead(), () => autoSave(false, whole)).then(() => null, (e) => e);
+    if (!failed) break;
+    console.warn('[Autosave]', failed.message);
+    await new Promise((r) => setTimeout(r, 200 * tries));
+  }
   for (const d of working()) {
     const write = await at(d, noteState);
     if (write) await history.then(write).catch(() => {});
   }
   await history.queue;
+  return failed;
 }
 
 let fileTimer = null;

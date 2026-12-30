@@ -141,7 +141,11 @@ const JOBS = {
     }
   },
   /** Everything is in the file afterwards. */
-  settle: () => opened.then(() => withDocument(() => settle())).then(() => {}),
+  async settle() {
+    await opened;
+    const failed = await withDocument(() => settle());
+    if (failed) throw new Error(`The document could not be saved to its file: ${failed.message}`);
+  },
   /** Whether nobody is in the middle of something, so that windows can load anew. */
   quiet: () => opened.then(() => desks.every((d) => (d.sketch == null || !present(d).length) && !present(d).some((s) => s.open))),
   /** For the performance page. `changes`: milliseconds the last ones took. */

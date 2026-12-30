@@ -507,7 +507,7 @@ export const bare = (mm: number, digits = 3) => fmt(mm / LENGTH.mm, digits);
 export const len = (mm: number, digits = LENGTH.name === 'in' ? 5 : 3) => `${bare(mm, digits)} ${LENGTH.name}`;
 
 export const fmt = (v: number, digits = 3) => {
-  const s = v.toFixed(digits).replace(/\.?0+$/, '');
+  const s = digits ? v.toFixed(digits).replace(/\.?0+$/, '') : v.toFixed();
   return s === '-0' ? '0' : s;
 };
 

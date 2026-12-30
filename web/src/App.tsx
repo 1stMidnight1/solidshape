@@ -32,7 +32,7 @@ import { TextDialog } from './features/TextDialog';
 import { SketchDialog } from './features/SketchDialog';
 import { ConstraintManager, ProfileInspector } from './features/SketchInspect';
 import { nextName } from './features/dialog';
-import { useFeature } from './features/useFeature';
+import { useFeature, wrongNumber } from './features/useFeature';
 import { setSettings, settings, useSettings } from './settings';
 import { applyTheme } from './themes';
 import type { AppState, BodySnapshot, DialogKind, FeatureUi, Frame, InstanceItem, JointItem, MenuEntry, SelectionItem, SketchTool, TimelineItem, Look } from './types';
@@ -492,6 +492,7 @@ export const App: React.FC = () => {
         return;
       }
       if (latest.current.doc.viewing) return notify(READ_ONLY, true);
+      if (session && wrongNumber()) return;
       const selection = chosen ?? selected.current;
       let from = state;
       setUtility(null);

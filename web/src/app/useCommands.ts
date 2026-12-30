@@ -379,7 +379,7 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
     return () => window.removeEventListener('keydown', on);
   }, [sketch, holdKeys]);
 
-  const save = () => api.saveFile().then(() => notify('All changes saved.')).catch(fail);
+  const save = () => api.saveFile().then((r) => notify(r.all ? 'All changes saved.' : 'Saved. The open sketch is saved when you finish it.')).catch(fail);
 
   const toggleConstruction = () => {
     const curves = selection.filter((s) => s.kind === 'sketchCurve' && s.ref).map((s) => s.ref);

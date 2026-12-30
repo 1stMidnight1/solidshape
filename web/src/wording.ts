@@ -23,6 +23,8 @@ const SHORT: [RegExp, string][] = [
   [/a G2 corner .*where an edge is not rounded/, 'Smooth fillet corners needs every edge at a corner to be selected.'],
   [/the face is not on a frame member/, 'Pick the end face of a frame.'],
   [/face can't be moved by this amount/, 'The face cannot be moved this far. Try another distance.'],
+  [/the blend failed \(status/, 'This does not fit here. Try a smaller size or fewer edges.'],
+  [/\bfailed \(status \d+\)/, 'This cannot be built. Try other sizes or selections.'],
 ];
 
 /** What the engine says, without its own names for things. */
@@ -33,6 +35,7 @@ export function readable(e: unknown): string {
   const text = said
     .replace(/\s*\(conflicts with [^)]*\)/, '')
     .replace(/^\s*invalid (input|parameters)( for `[^`]*`)?:\s*/i, '')
+    .replace(/(expression: )?unknown parameter `?([^`\s]+)`?/, 'there is no variable called "$2"')
     // The engine's own word for the part of it that failed.
     .replace(/^\s*SMLib [\w ]+: (SMLib rejected the input: |operation: )?/, '')
     .replace(/\s*\([\w]+(::\w+)+\)/g, '')

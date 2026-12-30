@@ -24,6 +24,13 @@ const LOTS = 1000;
 const carried = (kind: DialogKind, unit: string): Values =>
   Object.fromEntries(Object.entries(lastSizes[kind] ?? {}).filter(([, v]) => !/[a-z"]/i.test(String(v).replace(new RegExp(`^([-\\d./ ]+) (${unit}|deg)$`), '$1'))));
 
+/** A box of the dialog holds what is not a number, while the feature still has the one before. Leads there. */
+export function wrongNumber(): boolean {
+  const box = document.querySelector<HTMLInputElement>('.ss-dlg .ss-num.bad');
+  box?.focus();
+  return Boolean(box);
+}
+
 export function useFeature(state: AppState, onState: (s: AppState) => void, onError: (m: string) => void) {
   const [session, setSession] = useState<Session | null>(null);
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
@@ -259,7 +266,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     }
   };
   const accept = useCallback(
-    () => (sending.current ??= session && build ? send() : null) ?? Promise.resolve(undefined),
+    () => (sending.current ??= session && build && !wrongNumber() ? send() : null) ?? Promise.resolve(undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [session, build, fields, onState, onError, close]
   );

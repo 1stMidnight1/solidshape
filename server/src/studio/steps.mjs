@@ -237,11 +237,12 @@ export async function autoSave(older = false, whole = false) {
   await saveDocument(file, older, whole);
   return true;
 }
-let saving = false;
+let saving = null;
 export async function saveFileNow(whole = false) {
   // Again when that is done.
   if (saving) return touchFile();
-  saving = true;
+  let done;
+  saving = new Promise((r) => (done = r));
   try {
     if (whole) for (const t of metaState.tabs) t.unsaved ||= Boolean(t.bare);
     fileSince = null;
@@ -257,8 +258,15 @@ export async function saveFileNow(whole = false) {
     }
     if (await withDocument(() => at(lead(), () => autoSave(true, whole)))) await apart(lead(), keepNow);
   } finally {
-    saving = false;
+    saving = null;
+    done();
   }
+}
+/** For someone who waits for it. Tells whether everything is in the file: a sketch that is being drawn is not yet. */
+export async function saveNow() {
+  while (saving) await saving;
+  await saveFileNow();
+  return lead().sketch == null;
 }
 
 let restTimer = null;

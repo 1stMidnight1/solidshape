@@ -36,11 +36,12 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [opacity, setOpacity] = useState(0.7);
   const [final, setFinal] = useState(false);
-  const [busy, setBusy] = useState(false);
+  /** The dialog that is being accepted. */
+  const [sent, setSent] = useState<number | null>(null);
   /** How many instances the user has agreed to in this dialog. */
   const [agreed, setAgreed] = useState(LOTS);
   /** The same at once, so that a double click does not build the feature twice; who asks again gets the same answer. */
-  const sending = useRef<Promise<AppState | undefined> | null>(null);
+  const sending = useRef<{ dialog: number; done: Promise<AppState | undefined> } | null>(null);
   const seq = useRef(0);
   /** The preview that is asked for next, whether one is on its way, and which dialog they are for. */
   const waiting = useRef<(() => Promise<void>) | null>(null);
@@ -241,7 +242,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const send = async (): Promise<AppState | undefined> => {
     if (!session || !build) return;
     const mine = dialogs.current;
-    setBusy(true);
+    setSent(mine);
     waiting.current = null;
     window.clearTimeout(quiet.current);
     try {
@@ -261,15 +262,25 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       onError(m);
     } finally {
       // The dialog is gone once React has drawn.
-      setTimeout(() => (sending.current = null), 50);
-      setBusy(false);
+      setTimeout(() => {
+        if (sending.current?.dialog === mine) sending.current = null;
+      }, 50);
+      setSent((n) => (n === mine ? null : n));
     }
   };
-  const accept = useCallback(
-    () => (sending.current ??= session && build && !wrongNumber() ? send() : null) ?? Promise.resolve(undefined),
+  const latest = useRef(send);
+  latest.current = send;
+  const accept = useCallback(() => {
+    const [mine, before] = [dialogs.current, sending.current];
+    if (before?.dialog === mine) return before.done;
+    if (!session || !build || wrongNumber()) return Promise.resolve(undefined);
+    // What follows from the last feature may still be worked out; this one comes after that.
+    const done = before ? before.done.then(() => (mine === dialogs.current ? latest.current() : undefined)) : send();
+    if (before) setSent(mine);
+    sending.current = { dialog: mine, done };
+    return done;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [session, build, fields, onState, onError, close]
-  );
+  }, [session, build, fields, onState, onError, close]);
 
   const error = typeof built === 'string' ? built : preview && preview.ok === false ? preview.error || 'This cannot be built.' : null;
   const invalid = Boolean(session) && (!build || Boolean(error));
@@ -280,7 +291,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   return {
     /** What a bare number stands for. */
     unit: state.doc.units,
-    session, hasLater, def, fields, missing, build, preview, error, invalid, busy, opacity, final, lots,
+    session, hasLater, def, fields, missing, build, preview, error, invalid, busy: sent != null && sent === dialogs.current, opacity, final, lots,
     agree: () => setAgreed(copies),
     setOpacity, setFinal, open, edit, editComposite, editJoint, close, accept, setValue, pick, removePick, update,
   };

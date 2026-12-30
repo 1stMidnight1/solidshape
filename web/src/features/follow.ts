@@ -116,6 +116,10 @@ const lookedAt = ({ kind, sels }: FeatureUi) =>
 /** The place of the last feature that is not rolled back. */
 export const barAt = (timeline: TimelineItem[]) => Math.max(0, ...timeline.filter((t) => !t.rolled_back).map((t) => t.pos));
 
+/** The window is about to go to another tab. What follows is worked out there later, so that it does not have to wait. */
+let stops = 0;
+export const stopFollowing = () => void stops++;
+
 /** The server was at another tab already. */
 const elsewhere = (e: unknown) => (e as { status?: number }).status === 409;
 
@@ -134,7 +138,8 @@ export async function changing<T>(work: () => Promise<T>): Promise<T> {
 export async function followAll(start: AppState, from: number, gesture: string, onState: (s: AppState) => void, onError: (m: string) => void) {
   let state = start;
   // Ids mean other features in another tab. The rest is done when a window is back here.
-  const left = () => tabHere() !== start.activeTabId;
+  const was = stops;
+  const left = () => tabHere() !== start.activeTabId || was !== stops;
   const leave = () => api.follow({ again: start.activeTabId }).then(() => state, () => state);
   const due = (t: TimelineItem) => Boolean(t.pos > from && t.ui && t.ui.values && !t.suppressed && !t.rolled_back && FEATURES[t.ui.kind] && isWorkedOut(t.ui.kind, t.ui.values as Values, t.ui.sels));
   for (const { id } of start.timeline.filter(due)) {

@@ -11,6 +11,8 @@ export interface EdgeModel {
   dir: Vec3 | null;
   /** Centre line, when the edge is circular. */
   axis: { origin: Vec3; dir: Vec3 } | null;
+  /** The space it takes up, once asked for. */
+  box?: THREE.Box3;
 }
 
 /** A body prepared for drawing and picking. */

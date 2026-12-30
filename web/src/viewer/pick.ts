@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Accept, SelectionItem, SelectionKind, TimelineItem, Vec3 } from '../types';
-import { bodyItem, edgeItem, faceItem, featureName, meets, nearRay, vertexItem, type BodyModel } from './bodyModel';
+import { bodyItem, edgeItem, faceItem, featureName, meets, nearRay, vertexItem, type BodyModel, type EdgeModel } from './bodyModel';
 import { boxed } from './box';
 import type { Box } from './SketchTools';
 import type { CameraRig } from './rig';
@@ -91,6 +91,21 @@ export function isVisible(w: PickWorld, p: THREE.Vector3): boolean {
   return hit.t > t - Math.max(0.02, 1.5 / w.rig.pose.ppm);
 }
 
+/** Tells whether something in this box can be within a few pixels of the ray. Most parts and edges are not, and need no closer look. */
+function around(rig: CameraRig, ray: THREE.Ray, px: number): (box: THREE.Box3) => boolean {
+  const wide = new THREE.Box3();
+  const c = new THREE.Vector3();
+  const each = 1 / rig.pose.ppm;
+  const eye = rig.perspective ? rig.persp : null;
+  const angle = eye ? (2 * Math.tan(THREE.MathUtils.degToRad(eye.fov / 2))) / rig.height : 0;
+  return (box) => {
+    // In perspective a pixel is wider the further away it is; the factor is for the corners of the view.
+    const mm = eye ? angle * (eye.position.distanceTo(box.getCenter(c)) + box.min.distanceTo(box.max) / 2) * 1.5 : each;
+    return ray.intersectsBox(wide.copy(box).expandByScalar(px * mm + 1e-3));
+  };
+}
+const boxOf = (e: EdgeModel) => (e.box ??= new THREE.Box3().setFromPoints(e.segs));
+
 function segDistance(x: number, y: number, a: { x: number; y: number }, b: { x: number; y: number }) {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -175,6 +190,9 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
   const TIE = 0.25;
   const before = (a: { d: number; p: THREE.Vector3 }, b: { d: number; p: THREE.Vector3 }) => (Math.abs(a.d - b.d) < TIE ? depth(a.p) < depth(b.p) - 1e-6 : a.d < b.d);
 
+  const close = around(rig, ray, POINT_PX);
+  const models = w.models.filter((m) => close(m.box));
+
   // Points
   let best: { d: number; p: THREE.Vector3; item: () => SelectionItem } | null = null;
   const near = (p: THREE.Vector3, item: () => SelectionItem, open = false) => {
@@ -205,14 +223,15 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
     }
   }
   const gone = (m: BodyModel, p: THREE.Vector3) => cutsOf(w.cut, m).some((c) => c.distanceToPoint(p) < -1e-6);
-  if (want('vertex')) for (const m of w.models) for (const v of m.verts) if (!gone(m, v)) near(v, () => vertexItem(m, v));
+  if (want('vertex')) for (const m of models) for (const v of m.verts) if (!gone(m, v)) near(v, () => vertexItem(m, v));
   if (best) return (best as { item: () => SelectionItem }).item();
 
   // Edges and sketch curves
   const lines: Array<{ d: number; p: THREE.Vector3; item: () => SelectionItem; open?: boolean }> = [];
   if (want('edge')) {
-    for (const m of w.models) {
+    for (const m of models) {
       for (const e of m.edges) {
+        if (!close(boxOf(e))) continue;
         if (accept?.straight && !e.dir) continue;
         if (accept?.axial && !e.dir && !e.axis) continue;
         if (accept?.round && !e.axis) continue;
@@ -386,7 +405,9 @@ export function pickAll(w: PickWorld, x: number, y: number): SelectionItem[] {
     return hit?.p;
   };
   const out = new THREE.Vector3();
+  const reach = around(rig, ray, POINT_PX);
   for (const m of w.models) {
+    if (!reach(m.box)) continue;
     const cuts = cutsOf(w.cut, m);
     const gone = (p: THREE.Vector3) => cuts.some((k) => k.distanceToPoint(p) < -1e-6);
     const faces = new Map<number, THREE.Vector3>();
@@ -398,7 +419,7 @@ export function pickAll(w: PickWorld, x: number, y: number): SelectionItem[] {
     for (const [f, p] of faces) found.push({ t: at(p), item: faceItem(m, f, w.timeline, p) });
     if (faces.size) found.push({ t: Math.min(...[...faces.values()].map(at)) + 1e-3, item: bodyItem(m.snap.name) });
     for (const e of m.edges) {
-      const p = along(e.segs, 2);
+      const p = reach(boxOf(e)) && along(e.segs, 2);
       if (p && !gone(p)) found.push({ t: at(p) - 0.01, item: edgeItem(m, e, w.timeline) });
     }
     for (const v of m.verts) if (close(v, POINT_PX) && !gone(v)) found.push({ t: at(v) - 0.02, item: vertexItem(m, v) });

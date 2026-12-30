@@ -377,8 +377,12 @@ export const App: React.FC = () => {
     }
   }, [state.activeSketch, prefs.faceSketch, rig]);
 
+  /** Another click while the sketch is being made is none for a second one. */
+  const starting = useRef(false);
   const createSketch = useCallback(
     async (on: SelectionItem) => {
+      if (starting.current) return;
+      starting.current = true;
       const name = nextName(state.timeline, 'Sketch');
       const c = { state, bodies: state.bodies, editing: false };
       const frame = planeFrame(c, on);
@@ -393,6 +397,8 @@ export const App: React.FC = () => {
         setState(r.state);
       } catch (e) {
         fail(e);
+      } finally {
+        starting.current = false;
       }
     },
     [state, setState, fail, moving, holdKeys]
@@ -405,7 +411,11 @@ export const App: React.FC = () => {
     setSelection([]);
     // Undo may have taken the sketch away meanwhile.
     if (latest.current.activeSketch == null) return latest.current;
-    return (await run('sketch.finish')).state;
+    return run('sketch.finish').then(
+      (r) => r.state,
+      // A second click on the check mark.
+      (e) => (/no sketch is being edited/.test(String(e)) ? latest.current : Promise.reject(e))
+    );
   }, [run, sketch]);
 
   /* ------------------------------------------------------------ other people */

@@ -15,6 +15,8 @@ const SHORT: [RegExp, string][] = [
   [/is where earlier rounds meet/, 'Pick the edge that runs into this corner, not the edge between the fillets.'],
   [/fillet executive failed|variable fillet: operation/, 'The fillet cannot be made here. Try a smaller radius or fewer edges.'],
   [/the intersection of .* projects to nothing/, 'These do not meet.'],
+  [/a G2 corner .*where an edge is not rounded/, 'Smooth fillet corners needs every edge at a corner to be selected.'],
+  [/the face is not on a frame member/, 'Pick the end face of a frame.'],
   [/face can't be moved by this amount/, 'The face cannot be moved this far. Try another distance.'],
 ];
 
@@ -34,6 +36,7 @@ export function readable(e: unknown): string {
     .replace(/^\s*`?[a-z]\d+`? is the wrong kind of entity for this:\s*/i, '')
     .replace(/shrink `?[a-z]\d+`? to a point: its constraints.*/i, 'shrink a curve to a point')
     .replace(/`([^`]*)`/g, '$1')
+    .replace(/\d+\.\d{4,}/g, (n) => String(Number(Number(n).toFixed(3))))
     .trim();
   const full = text.charAt(0).toUpperCase() + text.slice(1);
   return /[.!?]$/.test(full) ? full : `${full}.`;

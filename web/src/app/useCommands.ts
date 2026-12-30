@@ -513,7 +513,7 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
         .catch(fail),
     exportFace: (s) =>
       void api
-        .ask<string | { dxf: string }>('file.export_face_dxf', { body: s.body, point: s.point })
+        .ask<string | { dxf: string }>('file.export_face_dxf', { body: s.body, point: s.point }, { face: s.ref })
         .then((r) => download(`${s.label}.dxf`, typeof r === 'string' ? r : r.dxf))
         .catch(fail),
     exportFlat: (body) =>

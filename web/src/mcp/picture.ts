@@ -1,8 +1,10 @@
 /** Pictures of the model, drawn without a graphics chip. */
 import * as THREE from 'three';
 import { isSketch } from '../app/rows';
+import { copiesIn, dress } from '../features/simple';
 import type { AppState, SelectionItem, Vec3 } from '../types';
 import { bodyModel, findEdge, findFace, partOutline, type BodyModel } from '../viewer/bodyModel';
+import { seedOf } from '../viewer/copies';
 import { curvePoints, isDrawn } from '../viewer/sketchGeom';
 import { toThree, uprightView, VIEWS, type StandardView } from '../viewer/rig';
 import { drawnSketch, resolveAll, sketchNamed, wayOf, type Ref } from './refs';
@@ -143,7 +145,7 @@ export function picture(state: AppState, o: Shot): string {
   const [width, height] = [o.width, o.height].map((n, i) => Math.round(Math.max(200, Math.min(2000, Number(n) || [1000, 750][i]))));
   const wanted = o.parts && new Set(resolveAll(o.parts.map((p) => (/^part:/.test(p) ? p : `part:${p}`)), state).map((i) => i.body));
   const seen = state.bodies.filter((b) => (wanted ? wanted.has(b.name) : state.isolated ? state.isolated.includes(b.name) : b.visible));
-  const models = seen.map(bodyModel);
+  const models = dress(seen, copiesIn(state.timeline)).map(bodyModel);
   const drawn = state.timeline.filter((t) => !t.auto && isSketch(t) && !t.suppressed && !t.rolled_back);
   // Sketches nothing was built on yet are there to be seen.
   const sketches = Array.isArray(o.sketches) ? o.sketches.map((n) => sketchNamed(state, n).id) : o.sketches === false ? [] : drawn.filter((t) => o.sketches === true || t.id === state.activeSketch || !state.timeline.some((x) => x.parentIds?.includes(t.id) || x.parents?.includes(t.name))).map((t) => t.id);
@@ -217,7 +219,7 @@ export function picture(state: AppState, o: Shot): string {
       const back = (spots[1].x - spots[0].x) * (spots[2].y - spots[0].y) - (spots[1].y - spots[0].y) * (spots[2].x - spots[0].x) > 0;
       const face = m.faceOf[t];
       const inside = back && m.snap.volumeMm3 != null;
-      const color = inside && cut ? CUT : mine?.has(face) || whole.has(m.snap.name) ? PICKED : paint.get(face) ?? base;
+      const color = inside && cut ? CUT : mine?.has(face) || whole.has(m.snap.name) ? PICKED : paint.get(seedOf(face)) ?? base;
       const lit = poly.map(({ n }) => (inside && cut ? 1 : bright(n.applyQuaternion(away).multiplyScalar(back ? -1 : 1), inside)));
       for (let k = 1; k + 1 < poly.length; k++) sheet.triangle([0, k, k + 1].flatMap((j) => spots[j].toArray()), [0, k, k + 1].map((j) => lit[j]), color, m.snap.opacity, Boolean(inside && cut));
     }

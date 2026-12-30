@@ -4,6 +4,7 @@ import { plain } from './features/sums';
 import { readMesh } from './mesh';
 import { rowsFrom } from './rows';
 import { setPresent, type Open, type Present } from './present';
+import type { Build } from './features/common';
 import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, TabItem, Vec2 } from './types';
 
 /** Names this window to the server, which then sends only what the window does not have yet. */
@@ -174,6 +175,7 @@ export const api = {
     consumes: number[];
     before?: PreviewRequest['before'];
     or?: PreviewRequest['or'];
+    full?: Build['full'];
     steps?: PreviewRequest['steps'];
     setup?: PreviewRequest['setup'];
     editing: number | null;
@@ -193,8 +195,8 @@ export const api = {
       body: JSON.stringify(payload),
       signal,
     }),
-  /** Asks whether this window should let features follow what other tabs changed, or tells that it did, or that it had to leave the tab. */
-  follow: (how: { done?: string; again?: string } = {}) => requestJson<{ due?: boolean; state?: AppState }>('/api/follow', { method: 'POST', keepalive: true, body: JSON.stringify(how) }),
+  /** Asks whether this window should let features follow what other tabs changed, or tells that it did, or that it had to leave the tab, or that it is `through` with a change. */
+  follow: (how: { done?: string; again?: string; through?: string } = {}) => requestJson<{ due?: boolean; state?: AppState }>('/api/follow', { method: 'POST', keepalive: true, body: JSON.stringify(how) }),
   /** The parts of the last preview with their exact faces and edges. Accepting it is quick after this. */
   finePreview: () => requestJson<{ bodies?: BodySnapshot[]; stale?: boolean }>('/api/preview/fine', { method: 'POST', body: '{}' }),
   /** The part with the sketch that is open finished and every later feature applied. */
@@ -283,9 +285,9 @@ export const api = {
   upload: (file: File) => requestJson<{ path: string }>(`/api/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } }).then((r) => r.path),
   /** Font families installed where the model is computed. */
   fonts: () => requestJson<{ fonts: string[] }>('/api/fonts').then((r) => r.fonts),
-  /** A question about the model that changes nothing. */
-  ask: <T,>(command: string, params: Record<string, unknown> = {}) =>
-    requestJson<{ result: T }>('/api/ask', { method: 'POST', body: JSON.stringify({ command, params }) }).then((r) => r.result),
+  /** A question about the model that changes nothing. `whole`: with all the copies of simplified patterns; `face`: the name of the face it is about. */
+  ask: <T,>(command: string, params: Record<string, unknown> = {}, how: { face?: string; whole?: boolean } = {}) =>
+    requestJson<{ result: T }>('/api/ask', { method: 'POST', body: JSON.stringify({ command, params, ...how }) }).then((r) => r.result),
   /** Milliseconds each feature takes to build. */
   times: () => requestJson<{ times: Record<string, number> }>('/api/times', { method: 'POST', body: '{}' }),
   searchCommands: (q: string) =>

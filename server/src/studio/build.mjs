@@ -3,6 +3,7 @@ import { desk } from '../desks.mjs';
 import { readWires } from '../images.mjs';
 import { LOOK } from '../twin.mjs';
 import { activeTab, metaState, people, tm } from './base.mjs';
+import { bringBack, forget, isHeld } from './held.mjs';
 import { countAndSize, lookAfter, placements } from './shapes.mjs';
 import { faceSketches, fillIn, lightFile } from './state.mjs';
 import { depthOf } from './steps.mjs';
@@ -149,6 +150,24 @@ export async function runFeature(br, { command, params = {}, before = [], or, st
   }
 }
 
+/** The simplified patterns of a design that take effect, in their order. */
+const simplifiedIn = (design, meta) => (design?.timeline || []).filter((t) => meta.built[t.id]?.full && !t.suppressed && !t.error && !t.rolled_back);
+export const isSimplified = (meta) => Object.values(meta?.built || {}).some((b) => b?.full);
+/** Builds the copies of simplified patterns in a copy of a design, where they are otherwise only drawn. Tells whether there were any. */
+export async function makeWhole(br, meta) {
+  const was = await br.inspect();
+  const due = simplifiedIn(was, meta);
+  if (!due.length) return false;
+  for (const t of due) {
+    await br.execute('timeline.roll_to', { feature: t.id });
+    await runFeature(br, meta.built[t.id].full).catch((e) => {
+      throw new Error(`${t.name} could not be built with all its instances: ${e.message}`);
+    });
+  }
+  await br.execute('timeline.roll_to', barOf(was));
+  return true;
+}
+
 /** Gives features that follow a redrawn sketch in space the new names of its curves. */
 async function followCurves(sketch, from, to) {
   const names = new Map(from.map((id, i) => [id, to[i]]).filter(([, id]) => id));
@@ -169,7 +188,7 @@ async function followCurves(sketch, from, to) {
     if (ui) tm().featureUi[id] = { ...ui, sels: rename(ui.sels, false) };
     const built = tm().built[id];
     if (!built || built.steps) continue;
-    const next = { ...built, params: rename(built.params, false) };
+    const next = { ...built, params: rename(built.params, false), ...(built.full && { full: rename(built.full, false) }) };
     if (JSON.stringify(next) === JSON.stringify(built)) continue;
     await desk.bridge.execute('timeline.redefine', { feature: id, command: next.command, params: next.params }).catch(() => {});
     tm().built[id] = next;
@@ -201,7 +220,7 @@ export function carryName({ kind, id, from, to }, back) {
     return { ...s, ...(s.id === from ? { id: to } : {}), label: s.label === from ? to : s.label?.endsWith(` of ${from}`) ? s.label.slice(0, -from.length) + to : s.label };
   };
   for (const [k, ui] of Object.entries(meta.featureUi)) meta.featureUi[k] = { ...ui, sels: Object.fromEntries(Object.entries(ui.sels || {}).map(([box, list]) => [box, list.map(item)])) };
-  for (const [k, job] of Object.entries(meta.built)) if (job.params) meta.built[k] = { ...job, params: deep(job.params) };
+  for (const [k, job] of Object.entries(meta.built)) if (job.params) meta.built[k] = { ...job, params: deep(job.params), ...(job.full && { full: deep(job.full) }) };
   if (kind === 'body') {
     for (const names of Object.values(meta.renamed)) for (const [k, v] of Object.entries(names)) if (v === from) names[k] = to;
     for (const look of [meta.bodyColors, meta.bodyOpacity, meta.props]) if (from in look) {
@@ -306,7 +325,37 @@ function barOf(design) {
   return n < 0 ? { position: 'end' } : n ? { feature: line[n - 1].id } : { position: 0 };
 }
 
+/**
+ * A feature that was set aside for a change before it comes back with what it is now. What it is made of has to be
+ * there first; the feature itself, which is what takes long, stays aside until it has its new numbers.
+ */
 async function remake(id, job) {
+  if (!isHeld(id)) return remakeNow(id, job);
+  await bringBack(tm().parts[id] || []);
+  const made = await remakeNow(id, job);
+  await bringBack([...(tm().parts[id] || []), id]);
+  forget(id);
+  const error = (await desk.bridge.inspect()).timeline.find((t) => t.id === id)?.error;
+  if (error) throw new Error(error);
+  return made;
+}
+
+/**
+ * Gives a feature that joins or cuts parts its new ones. The engine builds a feature to check it when it is
+ * redefined, and once more when that is done. Without the parts there is nothing to build, so it only happens once.
+ */
+async function recombine(id, params, parts, then = []) {
+  const all = [...new Set([...parts.map((p) => p.feature), id])];
+  const aside = (suppressed) => ['timeline.suppress', { features: all, suppressed }];
+  try {
+    await desk.bridge.run([aside(true), ['timeline.redefine', { feature: id, command: 'solid.combine', params }]]);
+  } catch {
+    await desk.bridge.run([aside(false), ['timeline.redefine', { feature: id, command: 'solid.combine', params }]]);
+  }
+  await desk.bridge.run([aside(false), ...then], { also: lookAfter('feature') });
+}
+
+async function remakeNow(id, job) {
   if (job.command === 'joint.create') {
     await desk.bridge.execute(job.again.command, job.again.params);
     // Limits have a command of their own.
@@ -373,9 +422,14 @@ async function remake(id, job) {
     if (!or && tm().built[id]?.command === command) {
       // The old steps go first: one of them may have used up a part that is needed now.
       if (!same) await clear();
-      await desk.bridge.execute('timeline.redefine', { feature: id, command, params: filled });
-      if (same) await clear();
-      await desk.bridge.execute('timeline.roll_to', barOf(was), { also: lookAfter('feature') });
+      if (command === 'solid.combine') {
+        if (same) await clear();
+        await recombine(id, filled, parts, [['timeline.roll_to', barOf(was)]]);
+      } else {
+        await desk.bridge.execute('timeline.redefine', { feature: id, command, params: filled });
+        if (same) await clear();
+        await desk.bridge.execute('timeline.roll_to', barOf(was), { also: lookAfter('feature') });
+      }
       const { error } = (await desk.bridge.inspect()).timeline.find((t) => t.id === id);
       if (error) throw new Error(error);
       r = { feature: id, filled };

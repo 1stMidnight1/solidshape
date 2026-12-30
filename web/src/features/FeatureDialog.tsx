@@ -122,6 +122,11 @@ export const FeatureDialog: React.FC<{ f: FeatureApi; note: string | null }> = (
           <button type="button" onClick={f.agree}>
             Continue
           </button>
+          {f.fields.some((x) => x.key === 'simple') ? (
+            <button type="button" title="Draws the instances without building them" onClick={() => f.setValue('simple', true)}>
+              Simplify
+            </button>
+          ) : null}
         </div>
       ) : null}
       {f.error ? <div className="ss-dlg-error">{readable(f.error)}</div> : f.preview?.warning && !HARMLESS.test(f.preview.warning) ? <div className="ss-dlg-warn">{readable(f.preview.warning)}</div> : null}

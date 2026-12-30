@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { corners, edgePoints, type Mesh } from '../mesh';
-import type { Axis, BodySnapshot, EdgeInfo, FaceInfo, SelectionItem, TimelineItem, Vec3 } from '../types';
+import type { Axis, BodySnapshot, Copies, EdgeInfo, FaceInfo, SelectionItem, TimelineItem, Vec3 } from '../types';
+import { drawCopies, type Added } from './copies';
 import { toCad, toThree } from './rig';
 
 export interface EdgeModel {
@@ -19,7 +20,7 @@ export interface EdgeModel {
 export interface BodyModel {
   snap: BodySnapshot;
   geometry: THREE.BufferGeometry;
-  /** Face index of each triangle. */
+  /** Face index of each triangle. Below -1 it belongs to a copy that is only drawn (see `seedOf`). */
   faceOf: Int32Array;
   /** The space each run of `RUN` triangles takes up, so that a ray skips most of them. */
   runs: THREE.Box3[];
@@ -32,6 +33,10 @@ export interface BodyModel {
   threads: Float32Array;
   verts: THREE.Vector3[];
   box: THREE.Box3;
+  /** Of each simplified pattern, how many copies are drawn and how many have no place in it; and what they add to its volume. */
+  copied?: number[];
+  missed?: number[];
+  added?: Added;
 }
 
 /** Triangles to a run. */
@@ -216,10 +221,37 @@ const byShape = new WeakMap<Mesh, BodyModel>();
 export function bodyModel(snap: BodySnapshot): BodyModel {
   const hit = cache.get(snap);
   if (hit) return hit;
-  const drawn = asDrawn(snap);
+  const plain = asDrawn(snap);
+  const drawn = snap.copies?.length ? withCopies(plain, snap.copies) : plain;
   const m = snap.place ? placed(drawn, snap, snap.place) : drawn.snap === snap ? drawn : { ...drawn, snap };
   cache.set(snap, m);
   return m;
+}
+
+/** Whether a face belongs to what a simplified pattern copies. */
+export const isSeed = (c: Copies, face: string) => (c.features ? c.features.includes(ownerFeature(face) as number) : Boolean(c.faces?.includes(face)));
+const copied = new WeakMap<BodyModel, { key: string; m: BodyModel }>();
+/** The same part with the copies of its simplified patterns. */
+function withCopies(m: BodyModel, copies: Copies[]): BodyModel {
+  const key = JSON.stringify(copies);
+  const hit = copied.get(m);
+  if (hit?.key === key) return hit.m;
+  const d = drawCopies(m, copies, isSeed);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(d.pos, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(d.nor, 3));
+  const outline = new Float32Array(m.outline.length + d.outline.length);
+  outline.set(m.outline);
+  outline.set(d.outline, m.outline.length);
+  const made: BodyModel = {
+    ...m, geometry, faceOf: d.faceOf, runs: runBoxes(d.pos), outline, box: new THREE.Box3().setFromArray(d.pos), copied: d.copied, missed: d.missed, added: d.added,
+    smooth: once(() => {
+      const own = m.smooth();
+      return [...own, ...Array.from(d.like, (i) => own[i])];
+    }),
+  };
+  copied.set(m, { key, m: made });
+  return made;
 }
 
 /** The same part where an instance of it stands. */

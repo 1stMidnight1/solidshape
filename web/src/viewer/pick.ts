@@ -284,7 +284,8 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
   let surface: { t: number; item: SelectionItem } | null = null;
   if (face && !face.inside) {
     const info = face.m.faces.get(face.face);
-    if (want('face')) {
+    // The copies of a simplified pattern have no faces to pick.
+    if (want('face') && face.face >= 0) {
       const planar = info?.surface_type === 'plane';
       const ok = !(accept?.planar && !planar) && !(accept?.axial && !info?.cylinder) && !(accept?.round && !turned(info?.surface_type));
       if (ok) surface = { t: face.t, item: faceItem(face.m, face.face, w.timeline, face.at) };
@@ -370,6 +371,7 @@ export function pickBox(w: PickWorld, b: Box, accept: Accept | null): SelectionI
       continue;
     }
     for (const [f, on] of faces) {
+      if (f < 0) continue;
       const info = m.faces.get(f);
       if (!on || (accept?.planar && info?.surface_type !== 'plane') || (accept?.axial && !info?.cylinder) || (accept?.round && !turned(info?.surface_type)) || !isVisible(w, seen.get(f)!)) continue;
       found.push(faceItem(m, f, w.timeline, seen.get(f)));
@@ -416,7 +418,7 @@ export function pickAll(w: PickWorld, x: number, y: number): SelectionItem[] {
       const old = faces.get(m.faceOf[i]);
       if (!old || at(out) < at(old)) faces.set(m.faceOf[i], out.clone());
     });
-    for (const [f, p] of faces) found.push({ t: at(p), item: faceItem(m, f, w.timeline, p) });
+    for (const [f, p] of faces) if (f >= 0) found.push({ t: at(p), item: faceItem(m, f, w.timeline, p) });
     if (faces.size) found.push({ t: Math.min(...[...faces.values()].map(at)) + 1e-3, item: bodyItem(m.snap.name) });
     for (const e of m.edges) {
       const p = reach(boxOf(e)) && along(e.segs, 2);

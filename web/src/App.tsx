@@ -17,7 +17,7 @@ import { JOINT_TYPES, jointType } from './features/joints';
 import { LeftPanel } from './components/LeftPanel';
 import { isPlane, isSketch, isUsed, rowItem } from './app/rows';
 import { BottomBar } from './components/BottomBar';
-import { barAt, catchUp, changing, followAll } from './features/follow';
+import { barAt, catchUp, changing, followAll, onUpdating } from './features/follow';
 import { UtilityPanel } from './components/UtilityPanels';
 import { Modal } from './components/Modal';
 import { NO_SECTION, type Section } from './components/Analysis';
@@ -148,6 +148,20 @@ export const App: React.FC = () => {
     timer.current = window.setTimeout(() => setNotice(null), ms);
   }, []);
   const fail = useCallback((e: unknown) => notify(readable(e), true), [notify]);
+
+  /** A feature that takes a while to follow a change. */
+  const [updating, setUpdating] = useState<string | null>(null);
+  useEffect(() => {
+    let since = 0;
+    let wait = 0;
+    return onUpdating((name) => {
+      window.clearTimeout(wait);
+      if (!name) since = 0;
+      else since ||= performance.now();
+      // Most are done before anyone could read it.
+      wait = window.setTimeout(() => setUpdating(name), name ? Math.max(0, since + 400 - performance.now()) : 0);
+    });
+  }, []);
 
   // "Restore" undoes the last step, so the offer ends with the next change to the model.
   const version = versionOf(state);
@@ -624,7 +638,7 @@ export const App: React.FC = () => {
     rig, run, searching, section, sectionWas, selected, selection, session, setConstraint, setConstruction, setDescribing, setDrawingOf, setEndAt,
     setExporting, setFinal, setFinished, setInspector, setLeftClosed, setLook, setMaking, setMenu, setNotice, setOthers, setPast, setPerspective,
     setPopup, setRenaming, setSearching, setSection, setSelection, setSharing, setShowConstraints, setShowExpressions, setState, setSubject, setTool,
-    setUtility, setVersionForm, setWaiting, sharing, sketch, state, subject, theme, tool, utility, version, versionForm, view, viewing, waiting,
+    setUtility, setVersionForm, setWaiting, sharing, sketch, state, subject, theme, tool, updating, utility, version, versionForm, view, viewing, waiting,
     watched, who,
   };
   const picking = usePicking(app);
@@ -636,7 +650,7 @@ export const App: React.FC = () => {
   /* ------------------------------------------------------------ what is shown */
 
   const {
-    ends, partRows, related, shown, underdefined, bodiesDrawn, drawn, bodiesPicked, planes, pictures, drawnSketches, cut, marks, sectionArrow,
+    ends, partRows, related, shown, underdefined, lost, bodiesDrawn, drawn, bodiesPicked, planes, pictures, drawnSketches, cut, marks, sectionArrow,
     onArrowDrag, readout,
   } = useShown(app);
 
@@ -908,6 +922,7 @@ export const App: React.FC = () => {
               active={activeRow}
               related={related}
               underdefined={underdefined}
+              lost={lost}
               rollPos={session?.editing && !feature.final ? session.editing.featurePos : null}
               onSelect={onRow}
               onHover={setListHover}

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { partOutline, type BodyModel } from './bodyModel';
+import { seedOf } from './copies';
 
 /** A part and how it looks. */
 export interface Part {
@@ -66,7 +67,7 @@ export class Batch {
         const plain = rgbOf(color);
         const own = new Map(Object.entries(faces ?? {}).map(([f, c]) => [Number(f), rgbOf(c)]));
         for (let t = 0; t < m.faceOf.length; t++) {
-          const rgb = own.get(m.faceOf[t]) ?? plain;
+          const rgb = own.get(seedOf(m.faceOf[t])) ?? plain;
           for (let i = (at / 9 + t) * 12, k = 0; k < 3; k++, i += 4) {
             tint[i] = rgb[0];
             tint[i + 1] = rgb[1];

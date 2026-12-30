@@ -77,6 +77,9 @@ export class Desk {
     this.planeFrames = new Map();
     /** Feature -> steps the engine needs for it that the feature list leaves out, as of the last look at the model. */
     this.helpersOf = new Map();
+    /** Features that parts come from, and those that are rolled back, when no sketch was open last: an open one hides both. */
+    this.makers = new Set();
+    this.rolled = new Set();
     /** Feature -> its definition. While a sketch is drawn only its own can change. */
     this.defined = { design: null, map: new Map() };
     this.pictures = { key: null, list: [] };

@@ -48,6 +48,16 @@ Host (the computer SolidShape is installed on)
 
 Every tool is a `FeatureDef` in `web/src/features`: its fields, and a `build` that turns what was typed and picked into engine commands. One dialog, preview and edit path (`useFeature.ts`, `FeatureDialog.tsx`) serves them all. Fill pattern, Advanced thread (`lab.ts`), Belt (`beltDialog.ts`, its geometry in `belt.ts`), Spur gear (`spurGear.ts`, its geometry in `gear.ts`) and Auto layout (`layout.ts`; `nest.ts` finds the places) are such definitions too; they only show when they are turned on in the settings. Copies, sheets and sketches they need are hidden steps of the feature. Auto constrain is a sketch tool (`viewer/autoConstrain.ts`) around the engine's `sketch.auto_constrain`; slots get their sizes first, because the engine would lock them without any.
 
+### Simplified patterns
+
+The engine needs seconds for a pattern with thousands of instances. With Simplified on, a linear, circular or fill pattern of features is only drawn:
+
+- **In the engine** the feature is a `solid.move` by nothing, which holds its place in the timeline and changes when the pattern does. `full` keeps the command that builds it, `copies` where the instances go (`features/simple.ts`).
+- **On the screen** `viewer/copies.ts` takes the faces of the first instance and the flat face they stand on, copies the triangles and cuts the outlines into the face. It works out what they add to volume, area and center of mass, too. An instance that crosses an edge of the face or another one is refused in the dialog.
+- **Where the real thing counts** the server builds the full pattern in the copy of the document (`makeWhole` in `studio/build.mjs`): exports, drawings, assemblies, derived parts and exact mass properties. The studio itself keeps the light one.
+- **Moved, mirrored and copied parts.** `at` notes where some faces of the part lay when the pattern was made. From where they are now follows how the part was moved since, and the instances go along (`motionOf`). In a copy of the part the engine adds an ending to the names of faces, such as `@F6.1` (`endings`).
+- **Limits.** One whole hole, pocket or boss on a flat face, at most 10,000 instances. Drawn instances cannot be picked, so later features cannot use their edges. A later feature that changes the first instance, such as a fillet on its edge, leaves the others without a pattern to follow; the row in the feature list then turns red and says so. SolidCraft itself shows only the first instance.
+
 ## Autosave and version history
 
 `server/src/history.mjs` keeps what a document was like after every change, in a folder for each document in the data folder (`%LOCALAPPDATA%\SolidShape`, on Mac and Linux `~/.local/share/SolidShape`, or `SOLIDSHAPE_HISTORY_DIR`):
@@ -74,6 +84,8 @@ Some Onshape options have no single SolidCraft command. The dialog's `build` the
 - `iso`: how many isocurves to show. The preview worker computes them and the viewport draws them over the preview only.
 
 A feature whose values were measured from other geometry (`follow.ts`, `isWorkedOut`) is built again when something above it changes. The windows do this, also after a change of variables or configurations. When a Variable Studio or another Part Studio changed while the studio was closed, the server brings it up to date alone, and such features keep their old values until something in the studio changes.
+
+**Slow ones are set aside.** The engine needs about 5 ms for each hole of a pattern, and building it with its old values first would be for nothing. Features that take longer than 700 ms (`SOLIDSHAPE_HOLD`) and follow a change are therefore suppressed together with it, and come back with their new values in one build (`server/src/studio/held.mjs`). Windows and files never see them as suppressed: `held` marks them in the state, whatever saves the tab brings them back first, and if the window that works them out goes away the server does so after 20 seconds. All of it is one step to undo.
 
 ## Studios that use each other
 

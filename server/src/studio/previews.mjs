@@ -93,7 +93,7 @@ export async function computePreview(job, seat) {
   );
 }
 
-async function runPreview({ command, params = {}, again = null, always = false, name = null, before = [], or, steps, setup, editing = null, finalPreview = false, ghost = null, iso = 0 }, d, late) {
+async function runPreview({ command, params = {}, again = null, always = false, name = null, before = [], or, steps, setup, editing = null, finalPreview = false, ghost = null, iso = 0, exact = iso > 0 }, d, late) {
   const br = desk.copy;
   // A sketch that is open would be finished by the feature, which undo does not take back.
   await desk.twin.shutSketch(d.active_sketch);
@@ -103,7 +103,7 @@ async function runPreview({ command, params = {}, again = null, always = false, 
   const whole = editing && (always || finalPreview) && !steps && !before.length;
   const position = editing && !whole ? editing.position - 1 : null;
   const simple = !before.length && !steps && !setup?.length && !or && command !== 'canvas.decal';
-  const read = iso ? readShapes : readQuickly;
+  const read = exact ? readShapes : readQuickly;
 
   let ghostBodies = [];
   if (ghost) {
@@ -121,10 +121,10 @@ async function runPreview({ command, params = {}, again = null, always = false, 
 
   let result;
   if (whole) {
-    result = await desk.twin.show(again ? [again.command, again.params] : ['timeline.redefine', { feature: editing.id, command, params }], null, iso ? [] : guess(command));
+    result = await desk.twin.show(again ? [again.command, again.params] : ['timeline.redefine', { feature: editing.id, command, params }], null, exact ? [] : guess(command));
     result = { ...result, feature: editing.id };
   } else if (simple) {
-    result = await desk.twin.show([command, { ...params, ...(name && !editing ? { name } : {}) }], position, iso ? [] : guess(command));
+    result = await desk.twin.show([command, { ...params, ...(name && !editing ? { name } : {}) }], position, exact ? [] : guess(command));
   } else {
     await desk.twin.stand(position);
     result = await desk.twin.build(() => runFeature(br, { command, params, before, or, steps, setup }));
@@ -158,7 +158,7 @@ async function runPreview({ command, params = {}, again = null, always = false, 
     changed: result?.changed_bodies || [],
     warning: result?.warning || null,
     // Only a preview that is still there can be asked for its faces and edges.
-    rough: !iso,
+    rough: !exact,
   };
 }
 const guess = (of) => (desk.likely.get(of) || []).map((body) => ['model.mesh', { body }]);

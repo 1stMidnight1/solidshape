@@ -87,6 +87,10 @@ function freshTabMeta() {
     late: false,
     /** Feature id -> true where windows work it out from what was picked. */
     follows: {},
+    /** Feature id -> milliseconds it last took the engine, where that is worth knowing. */
+    took: {},
+    /** Slow features that are set aside until the window that made a change has worked them out: { gesture, ids, all }, see `held.mjs`. */
+    held: null,
     /** Whether a picture was ever put into this design; only then is it worth looking for them. */
     pictures: false,
   };
@@ -177,7 +181,7 @@ export function tm() {
 const UI_METADATA_KEY = 'app.solidshape.ui';
 
 /** What a file keeps of a studio. Undo steps are not part of the file, so neither is how they are grouped. */
-export function packTabMeta({ partsWas, gestures, undoDepth, refused, adopted, renames, dialogs, ...meta }) {
+export function packTabMeta({ partsWas, gestures, undoDepth, refused, adopted, renames, dialogs, held, ...meta }) {
   return { ...meta, hiddenBodies: [...meta.hiddenBodies], hiddenSketches: [...meta.hiddenSketches], hiddenPlanes: [...meta.hiddenPlanes] };
 }
 /** The studio's data in a file: { id, ui, studios }. SolidCraft drops it when it saves the file, but keeps the list of studios. */

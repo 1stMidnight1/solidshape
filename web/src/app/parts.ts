@@ -46,6 +46,8 @@ export interface AppParts {
   setSection: Setter<Section>;
   inSketch: boolean;
   tool: SketchTool;
+  /** The feature that is being brought up to date, once that takes a while. */
+  updating: string | null;
   instanceOf: (body: string | undefined) => InstanceItem | undefined;
   selection: SelectionItem[];
   constraint: ConstraintTool | null;

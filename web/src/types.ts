@@ -41,6 +41,19 @@ export interface EdgeInfo {
   end?: Vec3;
 }
 
+/** Where the copies of a pattern stand: in rows, or round an axis with `turn` from one to the next. `both`: to either side of the first. */
+export type Layout = { skip: number[] } & ({ rows: { step: Vec3; n: number; both: boolean }[] } | { axis: { origin: Vec3; dir: Vec3 }; turn: number; n: number; both: boolean });
+/** A simplified pattern: what is copied, by feature or by the names of faces, and where to. */
+export interface Copies {
+  features?: number[];
+  faces?: string[];
+  layouts: Layout[];
+  /** Some faces of the part as they lay then, to tell whether it was moved or turned since. */
+  at?: { name: string; area: number; centroid: Vec3; normal?: Vec3 }[];
+  /** Copies of the part that were there before the pattern, by what their faces are named after. They have none of it. */
+  without?: string[];
+}
+
 export interface BodySnapshot {
   name: string;
   /** In an assembly: where it stands, 16 numbers column by column, unless it is where it was drawn; and the instance it belongs to. */
@@ -60,6 +73,8 @@ export interface BodySnapshot {
   mesh: Mesh;
   faces: FaceInfo[];
   edges: EdgeInfo[];
+  /** Copies that are only drawn. */
+  copies?: Copies[];
   /** Threads that are noted on a round face, not cut into it. */
   threads?: Array<{ designation: string; radius: number; pitch: number; internal: boolean; hand: string; starts: number; axis_point: Vec3; axis: Vec3; start: number; end: number }>;
 }
@@ -81,11 +96,15 @@ export interface TimelineItem {
   pos: number;
   /** A helper sketch the engine made for a face-based feature; not shown. */
   auto?: boolean;
+  /** Set aside for a moment: it takes long to build and is about to be worked out again. */
+  held?: boolean;
   /** The feature it is a hidden step of. */
   partOf?: number;
   parents?: string[];
   parentIds?: number[];
   ui?: FeatureUi | null;
+  /** The copies of a simplified pattern. The engine does not have them. */
+  copies?: Copies;
 }
 
 /** What a feature dialog held when it was accepted. Stored per feature so editing reopens it as it was. */
@@ -652,6 +671,8 @@ export interface PreviewRequest {
   finalPreview?: boolean;
   /** Isoparametric curves wanted on the faces it makes. */
   iso?: number;
+  /** Real faces and edges right away, instead of triangles first. */
+  exact?: boolean;
   /** Same shape as its own body: the translucent tool volume of Add, Remove and Intersect. */
   ghost?: { command: string; params: Record<string, unknown> } | null;
 }

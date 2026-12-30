@@ -21,6 +21,8 @@ export const stateOf = (tab) =>
 export class Links {
   /** Key -> the state of the studio its file holds. */
   written = new Map();
+  /** The same for files of studios with simplified patterns that hold all the copies. */
+  whole = new Map();
   constructor(dir) {
     this.dir = dir;
     fs.mkdirSync(dir, { recursive: true });
@@ -48,6 +50,14 @@ export class Links {
     fs.copyFileSync(from, file);
     this.written.set(`${tab.key}-${pick}`, stateOf(tab));
     return file;
+  }
+  isWhole(tab) {
+    return this.whole.get(tab.key) === stateOf(tab) && this.written.get(tab.key) === stateOf(tab) && fs.existsSync(this.file(tab.key));
+  }
+  /** Puts a file with all the copies in the place of the one of a studio. */
+  keepWhole(tab, from) {
+    fs.copyFileSync(from, this.file(tab.key));
+    for (const list of [this.written, this.whole]) list.set(tab.key, stateOf(tab));
   }
   /** Writes the file of a studio, if it is not up to date. */
   bring(tab) {

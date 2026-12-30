@@ -40,7 +40,7 @@ export const isWorkedOut = (kind: DialogKind, v: Values, s: Sels = {}) =>
 export function signature(b: Build): string {
   const { body_name, ...params } = b.params;
   void body_name;
-  const text = JSON.stringify([b.command, params, b.before, b.steps], (_k, v) => (typeof v === 'number' ? Math.round(v * 1e5) / 1e5 || 0 : v));
+  const text = JSON.stringify([b.command, params, b.before, b.steps, ...(b.full ? [b.full] : [])], (_k, v) => (typeof v === 'number' ? Math.round(v * 1e5) / 1e5 || 0 : v));
   let [a, c] = [5381, 52711];
   for (let i = 0; i < text.length; i++) {
     a = (a * 33) ^ text.charCodeAt(i);
@@ -110,8 +110,8 @@ const size = (pts: number[][]) => Math.max(...pts.slice(1).map((p, i) => Math.hy
 /** These look at no other parts than those with something picked on them. */
 const LOOK_AT_PICKS: DialogKind[] = ['transform', 'moveFace', 'deleteFace', 'replaceFace', 'faceBlend', 'draft', 'bodyDraft', 'plane', 'linearPattern', 'circularPattern', 'curvePattern'];
 /** The parts whose faces and edges a feature is worked out from, or nothing when it can be any. */
-const lookedAt = ({ kind, sels }: FeatureUi) =>
-  !LOOK_AT_PICKS.includes(kind) ? undefined : [...new Set(Object.values(sels).flat().filter((s) => s.body && !(kind === 'transform' && s.kind === 'body')).map((s) => s.body!))];
+const lookedAt = ({ kind, sels, values }: FeatureUi) =>
+  !LOOK_AT_PICKS.includes(kind) || values?.simple ? undefined : [...new Set(Object.values(sels).flat().filter((s) => s.body && !(kind === 'transform' && s.kind === 'body')).map((s) => s.body!))];
 
 /** The place of the last feature that is not rolled back. */
 export const barAt = (timeline: TimelineItem[]) => Math.max(0, ...timeline.filter((t) => !t.rolled_back).map((t) => t.pos));
@@ -134,8 +134,22 @@ export async function changing<T>(work: () => Promise<T>): Promise<T> {
     window.removeEventListener('pagehide', closed);
   }
 }
+/** Tells which feature is being brought up to date, by its name. */
+let tellUpdating: (name: string | null) => void = () => {};
+export const onUpdating = (f: (name: string | null) => void) => {
+  tellUpdating = f;
+  return () => void (tellUpdating = () => {});
+};
+
 /** Works out again what comes after a change. `from` is the place in the timeline of what changed. */
-export async function followAll(start: AppState, from: number, gesture: string, onState: (s: AppState) => void, onError: (m: string) => void) {
+export async function followAll(...how: Parameters<typeof followEach>) {
+  try {
+    return await followEach(...how);
+  } finally {
+    tellUpdating(null);
+  }
+}
+async function followEach(start: AppState, from: number, gesture: string, onState: (s: AppState) => void, onError: (m: string) => void) {
   let state = start;
   // Ids mean other features in another tab. The rest is done when a window is back here.
   const was = stops;
@@ -146,6 +160,7 @@ export async function followAll(start: AppState, from: number, gesture: string, 
     if (left()) return leave();
     const t = state.timeline.find((x) => x.id === id);
     if (!t || !due(t)) continue;
+    tellUpdating(t.name);
     const r = await api.inspectFeature(id, lookedAt(t.ui!)).catch((e) => {
       if (!left() && !elsewhere(e)) throw e;
     });
@@ -166,7 +181,7 @@ export async function followAll(start: AppState, from: number, gesture: string, 
       state = (
         await api.commitFeature({
           command: built.command, params: built.params, name: t.name, ui: { kind: r.ui.kind, values, sels }, consumes: [],
-          before: built.before, or: built.or, steps: built.steps, setup: built.setup, editing: id, gesture, sig, follows: true,
+          before: built.before, or: built.or, full: built.full, steps: built.steps, setup: built.setup, editing: id, gesture, sig, follows: true,
         })
       ).state;
       onState(state);
@@ -175,6 +190,16 @@ export async function followAll(start: AppState, from: number, gesture: string, 
       onError(`${t.name} could not follow the change: ${readable(e)}`);
     }
   }
+  // Slow ones that nothing has changed about come back as they were.
+  const held = state.timeline.find((t) => t.held);
+  if (!held) return state;
+  if (left()) return leave();
+  tellUpdating(held.name);
+  const r = await api.follow({ through: gesture }).catch((e) => {
+    if (!left() && !elsewhere(e)) throw e;
+  });
+  if (!r?.state) return leave();
+  onState((state = r.state));
   return state;
 }
 

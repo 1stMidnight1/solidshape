@@ -9,6 +9,7 @@ import { gist, readOwn, readZip } from '../scfile.mjs';
 import { UNDO_CAP } from '../solidcraft-bridge.mjs';
 import { TAB_CACHE_DIR, WARM_DIR, activeTab, history, isDrawing, makeTab, metaState, packTabMeta, tm, unpackTabMeta, useLinks } from './base.mjs';
 import { ask, report } from './front.mjs';
+import { release } from './held.mjs';
 import { writeAhead } from './previews.mjs';
 import { factsOf, isDirty, isSlow, isTab, listOfTabs, loadTab, noteRev, openDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, tabsFor, working } from './saving.mjs';
 import { collectFullState } from './state.mjs';
@@ -112,6 +113,7 @@ export async function noteState() {
   desk.keepTimer = desk.keepSince = null;
   const d = thisDesk();
   if (d.old || d.keptAll || !metaState.tabs.includes(d.tab)) return null;
+  await release();
   const design = await desk.bridge.inspect();
   const tab = activeTab();
   noteRev(tab, design);
@@ -200,10 +202,16 @@ function touchFile() {
   // While several people work there may never be a quiet moment.
   fileSince ??= Date.now();
   const wait = [...seats.values()].filter((s) => s.sockets.size).length > 1 ? Math.max(0, Math.min(quiet, fileSince + Math.max(60000, 20 * slow) - Date.now())) : quiet;
-  fileTimer = later(() => void saveFileNow().catch((e) => tell({ type: 'notice', text: `The document could not be saved to its file: ${e.message}` })), wait);
+  fileTimer = later(() => desks.some((d) => d.tab?.meta.held) ? touchFile() : void saveFileNow().catch((e) => tell({ type: 'notice', text: `The document could not be saved to its file: ${e.message}` })), wait);
 }
 /** Notes the state of the tab at this desk. */
 export async function keepNow() {
+  const d = thisDesk();
+  // The change is not through yet.
+  if (d.tab?.meta.held) {
+    d.keepSince = null;
+    return touch();
+  }
   const write = await at(thisDesk(), noteState);
   await (write ? history.then(write) : history.queue);
   void bringOthers();
@@ -233,6 +241,7 @@ let fileSince = null;
 export async function autoSave(older = false, whole = false) {
   const file = metaState.currentFilePath;
   if (!file || desk.old || metaState.outside || desk.sketch != null || !isDirty()) return false;
+  await release();
   if (await lookOutside()) return false;
   await saveDocument(file, older, whole);
   return true;

@@ -2672,6 +2672,10 @@ export class SketchTools {
   /** Returns true when the key was the sketcher's to handle. */
   key(e: KeyboardEvent): boolean {
     if (!this.detail || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (this.lettering && e.key === 'Escape') {
+      this.cancelText();
+      return true;
+    }
     if (threads(this.tool) && this.points.length && (e.key === 'Escape' || e.key === 'Enter')) {
       this.endSpline();
       return true;

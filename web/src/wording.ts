@@ -1,5 +1,6 @@
 /** What the engine says at length, and what is said instead. */
 const SHORT: [RegExp, string][] = [
+  [/^No profile of .* is bounded by exactly the curves/i, 'A picked region is no longer there. Pick it again.'],
   [/\bno plane .*\(a plane is /, 'A plane this uses is missing. Pick it again.'],
   [/drafted cone or cylinder's axis is not along the pull/, 'A round face can only be drafted along its axis.'],
   [/the chamfer meets a corner of this kind/, 'The chamfer cannot be made at this corner. Try another distance or fewer edges.'],
@@ -19,7 +20,7 @@ export function readable(e: unknown): string {
     .replace(/^\s*invalid (input|parameters)( for `[^`]*`)?:\s*/i, '')
     .replace(/^not supported yet:\s*/i, 'Not possible yet: ')
     // Points are given in full, which tells nobody anything.
-    .replace(/\s*\((-?\d+\.\d+, ){2}-?\d+\.\d+\)/g, '')
+    .replace(/(,?\s+at)?\s*\((-?\d+(\.\d+)?, ){2}-?\d+(\.\d+)?\)/g, '')
     .replace(/\s*\(`?find_commands .*\)/, '')
     // The engine's own names of curves, which nobody sees.
     .replace(/^\s*`?[a-z]\d+`? is the wrong kind of entity for this:\s*/i, '')

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { loaded, noteWrite } from './cache.mjs';
+import { atFullSpeed } from './fast.mjs';
 import { Trail } from './trail.mjs';
 
 /** Only these are known now; everything before is out of date. */
@@ -213,6 +214,7 @@ export class SolidCraftBridge {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
+    atFullSpeed(this.proc.pid);
 
     const rl = readline.createInterface({ input: this.proc.stdout });
     rl.on('line', (line) => {

@@ -489,15 +489,14 @@ export async function answer(req, res, url, pathname, person) {
         const tab = tabOf(key);
         if (tab && tab.type === 'part-studio' && !tab.parts) {
           if (tab.filePath && fs.existsSync(tab.filePath))
-            await desk.twin.wait(async () => {
-              try {
+            await desk.twin.wait(
+              async () => {
                 await desk.copy.execute('doc.open', { path: tab.filePath });
                 const names = ((await desk.copy.inspect()).bodies || []).map((b) => b.name);
                 tab.parts = names.length ? [...(await countAndSize(desk.copy, names))].filter(([, m]) => m.volume_mm3).map(([n]) => n) : [];
-              } finally {
-                desk.twin.drop('it held another studio');
-              }
-            });
+              },
+              { lend: true }
+            );
           else tab.parts = [];
         }
         return collectFullState();
@@ -905,8 +904,10 @@ export async function answer(req, res, url, pathname, person) {
 
     // How long each feature takes to build, measured on the second engine so nobody waits for it.
     if (pathname === '/api/times' && req.method === 'POST') {
-      const times = await onLoan(async () => {
-        await desk.copy.execute('timeline.compute_all', {});
+      const times = await desk.twin.use(async () => {
+        await desk.copy.execute('timeline.compute_all', {}, { timeout: 600000 });
+        // The design is the same, but every feature counts as built anew.
+        desk.twin.at = null;
         return ((await desk.copy.inspect())?.timeline || []).map((t) => ({ id: t.id, ms: t.ms ?? null }));
       });
       // A feature takes as long as its hidden steps and itself.

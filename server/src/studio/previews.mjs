@@ -66,14 +66,13 @@ export async function syncPreviewFile(br = isDrawing() ? desk.bridge : null, lis
 
 /** For jobs that change the copy in ways undo may not take back. It loads the document again after them. */
 export const onLoan = (fn) =>
-  desk.twin.use(async (d) => {
-    try {
+  desk.twin.use(
+    async (d) => {
       if (d.active_sketch != null) await desk.copy.execute('sketch.finish', {}).catch(() => {});
-      return await fn(d);
-    } finally {
-      desk.twin.drop('it was on loan');
-    }
-  });
+      return fn(d);
+    },
+    { lend: true }
+  );
 
 /**
  * Live B-rep preview on the isolated worker: the user's document, undo stack and dirty flag are

@@ -355,13 +355,7 @@ async function cutPick(id, { key, parts, configuration }) {
 /** The same from a job of the main engine. */
 async function bringPick(id, pick) {
   if (links.has(tabOf(pick.key), id)) return links.file(pick.key, id);
-  return desk.twin.wait(async () => {
-    try {
-      return await cutPick(id, pick);
-    } finally {
-      desk.twin.drop('it held another studio');
-    }
-  });
+  return desk.twin.wait(() => cutPick(id, pick), { lend: true });
 }
 /** The file with what is wanted of a studio: { key, parts, configuration }. */
 export async function bringFor(tab, want) {
@@ -424,18 +418,17 @@ export async function freshen(tab, seen = new Set()) {
   for (const key of Object.keys(tab.from || {})) if (tabOf(key) && tabOf(key) !== activeTab()) await freshen(tabOf(key), seen);
   if (!isStale(tab) || !tab.filePath) return;
   await readPendingMeta(tab);
-  await desk.twin.wait(async () => {
-    try {
+  await desk.twin.wait(
+    async () => {
       const next = `${tabSnapshotPath(tab.id)}.next`;
       await desk.copy.execute('doc.open', { path: tab.filePath });
       await syncTab(desk.copy, tab);
       await desk.copy.execute('file.save_as', { path: desk.wiresFile, overwrite: true });
       await writeWithOwn(desk.wiresFile, next, { ui: packTabMeta(tab.meta) });
       fs.renameSync(next, tabSnapshotPath(tab.id));
-    } finally {
-      desk.twin.drop('it held another studio');
-    }
-  });
+    },
+    { lend: true }
+  );
   Object.assign(tab, { filePath: tabSnapshotPath(tab.id), mark: null, unsaved: true, rev: crypto.randomUUID().slice(0, 12) });
 }
 

@@ -108,6 +108,22 @@ test('builds a part from variables, a sketch and features', async () => {
   assert.deepEqual([...new Set(await by())], ['owner (Assistant)']);
 });
 
+test('fills a face with a hole that was drawn along with the plate', async () => {
+  await use('create_document', { name: 'Sieve' });
+  await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', center: 'origin', width: 100, height: 60 }, { op: 'circle', center: 'origin', diameter: 8 }] });
+  await use('add_feature', { type: 'extrude', name: 'Plate', options: { depth: 10 }, selections: { profiles: 'region:Base@20,0' } });
+  const holes = async () => (60000 - Number(/volume ([\d.]+)/.exec(await use('mass_properties'))[1])) / (Math.PI * 160);
+  const near = (n, want) => assert.ok(Math.abs(n - want) < 0.01, `${n} holes, not ${want}`);
+  await use('add_feature', { type: 'fillPattern', name: 'Sieve', options: { dist: 10 }, selections: { faces: { part: 'Part 1', shape: 'cylinder' }, target: { part: 'Part 1', direction: '+z' } } });
+  near(await holes(), 43);
+  for (const [dist, want] of [[15, 17], [9, 67]]) {
+    await use('edit_feature', { feature: 'Sieve', options: { dist } });
+    near(await holes(), want);
+  }
+  await use('undo', { steps: 2 });
+  near(await holes(), 43);
+});
+
 test('takes in files and gives them out', async () => {
   const link = String(await use('export', { format: 'step', name: 'Plate' })).match(/http\S+/)[0];
   const step = Buffer.from(await (await fetch(link)).arrayBuffer());

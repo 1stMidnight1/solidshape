@@ -59,18 +59,27 @@ async function drawSteps(br, steps) {
   if (failed && !made.some((m) => m.length)) throw failed;
 }
 
-/** Puts in what the hidden steps before a feature made: "@0" is the first of them, "@0*" the curves drawn in it, "@0!" the body it made. */
+/** Puts in what the hidden steps before a feature made: "@0" is the first of them, "@0*" the curves drawn in it, "@0!" the body it made, "@0!*" all of them. */
 const fillParts = (value, parts) =>
   Array.isArray(value)
-    ? value.flatMap((v) => (typeof v === 'string' && /^@\d+\*$/.test(v) ? parts[Number(v.slice(1, -1))]?.curves || [] : [fillParts(v, parts)]))
+    ? value.flatMap((v) => {
+        const [, n, bodies] = (typeof v === 'string' && /^@(\d+)(!?)\*$/.exec(v)) || [];
+        return n ? parts[n]?.[bodies ? 'bodies' : 'curves'] || [] : [fillParts(v, parts)];
+      })
     : value && typeof value === 'object'
     ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillParts(v, parts)]))
     : typeof value === 'string' && /^@\d+$/.test(value)
     ? parts[Number(value.slice(1))]?.feature ?? value
     : typeof value === 'string' && /^@\d+!$/.test(value)
-    ? parts[Number(value.slice(1, -1))]?.body ?? value
+    ? parts[Number(value.slice(1, -1))]?.bodies?.[0] ?? value
     : value;
 
+/** What can be used of a hidden step that is there already. A pattern also keeps the names of copies that it no longer makes. */
+async function helperStep(br, id) {
+  const { definition } = await br.execute('timeline.inspect', { feature: id });
+  const there = new Set((await br.inspect()).bodies.map((b) => b.name));
+  return { feature: id, bodies: (definition?.body_names || []).filter((n) => there.has(n)) };
+}
 /** What can be used of a helper sketch. */
 async function helperSketch(br, id) {
   const d = await br.execute('sketch.inspect', { sketch: id });
@@ -81,7 +90,7 @@ async function runParts(br, before, parts) {
   for (const s of before) {
     const r = await br.execute(s.command, fillParts(s.params, parts));
     if (!s.draw) {
-      parts.push({ feature: r.feature, body: r.created_bodies?.[0] });
+      parts.push({ feature: r.feature, bodies: r.created_bodies || [] });
       continue;
     }
     parts.push({ feature: r.sketch });
@@ -298,7 +307,7 @@ export async function changeFeature(id, job) {
   }
   const had = tm().parts[id] || [];
   const kinds = JSON.stringify(before.map((s) => [s.command, Boolean(s.draw)]));
-  const flat = before.some((s) => s.draw && s.command !== 'sketch.create3d');
+  const flat = before.some((s) => s.draw && s.command !== 'sketch.create3d') || /"@\d+!/.test(JSON.stringify([before, params]));
   const line = async () => ((await desk.bridge.inspect())?.timeline || []).map((t) => t.id);
   const order = await line();
   const same = had.length === before.length && (tm().partKinds[id] ?? kinds) === kinds && had.every((x) => order.includes(x));
@@ -326,8 +335,7 @@ export async function changeFeature(id, job) {
           }
           // A step that is no sketch keeps its id, so that what comes after still finds the faces it made.
           await desk.bridge.execute('timeline.redefine', { feature: had[i], command: s.command, params: fillParts(s.params, parts) });
-          const { definition } = await desk.bridge.execute('timeline.inspect', { feature: had[i] });
-          parts.push({ feature: had[i], body: definition?.body_names?.[0] });
+          parts.push(await helperStep(desk.bridge, had[i]));
         }
       const filled = fillParts(params, parts);
       // Changed and cleared up while it is rolled back, everything is worked out once instead of three times.

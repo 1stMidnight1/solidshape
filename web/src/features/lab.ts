@@ -1,10 +1,10 @@
 /** The experimental features: they show in the menus once they are switched on in the settings. */
-import type { SelectionItem, Vec3 } from '../types';
+import type { FaceInfo, SelectionItem, Vec3 } from '../types';
 import { corners, eachPoint } from '../mesh';
 import { ownerFeature } from '../viewer/bodyModel';
 import { Basis, sketchFrame, sketchRegions } from '../viewer/sketchGeom';
 import { toCad } from '../viewer/rig';
-import { approx, bodyNames, count, detailOf, direction, patternFields, seedBox, seeds, type Ctx, type FeatureDef, type Field, type Option, type Sels, type Values } from './common';
+import { approx, bodyNames, count, detailOf, direction, patternFields, seedBox, seeds, type Build, type Ctx, type FeatureDef, type Field, type Option, type Sels, type Step, type Values } from './common';
 import { BELT } from './beltDialog';
 import { autoLayout } from './layout';
 import { fillGrid, hull, type Line, type P } from './fill';
@@ -15,7 +15,7 @@ import { SPUR_GEAR } from './spurGear';
 /* ---------------------------------------------------------------- fill pattern */
 
 /** The target's border in its own plane, and the plane. */
-function targetOf(c: Ctx, s: SelectionItem): { border: Line[]; flat: (p: Vec3) => P; normal: Vec3 } | null {
+function targetOf(c: Ctx, s: SelectionItem): { border: Line[]; flat: (p: Vec3) => P; normal: Vec3; axes: [Vec3, Vec3]; face?: { body: string; index: number } } | null {
   if (s.kind === 'region') {
     const detail = detailOf(c, s.sketch);
     const frame = sketchFrame(detail);
@@ -24,7 +24,7 @@ function targetOf(c: Ctx, s: SelectionItem): { border: Line[]; flat: (p: Vec3) =
     const b = new Basis(frame);
     const [o, x, y] = [toCad(b.to3([0, 0])), sub(toCad(b.to3([1, 0])), toCad(b.to3([0, 0]))), sub(toCad(b.to3([0, 1])), toCad(b.to3([0, 0])))];
     const round = (l: P[]): Line[] => l.map((p, i) => [p, l[(i + 1) % l.length]]);
-    return { border: [r.outer, ...r.holes].flatMap((l) => round(l as P[])), flat: (p) => [dot(sub(p, o), x), dot(sub(p, o), y)], normal: cross(x, y) };
+    return { border: [r.outer, ...r.holes].flatMap((l) => round(l as P[])), flat: (p) => [dot(sub(p, o), x), dot(sub(p, o), y)], normal: cross(x, y), axes: [x, y] };
   }
   const b = bodyOf(c, s.body);
   const f = b?.faces.find((k) => k.name === s.ref) ?? b?.faces.find((k) => k.index === s.index);
@@ -38,12 +38,97 @@ function targetOf(c: Ctx, s: SelectionItem): { border: Line[]; flat: (p: Vec3) =
   const at = (i: number): Vec3 => [m.points[i * 3], m.points[i * 3 + 1], m.points[i * 3 + 2]];
   const border: Line[] = [];
   for (let i = 0; i < m.sides.length; i += 4) if ((m.sides[i + 2] === f.index) !== (m.sides[i + 3] === f.index)) border.push([flat(at(m.sides[i])), flat(at(m.sides[i + 1]))]);
-  return { border, flat, normal };
+  return { border, flat, normal, axes: [x, y], face: { body: b.name, index: f.index } };
 }
-/** The features picked faces belong to. */
-const ownersOf = (list: SelectionItem[] = []) => [...new Set(list.map((f) => ownerFeature(f.ref)))].filter((n): n is number => n != null);
+type Target = NonNullable<ReturnType<typeof targetOf>>;
+/** Along the longest straight piece of the border. */
+function longest({ border, axes: [x, y] }: Target): Vec3 {
+  let [u, v, most] = [1, 0, 0];
+  for (const [p, q] of border) {
+    const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (d > most * 1.001) [u, v, most] = [q[0] - p[0], q[1] - p[1], d];
+  }
+  // The same line can run either way round the border.
+  if (u < -1e-9 || (Math.abs(u) <= 1e-9 && v < 0)) [u, v] = [-u, -v];
+  return unit(add(add([0, 0, 0], x, u), y, v));
+}
+/**
+ * What picked faces stand for: the hole, pocket or boss around each of them, as far as one feature made it. A hole
+ * drawn along with its plate is one with the whole plate, so there only the picked faces count.
+ */
+function shapesOf(list: SelectionItem[], c: Ctx, t: Target): { body: string; faces: FaceInfo[] }[] {
+  const out: { body: string; faces: FaceInfo[] }[] = [];
+  const wide = (pts: P[]) => [0, 1].map((k) => pts.reduce((m, p) => Math.max(m, p[k]), -Infinity) - pts.reduce((m, p) => Math.min(m, p[k]), Infinity));
+  const whole = wide(t.border.flat());
+  for (const body of new Set(list.map((x) => x.body!))) {
+    const b = bodyOf(c, body);
+    if (!b) continue;
+    const picked = list.filter((x) => x.body === body).flatMap((x) => b.faces.find((f) => f.name === x.ref) ?? b.faces.find((f) => f.index === x.index) ?? []);
+    const beside = new Map<number, Set<number>>();
+    const { sides } = b.mesh;
+    for (let i = 0; i < sides.length; i += 4) {
+      const [p, q] = [sides[i + 2], sides[i + 3]];
+      if (p < 0 || q < 0 || p === q) continue;
+      for (const [k, o] of [[p, q], [q, p]]) (beside.get(k) ?? beside.set(k, new Set()).get(k)!).add(o);
+    }
+    const grow = (from: FaceInfo, may: (f: FaceInfo) => boolean) => {
+      const all = [from];
+      for (let i = 0; i < all.length; i++) for (const k of beside.get(all[i].index) ?? []) {
+        const f = b.faces.find((x) => x.index === k);
+        if (f && !all.includes(f) && may(f)) all.push(f);
+      }
+      return all;
+    };
+    const done = new Set<FaceInfo>();
+    for (const f of picked) {
+      if (done.has(f)) continue;
+      const maker = ownerFeature(f.name);
+      let faces = maker == null ? [] : grow(f, (x) => ownerFeature(x.name) === maker && !(t.face?.body === body && t.face.index === x.index));
+      const size = wide(faces.flatMap((x) => corners(b, x.index).flat().map(t.flat)));
+      if (!faces.length || size.some((d, k) => d > whole[k] - 1e-3)) faces = grow(f, (x) => picked.includes(x));
+      faces.forEach((x) => done.add(x));
+      out.push({ body, faces });
+    }
+  }
+  return out;
+}
+/** The features that made these faces and nothing else, by name; null where one of them made more. */
+function makersOf(list: ReturnType<typeof shapesOf>, c: Ctx): string[] | null {
+  const mine = list.flatMap((x) => x.faces);
+  const ids = new Set(mine.map((f) => ownerFeature(f.name)));
+  if (ids.has(null) || c.bodies.some((b) => b.faces.some((f) => ids.has(ownerFeature(f.name)) && !mine.includes(f)))) return null;
+  return c.state.timeline.filter((x) => ids.has(x.id)).map((x) => x.name);
+}
+/** Whether faces go round material that was added, not round a hole. */
+function raised(b: { mesh: Ctx['bodies'][number]['mesh'] }, faces: FaceInfo[]): boolean {
+  const all = faces.flatMap((f) => corners(b, f.index));
+  const mid = all.flat().reduce((m, p) => add(m, p, 1 / (3 * all.length)), [0, 0, 0] as Vec3);
+  return all.reduce((sum, [p, q, r]) => sum + dot(sub(p, mid), cross(sub(q, p), sub(r, p))), 0) > 0;
+}
+/**
+ * The engine leaves no copies out of a pattern of faces. So each hole or boss becomes a part of its own: what the part
+ * loses or gains when the faces are deleted from a copy of it. That is patterned, and cut from or joined to the part.
+ */
+function byParts(picked: ReturnType<typeof shapesOf>, c: Ctx, layout: Record<string, any>, skip: number[]): Build {
+  const { body } = picked[0];
+  const before: Step[] = [];
+  const step = (command: string, params: Record<string, any>) => `@${before.push({ command, params }) - 1}!`;
+  const copy = () => step('solid.move', { bodies: [body], translate: [0, 0, 0], copy: true });
+  const made: Record<'cut' | 'join', string[]> = { cut: [], join: [] };
+  for (const { faces } of picked) {
+    const bare = copy();
+    step('face.delete', { faces: faces.map((f) => f.point ?? f.centroid), body: bare, heal: true });
+    const up = raised(bodyOf(c, body)!, faces);
+    const one = up ? copy() : bare;
+    step('solid.combine', { target: one, tools: [up ? bare : body], operation: 'cut', keep_tools: !up });
+    made[up ? 'join' : 'cut'].push(`${step('solid.pattern.rectangular', { bodies: [one], join: false, ...layout, ...(skip.length ? { skip } : {}) })}*`);
+    step('solid.remove', { bodies: [one] });
+  }
+  const ends = (['cut', 'join'] as const).filter((k) => made[k].length).map((operation): Step => ({ command: 'solid.combine', params: { target: body, tools: made[operation], operation } }));
+  return { ...ends[ends.length - 1], before: [...before, ...ends.slice(0, -1)], op: 'modify', consumes: [] };
+}
 /** The outlines of what is copied, as seen on the target. */
-function outlines(v: Values, s: Sels, c: Ctx, flat: (p: Vec3) => P): P[][] {
+function outlines(v: Values, s: Sels, c: Ctx, flat: (p: Vec3) => P, picked: ReturnType<typeof shapesOf>): P[][] {
   if (v.type === 'part')
     return bodyNames(s.seeds).flatMap((name) => {
       const pts: P[] = [];
@@ -52,7 +137,8 @@ function outlines(v: Values, s: Sels, c: Ctx, flat: (p: Vec3) => P): P[][] {
       return pts.length ? [hull(pts)] : [];
     });
   // A feature's hidden steps make faces of their own.
-  const steps = v.type === 'face' ? ownersOf(s.faces).map((id) => [id]) : (s.features || []).map((f) => c.state.timeline.filter((t) => t.id === f.feature || t.partOf === f.feature).map((t) => t.id));
+  if (v.type === 'face') return picked.map(({ body, faces }) => hull(faces.flatMap((f) => corners(bodyOf(c, body)!, f.index).flat().map(flat))));
+  const steps = (s.features || []).map((f) => c.state.timeline.filter((t) => t.id === f.feature || t.partOf === f.feature).map((t) => t.id));
   return steps.flatMap((ids) => {
     const pts = c.bodies.flatMap((b) => b.faces.filter((f) => ids.includes(ownerFeature(f.name) as number)).flatMap((f) => corners(b, f.index).flat().map(flat)));
     return pts.length ? [hull(pts)] : [];
@@ -146,19 +232,21 @@ export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: F
       ...patternFields('pattern'),
       ...seedBox(v, 'pattern'),
       { t: 'box', key: 'target', label: 'Face or sketch region to fill', accept: { kinds: ['face', 'region'], planar: true }, max: 1 },
-      { t: 'box', key: 'dir', label: 'Direction', accept: { kinds: ['edge', 'sketchCurve', 'face', 'plane'], straight: true }, max: 1 },
+      { t: 'box', key: 'dir', label: 'Direction', accept: { kinds: ['edge', 'sketchCurve', 'face', 'plane'], straight: true }, max: 1, optional: true },
       { t: 'select', key: 'shape', label: 'Pattern', right: true, options: [{ id: 'hex', label: 'Hexagonal' }, { id: 'square', label: 'Square' }] },
       { t: 'num', key: 'dist', label: 'Distance', unit: 'mm' },
       { t: 'num', key: 'gap', label: 'Border', unit: 'mm' },
     ],
     build: (v, s, c) => {
       const face = v.type === 'face';
-      const owners = face ? c.state.timeline.filter((x) => ownersOf(s.faces).includes(x.id)).map((x) => x.name) : [];
-      const seed = face ? (owners.length ? { features: owners } : null) : seeds(v, s);
       const t = s.target?.[0] && targetOf(c, s.target[0]);
-      const d = s.dir?.[0] && direction(s.dir[0], c);
-      if (face && s.faces?.some((f) => ownerFeature(f.ref) == null)) return 'These faces do not come from a feature. Use a part pattern.';
-      if (!seed || !t || !d) return null;
+      if (!t) return null;
+      const picked = face && s.faces?.length ? shapesOf(s.faces, c, t) : [];
+      if (picked.some((x) => x.body !== picked[0].body)) return 'Pick faces of one part.';
+      const makers = makersOf(picked, c);
+      const seed = !face ? seeds(v, s) : !picked.length ? null : makers?.length ? { features: makers } : { faces: true };
+      const d = s.dir?.[0] ? direction(s.dir[0], c) : longest(t);
+      if (!seed || !d) return null;
       const lie = sub(d, add([0, 0, 0], t.normal, dot(d, t.normal)));
       if (size(lie) < 1e-3) return 'Pick a direction that runs along the face to fill.';
       const one = unit(lie);
@@ -166,7 +254,7 @@ export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: F
       const two = v.shape === 'hex' ? add(add([0, 0, 0], one, 0.5), side, Math.sqrt(3) / 2) : side;
       const step = approx(v.dist, c);
       if (!(step > 0)) return 'Distance must be more than 0.';
-      const shapes = outlines(v, s, c, t.flat);
+      const shapes = outlines(v, s, c, t.flat, picked);
       if (!shapes.length) return 'What to pattern leaves no faces to go by.';
       const zero = t.flat([0, 0, 0]);
       const way = (x: Vec3): P => {
@@ -175,12 +263,11 @@ export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: F
       };
       const grid = fillGrid(t.border, shapes, way(one), way(two), approx(v.gap, c));
       if (typeof grid === 'string') return grid;
+      const layout = { dir1: one, spacing1: v.dist, count1: grid.counts[0], alignment: 'center', dir2: two, spacing2: v.dist, count2: grid.counts[1], alignment2: 'center' };
+      if ('faces' in seed) return byParts(picked, c, layout, grid.skip);
       return {
         command: 'solid.pattern.rectangular',
-        params: {
-          ...seed, dir1: one, spacing1: v.dist, count1: grid.counts[0], alignment: 'center', dir2: two, spacing2: v.dist, count2: grid.counts[1], alignment2: 'center',
-          ...(grid.skip.length ? { skip: grid.skip } : {}),
-        },
+        params: { ...seed, ...layout, ...(grid.skip.length ? { skip: grid.skip } : {}) },
         op: v.type === 'part' ? 'new' : 'modify',
         consumes: [],
       };

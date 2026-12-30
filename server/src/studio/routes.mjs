@@ -303,7 +303,7 @@ export async function answer(req, res, url, pathname, person) {
 
     if (pathname === '/api/execute' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const { command } = body || {};
+      let { command } = body || {};
       // `$held` marks geometry that only holds a constraint to something outside the sketch: it stays invisible.
       // `$dropped` marks copies of a pattern that were deleted while others stay.
       const { $held: isHeld, $dropped: isDropped, ...params } = body?.params || {};
@@ -323,6 +323,9 @@ export async function answer(req, res, url, pathname, person) {
             return { result: {}, state: await collectFullState() };
           }
         }
+        // Nothing was changed in the sketch: it closes without a step to undo.
+        const idle = command === 'sketch.cancel' && desk.entered === desk.bridge.revision;
+        if (idle) command = 'sketch.finish';
         tellOf(command, params);
         if (command === 'material.assign') {
           await bringMaterial(params.material, personOf(req));
@@ -360,7 +363,11 @@ export async function answer(req, res, url, pathname, person) {
         const cut = command === 'sketch.cancel' && desk.interrupted ? { fresh: desk.fresh === desk.sketch, id: desk.sketch } : null;
         const result = await desk.bridge.run([...first, ...Array(run ? run[1] - run[0] : 1).fill([command, params])], { also: lookAfter(command) });
         if (/^sketch\.create(3d)?$/.test(command)) desk.fresh = result?.sketch ?? null;
-        else if (/^sketch\.(edit|open)$/.test(command)) desk.fresh = null;
+        else if (/^sketch\.(edit|open)$/.test(command)) {
+          desk.fresh = null;
+          desk.entered = desk.bridge.revision;
+        }
+        if (idle) result.unchanged = true;
         if (cut?.fresh) {
           body.gesture ||= `cancel-${Date.now()}`;
           await desk.bridge.execute('timeline.delete', { features: [cut.id] }).catch(() => {});

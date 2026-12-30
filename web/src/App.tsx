@@ -1011,7 +1011,7 @@ export const App: React.FC = () => {
                     const drawn = (state.activeSketchDetail?.curves || []).some(isDrawn);
                     run('sketch.cancel')
                       .then((r) => {
-                        if (!drawn) return;
+                        if (!drawn || r.result.unchanged) return;
                         window.clearTimeout(timer.current);
                         setNotice({
                           text: `${name} has been canceled.`,

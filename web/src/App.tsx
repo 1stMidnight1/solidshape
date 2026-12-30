@@ -628,7 +628,7 @@ export const App: React.FC = () => {
     watched, who,
   };
   const picking = usePicking(app);
-  const { chooseConstraint, openSettings, toTab, addTab, importTab, accept, duplicate, trash, onRow, onPick, onPickMany } = picking;
+  const { chooseConstraint, openSettings, toTab, leave, addTab, importTab, accept, duplicate, trash, onRow, onPick, onPickMany } = picking;
 
   const commands = useCommands(app, picking);
   const { act, perform, toggleConstruction } = commands;
@@ -1159,8 +1159,7 @@ export const App: React.FC = () => {
               api.closeTab(id).then((r) => setState(r.state)).catch(fail);
             }}
             onDuplicateTab={(id) => {
-              resetDialogs();
-              api.duplicateTab(id).then((r) => setState(r.state)).catch(fail);
+              void leave().then(() => api.duplicateTab(id)).then((r) => setState(r.state)).catch(fail);
             }}
             onImport={() => importTab()}
             onMaterials={() => act.material([])}
@@ -1170,7 +1169,7 @@ export const App: React.FC = () => {
         </div>
       </div>
 
-      <Windows app={app} perform={perform} quickTools={quickTools} />
+      <Windows app={app} perform={perform} toTab={toTab} quickTools={quickTools} />
     </div>
   );
 };

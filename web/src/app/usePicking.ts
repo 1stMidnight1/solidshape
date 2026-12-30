@@ -178,21 +178,31 @@ export function usePicking(app: AppParts) {
     return true;
   };
   const pickedBodies = () => [...new Set(selection.map((s) => s.body).filter((b): b is string => Boolean(b)))];
-  /** Does what a shortcut stands for; false when it means nothing right now. */
+  /** The tab that was asked for last and is not there yet. */
+  const going = useRef<string | null>(null);
   const toTab = async (id: string) => {
-    if (id === state.activeTabId) return;
-    resetDialogs();
+    if (id === (going.current ?? state.activeTabId)) return;
+    going.current = id;
+    await leave();
+    // Another tab was clicked meanwhile.
+    if (going.current !== id) return;
     await api.switchTab(id).then((r) => setState(r.state)).catch(fail);
+    if (going.current === id) going.current = null;
+  };
+  /** What was drawn or accepted here is on its way before the window goes to another tab. */
+  const leave = async () => {
+    if (inSketch) await sketch.settle();
+    await feature.handOver();
+    resetDialogs();
   };
   const addTab = (type: TabItem['type']) => {
-    resetDialogs();
-    api.createTab(type).then((r) => setState(r.state)).catch(fail);
+    void leave().then(() => api.createTab(type)).then((r) => setState(r.state)).catch(fail);
   };
   const importTab = (dropped?: File) => {
     void (dropped ? Promise.resolve(dropped) : chooseFiles(SHAPE_FILES))
       .then(async (file) => {
         if (!file) return;
-        resetDialogs();
+        await leave();
         notify(`Importing ${file.name}…`);
         setState((await api.importTab(await api.upload(file), file.name.replace(/\.\w+$/, ''), file.name)).state);
         setNotice(null);
@@ -232,5 +242,5 @@ export function usePicking(app: AppParts) {
     if (window.confirm(`Move “${state.doc.name}” to trash?`)) library.trash([docId()!]).then(() => go('/'), fail);
   };
 
-  return { steer, chooseConstraint, pickedBodies, openSettings, toTab, addTab, importTab, accept, duplicate, trash, onRow, onPick, onPickMany };
+  return { steer, chooseConstraint, pickedBodies, openSettings, toTab, leave, addTab, importTab, accept, duplicate, trash, onRow, onPick, onPickMany };
 }

@@ -15,7 +15,7 @@ import type { AppParts } from './parts';
 import type { useCommands } from './useCommands';
 
 /** Menus, dialogs and popups over the whole window. */
-export const Windows: React.FC<{ app: AppParts; perform: ReturnType<typeof useCommands>['perform']; quickTools: { icon: string; tip: string; run: () => void }[] }> = ({ app, perform, quickTools }) => {
+export const Windows: React.FC<{ app: AppParts; perform: ReturnType<typeof useCommands>['perform']; toTab: (id: string) => Promise<void>; quickTools: { icon: string; tip: string; run: () => void }[] }> = ({ app, perform, toTab, quickTools }) => {
   const {
     assembly, describing, drawing, drawingOf, exporting, fail, inSketch, making, menu, notify, popup, resetDialogs, run, searching, setDescribing,
     setDrawingOf, setExporting, setMaking, setMenu, setPopup, setSearching, setSharing, setState, setVersionForm, sharing, state, versionForm,
@@ -103,10 +103,7 @@ export const Windows: React.FC<{ app: AppParts; perform: ReturnType<typeof useCo
         <TabList
           tabs={state.tabs}
           activeId={state.activeTabId}
-          onOpen={(id) => {
-            resetDialogs();
-            api.switchTab(id).then((r) => setState(r.state)).catch(fail);
-          }}
+          onOpen={(id) => void toTab(id)}
           onClose={() => setPopup(null)}
         />
       ) : null}

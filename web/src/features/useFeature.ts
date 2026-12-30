@@ -3,7 +3,7 @@ import { api } from '../api';
 import type { AppState, CompositePart, DialogKind, JointItem, PreviewResponse, SelectionItem, TimelineItem } from '../types';
 import { bodyModel, ownerFeature } from '../viewer/bodyModel';
 import { accepts, begin, boxFields, buildOf, commit, contextOf, isAsWas, missingIn, reopen, reopenComposite, reopenJoint, settle, withValue, type Session } from './dialog';
-import { asNow } from './follow';
+import { asNow, stopFollowing } from './follow';
 import { FEATURES, allFields, type Build, type Ctx, type Values } from './defs';
 
 /** Sizes that carry over to the next feature of the same kind; an extrude always starts afresh. */
@@ -41,7 +41,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   /** How many instances the user has agreed to in this dialog. */
   const [agreed, setAgreed] = useState(LOTS);
   /** The same at once, so that a double click does not build the feature twice; who asks again gets the same answer. */
-  const sending = useRef<{ dialog: number; done: Promise<AppState | undefined> } | null>(null);
+  const sending = useRef<{ dialog: number; done: Promise<AppState | undefined>; sent: Promise<void> | null } | null>(null);
   const seq = useRef(0);
   /** The preview that is asked for next, whether one is on its way, and which dialog they are for. */
   const waiting = useRef<(() => Promise<void>) | null>(null);
@@ -279,12 +279,29 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     if (before?.dialog === mine) return before.done;
     if (!session || !build || wrongNumber()) return Promise.resolve(undefined);
     // What follows from the last feature may still be worked out; this one comes after that.
-    const done = before ? before.done.then(() => (mine === dialogs.current ? latest.current() : undefined)) : send();
+    let went = () => {};
+    const sent = before ? new Promise<void>((done) => (went = done)) : null;
+    const done = before
+      ? before.done.then(() => {
+          const now = mine === dialogs.current ? latest.current() : undefined;
+          went();
+          return now;
+        })
+      : send();
     if (before) setSent(mine);
-    sending.current = { dialog: mine, done };
+    const job = { dialog: mine, done, sent };
+    sending.current = job;
+    void sent?.then(() => (job.sent = null));
     return done;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, build, fields, onState, onError, close]);
+
+  /** A dialog that was accepted while the last feature was still worked out is sent before the window goes to another tab. */
+  const handOver = useCallback(async () => {
+    if (!sending.current?.sent) return;
+    stopFollowing();
+    await sending.current.sent;
+  }, []);
 
   const error = typeof built === 'string' ? built : preview && preview.ok === false ? preview.error || 'This cannot be built.' : null;
   const invalid = Boolean(session) && (!build || Boolean(error));
@@ -297,7 +314,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     unit: state.doc.units,
     session, hasLater, def, fields, missing, build, preview, error, invalid, busy: sent != null && sent === dialogs.current, opacity, final, lots,
     agree: () => setAgreed(copies),
-    setOpacity, setFinal, open, edit, editComposite, editJoint, close, accept, setValue, pick, removePick, update,
+    setOpacity, setFinal, open, edit, editComposite, editJoint, close, accept, handOver, setValue, pick, removePick, update,
   };
 }
 export type FeatureApi = ReturnType<typeof useFeature>;

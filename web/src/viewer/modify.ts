@@ -295,6 +295,12 @@ export function middleOf(c: SketchCurve): { at: Vec2; left: Vec2 } {
     const u: Vec2 = [Math.cos(a0 + sweep / 2), Math.sin(a0 + sweep / 2)];
     return { at: add2(c.center_at!, u, c.radius!), left: [-u[0], -u[1]] };
   }
+  if (c.type !== 'line') {
+    const p = curvePoints(c);
+    const i = p.length >> 1;
+    const u = norm2(sub2(p[i + 1] ?? p[i], p[i - 1]));
+    return { at: p.length > 2 ? p[i] : [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2], left: [-u[1], u[0]] };
+  }
   const u = norm2(sub2(c.end_at!, c.start_at!));
   return { at: [(c.start_at![0] + c.end_at![0]) / 2, (c.start_at![1] + c.end_at![1]) / 2], left: [-u[1], u[0]] };
 }
@@ -354,10 +360,12 @@ export function offsetPreview(chain: Run[], lead: SketchCurve, side: 1 | -1, siz
       const at = (p?: Vec2) => p && add2(c.center_at!, norm2(sub2(p, c.center_at!)), radius);
       return [{ r, k: { type: c.type, center_at: c.center_at, radius, start_at: at(c.start_at), end_at: at(c.end_at) } as SketchCurve }];
     }
-    if (c.type === 'spline') {
+    if (['spline', 'conic', 'ellipse'].includes(c.type ?? '')) {
       const p = curvePoints(c);
+      const n = p.length - 1;
+      const shut = dist2(p[0], p[n]) < NEAR;
       const points = p.map((q, i) => {
-        const u = norm2(sub2(p[Math.min(i + 1, p.length - 1)], p[Math.max(i - 1, 0)]));
+        const u = norm2(sub2(p[i + 1] ?? (shut ? p[1] : q), p[i - 1] ?? (shut ? p[n - 1] : q)));
         return add2(q, [-u[1], u[0]], left);
       });
       return [{ r, k: { type: 'path', points } as SketchCurve }];
@@ -380,7 +388,7 @@ export function offsetPreview(chain: Run[], lead: SketchCurve, side: 1 | -1, siz
     // Tangent neighbours still meet.
     if (!p || !q || dist2(p, q) > NEAR) join(moved[i], moved[i + 1]);
   }
-  if (moved.length > 2) join(moved[moved.length - 1], moved[0]);
+  if (moved.length > 1) join(moved[moved.length - 1], moved[0]);
   return moved.map((m) => m.k);
 }
 

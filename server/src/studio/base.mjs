@@ -79,6 +79,14 @@ function freshTabMeta() {
     /** Runs of engine steps that one click or drag made, as [undo depth before, after]: undone as one. */
     gestures: [],
     undoDepth: 0,
+    /** The depth a refused change was taken back to: what the engine could redo from there is that change. */
+    refused: null,
+    /** Something changed while features were rolled back: they have yet to follow it. */
+    behind: false,
+    /** What this tab takes from others changed: what windows work out from it has yet to follow. */
+    late: false,
+    /** Feature id -> true where windows work it out from what was picked. */
+    follows: {},
     /** Whether a picture was ever put into this design; only then is it worth looking for them. */
     pictures: false,
   };
@@ -169,7 +177,7 @@ export function tm() {
 const UI_METADATA_KEY = 'app.solidshape.ui';
 
 /** What a file keeps of a studio. Undo steps are not part of the file, so neither is how they are grouped. */
-export function packTabMeta({ partsWas, gestures, undoDepth, adopted, renames, dialogs, ...meta }) {
+export function packTabMeta({ partsWas, gestures, undoDepth, refused, adopted, renames, dialogs, ...meta }) {
   return { ...meta, hiddenBodies: [...meta.hiddenBodies], hiddenSketches: [...meta.hiddenSketches], hiddenPlanes: [...meta.hiddenPlanes] };
 }
 /** The studio's data in a file: { id, ui, studios }. SolidCraft drops it when it saves the file, but keeps the list of studios. */
@@ -192,7 +200,7 @@ export function recalled(id, file, key) {
     const { ui } = readOwn(kept);
     const featuresOf = (f) => new Map(JSON.parse(readZip(f).get('document.json')().toString()).features.map((x) => [String(x.id), JSON.stringify(x)]));
     const [was, now] = [featuresOf(kept), featuresOf(file)];
-    for (const map of ['featureUi', 'built', 'sig', 'renamed', 'hid', 'dimText', 'helpers', 'dropped', 'patterns', 'used'])
+    for (const map of ['featureUi', 'built', 'sig', 'follows', 'renamed', 'hid', 'dimText', 'helpers', 'dropped', 'patterns', 'used'])
       for (const f of Object.keys(ui[map] || {})) if (was.get(f) !== now.get(f)) delete ui[map][f];
     return ui;
   } catch {

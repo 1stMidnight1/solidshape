@@ -13,6 +13,9 @@ import { sketchers, stepOut } from './tabs.mjs';
 /** Sketches the engine made for the faces a feature starts from; they stand right before it. */
 export const faceSketches = (d) => [d, ...(d?.sections || [])].filter((s) => s?.profiles?.type === 'linked_faces' && s.sketch != null).map((s) => s.sketch);
 
+/** The sketches a feature is made from. */
+export const sketchesIn = (d) => [d, d?.points, ...(d?.sections || [])].map((s) => s?.sketch).filter((id) => id != null);
+
 async function definitions() {
   const own = desk.bridge.memo.get(`timeline.inspect${JSON.stringify({ features: [desk.sketch] })}`);
   if (own && desk.defined.design === desk.bridge.loaded) for (const f of own.features) desk.defined.map.set(f.id, f);
@@ -44,16 +47,15 @@ async function annotateTimeline(timeline) {
   }
   const partOf = new Map([...desk.helpersOf].flatMap(([id, list]) => list.map((h) => [h, id])));
   const autoSketches = new Set(partOf.keys());
+  const errorOf = new Map(timeline.map((t) => [t.id, t.error]));
   return timeline.map((item, i) => {
     const f = defs.get(item.id);
     const d = f?.definition || {};
-    const parents = new Set();
-    if (d.sketch != null) parents.add(d.sketch);
-    if (d.points?.sketch != null) parents.add(d.points.sketch);
-    for (const s of d.sections || []) if (s.sketch != null) parents.add(s.sketch);
-    for (const id of d.features || []) parents.add(id);
+    const parents = new Set([...sketchesIn(d), ...(d.features || [])]);
     return {
       ...item,
+      // What goes wrong in a hidden step goes wrong in the feature it belongs to.
+      error: item.error ?? (item.suppressed || item.rolled_back ? null : desk.helpersOf.get(item.id)?.map((id) => errorOf.get(id)).find(Boolean) ?? null),
       ms: undefined,
       pos: i + 1,
       auto: autoSketches.has(item.id),
@@ -128,10 +130,22 @@ export async function keepOutline(sketch) {
 export function noteGesture(command, id, before, after) {
   const meta = tm();
   if (command === 'edit.undo' || command === 'edit.redo' || after <= before) return;
+  // What was undone before this change is gone, and with it what belonged together there.
+  meta.gestures = meta.gestures.filter(([, to]) => to <= before);
   if (!id) return;
   const last = meta.gestures.at(-1);
   if (last && last[2] === id && last[1] === before) last[1] = after;
   else meta.gestures.push([before, after, id]);
+}
+
+/** Whether features this step brings back have yet to follow what changed while they were rolled back. */
+export async function noteBar(command) {
+  const meta = tm();
+  const off = (await desk.bridge.inspect()).timeline.some((t) => t.rolled_back);
+  const rolled = command === 'timeline.roll_to';
+  const due = rolled && meta.behind;
+  meta.behind = off && (meta.behind || !rolled);
+  return due;
 }
 
 const DIALOGS = ['featureUi', 'built', 'sig'];
@@ -266,6 +280,7 @@ export async function collectFullState(exact = false) {
   if (meta.undoDepth) activeTab().ahead = null;
   // What was undone and has been replaced by a new step can't be redone.
   if (!design?.redo) meta.gestures = meta.gestures.filter(([, to]) => to <= meta.undoDepth);
+  if (!design?.redo) meta.refused = null;
   keepDialogs(meta, design);
   const timeline = await annotateTimeline(Array.isArray(design?.timeline) ? design.timeline : []);
   const autoIds = new Set(timeline.filter((t) => t.auto).map((t) => t.id));
@@ -377,12 +392,13 @@ export async function collectFullState(exact = false) {
       undo: meta.undoDepth,
       redo: design?.redo ?? 0,
       canUndo: Boolean(design?.undo) || canTravel(-1, design),
-      canRedo: Boolean(design?.redo) || canTravel(1, design),
+      canRedo: (Boolean(design?.redo) && tm().refused !== tm().undoDepth) || canTravel(1, design),
       marker: design?.marker ?? 0,
       viewing: desk.old && { id: desk.old.id, name: desk.old.name, t: desk.old.t },
     },
     tabs: listTabs(tabsHere()),
     activeTabId: activeTab().id,
+    late: Boolean(tm().late) && !desk.old,
     activeSketch: design?.active_sketch ?? null,
     /** The windows that draw in it. */
     drawers: [...desk.drawers],

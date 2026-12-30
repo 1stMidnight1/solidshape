@@ -64,7 +64,7 @@ async function snapshotAssembly(br, includeHidden, read, options) {
   return { ...r, bodies };
 }
 
-export async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, { soon = false, probe = false, placed = null } = {}) {
+export async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, { soon = false, probe = false, placed = null, only = null } = {}) {
   if (!placed && activeTab().type === 'assembly') return snapshotAssembly(br, includeHidden, read, { soon, probe });
   const design = await br.inspect();
   const home = placed && homes(placed);
@@ -117,6 +117,11 @@ export async function snapshotBodiesFrom(br, includeHidden = false, read = readS
   if (read === readQuickly) {
     for (const b of await quick(open.filter((b) => b.key))) found.set(b.name, b);
     open = open.filter((b) => !b.key);
+  }
+  // Of the others it is enough that they are there.
+  if (only) {
+    for (const b of open) if (!only.includes(b.name)) found.set(b.name, { ...roughOf(b, null), rough: true });
+    open = open.filter((b) => only.includes(b.name));
   }
   if (soon && open.length) {
     for (const b of await quick(open.filter((b) => b.key && !desk.faceCount.has(b.name)))) desk.faceCount.set(b.name, b.shape.faces.length);
@@ -304,11 +309,11 @@ export async function refine() {
         fine = (await readInSteps(desk.bridge, group.map((b) => b.name), valid)) && (await readAside(group, valid));
         if (!fine || !open.length || performance.now() - shown < 1000) continue;
         const state = await desk.bridge.runSerial(() => valid() && collectFullState());
-        if (state) broadcast({ type: 'state', state });
+        if (state) broadcast({ type: 'state', state }, null, { closer: true });
         shown = performance.now();
       }
       const state = fine && (await desk.bridge.runSerial(() => valid() && collectFullState(true)));
-      if (state) broadcast({ type: 'state', state });
+      if (state) broadcast({ type: 'state', state }, null, { closer: true });
       else {
         desk.wanted = true;
         await new Promise((r) => setTimeout(r, 100));
@@ -457,4 +462,4 @@ export async function resolvePlaneFrames(planes) {
 }
 
 /** Features along with their hidden steps, in the order of the timeline. */
-export const withHelpers = (ids) => ids.flatMap((id) => [...(desk.helpersOf.get(Number(id)) || []), id]);
+export const withHelpers = (ids) => ids.flatMap((id) => [...withHelpers(desk.helpersOf.get(Number(id)) || []), id]);

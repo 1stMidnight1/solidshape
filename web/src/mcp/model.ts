@@ -1,7 +1,7 @@
 /** Changes to what is there: tabs, variables, configurations, features, parts, the past. */
 import { api } from '../api';
 import { isCurve, isPlane, isSketch } from '../app/rows';
-import { followAll } from '../features/follow';
+import { barAt, followAll } from '../features/follow';
 import { allPlanes, allSketches } from '../menus';
 import type { AppState, HistoryList, PropertyValues, TabItem } from '../types';
 import { readings, show } from '../viewer/measure';
@@ -244,10 +244,10 @@ export async function changeFeatures(a: { action: string; features?: string[]; n
       await run('timeline.ungroup', { group: folder((a.folder ?? a.name)!).id });
       break;
     case 'roll_to':
-      await run('timeline.roll_to', { position: only().pos });
+      if ((await run('timeline.roll_to', { position: only().pos })).result?.behind) from = barAt(before.timeline);
       break;
     case 'roll_to_end':
-      await run('timeline.roll_to', { position: before.timeline.length });
+      if ((await run('timeline.roll_to', { position: before.timeline.length })).result?.behind) from = barAt(before.timeline);
       break;
     case 'hide':
     case 'show': {
@@ -260,7 +260,7 @@ export async function changeFeatures(a: { action: string; features?: string[]; n
     default:
       throw new Error('action is one of: delete, suppress, unsuppress, rename, move, folder, unpack_folder, roll_to, roll_to_end, hide, show.');
   }
-  if (from === 0) await followAll(await exact(), 0, mark(), take, say);
+  if (Number.isFinite(from)) await followAll(await exact(), from, mark(), take, say);
   return changes(before, await exact());
 }
 

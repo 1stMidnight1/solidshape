@@ -490,7 +490,7 @@ export class SketchTools {
         this.extending = null;
         const said = e instanceof Error ? e.message : String(e);
         // Clicked while the sketch was already being finished.
-        if (!/no sketch is being edited/.test(said)) this.host.error(said);
+        if (this.basis && !/no sketch is being edited/.test(said)) this.host.error(said);
         this.emit();
       })
       .finally(() => {

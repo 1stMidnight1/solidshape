@@ -425,12 +425,12 @@ export function depthOf(design) {
   return undo + was.lost;
 }
 
-/** Whether there are states before the present one. Right after an undo the history does not have the present one yet. */
-const hasPast = (tab) => (tab.past?.load === tab.load ? tab.past.more : history.trail(tab).length > 1);
+/** Whether there are states before the present one. Right after an undo the history still ends with what was undone. */
+const hasPast = (tab, depth) => (tab.past?.load === tab.load ? tab.past.more : history.trail(tab).filter((e) => e.undo?.load !== tab.load || e.undo.depth <= depth).length > 1);
 /** One click can take more steps than the engine keeps, like a layout of many parts. */
 export const tooLong = (design) => tm().gestures.some(([from, to]) => to === tm().undoDepth && to - from > design?.undo);
 /** Whether undo or redo can go on through the history where the engine knows no further. */
-export const canTravel = (way, design) => !desk.old && desk.sketch == null && !(way < 0 ? design?.undo && !tooLong(design) : design?.undo || design?.redo) && (way < 0 ? hasPast(activeTab()) : Boolean(activeTab().ahead?.length));
+export const canTravel = (way, design) => !desk.old && desk.sketch == null && !(way < 0 ? design?.undo && !tooLong(design) : design?.undo || design?.redo) && (way < 0 ? hasPast(activeTab(), depthOf(design)) : Boolean(activeTab().ahead?.length));
 /** What of the studio's own data belongs to the model rather than to how it is looked at. */
 const looksOf = ({ props, composites, bodyColors, bodyOpacity }) => JSON.stringify([props, composites, bodyColors, bodyOpacity]);
 /** Undo and redo by means of the history: the open studio goes to the state before or after, with the others as they are. */

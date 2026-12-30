@@ -184,9 +184,15 @@ test('a sketch opened and cancelled as it was leaves nothing to undo', async () 
   assert.equal(left.state.activeSketch, null);
   assert.equal(left.state.doc.undo, state.doc.undo);
   await s.run('sketch.edit', { sketch });
+  assert.equal((await s.run('sketch.finish')).result.unchanged, true);
+  await s.run('sketch.edit', { sketch });
   await s.run('sketch.circle.center', { center: [10, 10], radius: 3 });
   const undone = await s.run('sketch.cancel');
   assert.equal(undone.result.unchanged, undefined);
+  await s.run('sketch.edit', { sketch });
+  await s.run('sketch.circle.center', { center: [10, 10], radius: 3 });
+  assert.equal((await s.run('sketch.finish')).result.unchanged, undefined);
+  await s.run('edit.undo');
   near(volume(undone.state), 4000);
 });
 
@@ -199,11 +205,24 @@ test('undo with nothing left to undo keeps what can be redone', async () => {
     await rest();
   }
   await Promise.all([1, 2, 3].map(() => s.run('edit.undo')));
+  assert.equal((await s.state()).doc.canUndo, false);
   for (let i = 0; i < 2; i++) await assert.rejects(s.run('edit.undo'), /Nothing to undo/);
   for (let i = 0; i < 3; i++) await s.run('edit.redo');
   near(volume(await s.state()), 3000);
   await assert.rejects(s.run('edit.redo'), /Nothing to redo/);
   near(volume(await s.state()), 3000);
+});
+
+test('a click with several steps is redone at once after another was undone', async () => {
+  await s.create('Replaced');
+  await s.run('sketch.create', { plane: 'XY' });
+  const circle = (x, gesture) => s.post('/api/execute', { command: 'sketch.circle.center', params: { center: [x, 0], radius: 3 }, gesture });
+  const count = (state) => state.activeSketchDetail.curves.length;
+  await circle(0, 'alone');
+  assert.equal(count((await s.run('edit.undo')).state), 0);
+  for (const x of [0, 10, 20]) await circle(x, 'together');
+  assert.equal(count((await s.run('edit.undo')).state), 0);
+  assert.equal(count((await s.run('edit.redo')).state), 3);
 });
 
 test('limits on a drawing go along with the size', async () => {
@@ -226,4 +245,101 @@ test('limits on a drawing go along with the size', async () => {
     assert.equal(now.value, size);
     assert.deepEqual([now.record.tolerance.upper, now.record.tolerance.lower], [upper, lower]);
   }
+});
+
+test('a feature on a face takes its hidden sketch along', async () => {
+  await s.create('Outline');
+  await plate();
+  const names = (state) => state.timeline.map((t) => (t.auto ? '*' : t.name));
+  const cut = (distance, more) => s.feature('solid.extrude', { faces: [[10, 10, 5]], distance, operation: 'join' }, { name: 'Extrude 2', ...more });
+  const { result, state } = await cut('10 mm');
+  assert.deepEqual(names(state).slice(2), ['*', 'Extrude 2']);
+  const changed = await cut('12 mm', { editing: result.feature });
+  assert.deepEqual(names(changed.state), names(state));
+  near(volume(changed.state), 40 * 20 * 17);
+  assert.deepEqual(names((await s.run('edit.undo')).state), names(state));
+  assert.equal((await s.run('timeline.delete', { features: [result.feature] })).state.timeline.length, 2);
+  // The same where a hidden step is what stands on the face.
+  const joined = (distance, more) =>
+    s.feature('solid.combine', { target: 'Part 1', tools: ['Block'], operation: 'join' }, { name: 'Extrude 3', before: [{ command: 'solid.extrude', params: { faces: [[10, 10, 5]], distance, operation: 'new_body', body_name: 'Block' } }], ...more });
+  const made = await joined('10 mm');
+  assert.deepEqual(names(made.state).slice(2), ['*', '*', 'Extrude 3']);
+  const again = await joined('12 mm', { editing: made.result.feature });
+  assert.deepEqual(names(again.state), names(made.state));
+  assert.equal((await s.run('timeline.delete', { features: [made.result.feature] })).state.timeline.length, 2);
+});
+
+test('what goes wrong in a hidden step shows on its feature', async () => {
+  await s.create('Hidden step');
+  await plate();
+  const { state } = await s.run('solid.box', { length: 10, width: 10, height: 10, corner: [100, 0, 0], operation: 'new' });
+  const before = [
+    { command: 'surface.offset', params: { faces: [[10, 10, 5]], body: 'Part 1', distance: 0, body_name: 'Skin' } },
+    { command: 'surface.thicken', params: { bodies: ['Skin'], thickness: '2 mm', operation: 'join', targets: ['Part 1', state.bodies[1].name] } },
+  ];
+  await s.feature('solid.remove', { bodies: ['Skin'] }, { name: 'Thicken 1', before });
+  const off = await s.run('timeline.suppress', { features: [state.timeline.at(-1).id], suppressed: true });
+  assert.match(off.state.timeline.find((t) => t.name === 'Thicken 1').error, /unknown body/);
+});
+
+test('the rollback bar stays where it is while an earlier feature is changed', async () => {
+  await s.create('Bar');
+  await plate();
+  const block = (distance, more) =>
+    s.feature('solid.combine', { target: 'Part 1', tools: ['Block'], operation: 'join' }, { name: 'Extrude 3', before: [{ command: 'solid.extrude', params: { faces: [[10, 10, 5]], distance, operation: 'new_body', body_name: 'Block' } }], ...more });
+  const made = await block('10 mm');
+  const flat = await s.feature('solid.combine', { target: 'Part 1', tools: ['Slab'], operation: 'join' }, { name: 'Two steps', before: [{ command: 'solid.box', params: { length: 5, width: 5, height: 5, corner: [40, 0, 0], operation: 'new', body_name: 'Slab' } }] });
+  await s.run('solid.box', { length: 10, width: 10, height: 10, corner: [100, 0, 0], operation: 'new' });
+  await s.run('timeline.roll_to', { position: flat.state.timeline.length });
+  const rolled = (state) => state.timeline.map((t) => Boolean(t.rolled_back));
+  const was = rolled(await s.state());
+  assert.deepEqual(was.slice(-2), [false, true]);
+  const again = await block('12 mm', { editing: made.result.feature });
+  assert.deepEqual(rolled(again.state), was);
+  near(volume(again.state), 40 * 20 * 17 + 125);
+  // One that is made in another way has other steps.
+  const other = await s.feature('solid.box', { length: 40, width: 20, height: 12, corner: [0, 0, 5], operation: 'join' }, { name: 'Extrude 3', editing: made.result.feature });
+  assert.deepEqual(rolled(other.state).slice(-2), [false, true]);
+  near(volume(other.state), 40 * 20 * 17 + 125);
+});
+
+test('rolling forward tells when features have yet to follow a change', async () => {
+  await s.create('Behind');
+  await plate();
+  const box = (x) => s.run('solid.box', { length: 5, width: 5, height: 5, corner: [x, 0, 0], operation: 'new' });
+  const roll = async (position) => Boolean((await s.run('timeline.roll_to', { position })).result.behind);
+  await box(100);
+  await box(200);
+  const all = (await box(300)).state.timeline.length;
+  assert.equal(await roll(all - 3), false);
+  assert.equal(await roll(all), false);
+  await roll(all - 3);
+  const now = (await box(400)).state.timeline.length;
+  assert.equal(now, all + 1);
+  assert.equal(await roll(now - 1), true);
+  assert.equal(await roll(now), true);
+  assert.equal(await roll(now - 1), false);
+  assert.equal(await roll(now), false);
+});
+
+test('a refused feature leaves nothing behind, a refused change neither', async () => {
+  await s.create('Refused');
+  await plate();
+  const slab = (height, radius, more) =>
+    s.feature('solid.fillet', { edges: [[0, 0, 2.5]], radius }, { name: 'Fillet 1', before: [{ command: 'solid.box', params: { length: 5, width: 5, height, corner: [100, 0, 0], operation: 'new', body_name: 'Slab' } }], ...more });
+  const shown = ({ doc, timeline, bodies }) => [doc.undo, doc.canUndo, doc.canRedo, timeline.map((t) => t.name), bodies.map((b) => [b.name, Math.round(b.volumeMm3)])];
+  const start = shown(await s.state());
+  await assert.rejects(slab('5 mm', '500 mm'));
+  assert.deepEqual(shown(await s.state()), start);
+  await assert.rejects(s.run('edit.redo'), /Nothing to redo/);
+  const made = await slab('5 mm', '2 mm');
+  const then = shown(await s.state());
+  await assert.rejects(slab('6 mm', '500 mm', { editing: made.result.feature }));
+  assert.deepEqual(shown(await s.state()), then);
+  // What is undone from there can be redone up to there.
+  await s.run('edit.undo');
+  assert.deepEqual(shown(await s.state()).toSpliced(2, 1), start.toSpliced(2, 1));
+  assert.equal((await s.state()).doc.canRedo, true);
+  await s.run('edit.redo');
+  assert.deepEqual(shown(await s.state()), then);
 });

@@ -14,18 +14,18 @@ import { modelDimensions } from '../model-dimensions.mjs';
 import { FRAME } from '../pack.mjs';
 import { writeWithDrawings } from '../scfile.mjs';
 import { EXPORT_DIR, TAB_NAMES, UPLOAD_DIR, activeTab, checkAsked, history, links, makeTab, metaState, packTabMeta, people, personOf, tabsHere, tm, took } from './base.mjs';
-import { bringMaterial, carryName, changeFeature, followInstances, forgetLook, nameParts, runFeature, syncRenames } from './build.mjs';
+import { bringMaterial, carryName, changeFeature, followInstances, forgetLook, nameParts, runFeature, syncRenames, takeBack } from './build.mjs';
 import { opened, report } from './front.mjs';
 import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan } from './previews.mjs';
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
 import { appearancesIn, countAndSize, lookAfter, placements, withHelpers } from './shapes.mjs';
-import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, matchConfig, noteGesture, notePattern, setAside } from './state.mjs';
+import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, matchConfig, noteBar, noteGesture, notePattern, setAside, sketchesIn } from './state.mjs';
 import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, noteState, saveNow, settle, tabsOf, tellOf, tooLong, travel } from './steps.mjs';
-import { addTab, bringFor, callOf, change, deskWith, dropVariables, freshen, goTo, insertShape, moving, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
+import { addTab, bringFor, callOf, change, checkTab, deskWith, dropVariables, freshen, goTo, insertShape, moving, readPendingMeta, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
 import { broadcast, deskOf, lead, present, refreshAll, seats, tell, tellCommon } from './windows.mjs';
 
 /** What cannot be done to an older state. */
-const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|appearance|parameters|tabs\/(create|import|duplicate|rename|close)|drawing\/(create|model))$/;
+const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|appearance|parameters|follow|tabs\/(create|import|duplicate|rename|close)|drawing\/(create|model))$/;
 
 const PICTURES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
@@ -132,6 +132,7 @@ export async function answer(req, res, url, pathname, person) {
 
     if (pathname === '/api/feature/inspect' && req.method === 'POST') {
       const body = await readJsonBody(req);
+      checkTab(req);
       const data = await desk.bridge.runSerial(async () => {
         const info = await desk.bridge.execute('timeline.inspect', { feature: body.feature });
         const d = await desk.bridge.inspect();
@@ -148,7 +149,7 @@ export async function answer(req, res, url, pathname, person) {
       // A feature that starts from a face owns a helper sketch right before it: roll back past that too.
       if (data.position != null) data.position -= faceSketches(data.info?.definition).length;
       data.position -= tm().parts[data.info?.id]?.length || 0;
-      data.baseBodies = data.position != null ? await bodiesBefore(data.position) : [];
+      data.baseBodies = data.position != null ? await bodiesBefore(data.position, body.only) : [];
       return sendJson(res, 200, data);
     }
 
@@ -161,15 +162,21 @@ export async function answer(req, res, url, pathname, person) {
         let result;
         let id;
         // That may be more steps than the engine takes back; the history can then.
-        if (body.before?.length > 50) {
+        if (body.before?.length > 25) {
           const write = await noteState();
           if (write) void history.then(write).catch(() => {});
         }
         if (body.editing != null) edited(body.editing);
         const before = await desk.bridge.inspect();
         const depth = depthOf(before);
+        const refuse = async (e) => {
+          await takeBack(depth).catch(() => {});
+          throw e;
+        };
+        // A sketch it was made from already stays as it is, shown or hidden.
+        const used = body.editing != null && body.consumes?.length ? sketchesIn((await desk.bridge.execute('timeline.inspect', { feature: body.editing }).catch(() => null))?.definition) : [];
         if (body.editing != null) {
-          result = await changeFeature(body.editing, body);
+          result = await changeFeature(body.editing, body).catch(refuse);
           id = body.editing;
           if (result?.canvas != null) {
             delete tm().featureUi[id];
@@ -179,7 +186,7 @@ export async function answer(req, res, url, pathname, person) {
           const same = result.joint == null && (await desk.bridge.inspect()).timeline.some((t) => t.id === id && t.name === body.name);
           if (body.name && !same) await (result.joint != null ? desk.bridge.execute('joint.edit', { joint: id, name: body.name }) : desk.bridge.execute('timeline.rename', { feature: id, name: body.name })).catch(() => {});
         } else {
-          result = await runFeature(desk.bridge, body, body.name);
+          result = await runFeature(desk.bridge, body, body.name).catch(refuse);
           desk.built = true;
           id = result?.feature ?? result?.joint;
           if (result?.joint != null) desk.told.add(`Insert joint : ${body.name}`);
@@ -196,8 +203,12 @@ export async function answer(req, res, url, pathname, person) {
         }
         if (id != null && body.ui) tm().featureUi[id] = body.ui;
         if (id != null && body.sig) tm().sig[id] = body.sig;
+        if (id != null) {
+          if (body.follows) tm().follows[id] = true;
+          else delete tm().follows[id];
+        }
         for (const sid of (body.consumes || []).map(Number)) {
-          if (tm().hiddenSketches.has(sid)) continue;
+          if (tm().hiddenSketches.has(sid) || used.includes(sid)) continue;
           tm().hiddenSketches.add(sid);
           if (id != null) (tm().hid[id] ??= []).push(sid);
         }
@@ -207,8 +218,40 @@ export async function answer(req, res, url, pathname, person) {
         if (body.editing == null) for (const { name } of (await desk.bridge.inspect())?.bodies || []) if (!had.includes(name)) forgetLook(name);
         const state = await collectFullState();
         noteGesture('feature', body.gesture || `feature-${Date.now()}`, depth, state.doc.undo);
+        await noteBar('feature');
         return { result: { ...result, feature: id }, state };
       }, { whole: takesFrom(asked) });
+    }
+
+    /** One window lets the features it works out follow what other tabs changed. */
+    if (pathname === '/api/follow' && req.method === 'POST') {
+      const { done, again } = await readJsonBody(req);
+      if (again) {
+        // It went to another tab before it was through.
+        const tab = metaState.tabs.find((t) => t.id === again);
+        if (!tab) return sendJson(res, 200, { due: false });
+        await readPendingMeta(tab);
+        tab.meta.late = true;
+        const d = deskWith(tab);
+        if (d) d.following = null;
+        if (d && present(d).length) await at(d, async () => broadcast({ type: 'state', state: await collectFullState() }));
+        return sendJson(res, 200, { due: false });
+      }
+      if (!done) {
+        const due = Boolean(tm().late) && !desk.old && !present(thisDesk()).includes(desk.following);
+        if (due) desk.following = seat;
+        return sendJson(res, 200, { due });
+      }
+      return change(req, res, async () => {
+        tm().late = false;
+        desk.following = null;
+        // It is no step of the user's that could be undone.
+        if (tm().gestures.length && tm().gestures.every(([, , id]) => id === done) && depthOf(await desk.bridge.inspect()) === tm().gestures.at(-1)[1]) {
+          await saveActiveTabSnapshot();
+          await loadTab(activeTab());
+        }
+        return { state: await collectFullState() };
+      }, { whole: true });
     }
 
     if (pathname === '/api/feature/edit' && req.method === 'POST') {
@@ -273,6 +316,7 @@ export async function answer(req, res, url, pathname, person) {
         if (body.expression != null) await matchConfig('parameters.change');
         const state = await collectFullState();
         noteGesture('parameters', body.gesture ?? `config-${Date.now()}`, depth, state.doc.undo);
+        await noteBar('parameters');
         return { result, state };
       });
     }
@@ -322,14 +366,14 @@ export async function answer(req, res, url, pathname, person) {
         const depth = tm().undoDepth;
         if (way && tm().adopted.at(-1)?.[0] !== depth) {
           const design = await desk.bridge.inspect();
-          if (!design?.[way < 0 ? 'undo' : 'redo'] || (way < 0 && tooLong(design))) {
+          if (!design?.[way < 0 ? 'undo' : 'redo'] || (way < 0 ? tooLong(design) : tm().refused === depth)) {
             if (!canTravel(way, design) || !hasDocument() || !(await travel(way))) throw new Error(`Nothing to ${way < 0 ? 'undo' : 'redo'}.`);
             tellOf(command, params);
             return { result: {}, state: await collectFullState() };
           }
         }
         // Nothing was changed in the sketch: it closes without a step to undo.
-        const idle = command === 'sketch.cancel' && desk.entered === desk.bridge.revision;
+        const idle = /^sketch\.(cancel|finish)$/.test(command) && desk.entered === desk.bridge.revision;
         if (idle) command = 'sketch.finish';
         tellOf(command, params);
         if (command === 'material.assign') {
@@ -420,6 +464,7 @@ export async function answer(req, res, url, pathname, person) {
         }
         const state = await collectFullState();
         noteGesture(command, body.gesture, depth, state.doc.undo);
+        if (await noteBar(command)) result.behind = true;
         if (command === 'sketch.rectangle.center' && state.activeSketchDetail) {
           const slanted = (c) => c.start_at && c.end_at && Math.abs(c.start_at[0] - c.end_at[0]) > 1e-9 && Math.abs(c.start_at[1] - c.end_at[1]) > 1e-9;
           const made = new Set(result?.created?.curves || []);

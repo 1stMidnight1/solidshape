@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import { api } from '../api';
-import { followAll } from '../features/follow';
+import { changing, followAll } from '../features/follow';
 import { DialogFrame } from '../features/FeatureDialog';
 import { readable } from '../wording';
 import type { AppState, DialogKind, SelectionItem } from '../types';
@@ -56,8 +56,10 @@ const useRun = (onNotice: UtilityPanelProps['onNotice']) => {
 async function configure({ onState, onNotice }: UtilityPanelProps, command: string, params: Record<string, unknown>) {
   const gesture = `config-${Date.now()}`;
   try {
-    const { state } = await api.execute(command, params, undefined, gesture);
-    if (/^config\.(activate|row)$/.test(command)) await followAll(state, 0, gesture, onState, (m) => onNotice(m, true));
+    await changing(async () => {
+      const { state } = await api.execute(command, params, undefined, gesture);
+      if (/^config\.(activate|row)$/.test(command)) await followAll(state, 0, gesture, onState, (m) => onNotice(m, true));
+    });
   } catch (e) {
     onNotice(readable(e), true);
     throw e;
@@ -68,12 +70,12 @@ const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onCl
   const [name, setName] = useState('');
   const [expr, setExpr] = useState('10 mm');
   const { run } = useRun(onNotice);
-  const manage = (payload: Parameters<typeof api.manageParameter>[0]) => run(async () => {
+  const manage = (payload: Parameters<typeof api.manageParameter>[0]) => run(() => changing(async () => {
       const gesture = `variable-${Date.now()}`;
       const r = await api.manageParameter({ ...payload, gesture });
       onState(r.state);
       await followAll(r.state, 0, gesture, onState, (m) => onNotice(m, true));
-    });
+    }));
   const all = ownVariables(state.params);
   const brought = new Set(Object.values(state.uses).flat());
   const own = all.filter((p) => !brought.has(p.name));

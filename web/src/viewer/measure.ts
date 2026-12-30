@@ -70,6 +70,11 @@ function between(a: Simple, b: Simple): Reading[] {
 }
 
 const curveLength = (pts: THREE.Vector3[]) => pts.slice(1).reduce((n, p, i) => n + p.distanceTo(pts[i]), 0);
+/** The chords cut the bends short; how much shorter every second point makes them tells the rest. */
+const bentLength = (pts: THREE.Vector3[]) => {
+  const all = curveLength(pts);
+  return pts.length < 5 || pts.length % 2 === 0 ? all : (4 * all - curveLength(pts.filter((_, i) => i % 2 === 0))) / 3;
+};
 
 /** Everything there is to say about what is selected, in the order Onshape lists it. */
 export async function readings(items: SelectionItem[], state: AppState): Promise<Reading[]> {
@@ -134,7 +139,7 @@ export async function readings(items: SelectionItem[], state: AppState): Promise
         const at = (p: [number, number]) => Math.atan2(p[1] - c.center_at![1], p[0] - c.center_at![0]);
         const sweep = at(c.end_at) - at(c.start_at);
         length += c.radius * (sweep <= 0 ? sweep + 2 * Math.PI : sweep);
-      } else if (c && frame) length += curveLength(curvePoints(c).map((p) => new Basis(frame).to3(p)));
+      } else if (c && frame) length += bentLength(curvePoints(c).map((p) => new Basis(frame).to3(p)));
       else if (wire) length += curveLength((wire.pts || [wire.start, wire.end]).map(toThree));
     } else if (alone && (s.kind === 'vertex' || s.kind === 'sketchPoint' || s.kind === 'origin')) out.push({ label: 'Position', value: 0, power: 1, xyz: s.point ?? [0, 0, 0] });
   }

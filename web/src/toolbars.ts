@@ -413,6 +413,17 @@ export function arranged(rows: Row[], ids: string[]): Row[] {
   }
   return out;
 }
+/** What a row takes up beside the search, as index.css has it. */
+const widthOf = (rows: Row[]) => rows.reduce((n, t) => n + (t === '|' ? 5 : (t.label ? 84 : 34) + (t.menu ? 18 : 0)), 0);
+const SEARCH = 180;
+/** Every constraint gets a button of its own where there is room for all of them; else they share one. */
+export function roomy(rows: Row[], width: number): Row[] {
+  const at = rows.findIndex((t) => t !== '|' && t.id === 'constraint+');
+  if (at < 0) return rows;
+  const there = new Set(rows.map((t) => (t === '|' ? '' : t.id)));
+  const wide = [...rows.slice(0, at), ...singles([rows[at]]).filter((t) => !there.has(t.id)), ...rows.slice(at + 1)];
+  return widthOf(wide) + SEARCH <= width ? wide : rows;
+}
 /** With a tool that was hidden: back where it comes from, or at the end if it comes from a menu. */
 export function withTool(ids: string[], id: string, bar: BarId): string[] {
   const usual = standard(bar);

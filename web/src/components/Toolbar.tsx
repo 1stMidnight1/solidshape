@@ -13,6 +13,7 @@ import {
   history,
   isStandard,
   layoutLabel,
+  roomy,
   partTools,
   setBar,
   sketchTools,
@@ -41,6 +42,8 @@ export interface ToolbarProps extends Shared {
 const Toolbar: React.FC<Pick<ToolbarProps, 'onOpenMenu' | 'onSearch' | 'onCustomize'> & { name: string; bar?: BarId; tools: Row[] }> = ({ name, bar, tools, onOpenMenu, onSearch, onCustomize }) => {
   const s = useSettings();
   const [open, setOpen] = React.useState(-1);
+  const place = React.useRef<HTMLDivElement>(null);
+  const [width, setWidth] = React.useState(0);
   const [arranging, setArranging] = React.useState(false);
   React.useEffect(() => {
     if (open < 0) return;
@@ -52,6 +55,15 @@ const Toolbar: React.FC<Pick<ToolbarProps, 'onOpenMenu' | 'onSearch' | 'onCustom
       window.removeEventListener('keydown', shut);
     };
   }, [open]);
+  React.useLayoutEffect(() => {
+    const el = place.current;
+    if (!el) return;
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [arranging]);
   React.useEffect(() => {
     if (!arranging) return;
     const key = (e: KeyboardEvent) => {
@@ -97,8 +109,8 @@ const Toolbar: React.FC<Pick<ToolbarProps, 'onOpenMenu' | 'onSearch' | 'onCustom
       </div>
     );
   return (
-    <div className="ss-tools" role="toolbar" aria-label={name} onContextMenu={menu}>
-      {(bar ? arranged(tools, barOf(s, bar)) : tools).map((t, i) =>
+    <div ref={place} className="ss-tools" role="toolbar" aria-label={name} onContextMenu={menu}>
+      {(bar ? roomy(arranged(tools, barOf(s, bar)), width) : tools).map((t, i) =>
         t === '|' ? (
           <span key={i} className="gap" />
         ) : (

@@ -225,6 +225,9 @@ const parted = (build: FeatureDef['build']): FeatureDef['build'] => (v, s, c) =>
     const b = build(more, front && !v.dir ? { ...s, profiles, way: [{ ...profiles[0], dir: front }] } : { ...s, profiles }, c);
     if (!b || typeof b === 'string') return b;
     if (front) delete b.params.body_name;
+    // Its hidden steps come after those of the others.
+    const ahead = made.reduce((n, m) => n + (m.before?.length ?? 0) + 1, 0);
+    if (ahead && b.before) Object.assign(b, JSON.parse(JSON.stringify({ before: b.before, params: b.params }).replace(/"@(\d+)(!?\*?)"/g, (_, n, what) => `"@${Number(n) + ahead}${what}"`)));
     front ??= p.normal;
     made.push(b);
   }

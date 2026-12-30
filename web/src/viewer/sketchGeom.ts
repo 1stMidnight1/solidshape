@@ -71,32 +71,12 @@ export const isImprint = (c: SketchCurve) => Boolean(c.link) && Boolean(c.fixed)
 export const isDrawn = (c: SketchCurve) => !c.helper && !isImprint(c);
 
 /** Drawn with the Bezier tool: its control points are there to be moved. */
-export const isPulled = (c: SketchCurve) => Boolean(c.control) && !c.link && !isRound(c);
+export const isPulled = (c: SketchCurve) => Boolean(c.control) && !c.link && !c.offset && !isRound(c);
 /** A piece of an ellipse, which the engine keeps as a weighted spline. */
 export const isRound = (c: SketchCurve) => Boolean(c.weights?.some((w) => Math.abs(w - 1) > 1e-9));
 
-const sideCache = new WeakMap<SketchDetail, Set<string>>();
-
-/** Sides of an offset along a spline. The engine holds them in place and lays them anew when the spline changes. */
-export function heldSides(detail: SketchDetail): Set<string> {
-  const cached = sideCache.get(detail);
-  if (cached) return cached;
-  const held = (detail.curves || []).filter((c) => c.fixed && !c.link);
-  const from = new Set((detail.constraints || []).flatMap((k) => (k.type === 'offset_distance' ? [String(k.output)] : [])));
-  const sides = new Set<string>();
-  const ends = new Set<string>();
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const c of held) {
-      if (sides.has(String(c.id)) || !(from.has(String(c.id)) || [c.start, c.end].some((p) => p && ends.has(String(p))))) continue;
-      sides.add(String(c.id));
-      for (const p of [c.start, c.end]) if (p) ends.add(String(p));
-      grew = true;
-    }
-  }
-  sideCache.set(detail, sides);
-  return sides;
-}
+/** A round end with a centre of its own stays this close to where the curve inside it ends, as a share of its radius. */
+export const NEAR_END = 0.005;
 
 const hiddenCache = new WeakMap<SketchDetail, Set<string>>();
 
@@ -114,8 +94,12 @@ export function hiddenPoints(detail: SketchDetail): Set<string> {
   }
   const hidden = new Set(of(curves.filter((c) => c.helper)).filter((id) => !shown.has(id)));
   // A spline taken from the model comes with control points nobody can pull, and so does the side of an offset.
-  const sides = heldSides(detail);
-  for (const c of curves) if ((c.control && (c.link || isRound(c))) || sides.has(String(c.id))) for (const id of (c.points || []).slice(1, -1).map(String)) hidden.add(id);
+  for (const c of curves) if ((c.control && (c.link || isRound(c))) || (c.offset && c.type === 'spline')) for (const id of (c.points || []).slice(1, -1).map(String)) hidden.add(id);
+  // The round end of a slot may turn about a point of its own, just where the curve inside it ends.
+  for (const c of curves) {
+    if (c.type !== 'arc' || !c.offset || !c.center || curves.some((o) => o !== c && [o.start, o.end, o.center].includes(c.center))) continue;
+    if (curves.some((o) => o !== c && !o.offset && [o.start_at, o.end_at].some((p) => p && dist2(p, c.center_at!) < c.radius! * NEAR_END))) hidden.add(String(c.center));
+  }
   for (const p of detail.points || []) if (p.helper) hidden.add(String(p.id));
   hiddenCache.set(detail, hidden);
   return hidden;

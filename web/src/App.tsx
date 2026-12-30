@@ -15,7 +15,7 @@ import type { ConstraintTool } from './toolbars';
 import { AssemblyPanel, jointItem } from './components/AssemblyPanel';
 import { JOINT_TYPES, jointType } from './features/joints';
 import { LeftPanel } from './components/LeftPanel';
-import { isPlane, isSketch, rowItem } from './app/rows';
+import { isPlane, isSketch, isUsed, rowItem } from './app/rows';
 import { BottomBar } from './components/BottomBar';
 import { followAll } from './features/follow';
 import { UtilityPanel } from './components/UtilityPanels';
@@ -245,6 +245,7 @@ export const App: React.FC = () => {
         setNotice(m ? { text: m, error: false } : null);
       },
       setTool: (t) => setTool(t),
+      used: () => isUsed(latest.current),
       frame: (plane) => frames.current.get(plane) ?? null,
       adopt: async (sketchId, ids) => {
         const r = await api.updateMeta({ adopt: { sketch: sketchId, ids } });
@@ -682,8 +683,8 @@ export const App: React.FC = () => {
   const history = {
     canUndo: state.doc.canUndo,
     canRedo: state.doc.canRedo,
-    onUndo: () => void sketch.idle().then(() => run('edit.undo')).catch(fail),
-    onRedo: () => void sketch.idle().then(() => run('edit.redo')).catch(fail),
+    onUndo: () => void sketch.back(() => run('edit.undo')).catch(fail),
+    onRedo: () => void sketch.back(() => run('edit.redo')).catch(fail),
     onOpenMenu: openMenu,
     onSearch: () => setSearching(true),
     onCustomize: () => openSettings('toolbars'),
@@ -1063,7 +1064,7 @@ export const App: React.FC = () => {
                               setNotice(null);
                               run('edit.undo')
                                 .then((r) => (r.state.activeSketch == null && id != null ? run('sketch.edit', { sketch: id }) : undefined))
-                                .catch(fail);
+                                .catch((e) => (/no sketch is being edited/.test(String(e)) ? undefined : fail(e)));
                             },
                           },
                         });

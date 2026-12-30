@@ -1,5 +1,5 @@
 /** What a row of the feature list stands for. */
-import type { SelectionItem, TimelineItem } from '../types';
+import type { AppState, SelectionItem, TimelineItem } from '../types';
 import { planeItem } from '../viewer/pick';
 
 /** Curve features are sketches in space for the engine, but have a dialog of their own. */
@@ -13,3 +13,9 @@ export function rowItem(t: TimelineItem): SelectionItem {
   if (isSketch(t) || isCurve(t)) return { kind: 'sketch', id: String(t.id), label: t.name, sketch: t.id, feature: t.id, ...(isCurve(t) ? { space: true } : {}) };
   return { kind: 'feature', id: t.name, label: t.name, feature: t.id };
 }
+
+/** Whether anything comes after the sketch that is being edited and could be built on it. */
+export const isUsed = (state: AppState) => {
+  const own = state.timeline.findIndex((t) => t.id === state.activeSketch);
+  return own >= 0 && state.timeline.slice(own + 1).some((t) => !t.auto);
+};

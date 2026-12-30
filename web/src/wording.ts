@@ -3,7 +3,7 @@ const SHORT: [RegExp, string][] = [
   [/invalid value: dimension value -/, 'Enter a value above 0.'],
   [/it names one edge twice/, 'Click on two different edges.'],
   [/the offset circle would have no size/, 'The circle is too small for this width.'],
-  [/the offset's shape changed at this distance/, 'The offset cannot follow the curve this far. Use a smaller distance or a gentler curve.'],
+  [/the offset's shape changed at this distance/, 'The offset cannot follow this change. Delete it and make it again.'],
   [/isn't a circle/, 'Click on a circle or an arc.'],
   [/isn't straight/, 'Click on a straight edge.'],
   [/isn't a whole cylinder in this view/, 'This view does not show the whole cylinder. Use another view.'],

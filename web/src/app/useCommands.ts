@@ -142,7 +142,7 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
       case 'undo':
       case 'redo':
         // While a dialog is open there is nothing of its own to take back yet.
-        if (!session) sketch.idle().then(() => run(`edit.${id}`)).catch((e) => /^Nothing to (un|re)do/.test(e?.message) || fail(e));
+        if (!session) sketch.back(() => run(`edit.${id}`)).catch((e) => /^Nothing to (un|re)do/.test(e?.message) || fail(e));
         return true;
       case 'search':
         setSearching((v) => !v);
@@ -397,8 +397,15 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
 
   const toggleConstruction = () => {
     const curves = selection.filter((s) => s.kind === 'sketchCurve' && s.ref).map((s) => s.ref);
-    if (curves.length) run('sketch.construction', { curves }).then(() => setSelection([])).catch(fail);
-    else setConstruction((v) => !v);
+    if (curves.length) {
+      // Undo may still be on its way to take them away.
+      sketch
+        .idle()
+        .then(() => curves.filter((c) => sketch.curve(String(c))))
+        .then((there) => (there.length ? run('sketch.construction', { curves: there }) : undefined))
+        .then(() => setSelection([]))
+        .catch(fail);
+    } else setConstruction((v) => !v);
   };
 
   /** Dimensions start at the selected point, if there is one. */

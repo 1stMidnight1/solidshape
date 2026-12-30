@@ -240,3 +240,38 @@ test('limits on a drawing go along with the size', async () => {
     assert.deepEqual([now.record.tolerance.upper, now.record.tolerance.lower], [upper, lower]);
   }
 });
+
+test('a feature on a face takes its hidden sketch along', async () => {
+  await s.create('Outline');
+  await plate();
+  const names = (state) => state.timeline.map((t) => (t.auto ? '*' : t.name));
+  const cut = (distance, more) => s.feature('solid.extrude', { faces: [[10, 10, 5]], distance, operation: 'join' }, { name: 'Extrude 2', ...more });
+  const { result, state } = await cut('10 mm');
+  assert.deepEqual(names(state).slice(2), ['*', 'Extrude 2']);
+  const changed = await cut('12 mm', { editing: result.feature });
+  assert.deepEqual(names(changed.state), names(state));
+  near(volume(changed.state), 40 * 20 * 17);
+  assert.deepEqual(names((await s.run('edit.undo')).state), names(state));
+  assert.equal((await s.run('timeline.delete', { features: [result.feature] })).state.timeline.length, 2);
+  // The same where a hidden step is what stands on the face.
+  const joined = (distance, more) =>
+    s.feature('solid.combine', { target: 'Part 1', tools: ['Block'], operation: 'join' }, { name: 'Extrude 3', before: [{ command: 'solid.extrude', params: { faces: [[10, 10, 5]], distance, operation: 'new_body', body_name: 'Block' } }], ...more });
+  const made = await joined('10 mm');
+  assert.deepEqual(names(made.state).slice(2), ['*', '*', 'Extrude 3']);
+  const again = await joined('12 mm', { editing: made.result.feature });
+  assert.deepEqual(names(again.state), names(made.state));
+  assert.equal((await s.run('timeline.delete', { features: [made.result.feature] })).state.timeline.length, 2);
+});
+
+test('what goes wrong in a hidden step shows on its feature', async () => {
+  await s.create('Hidden step');
+  await plate();
+  const { state } = await s.run('solid.box', { length: 10, width: 10, height: 10, corner: [100, 0, 0], operation: 'new' });
+  const before = [
+    { command: 'surface.offset', params: { faces: [[10, 10, 5]], body: 'Part 1', distance: 0, body_name: 'Skin' } },
+    { command: 'surface.thicken', params: { bodies: ['Skin'], thickness: '2 mm', operation: 'join', targets: ['Part 1', state.bodies[1].name] } },
+  ];
+  await s.feature('solid.remove', { bodies: ['Skin'] }, { name: 'Thicken 1', before });
+  const off = await s.run('timeline.suppress', { features: [state.timeline.at(-1).id], suppressed: true });
+  assert.match(off.state.timeline.find((t) => t.name === 'Thicken 1').error, /unknown body/);
+});

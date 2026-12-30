@@ -44,6 +44,7 @@ async function annotateTimeline(timeline) {
   }
   const partOf = new Map([...desk.helpersOf].flatMap(([id, list]) => list.map((h) => [h, id])));
   const autoSketches = new Set(partOf.keys());
+  const errorOf = new Map(timeline.map((t) => [t.id, t.error]));
   return timeline.map((item, i) => {
     const f = defs.get(item.id);
     const d = f?.definition || {};
@@ -54,6 +55,8 @@ async function annotateTimeline(timeline) {
     for (const id of d.features || []) parents.add(id);
     return {
       ...item,
+      // What goes wrong in a hidden step goes wrong in the feature it belongs to.
+      error: item.error ?? (item.suppressed || item.rolled_back ? null : desk.helpersOf.get(item.id)?.map((id) => errorOf.get(id)).find(Boolean) ?? null),
       ms: undefined,
       pos: i + 1,
       auto: autoSketches.has(item.id),

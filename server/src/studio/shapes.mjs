@@ -457,4 +457,4 @@ export async function resolvePlaneFrames(planes) {
 }
 
 /** Features along with their hidden steps, in the order of the timeline. */
-export const withHelpers = (ids) => ids.flatMap((id) => [...(desk.helpersOf.get(Number(id)) || []), id]);
+export const withHelpers = (ids) => ids.flatMap((id) => [...withHelpers(desk.helpersOf.get(Number(id)) || []), id]);

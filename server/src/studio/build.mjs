@@ -4,7 +4,7 @@ import { readWires } from '../images.mjs';
 import { LOOK } from '../twin.mjs';
 import { activeTab, metaState, people, tm } from './base.mjs';
 import { countAndSize, lookAfter, placements } from './shapes.mjs';
-import { fillIn, lightFile } from './state.mjs';
+import { faceSketches, fillIn, lightFile } from './state.mjs';
 import { depthOf } from './steps.mjs';
 
 /** A design knows only the materials that came with the engine; one of the user's own is defined in it before it is used. */
@@ -275,6 +275,22 @@ function withNames(id, value) {
 
 /** Changes a feature made with `runFeature`, keeping its place and its id. */
 export async function changeFeature(id, job) {
+  // The outline of a picked face is a sketch that the engine draws again for each change, and leaves the old one behind.
+  const outlines = async () => {
+    if (job.command === 'joint.create') return [];
+    const all = await desk.bridge.execute('timeline.inspect', { features: [...(tm().parts[id] || []), id] }).catch(() => null);
+    return (all?.features || []).flatMap((f) => faceSketches(f.definition));
+  };
+  const old = await outlines();
+  const made = await remake(id, job);
+  if (!old.length) return made;
+  const now = await outlines();
+  const there = new Set((await desk.bridge.inspect())?.timeline?.map((t) => t.id));
+  const left = old.filter((s) => there.has(s) && !now.includes(s));
+  if (left.length) await desk.bridge.execute('timeline.delete', { features: left }, { also: lookAfter('feature') }).catch(() => {});
+  return made;
+}
+async function remake(id, job) {
   if (job.command === 'joint.create') {
     await desk.bridge.execute(job.again.command, job.again.params);
     // Limits have a command of their own.

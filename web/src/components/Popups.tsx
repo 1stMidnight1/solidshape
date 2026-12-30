@@ -67,7 +67,7 @@ export const TabList: React.FC<{ tabs: TabItem[]; activeId: string; onOpen: (id:
   const [at, setAt] = useState(Math.max(0, tabs.findIndex((t) => t.id === activeId)));
   const box = useRef<HTMLDivElement>(null);
   useOnTop(box, onClose);
-  useEffect(() => box.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest' }), [at]);
+  useEffect(() => void box.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest' }), [at]);
   const go = (id: string) => {
     onClose();
     if (id !== activeId) onOpen(id);

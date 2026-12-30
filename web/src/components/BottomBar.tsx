@@ -44,7 +44,7 @@ const BottomBarView: React.FC<BottomBarProps> = ({
   /** Escape takes the box away, and the blur that comes with it must keep nothing. */
   const dropped = useRef(false);
   const bar = useRef<HTMLElement>(null);
-  useEffect(() => bar.current?.querySelector('.ss-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), [activeTabId]);
+  useEffect(() => void bar.current?.querySelector('.ss-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), [activeTabId]);
 
   const openPlus = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();

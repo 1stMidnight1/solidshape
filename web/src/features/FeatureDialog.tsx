@@ -470,7 +470,7 @@ export const Dropdown: React.FC<{ value: string; options: Array<{ id: string; la
         <i />
       </button>
       {open ? (
-        <div className="list" role="listbox" style={open} ref={(el) => el?.querySelector('.on')?.scrollIntoView({ block: 'nearest' })}>
+        <div className="list" role="listbox" style={open} ref={(el) => void el?.querySelector('.on')?.scrollIntoView({ block: 'nearest' })}>
           {options.map((o) => (
             <button
               key={o.id}

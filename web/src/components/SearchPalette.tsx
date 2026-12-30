@@ -18,7 +18,7 @@ export const SearchPalette: React.FC<SearchPaletteProps> = ({ place, onClose, on
   const [at, setAt] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   useOnTop(box, onClose);
-  useEffect(() => box.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest' }), [at]);
+  useEffect(() => void box.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest' }), [at]);
   const q = query.trim().toLowerCase();
   // What fits the moment comes first, then what starts with the words typed.
   const order: Array<Shortcut['section']> = place === 'Sketch' ? ['Sketch', 'Part Studio', 'General', '3D view'] : [place, 'General', '3D view'];

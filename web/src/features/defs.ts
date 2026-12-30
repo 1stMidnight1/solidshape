@@ -1391,7 +1391,8 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     title: 'Plane',
     icon: 'plane',
     defaults: { type: 'offset', dist: '25 mm', angle: '30 deg', flip: false, flipNormal: false, other: false, at: '0' },
-    adapt: (v, s, _c, touched) => (touched.has('type') ? {} : { type: planeType(s.base || []) ?? v.type }),
+    // Planes from before `upright` keep facing the way they do, with the sketches on them.
+    adapt: (v, s, _c, touched) => ({ upright: true, ...(touched.has('type') ? {} : { type: planeType(s.base || []) ?? v.type }) }),
     fields: (v) => [
       { t: 'box', key: 'base', label: 'Entities', accept: { kinds: ['plane', 'face', 'edge', 'sketchCurve', 'vertex', 'sketchPoint', 'origin'] } },
       {
@@ -1420,7 +1421,9 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const points = list.filter((x) => ['vertex', 'sketchPoint', 'origin'].includes(x.kind));
       const round = list.filter((x) => x.kind === 'face' && x.surfaceType !== 'plane');
       const ref = (x: SelectionItem) => (x.kind === 'face' ? { face: x.point, body: x.body, index: x.index } : planeRef(c, x));
-      const make = (command: string, params: Record<string, any>, more: Partial<Build> = {}): Build => ({ command: `construct.plane.${command}`, params: { ...params, ...(v.flipNormal ? { reverse: true } : {}) }, op: 'modify', consumes: [], ...more });
+      // The engine's own Front plane faces the other way from Onshape's, and so does what is made from it.
+      const turned = Boolean(v.upright) && planes[0]?.id === 'Front' && ['offset', 'pp', 'la', 'mid'].includes(v.type);
+      const make = (command: string, params: Record<string, any>, more: Partial<Build> = {}): Build => ({ command: `construct.plane.${command}`, params: { ...params, ...(Boolean(v.flipNormal) !== turned ? { reverse: true } : {}) }, op: 'modify', consumes: [], ...more });
       if (!list.length) return null;
       switch (v.type) {
         case 'offset': {
@@ -1431,7 +1434,6 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
           const o = b.kind === 'face' ? centroidOf(b, c) ?? b.point : frame?.origin;
           if (!n || !o) return null;
           const k = v.flip ? -1 : 1;
-          // The engine's own Front plane faces the other way from Onshape's.
           const against = b.id === 'Front' ? !v.flip : v.flip;
           return make('offset', { base: ref(b), offset: signed(v.dist, against) }, { arrow: { origin: along(o, n, approx(v.dist, c, 25) * k), dir: along([0, 0, 0], n, k) }, drag: 'dist', flip: 'flip' });
         }

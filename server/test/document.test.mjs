@@ -21,22 +21,6 @@ async function plate(width = 40) {
   return s.feature('solid.extrude', { distance: '5 mm', operation: 'new' }, { name: 'Extrude 1' });
 }
 
-test('a sketch opened and cancelled as it was leaves nothing to undo', async () => {
-  await s.create('Untouched');
-  const { state } = await plate();
-  const { id: sketch } = state.timeline.find((t) => /sketch/i.test(t.type));
-  await s.run('sketch.edit', { sketch });
-  const left = await s.run('sketch.cancel');
-  assert.equal(left.result.unchanged, true);
-  assert.equal(left.state.activeSketch, null);
-  assert.equal(left.state.doc.undo, state.doc.undo);
-  await s.run('sketch.edit', { sketch });
-  await s.run('sketch.circle.center', { center: [10, 10], radius: 3 });
-  const undone = await s.run('sketch.cancel');
-  assert.equal(undone.result.unchanged, undefined);
-  near(volume(undone.state), 4000);
-});
-
 test('models, edits and undoes', async () => {
   await s.create('Bracket');
   const made = await plate();
@@ -188,4 +172,20 @@ test('a document that SolidCraft saved keeps its tabs and dialogs', async () => 
   const first = (await s.post('/api/tabs/switch', { id: state.tabs[0].id })).state;
   near(volume(first), 1000);
   assert.equal(first.timeline.find((t) => t.name === 'Base').ui?.values?.note, 1);
+});
+
+test('a sketch opened and cancelled as it was leaves nothing to undo', async () => {
+  await s.create('Untouched');
+  const { state } = await plate();
+  const { id: sketch } = state.timeline.find((t) => /sketch/i.test(t.type));
+  await s.run('sketch.edit', { sketch });
+  const left = await s.run('sketch.cancel');
+  assert.equal(left.result.unchanged, true);
+  assert.equal(left.state.activeSketch, null);
+  assert.equal(left.state.doc.undo, state.doc.undo);
+  await s.run('sketch.edit', { sketch });
+  await s.run('sketch.circle.center', { center: [10, 10], radius: 3 });
+  const undone = await s.run('sketch.cancel');
+  assert.equal(undone.result.unchanged, undefined);
+  near(volume(undone.state), 4000);
 });

@@ -142,7 +142,7 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
       case 'undo':
       case 'redo':
         // While a dialog is open there is nothing of its own to take back yet.
-        if (!session) run(`edit.${id}`).catch(fail);
+        if (!session) run(`edit.${id}`).catch((e) => /^Nothing to (un|re)do/.test(e?.message) || fail(e));
         return true;
       case 'search':
         setSearching((v) => !v);

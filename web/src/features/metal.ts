@@ -407,7 +407,14 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     title: 'Sheet metal model',
     icon: 'sheetMetal',
     defaults: { type: 'convert', thick: '1.5 mm', radius: '2.75 mm', k: '0.44', gap: '1 mm', flip: false, keep: false, end: 'blind', depth: '25 mm', symmetric: false, side: 'side1', corner: 'round', cornerSize: '5 mm', bend: 'rectangular' },
-    adapt: (v, _s, c) => (v.rule ? {} : { rule: `Sheet metal ${c.state.timeline.filter((t) => t.ui?.kind === 'sheetMetal').length + 1}` }),
+    adapt: (v, _s, c) => {
+      if (v.rule) return {};
+      // One of its own: under a name that is in use the sizes of that other model would change.
+      const taken = c.state.timeline.map((t) => t.ui?.kind === 'sheetMetal' && t.ui.values.rule);
+      let n = 1;
+      while (taken.includes(`Sheet metal ${n}`)) n++;
+      return { rule: `Sheet metal ${n}` };
+    },
     fields: (v) => [
       { t: 'tabs', key: 'type', options: [{ id: 'convert', label: 'Convert' }, { id: 'extrude', label: 'Extrude' }, { id: 'thicken', label: 'Thicken' }] },
       ...((v.type === 'convert'

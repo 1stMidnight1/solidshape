@@ -33,11 +33,11 @@ export class Trail {
     if (this.steps.size > most) this.steps.delete([...this.steps.keys()].reduce((a, b) => (Math.abs(b - this.at) > Math.abs(a - this.at) ? b : a)));
   }
 
-  /** Called after it, with the design `before` and now. `travels`: it was undo or redo. */
-  move(before, whole, travels) {
+  /** Called after it, with the design `before` and now, and how many steps it was. `travels`: it was undo or redo. */
+  move(before, whole, travels, taken = 0) {
     let by = whole ? whole.undo - (this.depth ?? NaN) : NaN;
-    // The engine keeps 200 steps and drops the first for each new one. That there was one shows in the design.
-    if (!travels && by === 0 && whole.undo >= 200) by = before && print(before) !== print(whole) ? 1 : 0;
+    // The engine keeps 200 steps and drops the first for each new one.
+    if (!travels && taken > by && whole.undo >= 200) by = taken;
     // A change that is no undo step leaves the others as they are.
     else if (!travels && by === 0 && before && before.undo === whole.undo && before.redo === whole.redo) return void this.steps.delete(this.at);
     if (!(travels ? by : by > 0)) this.forget();

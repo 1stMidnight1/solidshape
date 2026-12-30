@@ -152,6 +152,10 @@ export const WHOLE = ['document.inspect', { measure: false }];
 export const GONE = Object.assign(new Error('This tab was changed in the meantime. Try again.'), { status: 409 });
 
 /** Commands that change nothing. Their answers hold until the next one that does. */
+/** The engine takes back no more steps than this, and its own count stops there. */
+export const UNDO_CAP = 200;
+/** Changes that are no step to undo. */
+const NO_STEP = /^(sketch\.(edit|open|finish|cancel)|doc\.open|file\.)/;
 const READ = /^(document\.(inspect|revision)|parameters\.list|appearance\.(list|library)|timeline\.(inspect|dependents)|model\.(mesh|edges|faces|threads|body_features)|sketch\.inspect|material\.list|assembly\.mass_properties|inspect\.(measure|isocurve)|engine\.\w+|(sketch|sheet)\.export_dxf|file\.(export|export_face_dxf|save_mesh|save_as)|canvas\.list|config\.table|component\.(list|links)|joint\.list|assembly\.bom|inspect\.interference|drawing\.(inspect|list|check|template\.list|view\.inspect|dimension\.inspect|note\.inspect|view\.projection_for|export))$/;
 /** Of those, the ones that are not worth remembering or write a file. */
 const ONCE = /^(file|sketch\.export|sheet|drawing\.(export|view\.projection_for))|isocurve/;
@@ -187,6 +191,8 @@ export class SolidCraftBridge {
     this.memo = new Map();
     this.writing = 0;
     this.trail = new Trail();
+    /** Undo steps taken. The engine's own count stays at 200, so from there on they are counted here. */
+    this.taken = 0;
     /** Features in the design, as of the last look at it. */
     this.size = 0;
     /** Which design is in the engine, see `marksOf`. */
@@ -436,6 +442,8 @@ export class SolidCraftBridge {
       let result;
       const travels = steps.every(([id]) => /^edit\.(undo|redo)$/.test(id));
       const answers = new Map();
+      const full = !before || before.undo + steps.length >= UNDO_CAP;
+      let taken = steps.length > 1 || travels || NO_STEP.test(steps[0][0]) ? 0 : 1;
       if (steps.length + also.length > 1) {
         // What may be known already, or for the most part, is not asked before the design tells.
         const whole = also[0] === WHOLE;
@@ -448,15 +456,21 @@ export class SolidCraftBridge {
           looks = first.map(([c, p]) => this.call(c, p, timeout).catch(() => null));
           result = await made;
         } else {
-          const r = await this.batch([...steps, ...first], timeout);
+          // With `delta` the engine marks what is an undo step, which takes it a little longer.
+          const r = await this.batch([...steps, ...first], timeout, { rollback: false, ...(full && steps.length > 1 && !travels ? { delta: true } : {}) });
           if (!r.results.length) throw new Error(r.failed?.error || 'The CAD engine refused this.');
           done = Math.min(steps.length, r.results.length);
           result = r.results[done - 1];
           if (done < steps.length) failed = r.failed;
+          if (steps.length > 1 && !travels) taken = full ? r.results.slice(0, done).filter((x) => x?.delta).length : done;
           looks = r.results.slice(steps.length);
         }
         const now = whole ? await looks[0] : null;
-        this.trail.move(before, now, travels);
+        if (now && !travels) {
+          if (now.undo < UNDO_CAP && before) taken = now.undo - before.undo;
+          else if (now.revision === before?.revision) taken = 0;
+        }
+        this.trail.move(before, now, travels, taken);
         const more = later.length && now && !failed ? this.rest(later, { known, before, now, travels, step: steps[0], result }) : [];
         const [firstly, lastly] = await Promise.all([Promise.all(looks), more]);
         for (const [i, a] of firstly.entries()) answers.set(first[i], a);
@@ -467,6 +481,7 @@ export class SolidCraftBridge {
         result = await this.call(...steps[0], timeout);
         this.trail.forget();
       }
+      this.taken += taken;
       this.memo = new Map();
       if (this.writing === 1) for (const [q, a] of answers) this.keep(q, a);
       else this.trail.forget();

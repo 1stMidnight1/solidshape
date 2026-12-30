@@ -151,6 +151,22 @@ test('patterns of faces leave copies out', async () => {
   }
 });
 
+test('undo takes back whole clicks after more steps than the engine remembers', async () => {
+  await use('create_document', { name: 'Long' });
+  await use('create_sketch', { on: 'Top', name: 'Two', steps: [0, 20].map((x) => ({ op: 'rectangle', corner: [x, 0], width: 10, height: 10 })) });
+  for (let i = 1; i <= 200; i++) await use('variables', { set: [{ name: 'v', value: i }] });
+  await use('add_feature', { type: 'extrude', name: 'Blocks', options: { depth: 5 }, selections: { profiles: 'region:Two' } });
+  await use('add_feature', { type: 'autoLayout', name: 'Sheets', options: { quantity: 3 } });
+  const features = async () => /in order:\n([^]*?)\n\n/.exec(await use('get_overview'))[1].split('\n').map((l) => l.trim().split(' ')[0]);
+  assert.deepEqual(await features(), ['Two', 'Blocks', 'Sheets']);
+  await use('undo');
+  assert.deepEqual(await features(), ['Two', 'Blocks']);
+  await use('undo');
+  assert.deepEqual(await features(), ['Two']);
+  await use('undo', { redo: true, steps: 2 });
+  assert.deepEqual(await features(), ['Two', 'Blocks', 'Sheets']);
+});
+
 test('what was measured follows variables, configurations and sketches, and is undone with them', async () => {
   await use('create_document', { name: 'Follows' });
   await use('variables', { set: [{ name: 'width', value: 60 }, { name: 'off', value: 5 }] });

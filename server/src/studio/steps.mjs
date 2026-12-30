@@ -6,7 +6,8 @@ import { apart, at, desk, desks, later, thisDesk, withDocument } from '../desks.
 import { nameOf, stampOf } from '../files.mjs';
 import { Links } from '../links.mjs';
 import { gist, readOwn, readZip } from '../scfile.mjs';
-import { TAB_CACHE_DIR, WARM_DIR, activeTab, history, isDrawing, makeTab, metaState, packTabMeta, unpackTabMeta, useLinks } from './base.mjs';
+import { UNDO_CAP } from '../solidcraft-bridge.mjs';
+import { TAB_CACHE_DIR, WARM_DIR, activeTab, history, isDrawing, makeTab, metaState, packTabMeta, tm, unpackTabMeta, useLinks } from './base.mjs';
 import { ask, report } from './front.mjs';
 import { writeAhead } from './previews.mjs';
 import { factsOf, isDirty, isSlow, isTab, listOfTabs, loadTab, noteRev, openDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, tabsFor, working } from './saving.mjs';
@@ -396,25 +397,25 @@ export async function follow(main) {
   tellPeople();
 }
 
-/** The engine takes back no more steps than this, and its own count stops there. */
-const UNDO_CAP = 200;
 /** How many steps lead to the present state since the studio was loaded, those the engine has forgotten included. */
 export function depthOf(design) {
   const tab = activeTab();
   const undo = design?.undo ?? 0;
   const revision = design?.revision ?? 0;
-  if (tab.steps?.load !== tab.load || revision < tab.steps.revision) tab.steps = { load: tab.load, undo, revision, lost: 0 };
+  const { taken } = desk.bridge;
+  if (tab.steps?.load !== tab.load || revision < tab.steps.revision) tab.steps = { load: tab.load, undo, revision, taken, lost: 0 };
   const was = tab.steps;
-  // Every step moves the revision on by one, also when the count stays where it is.
-  if (undo === UNDO_CAP) was.lost += Math.max(0, revision - was.revision - (undo - was.undo));
-  Object.assign(was, { undo, revision });
+  if (undo === UNDO_CAP) was.lost += Math.max(0, taken - was.taken - (undo - was.undo));
+  Object.assign(was, { undo, revision, taken });
   return undo + was.lost;
 }
 
 /** Whether there are states before the present one. Right after an undo the history does not have the present one yet. */
 const hasPast = (tab) => (tab.past?.load === tab.load ? tab.past.more : history.trail(tab).length > 1);
+/** One click can take more steps than the engine keeps, like a layout of many parts. */
+export const tooLong = (design) => tm().gestures.some(([from, to]) => to === tm().undoDepth && to - from > design?.undo);
 /** Whether undo or redo can go on through the history where the engine knows no further. */
-export const canTravel = (way, design) => !desk.old && desk.sketch == null && !(way < 0 ? design?.undo : design?.undo || design?.redo) && (way < 0 ? hasPast(activeTab()) : Boolean(activeTab().ahead?.length));
+export const canTravel = (way, design) => !desk.old && desk.sketch == null && !(way < 0 ? design?.undo && !tooLong(design) : design?.undo || design?.redo) && (way < 0 ? hasPast(activeTab()) : Boolean(activeTab().ahead?.length));
 /** What of the studio's own data belongs to the model rather than to how it is looked at. */
 const looksOf = ({ props, composites, bodyColors, bodyOpacity }) => JSON.stringify([props, composites, bodyColors, bodyOpacity]);
 /** Undo and redo by means of the history: the open studio goes to the state before or after, with the others as they are. */

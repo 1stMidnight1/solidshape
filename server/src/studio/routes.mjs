@@ -20,7 +20,7 @@ import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan }
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
 import { appearancesIn, countAndSize, lookAfter, placements, withHelpers } from './shapes.mjs';
 import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, matchConfig, noteGesture, notePattern, setAside } from './state.mjs';
-import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, saveFileNow, settle, tabsOf, tellOf, travel } from './steps.mjs';
+import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, noteState, saveFileNow, settle, tabsOf, tellOf, tooLong, travel } from './steps.mjs';
 import { addTab, bringFor, callOf, change, deskWith, dropVariables, freshen, goTo, insertShape, moving, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
 import { broadcast, deskOf, lead, present, refreshAll, seats, tell, tellCommon } from './windows.mjs';
 
@@ -160,6 +160,11 @@ export async function answer(req, res, url, pathname, person) {
         if (d?.active_sketch != null) await desk.bridge.execute('sketch.finish', {});
         let result;
         let id;
+        // That may be more steps than the engine takes back; the history can then.
+        if (body.before?.length > 50) {
+          const write = await noteState();
+          if (write) void history.then(write).catch(() => {});
+        }
         if (body.editing != null) edited(body.editing);
         const before = await desk.bridge.inspect();
         const depth = depthOf(before);
@@ -317,7 +322,7 @@ export async function answer(req, res, url, pathname, person) {
         const depth = tm().undoDepth;
         if (way && tm().adopted.at(-1)?.[0] !== depth) {
           const design = await desk.bridge.inspect();
-          if (!design?.[way < 0 ? 'undo' : 'redo']) {
+          if (!design?.[way < 0 ? 'undo' : 'redo'] || (way < 0 && tooLong(design))) {
             if (!canTravel(way, design) || !hasDocument() || !(await travel(way))) throw new Error(`Nothing to ${way < 0 ? 'undo' : 'redo'}.`);
             tellOf(command, params);
             return { result: {}, state: await collectFullState() };

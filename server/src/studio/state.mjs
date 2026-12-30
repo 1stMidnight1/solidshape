@@ -398,6 +398,7 @@ export async function collectFullState(exact = false) {
     },
     tabs: listTabs(tabsHere()),
     activeTabId: activeTab().id,
+    late: Boolean(tm().late) && !desk.old,
     activeSketch: design?.active_sketch ?? null,
     /** The windows that draw in it. */
     drawers: [...desk.drawers],

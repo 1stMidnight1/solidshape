@@ -197,6 +197,23 @@ test('what was measured follows variables, configurations and sketches, and is u
   assert.ok(Math.abs((await hoop()) - 127.5) < 0.01);
 });
 
+test('what is worked out from other features also follows changes in other tabs', async () => {
+  await use('create_document', { name: 'Shares' });
+  await use('tabs', { action: 'create', type: 'variable-studio', name: 'Sizes' });
+  await use('variables', { set: [{ name: 'width', value: 60 }] });
+  await use('tabs', { action: 'open', tab: 'Part Studio 1' });
+  await use('variables', { insert: 'Sizes' });
+  await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', center: 'origin', width: '#width', height: 40 }] });
+  await use('add_feature', { type: 'extrude', name: 'Plate', options: { depth: 10 }, selections: { profiles: 'region:Base@0,0' } });
+  await use('add_feature', { type: 'transform', name: 'Move', options: { type: 'line' }, selections: { seeds: 'Part 1', line: { kind: 'edge', part: 'Part 1', near: [0, 20, 10] } } });
+  const at = async () => Math.abs(Math.round(Number(/center of mass[^\d-]*(-?[\d.]+)/i.exec(await use('mass_properties', { parts: ['Part 1'] }))[1])));
+  assert.equal(await at(), 60);
+  await use('tabs', { action: 'open', tab: 'Sizes' });
+  await use('variables', { set: [{ name: 'width', value: 80 }] });
+  await use('tabs', { action: 'open', tab: 'Part Studio 1' });
+  assert.equal(await at(), 80);
+});
+
 test('takes in files and gives them out', async () => {
   const link = String(await use('export', { format: 'step', name: 'Plate' })).match(/http\S+/)[0];
   const step = Buffer.from(await (await fetch(link)).arrayBuffer());

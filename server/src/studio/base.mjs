@@ -83,6 +83,10 @@ function freshTabMeta() {
     refused: null,
     /** Something changed while features were rolled back: they have yet to follow it. */
     behind: false,
+    /** What this tab takes from others changed: what windows work out from it has yet to follow. */
+    late: false,
+    /** Feature id -> true where windows work it out from what was picked. */
+    follows: {},
     /** Whether a picture was ever put into this design; only then is it worth looking for them. */
     pictures: false,
   };
@@ -196,7 +200,7 @@ export function recalled(id, file, key) {
     const { ui } = readOwn(kept);
     const featuresOf = (f) => new Map(JSON.parse(readZip(f).get('document.json')().toString()).features.map((x) => [String(x.id), JSON.stringify(x)]));
     const [was, now] = [featuresOf(kept), featuresOf(file)];
-    for (const map of ['featureUi', 'built', 'sig', 'renamed', 'hid', 'dimText', 'helpers', 'dropped', 'patterns', 'used'])
+    for (const map of ['featureUi', 'built', 'sig', 'follows', 'renamed', 'hid', 'dimText', 'helpers', 'dropped', 'patterns', 'used'])
       for (const f of Object.keys(ui[map] || {})) if (was.get(f) !== now.get(f)) delete ui[map][f];
     return ui;
   } catch {

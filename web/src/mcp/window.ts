@@ -1,6 +1,7 @@
 /** The document as a window has it, without a screen: the same connection, the same requests. */
 import { api, connectWebSocket, onServer } from '../api';
 import { mergeState } from '../app/state';
+import { catchUp } from '../features/follow';
 import type { AppState } from '../types';
 import { noteSteps } from '../viewer/bodyModel';
 import { setLength } from '../viewer/sketchGeom';
@@ -49,9 +50,21 @@ export function start() {
   connectWebSocket(take, (on) => (online = on));
 }
 /** The document as it is now, opened if it is not yet. */
-export const state = () => until(() => online && now, 120e3, 'The document is taking too long to open. Try again in a moment.');
+export async function state() {
+  const s = await until(() => online && now, 120e3, 'The document is taking too long to open. Try again in a moment.');
+  if (!s.late || s.activeSketch != null || following) return s;
+  following = true;
+  try {
+    await catchUp(await worked(), take, say);
+  } finally {
+    following = false;
+  }
+  return now!;
+}
+let following = false;
+const worked = () => until(() => !now!.bodies.some((b) => b.rough) && now, 120e3, 'The parts are still being worked out. Try again in a moment.');
 /** The same once the exact faces and edges of every part are there. */
-export const exact = async () => (await state(), until(() => !now!.bodies.some((b) => b.rough) && now, 120e3, 'The parts are still being worked out. Try again in a moment.'));
+export const exact = async () => (await state(), worked());
 
 /** Every step of one call is undone together. */
 let gesture = '';

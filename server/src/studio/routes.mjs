@@ -21,11 +21,11 @@ import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocum
 import { appearancesIn, countAndSize, lookAfter, placements, withHelpers } from './shapes.mjs';
 import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, matchConfig, noteBar, noteGesture, notePattern, setAside, sketchesIn } from './state.mjs';
 import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, noteState, saveNow, settle, tabsOf, tellOf, tooLong, travel } from './steps.mjs';
-import { addTab, bringFor, callOf, change, deskWith, dropVariables, freshen, goTo, insertShape, moving, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
+import { addTab, bringFor, callOf, change, checkTab, deskWith, dropVariables, freshen, goTo, insertShape, moving, readPendingMeta, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
 import { broadcast, deskOf, lead, present, refreshAll, seats, tell, tellCommon } from './windows.mjs';
 
 /** What cannot be done to an older state. */
-const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|appearance|parameters|tabs\/(create|import|duplicate|rename|close)|drawing\/(create|model))$/;
+const CHANGING = /^\/api\/(feature\/(commit|edit)|execute|appearance|parameters|follow|tabs\/(create|import|duplicate|rename|close)|drawing\/(create|model))$/;
 
 const PICTURES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
@@ -132,6 +132,7 @@ export async function answer(req, res, url, pathname, person) {
 
     if (pathname === '/api/feature/inspect' && req.method === 'POST') {
       const body = await readJsonBody(req);
+      checkTab(req);
       const data = await desk.bridge.runSerial(async () => {
         const info = await desk.bridge.execute('timeline.inspect', { feature: body.feature });
         const d = await desk.bridge.inspect();
@@ -202,6 +203,10 @@ export async function answer(req, res, url, pathname, person) {
         }
         if (id != null && body.ui) tm().featureUi[id] = body.ui;
         if (id != null && body.sig) tm().sig[id] = body.sig;
+        if (id != null) {
+          if (body.follows) tm().follows[id] = true;
+          else delete tm().follows[id];
+        }
         for (const sid of (body.consumes || []).map(Number)) {
           if (tm().hiddenSketches.has(sid) || used.includes(sid)) continue;
           tm().hiddenSketches.add(sid);
@@ -216,6 +221,37 @@ export async function answer(req, res, url, pathname, person) {
         await noteBar('feature');
         return { result: { ...result, feature: id }, state };
       }, { whole: takesFrom(asked) });
+    }
+
+    /** One window lets the features it works out follow what other tabs changed. */
+    if (pathname === '/api/follow' && req.method === 'POST') {
+      const { done, again } = await readJsonBody(req);
+      if (again) {
+        // It went to another tab before it was through.
+        const tab = metaState.tabs.find((t) => t.id === again);
+        if (!tab) return sendJson(res, 200, { due: false });
+        await readPendingMeta(tab);
+        tab.meta.late = true;
+        const d = deskWith(tab);
+        if (d) d.following = null;
+        if (d && present(d).length) await at(d, async () => broadcast({ type: 'state', state: await collectFullState() }));
+        return sendJson(res, 200, { due: false });
+      }
+      if (!done) {
+        const due = Boolean(tm().late) && !desk.old && !present(thisDesk()).includes(desk.following);
+        if (due) desk.following = seat;
+        return sendJson(res, 200, { due });
+      }
+      return change(req, res, async () => {
+        tm().late = false;
+        desk.following = null;
+        // It is no step of the user's that could be undone.
+        if (tm().gestures.length && tm().gestures.every(([, , id]) => id === done) && depthOf(await desk.bridge.inspect()) === tm().gestures.at(-1)[1]) {
+          await saveActiveTabSnapshot();
+          await loadTab(activeTab());
+        }
+        return { state: await collectFullState() };
+      }, { whole: true });
     }
 
     if (pathname === '/api/feature/edit' && req.method === 'POST') {

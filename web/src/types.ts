@@ -293,6 +293,8 @@ export interface AppState {
   /** The sketch somebody else draws in at this tab. */
   watched?: number;
   activeSketchDetail: SketchDetail | null;
+  /** Other tabs changed what this one takes from them, and features have yet to follow. */
+  late?: boolean;
   timeline: TimelineItem[];
   sketches: SketchSummary[];
   bodies: BodySnapshot[];

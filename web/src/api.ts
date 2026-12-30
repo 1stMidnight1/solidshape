@@ -73,6 +73,7 @@ let deliver: ((state: AppState) => void) | null = null;
 /** The tab this window is at: a change meant for it must not land in another one. After a reload the window goes back there. */
 let tabId = '';
 const PLACE = () => `solidshape.tab.${docId()}`;
+export const tabHere = () => tabId;
 function noteTab({ activeTabId, tabs }: AppState) {
   tabId = activeTabId;
   try {
@@ -177,6 +178,8 @@ export const api = {
     setup?: PreviewRequest['setup'];
     editing: number | null;
     sig?: string;
+    /** It is worked out here, so it has to follow what comes before it. */
+    follows?: boolean;
     /** Changes with the same mark are undone together. */
     gesture?: string;
   }) =>
@@ -190,6 +193,8 @@ export const api = {
       body: JSON.stringify(payload),
       signal,
     }),
+  /** Asks whether this window should let features follow what other tabs changed, or tells that it did, or that it had to leave the tab. */
+  follow: (how: { done?: string; again?: string } = {}) => requestJson<{ due?: boolean; state?: AppState }>('/api/follow', { method: 'POST', keepalive: true, body: JSON.stringify(how) }),
   /** The parts of the last preview with their exact faces and edges. Accepting it is quick after this. */
   finePreview: () => requestJson<{ bodies?: BodySnapshot[]; stale?: boolean }>('/api/preview/fine', { method: 'POST', body: '{}' }),
   /** The part with the sketch that is open finished and every later feature applied. */

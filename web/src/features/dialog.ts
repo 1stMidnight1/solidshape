@@ -5,7 +5,7 @@ import { bodyItem, bodyModel } from '../viewer/bodyModel';
 import { turned } from '../viewer/pick';
 import { startIn } from './common';
 import { FEATURES, allFields, holeSize, hostBody, requiredBoxes, type Build, type Ctx, type Field, type Sels, type Values } from './defs';
-import { asNow, followAll, signature } from './follow';
+import { asNow, changing, followAll, isWorkedOut, signature } from './follow';
 import { jointValues } from './joints';
 
 export interface Session {
@@ -185,6 +185,9 @@ export async function commit(s: Session, build: Build, onState: (s: AppState) =>
     onMade();
     return { state, result: {} };
   }
+  return s.editing ? changing(() => make(s, build, onState, onError, onMade)) : make(s, build, onState, onError, onMade);
+}
+async function make(s: Session, build: Build, onState: (s: AppState) => void, onError: (m: string) => void, onMade: () => void) {
   const gesture = `feature-${Date.now()}`;
   const r = await api.commitFeature({
     command: build.command,
@@ -198,6 +201,7 @@ export async function commit(s: Session, build: Build, onState: (s: AppState) =>
     setup: build.setup,
     editing: s.editing?.id ?? null,
     sig: signature(build),
+    follows: isWorkedOut(s.kind, s.values, s.sels),
     gesture,
   });
   onState(r.state);

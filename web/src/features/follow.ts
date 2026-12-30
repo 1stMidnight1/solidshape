@@ -1,6 +1,6 @@
 import { readable } from '../wording';
 import * as THREE from 'three';
-import { api } from '../api';
+import { api, tabHere } from '../api';
 import type { AppState, DialogKind, FeatureUi, SelectionItem, TimelineItem, Vec3 } from '../types';
 import { bodyModel, edgeItem, faceItem, findEdge, findFace, vertexItem, type BodyModel } from '../viewer/bodyModel';
 import { sketchCurveItem } from '../viewer/pick';
@@ -19,7 +19,7 @@ const WORKED_OUT = new Set<DialogKind>([
   ...(Object.keys(CURVE_FEATURES) as DialogKind[]),
   'transform', 'moveFace', 'enclose', 'plane', 'mutualTrim', 'thread', 'bodyDraft', 'deleteFace', 'linearPattern', 'circularPattern', 'curvePattern', 'draft', 'jog', 'faceBlend', 'replaceFace', 'fillPattern', 'advancedThread', 'belt', 'autoLayout', 'spurGear',
 ]);
-const isWorkedOut = (kind: DialogKind, v: Values, s: Sels = {}) =>
+export const isWorkedOut = (kind: DialogKind, v: Values, s: Sels = {}) =>
   WORKED_OUT.has(kind) ||
   ((kind === 'flange' || kind === 'bend') && ((v.end && v.end !== 'blind') || (v.angleType && v.angleType !== 'angle') || ['centre', 'inner', 'middle'].includes(v.align))) ||
   (kind === 'sheetMetal' && v.type === 'extrude' && v.end !== 'blind') ||
@@ -116,14 +116,35 @@ const lookedAt = ({ kind, sels }: FeatureUi) =>
 /** The place of the last feature that is not rolled back. */
 export const barAt = (timeline: TimelineItem[]) => Math.max(0, ...timeline.filter((t) => !t.rolled_back).map((t) => t.pos));
 
+/** The server was at another tab already. */
+const elsewhere = (e: unknown) => (e as { status?: number }).status === 409;
+
+/** Does a change that features have to follow. Where the window is closed before they did, the next one at this tab sees to it. */
+export async function changing<T>(work: () => Promise<T>): Promise<T> {
+  const tab = tabHere();
+  const closed = () => void api.follow({ again: tab });
+  window.addEventListener('pagehide', closed);
+  try {
+    return await work();
+  } finally {
+    window.removeEventListener('pagehide', closed);
+  }
+}
 /** Works out again what comes after a change. `from` is the place in the timeline of what changed. */
 export async function followAll(start: AppState, from: number, gesture: string, onState: (s: AppState) => void, onError: (m: string) => void) {
   let state = start;
+  // Ids mean other features in another tab. The rest is done when a window is back here.
+  const left = () => tabHere() !== start.activeTabId;
+  const leave = () => api.follow({ again: start.activeTabId }).then(() => state, () => state);
   const due = (t: TimelineItem) => Boolean(t.pos > from && t.ui && t.ui.values && !t.suppressed && !t.rolled_back && FEATURES[t.ui.kind] && isWorkedOut(t.ui.kind, t.ui.values as Values, t.ui.sels));
   for (const { id } of start.timeline.filter(due)) {
+    if (left()) return leave();
     const t = state.timeline.find((x) => x.id === id);
     if (!t || !due(t)) continue;
-    const r = await api.inspectFeature(id, lookedAt(t.ui!));
+    const r = await api.inspectFeature(id, lookedAt(t.ui!)).catch((e) => {
+      if (!left() && !elsewhere(e)) throw e;
+    });
+    if (!r || left()) return leave();
     if (!r.ui || !r.sig) continue;
     const d = FEATURES[r.ui.kind]!;
     let values = { ...d.defaults, ...r.ui.values } as Values;
@@ -140,13 +161,24 @@ export async function followAll(start: AppState, from: number, gesture: string, 
       state = (
         await api.commitFeature({
           command: built.command, params: built.params, name: t.name, ui: { kind: r.ui.kind, values, sels }, consumes: [],
-          before: built.before, or: built.or, steps: built.steps, setup: built.setup, editing: id, gesture, sig,
+          before: built.before, or: built.or, steps: built.steps, setup: built.setup, editing: id, gesture, sig, follows: true,
         })
       ).state;
       onState(state);
     } catch (e) {
+      if (left() || elsewhere(e)) return leave();
       onError(`${t.name} could not follow the change: ${readable(e)}`);
     }
   }
   return state;
+}
+
+/** Lets the features of this tab follow what other tabs changed, unless another window does. */
+export async function catchUp(state: AppState, onState: (s: AppState) => void, onError: (m: string) => void) {
+  if (!(await api.follow()).due) return;
+  const gesture = `follow-${Date.now()}`;
+  await changing(() => followAll(state, 0, gesture, onState, onError));
+  if (tabHere() !== state.activeTabId) return;
+  const r = await api.follow({ done: gesture });
+  if (r.state) onState(r.state);
 }

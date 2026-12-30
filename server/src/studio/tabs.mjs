@@ -237,13 +237,17 @@ export async function removeTab(seat, id) {
   return now;
 }
 
+/** What was meant for the tab a window showed must not land in another one. */
+export function checkTab(req) {
+  const seen = req.headers['x-tab'];
+  if (seen && seen !== activeTab().id) throw refuse('This tab was changed in the meantime. Try again.');
+}
 /** Answers a request that changes the open tab: does it, shows it to everyone at the desk and gives the one who asked the new state. `whole`: it concerns other tabs too. */
 export async function change(req, res, work, { whole = false, command = '' } = {}) {
   const { seat } = req;
   const job = () =>
     at(thisDesk(), async () => {
-      const seen = req.headers['x-tab'];
-      if (seen && seen !== activeTab().id) throw refuse('This tab was changed in the meantime. Try again.');
+      checkTab(req);
       desk.by = seat;
       try {
         checkSketch(seat, command);
@@ -428,6 +432,7 @@ export async function freshen(tab, seen = new Set()) {
       const next = `${tabSnapshotPath(tab.id)}.next`;
       await desk.copy.execute('doc.open', { path: tab.filePath });
       await syncTab(desk.copy, tab);
+      tab.meta.late = true;
       await desk.copy.execute('file.save_as', { path: desk.wiresFile, overwrite: true });
       await writeWithOwn(desk.wiresFile, next, { ui: packTabMeta(tab.meta) });
       fs.renameSync(next, tabSnapshotPath(tab.id));
@@ -464,6 +469,9 @@ export async function showTab(tab) {
 async function bringTab(tab) {
   desk.tab = tab;
   if (!desk.old) for (const key of Object.keys(tab.from || {})) if (tabOf(key)) await freshen(tabOf(key)).catch((e) => console.warn('[Links]', e.message));
+  if (!desk.old)
+    for (const t of Object.keys(tab.from || {}).map(tabOf))
+      if (t?.meta?.late && Object.keys(t.meta.follows || {}).length) broadcast({ type: 'notice', text: `Open ${t.name} to finish updating ${tab.name}.` });
   await readPendingMeta(tab);
   if (tab.meta.drawn) {
     if (!desk.old) await updateDrawing(tab).catch((e) => broadcast({ type: 'notice', text: `${tab.name} shows the model as it was: ${withNamesOfTabs(e.message)}` }));
@@ -475,6 +483,7 @@ async function bringTab(tab) {
   await syncTab(desk.bridge, tab);
   const now = await desk.bridge.inspect();
   if (now.revision === tab.loaded.revision) return;
+  tab.meta.late = true;
   // It is no step of the user's that could be undone.
   await saveActiveTabSnapshot();
   await loadTab(tab);

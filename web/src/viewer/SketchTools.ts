@@ -312,13 +312,14 @@ export class SketchTools {
 
   setTool(tool: SketchTool) {
     if (tool === this.tool) return;
-    if (this.tool === 'mirror') this.host.hint(null);
+    if (this.tool === 'mirror' || this.tool === 'slot') this.host.hint(null);
     this.endSpline();
     if (this.tool === 'slot') this.make();
     this.release();
     this.tool = tool;
     this.reset();
     if (tool === 'mirror') this.host.hint('Select a mirror line.');
+    if (tool === 'slot' && !this.preset.length) this.host.hint('Select lines, arcs or splines.');
     if (tool === 'offset' || tool === 'slot') {
       for (const ref of this.preset) {
         const c = this.curve(ref);
@@ -506,6 +507,15 @@ export class SketchTools {
         at[0] = from[0];
         snap.v = true;
       }
+    } else if (from && this.levels) {
+      if (Math.abs(at[1] - from[1]) < reach) {
+        at[1] = from[1];
+        snap.h = true;
+      } else if (Math.abs(at[0] - from[0]) < reach) {
+        at[0] = from[0];
+        snap.v = true;
+      }
+      if (snap.h || snap.v) snap.guides.push([from, at]);
     }
     if (this.tool !== 'circle' || !from) {
       const refs = new Set(this.woken);
@@ -554,6 +564,15 @@ export class SketchTools {
       if (this.counting && this.cursor) this.snap = { at: this.cursor, ref: this.cursor, kind: 'free', guides: [] };
     }
     this.emit();
+  }
+
+  /** The next point can be level with the last one or straight above it, and then stays so. */
+  private get levels() {
+    return LEVELS.includes(this.tool) && this.points.length === 1;
+  }
+  /** Keeps what the click was level with. The engine refuses what is implied already, which is fine. */
+  private async level(s: Snap, what: { line: string } | { points: string[] } | null) {
+    if (what && (s.h || s.v)) await this.run(`sketch.constraint.${s.h ? 'horizontal' : 'vertical'}`, what).catch(() => {});
   }
 
   private get boxy() {
@@ -702,6 +721,12 @@ export class SketchTools {
             });
             if (construction && result.curves?.length) await this.run('sketch.construction', { curves: result.curves, value: true });
             await this.attach(pts[0], result.support_circle && `${result.support_circle}.center`);
+            // The clicked point is a corner, or the middle of a side, which is square to the way there.
+            const lines = ((result.curves || []) as string[]).map((id) => this.curve(id)).filter((c): c is SketchCurve => c?.type === 'line');
+            const corner = lines.flatMap((c) => [{ id: c.start, at: c.start_at! }, { id: c.end, at: c.end_at! }]).find((c) => dist2(c.at, pts[1].at) < 1e-4);
+            const side = lines.find((c) => dist2([(c.start_at![0] + c.end_at![0]) / 2, (c.start_at![1] + c.end_at![1]) / 2], pts[1].at) < 1e-4);
+            if (corner) await this.level(pts[1], { points: [`${result.support_circle}.center`, String(corner.id)] });
+            else if (side) await this.level({ ...pts[1], h: pts[1].v, v: pts[1].h }, { line: String(side.id) });
             this.offer([{ curve: result.support_circle }]);
           });
         }
@@ -712,6 +737,7 @@ export class SketchTools {
             const { result } = await this.run('sketch.line.midpoint', { mid: ref(pts[0]), end: s.at, construction });
             const id = result.created?.curves?.[0];
             await this.second(pts[0]);
+            await this.level(s, { line: String(id) });
             await this.attach(s, `${id}.end`);
             this.offer([{ curve: id, drawn: true, flip: true }]);
           });
@@ -726,6 +752,7 @@ export class SketchTools {
             if (made) {
               await this.attach(pts[0], String(made.start));
               await this.attach(pts[1], String(made.end));
+              await this.level(pts[1], { line: a });
             }
             this.offer([
               { curve: a, across: c },
@@ -758,6 +785,7 @@ export class SketchTools {
             if (made) {
               await this.attach(pts[0], String(made.center));
               await this.attach(pts[1], String(made.major));
+              await this.level(pts[1], { points: [String(made.center), String(made.major)] });
             }
             this.offer([major, minor].filter(Boolean).map((curve) => ({ curve, middle: true })));
           });
@@ -852,6 +880,7 @@ export class SketchTools {
             const { result } = await this.run('sketch.arc.center_point', { center: ref(pts[0]), start: ref(pts[1]), end: s.at, clockwise, construction });
             const id = result.created?.curves?.[0];
             await this.second(pts[0], pts[1]);
+            await this.level(pts[1], { points: [`${id}.center`, String(this.freeEndOf(id, pts[1].at))] });
             await this.attach(s, this.freeEndOf(id, s.at));
             this.offer([{ curve: id }]);
           });
@@ -869,6 +898,7 @@ export class SketchTools {
             await this.second(pts[0], pts[1]);
             // Drawn through a point it stays on it.
             const id = result.created?.curves?.[0];
+            await this.level(pts[1], { points: [`${id}.start`, `${id}.end`] });
             if (s.point && id) await this.run('sketch.constraint.coincident', { a: s.point, b: id }).catch(() => {});
             this.offer((result.created?.curves || []).slice(0, 1).map((curve: string) => ({ curve })));
           });
@@ -2706,6 +2736,8 @@ export class SketchTools {
     }
     if (e.key === 'Escape') {
       if (this.tally || this.box || this.pending.length || this.points.length || this.picks.length || this.extending) {
+        // A slot is there from the click on; undo takes it back.
+        if (this.tool === 'slot' && !this.tally) this.make();
         this.closeBox();
         this.tally = null;
         this.pattern = null;
@@ -2810,6 +2842,8 @@ function minorOf(c: Vec2, major: Vec2, p: Vec2): number {
 
 /** Stands for the first point of the spline being drawn, which the engine does not know yet. */
 const FIRST = 'first';
+/** Tools whose second point snaps level with the first. */
+const LEVELS: SketchTool[] = ['lineMid', 'polygon', 'polygonOuter', 'rectAligned', 'ellipse', 'arcElliptical', 'arcCenter', 'arc3pt'];
 const HOLD: SketchTool[] = ['polygon', 'polygonOuter', 'circle3', 'ellipse', 'rectAligned', 'arcElliptical', 'conic', 'text'];
 /** Capitals over the whole height of a text's rectangle. */
 const CAPITALS = 0.96;

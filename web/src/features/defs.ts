@@ -1111,7 +1111,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         const f = bodyOf(c, t.body)?.faces[0];
         by = { tool: { body: t.body, point: f?.point ?? f?.centroid }, tool_sheet: 'body' };
       } else {
-        by = { sketch: t.sketch, ...(t.kind === 'sketchCurve' ? { curves: [t.ref] } : {}) };
+        by = { sketch: t.sketch, curves: curvesOf(c, t) };
         consumes.push(t.sketch!);
       }
       if (!v.both) {

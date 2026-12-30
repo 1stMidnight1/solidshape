@@ -28,7 +28,7 @@ import {
   type DimShape,
   isDriven,
 } from './sketchGeom';
-import { lengthIn, numberOf } from '../features/sums';
+import { lengthIn, numberOf, plain } from '../features/sums';
 import { autoConstrain, type AutoOptions } from './autoConstrain';
 import { clearPlace, dimTexts } from './spread';
 import {
@@ -1906,22 +1906,34 @@ export class SketchTools {
   /** A slot is an offset to both sides with an arc round each end. */
   async makeSlot(curves: SketchCurve[], size: number, text = len(size)) {
     for (const chain of chainsOf(curves)) {
+      const caps = slotCaps(chain, size / 2);
+      // Ends that are held where the offset puts them would hold the curve in the middle as well once an arc
+      // goes round it: it could not be turned or dimensioned any more. So they are free, and tangent to the arc.
+      const free = caps.length > 0 && chain.every((r) => r.c.type === 'line' || r.c.type === 'arc');
       const { result } = await this.run('sketch.offset', {
         curves: chain.map((r) => r.c.id),
         distance: halved(text),
         chain: false,
         symmetric: true,
+        free_ends: free || undefined,
         construction: this.construction || undefined,
       });
-      const ends = ((result.created?.curves || []) as string[]).flatMap((id) => [this.curve(id)?.start, this.curve(id)?.end]).filter(Boolean).map(String);
-      for (const { curve, center } of slotCaps(chain, size / 2)) {
+      const sides = (result.created?.curves || []) as string[];
+      const ends = sides.flatMap((id) => [this.curve(id)?.start, this.curve(id)?.end]).filter(Boolean).map(String);
+      for (const { curve, center } of caps) {
         // How a spline leaves its end is only known roughly, but no other end of the sides is anywhere near.
         const near = (at: Vec2) => {
           const all = ends.map((id) => ({ id, d: dist2(this.pointAt(id) ?? [Infinity, 0], at) })).sort((a, b) => a.d - b.d);
           return all[0]?.d < size / 8 ? all[0].id : undefined;
         };
         const [start, end] = [near(curve.start_at!), near(curve.end_at!)];
-        if (start && end) await this.run('sketch.arc.center_point', { center, start, end, construction: this.construction || undefined });
+        if (!start || !end) continue;
+        const cap = (await this.run('sketch.arc.center_point', { center, start, end, construction: this.construction || undefined })).result.created?.curves?.[0];
+        if (!free || !cap) continue;
+        for (const p of [start, end]) {
+          const side = sides.find((id) => [this.curve(id)?.start, this.curve(id)?.end].map(String).includes(p));
+          if (side) await this.run('sketch.constraint.tangent', { a: side, b: String(cap) });
+        }
       }
     }
   }
@@ -2699,7 +2711,7 @@ export class SketchTools {
       } else if (withUnit(value, unit) !== box.value) {
         // A size keeps the unit it was made with, and a sum without one would count in that.
         const other = LENGTH.name === 'in' || / in\b/.test(box.value);
-        const sized = other && unit !== 'deg' && /^[\d\s.+\-*/()]*[\s+\-*/()][\d\s.+\-*/()]*$/.test(value.trim()) ? `(${value.trim()}) ${unit}` : withUnit(value, unit);
+        const sized = other && unit !== 'deg' && /^[\d\s.,+\-*/()]*[\s+\-*/()][\d\s.,+\-*/()]*$/.test(value.trim()) ? `(${value.trim()}) ${unit}` : withUnit(value, unit);
         await this.run('parameters.change', { name: box.param, expression: box.wrap === 'turn' ? rest(withUnit(value, 'deg')) : box.wrap ? halved(sized) : sized });
       }
       if (box.mode === 'edit' && box.free) await this.freeOffset(box.id, box.free);
@@ -2920,6 +2932,6 @@ function arcThrough(a: Vec2, m: Vec2, b: Vec2): SketchCurve | null {
 }
 
 export function withUnit(text: string, unit = LENGTH.name): string {
-  const t = text.trim().replace(/^#/, '');
-  return /^[-+]?[\d.]+$/.test(t) ? `${t} ${unit}` : t;
+  const t = plain(text).trim().replace(/^#/, '');
+  return /^[-+]?[\d.,]+(e[-+]?\d+)?$/i.test(t) ? `${t} ${unit}` : t;
 }

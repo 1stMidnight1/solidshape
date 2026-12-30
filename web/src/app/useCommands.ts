@@ -7,7 +7,7 @@ import { isPlane } from './rows';
 import { NO_MODEL, SHORTCUTS, actionsOf, comboOf } from '../keys';
 import { allPlanes, allSketches, type Actions } from '../menus';
 import { FEATURES } from '../features/defs';
-import { nextName } from '../features/dialog';
+import { accepts, nextName } from '../features/dialog';
 import { setSettings, settings } from '../settings';
 import type { DialogKind, SketchTool } from '../types';
 import { bodyItem } from '../viewer/bodyModel';
@@ -488,8 +488,8 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
         for (const color of new Set(names.map(of))) setState((await api.paint(names.filter((n) => of(n) === color), { color, opacity }, gesture)).state);
       })().catch(fail);
     },
-    appearance: (name) => {
-      setSelection([bodyItem(name)]);
+    appearance: (names) => {
+      setSelection(names.map(bodyItem));
       setUtility('appearances');
     },
     material: (bodies) => {
@@ -528,9 +528,8 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
     iso: () => view.current?.standard('iso'),
     clear: () => setSelection([]),
     other: (x, y) => {
-      const kinds = accept?.kinds;
       const all = view.current?.under(x, y) ?? [];
-      setOthers(kinds ? all.filter((s) => kinds.includes(s.kind)) : all);
+      setOthers(accept ? all.filter((s) => accepts({ t: 'box', key: '', label: '', accept }, s)) : all);
     },
     finishSketch: () => void finishSketch().catch(fail),
     openTab: (id) => void toTab(id),

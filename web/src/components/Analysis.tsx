@@ -4,6 +4,7 @@ import { copyText } from '../copy';
 import { Icon } from '../icons';
 import { DialogFrame, Dropdown, NumberField, SelectBox } from '../features/FeatureDialog';
 import { lengthIn, namedIn } from '../features/sums';
+import { readable } from '../wording';
 import type { AppState, SelectionItem, TimelineItem, Vec3 } from '../types';
 import { LENGTHS, readings, show, type Reading } from '../viewer/measure';
 import { fmt } from '../viewer/sketchGeom';
@@ -69,7 +70,7 @@ export const MeasurePanel: React.FC<PanelProps> = ({ state, selection, onSelecti
     if (!items.length) return setList(null);
     readings(items, state).then(
       (r) => on && setList(r),
-      (e) => on && (setList([]), setError(e.message))
+      (e) => on && (setList([]), setError(readable(e)))
     );
     return () => {
       on = false;

@@ -60,6 +60,31 @@ export async function drawingOf(br, wanted, model = false) {
   };
 }
 
+/**
+ * The engine keeps the limits of a dimension as two sizes, which stay as they are when the model changes. `was` holds the size each
+ * had with its limits; those whose size is another now are moved along. Gives the sizes of now, and whether any moved.
+ */
+export async function keepLimits(br, was = {}) {
+  const [d] = await br.ask([['drawing.inspect', {}]]);
+  const ids = (d?.sheets || []).flatMap((s) => s.views.flatMap((v) => v.dimensions));
+  const limits = {};
+  let moved = false;
+  for (const x of ids.length ? await br.ask(ids.map((dimension) => ['drawing.dimension.inspect', { dimension }])) : []) {
+    let { upper, lower } = x?.record?.tolerance ?? {};
+    const { value, dimension } = x ?? {};
+    if (upper == null || lower == null || value == null) continue;
+    const old = was[dimension];
+    const by = old && old.upper === upper && old.lower === lower ? value - old.value : 0;
+    if (Math.abs(by) > 1e-6) {
+      [upper, lower] = [upper, lower].map((n) => Number((n + by).toFixed(6)));
+      await br.execute('drawing.dimension.edit', { dimension, set: { tolerance: { upper, lower } } });
+      moved = true;
+    }
+    limits[dimension] = { value, upper, lower };
+  }
+  return { limits, moved };
+}
+
 /** Where a placed symbol stands on paper; the engine does not say. */
 function symbolBox({ id, view, at }, scene) {
   const v = scene?.objects.find((o) => o.object === view);

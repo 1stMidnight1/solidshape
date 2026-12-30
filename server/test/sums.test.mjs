@@ -53,6 +53,7 @@ test('what has no unit gets that of its box', () => {
   for (const [text, unit, is] of [
     ['25', 'mm', '25 mm'], ['1/2"', 'mm', '1/2"'], ['.5"', 'in', '.5 in'], ['3/4', 'in', '3/4 in'], ['1 1/2', 'in', '1 1/2 in'], ['2,5', 'mm', '2,5 mm'], ['(10+5)/2', 'mm', '((10+5)/2) mm'],
     ['#width/2', 'mm', 'width/2'], ['2*3', '', '2*3'], ['4', '', '4'], ['45°', 'deg', '45 deg'], ['5 mm +', 'mm', null], ['3 < 4', 'mm', null], ['', 'mm', null],
+    ['1e-1', 'in', '0.1 in'], ['1,000', 'mm', null], ['12,500 mm', 'mm', null], ['0,125', 'in', '0,125 in'], ['max(1,200)', 'mm', 'max(1,200)'],
   ]) assert.equal(tidy(text, unit), is, text);
   near(worth(tidy('(10+5)/2', 'in'), named, 25.4), 7.5 * 25.4);
   near(worth(tidy('3/4', 'in')), 0.75 * 25.4);

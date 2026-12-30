@@ -6,7 +6,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { encode, shapesBy } from '../cache.mjs';
 import { apart, at, desk, desks, hasDocument, thisDesk, withDocument } from '../desks.mjs';
-import { holdAt, measure, pickLine } from '../drawing.mjs';
+import { holdAt, keepLimits, measure, pickLine } from '../drawing.mjs';
 import { exportModel } from '../exports.mjs';
 import { SHAPES, fileName, within } from '../files.mjs';
 import { stateOf } from '../links.mjs';
@@ -373,6 +373,7 @@ export async function answer(req, res, url, pathname, person) {
           desk.entered = desk.bridge.revision;
         }
         if (idle) result.unchanged = true;
+        if (command === 'drawing.dimension.edit' && params.set?.tolerance?.upper != null) tm().limits = (await keepLimits(desk.bridge, tm().limits)).limits;
         if (cut?.fresh) {
           body.gesture ||= `cancel-${Date.now()}`;
           await desk.bridge.execute('timeline.delete', { features: [cut.id] }).catch(() => {});

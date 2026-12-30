@@ -1,3 +1,4 @@
+import { readable } from '../wording';
 import * as THREE from 'three';
 import { api } from '../api';
 import type { AppState, DialogKind, SelectionItem, TimelineItem } from '../types';
@@ -128,7 +129,7 @@ export async function followAll(start: AppState, from: number, gesture: string, 
       ).state;
       onState(state);
     } catch (e) {
-      onError(`${t.name} could not follow the change: ${e instanceof Error ? e.message : String(e)}`);
+      onError(`${t.name} could not follow the change: ${readable(e)}`);
     }
   }
   return state;

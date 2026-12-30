@@ -1,8 +1,9 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import { api } from '../api';
 import { followAll } from '../features/follow';
 import { DialogFrame } from '../features/FeatureDialog';
+import { readable } from '../wording';
 import type { AppState, DialogKind, SelectionItem } from '../types';
 import { Configurations } from './Configurations';
 import { Cell, ownVariables, resultOf } from './VariableStudio';
@@ -42,7 +43,7 @@ const useRun = (onNotice: UtilityPanelProps['onNotice']) => {
       await job();
       return true;
     } catch (e) {
-      onNotice(e instanceof Error ? e.message : String(e), true);
+      onNotice(readable(e), true);
       return false;
     } finally {
       setBusy(false);
@@ -58,7 +59,7 @@ async function configure({ onState, onNotice }: UtilityPanelProps, command: stri
     const { state } = await api.execute(command, params, undefined, gesture);
     if (/^config\.(activate|row)$/.test(command)) await followAll(state, 0, gesture, onState, (m) => onNotice(m, true));
   } catch (e) {
-    onNotice(e instanceof Error ? e.message : String(e), true);
+    onNotice(readable(e), true);
     throw e;
   }
 }
@@ -140,23 +141,30 @@ const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onCl
 };
 
 const Appearances: React.FC<UtilityPanelProps> = ({ state, selection, onState, onNotice, onClose }) => {
-  const [chosen, setName] = useState(selection.find((s) => s.body)?.body);
+  const [chosen, setChosen] = useState<string[]>([]);
   const { run } = useRun(onNotice);
-  const body = state.bodies.find((b) => b.name === chosen) ?? state.bodies[0];
-  const name = body?.name ?? '';
-  const gesture = useMemo(() => `look-${name}-${Date.now()}`, [name]);
+  // What is selected in the model is what gets the color, also while this is open.
+  const picked = [...new Set(selection.flatMap((s) => s.body ?? []))].join('\n');
+  useEffect(() => {
+    if (picked) setChosen(picked.split('\n'));
+  }, [picked]);
+  const there = state.bodies.filter((b) => chosen.includes(b.name));
+  const bodies = there.length ? there : state.bodies.slice(0, 1);
+  const body = bodies[0];
+  const names = bodies.map((b) => b.name);
+  const gesture = useMemo(() => `look-${names.join()}-${Date.now()}`, [names.join()]);
   // Dragging the slider asks faster than the parts can be drawn: only the latest counts.
-  const jobs = useRef<{ busy: boolean; next: { color: string; opacity: number } | null | undefined }>({ busy: false, next: undefined }).current;
+  const jobs = useRef<{ busy: boolean; next: Map<string, () => Promise<{ state: AppState }>> }>({ busy: false, next: new Map() }).current;
   const paint = (look: { color: string; opacity: number } | null) => {
-    jobs.next = look;
+    // For the parts chosen now, whatever is chosen by the time it is their turn.
+    jobs.next.set(gesture, () => api.paint(names, look, gesture));
     if (jobs.busy) return;
     jobs.busy = true;
     void run(async () => {
       try {
-        while (jobs.next !== undefined) {
-          const now = jobs.next;
-          jobs.next = undefined;
-          onState((await api.paint([name], now, gesture)).state);
+        for (let first; (first = jobs.next.entries().next().value); ) {
+          jobs.next.delete(first[0]);
+          onState((await first[1]()).state);
         }
       } finally {
         jobs.busy = false;
@@ -174,7 +182,8 @@ const Appearances: React.FC<UtilityPanelProps> = ({ state, selection, onState, o
   return (
     <DialogFrame title="Appearances" onCancel={onClose}>
       <div className="ss-panel-row">
-        <select className="ss-input" value={name} onChange={(e) => setName(e.target.value)}>
+        <select className="ss-input" value={bodies.length > 1 ? '' : body.name} onChange={(e) => setChosen([e.target.value])}>
+          {bodies.length > 1 ? <option value="">{bodies.length} parts</option> : null}
           {state.bodies.map((b) => (
             <option key={b.name}>{b.name}</option>
           ))}
@@ -191,7 +200,7 @@ const Appearances: React.FC<UtilityPanelProps> = ({ state, selection, onState, o
         <input type="range" min={0.1} max={1} step={0.05} value={body.opacity} onChange={(e) => paint({ color: body.color ?? '#8cb8d4', opacity: Number(e.target.value) })} />
       </label>
       <div className="ss-panel-row">
-        <button type="button" className="ss-secondary-btn" disabled={!body.color} onClick={() => paint(null)}>
+        <button type="button" className="ss-secondary-btn" disabled={!bodies.some((b) => b.color)} onClick={() => paint(null)}>
           Reset to default
         </button>
       </div>

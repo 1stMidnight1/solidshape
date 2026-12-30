@@ -82,6 +82,23 @@ test('a fill follows a variable, a sketch and the feature before it, and one und
   settled();
 });
 
+test('a sketch that was edited in several steps goes back at once, with what follows it', async () => {
+  await now();
+  const was = JSON.stringify(w.state.timeline.map((t) => [t.name, t.suppressed]));
+  await use('edit_sketch', { sketch: 'Base', steps: [{ op: 'circle', center: [44, 24], diameter: 2, construction: true }, { op: 'circle', center: [-44, 24], diameter: 2 }, { op: 'circle', center: [-44, -24], diameter: 2 }] });
+  await now();
+  settled();
+  const less = holes();
+  await w.run('edit.undo');
+  settled();
+  assert.equal(JSON.stringify(w.state.timeline.map((t) => [t.name, t.suppressed])), was);
+  assert.equal(holes(), 43);
+  await w.run('edit.redo');
+  settled();
+  assert.equal(holes(), less);
+  await w.run('edit.undo');
+});
+
 test('a window that goes away in the middle leaves nothing behind', async () => {
   const finish = async (d, gesture) => {
     await w.run('sketch.edit', { sketch: row('Base').id });

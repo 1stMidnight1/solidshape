@@ -137,6 +137,8 @@ export async function keepOutline(sketch) {
 /** Keeps which undo steps belong to one click, drag or change. */
 export function noteGesture(command, id, before, after) {
   const meta = tm();
+  // Closed, a sketch is one step, whatever was done in it.
+  if (command === 'sketch.finish' && after <= before) before = Math.max(0, after - 1);
   if (command === 'edit.undo' || command === 'edit.redo' || after <= before) return;
   // What was undone before this change is gone, and with it what belonged together there.
   meta.gestures = meta.gestures.filter(([, to]) => to <= before);

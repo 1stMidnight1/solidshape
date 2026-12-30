@@ -1064,12 +1064,12 @@ export const App: React.FC = () => {
                               setNotice(null);
                               run('edit.undo')
                                 .then((r) => (r.state.activeSketch == null && id != null ? run('sketch.edit', { sketch: id }) : undefined))
-                                .catch((e) => (/no sketch is being edited/.test(String(e)) ? undefined : fail(e)));
+                                .catch(fail);
                             },
                           },
                         });
                       })
-                      .catch(fail);
+                      .catch((e) => (/no sketch is being edited/.test(String(e)) ? undefined : fail(e)));
                   }}
                   editing={!waiting && state.timeline.some((t) => t.rolled_back)}
                   onInspect={(x, y) =>

@@ -1044,20 +1044,18 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const targets = v.op === 'cut' ? bodyNames(s.target) : tools.slice(0, 1);
       const rest = v.op === 'cut' ? tools.filter((t) => !targets.includes(t)) : tools.slice(1);
       if (!targets.length || !rest.length) return null;
-      if (v.op !== 'cut' && v.keep) {
-        // The first tool stays as well, so a copy of it takes the others in.
-        return {
-          before: [{ command: 'solid.move', params: { bodies: [targets[0]], translate: [0, 0, 0], copy: true } }],
-          command: 'solid.combine',
-          params: { target: `${targets[0]} (2)`, tools: rest, operation: v.op === 'union' ? 'join' : v.op, keep_tools: true },
-          op: 'modify',
-          consumes: [],
-        };
+      if (v.op !== 'cut') {
+        // Where a tool stays, a copy of the first takes the others in.
+        const copy: Step[] = v.keep ? [{ command: 'solid.move', params: { bodies: [targets[0]], translate: [0, 0, 0], copy: true } }] : [];
+        const step = (list: string[]) => ({ command: 'solid.combine', params: { target: v.keep ? `${targets[0]} (2)` : targets[0], tools: list, operation: v.op === 'union' ? 'join' : v.op, keep_tools: v.keep } });
+        // What all have in common is found one by one: together, the tools would count as one.
+        const each = v.op === 'union' ? [step(rest)] : rest.map((t) => step([t]));
+        return { before: [...copy, ...each.slice(0, -1)], ...each[each.length - 1], op: 'modify', consumes: [] };
       }
       return {
         before: targets.slice(0, -1).map((target) => ({ command: 'solid.combine', params: { target, tools: rest, operation: 'cut', keep_tools: true } })),
         command: 'solid.combine',
-        params: { target: targets[targets.length - 1], tools: rest, operation: v.op === 'union' ? 'join' : v.op, keep_tools: v.op === 'cut' && v.keep },
+        params: { target: targets[targets.length - 1], tools: rest, operation: 'cut', keep_tools: v.keep },
         op: 'modify',
         consumes: [],
       };

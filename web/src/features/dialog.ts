@@ -21,6 +21,8 @@ export interface Session {
   started: boolean;
   editing: { id: number; position: number; featurePos: number } | null;
   base: BodySnapshot[] | null;
+  /** A reopened feature as it was accepted. Nothing when it failed: then accepting it tries again. */
+  was?: { sig: string; said: string };
 }
 
 export type BoxField = Extract<Field, { t: 'box' }>;
@@ -105,7 +107,7 @@ export async function reopen(item: TimelineItem, state: AppState): Promise<Sessi
   const sels = asNow(ui.sels, r.baseBodies.map(bodyModel), state);
   const values = { ...d.defaults, ...ui.values };
   const c: Ctx = { state, bodies: r.baseBodies, editing: true };
-  return {
+  const s: Session = {
     kind,
     name: item.name,
     renamed: d.autoTitle?.(values, c, item.name) !== item.name,
@@ -117,7 +119,11 @@ export async function reopen(item: TimelineItem, state: AppState): Promise<Sessi
     editing: { id: item.id, position: r.position ?? item.pos, featurePos: r.featurePos ?? item.pos },
     base: r.baseBodies,
   };
+  return r.sig && !item.error ? { ...s, was: { sig: r.sig, said: said(s) } } : s;
 }
+const said = (s: Session) => JSON.stringify([s.name, s.values]);
+/** Whether accepting it would change nothing. */
+export const isAsWas = (s: Session, build: Build) => Boolean(s.was) && s.was!.sig === signature(build) && s.was!.said === said(s);
 
 const open = { focus: null, touched: new Set<string>(), started: true, base: null };
 export const reopenJoint = (j: JointItem, state: AppState): Session => ({

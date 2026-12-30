@@ -64,7 +64,7 @@ async function snapshotAssembly(br, includeHidden, read, options) {
   return { ...r, bodies };
 }
 
-export async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, { soon = false, probe = false, placed = null } = {}) {
+export async function snapshotBodiesFrom(br, includeHidden = false, read = readShapes, { soon = false, probe = false, placed = null, only = null } = {}) {
   if (!placed && activeTab().type === 'assembly') return snapshotAssembly(br, includeHidden, read, { soon, probe });
   const design = await br.inspect();
   const home = placed && homes(placed);
@@ -117,6 +117,11 @@ export async function snapshotBodiesFrom(br, includeHidden = false, read = readS
   if (read === readQuickly) {
     for (const b of await quick(open.filter((b) => b.key))) found.set(b.name, b);
     open = open.filter((b) => !b.key);
+  }
+  // Of the others it is enough that they are there.
+  if (only) {
+    for (const b of open) if (!only.includes(b.name)) found.set(b.name, { ...roughOf(b, null), rough: true });
+    open = open.filter((b) => only.includes(b.name));
   }
   if (soon && open.length) {
     for (const b of await quick(open.filter((b) => b.key && !desk.faceCount.has(b.name)))) desk.faceCount.set(b.name, b.shape.faces.length);

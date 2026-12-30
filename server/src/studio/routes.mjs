@@ -148,7 +148,7 @@ export async function answer(req, res, url, pathname, person) {
       // A feature that starts from a face owns a helper sketch right before it: roll back past that too.
       if (data.position != null) data.position -= faceSketches(data.info?.definition).length;
       data.position -= tm().parts[data.info?.id]?.length || 0;
-      data.baseBodies = data.position != null ? await bodiesBefore(data.position) : [];
+      data.baseBodies = data.position != null ? await bodiesBefore(data.position, body.only) : [];
       return sendJson(res, 200, data);
     }
 

@@ -1,7 +1,7 @@
 import { readable } from '../wording';
 import * as THREE from 'three';
 import { api } from '../api';
-import type { AppState, DialogKind, SelectionItem, TimelineItem, Vec3 } from '../types';
+import type { AppState, DialogKind, FeatureUi, SelectionItem, TimelineItem, Vec3 } from '../types';
 import { bodyModel, edgeItem, faceItem, findEdge, findFace, vertexItem, type BodyModel } from '../viewer/bodyModel';
 import { sketchCurveItem } from '../viewer/pick';
 import { toCad, toThree } from '../viewer/rig';
@@ -107,6 +107,12 @@ export function asNow(sels: Sels, models: BodyModel[], state: AppState): Sels {
 /** The longest step between the points of a curve. */
 const size = (pts: number[][]) => Math.max(...pts.slice(1).map((p, i) => Math.hypot(...p.map((x, k) => x - pts[i][k]))));
 
+/** These look at no other parts than those with something picked on them. */
+const LOOK_AT_PICKS: DialogKind[] = ['transform', 'moveFace', 'deleteFace', 'replaceFace', 'faceBlend', 'draft', 'bodyDraft', 'plane', 'linearPattern', 'circularPattern', 'curvePattern'];
+/** The parts whose faces and edges a feature is worked out from, or nothing when it can be any. */
+const lookedAt = ({ kind, sels }: FeatureUi) =>
+  !LOOK_AT_PICKS.includes(kind) ? undefined : [...new Set(Object.values(sels).flat().filter((s) => s.body && !(kind === 'transform' && s.kind === 'body')).map((s) => s.body!))];
+
 /** Works out again what comes after a change. `from` is the place in the timeline of what changed. */
 export async function followAll(start: AppState, from: number, gesture: string, onState: (s: AppState) => void, onError: (m: string) => void) {
   let state = start;
@@ -114,7 +120,7 @@ export async function followAll(start: AppState, from: number, gesture: string, 
   for (const { id } of start.timeline.filter(due)) {
     const t = state.timeline.find((x) => x.id === id);
     if (!t || !due(t)) continue;
-    const r = await api.inspectFeature(id);
+    const r = await api.inspectFeature(id, lookedAt(t.ui!));
     if (!r.ui || !r.sig) continue;
     const d = FEATURES[r.ui.kind]!;
     let values = { ...d.defaults, ...r.ui.values } as Values;

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import type { AppState, CompositePart, DialogKind, JointItem, PreviewResponse, SelectionItem, TimelineItem } from '../types';
 import { bodyModel, ownerFeature } from '../viewer/bodyModel';
-import { accepts, begin, boxFields, buildOf, commit, contextOf, missingIn, reopen, reopenComposite, reopenJoint, settle, withValue, type Session } from './dialog';
+import { accepts, begin, boxFields, buildOf, commit, contextOf, isAsWas, missingIn, reopen, reopenComposite, reopenJoint, settle, withValue, type Session } from './dialog';
 import { asNow } from './follow';
 import { FEATURES, allFields, type Build, type Ctx, type Values } from './defs';
 
@@ -246,6 +246,10 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     waiting.current = null;
     window.clearTimeout(quiet.current);
     try {
+      if (isAsWas(session, build)) {
+        close();
+        return state;
+      }
       const f = allFields(fields, session.values);
       if (!build.keep) {
         lastSizes[session.kind] = {

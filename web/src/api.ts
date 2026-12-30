@@ -151,7 +151,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ command, params, ui, gesture }),
     }),
-  inspectFeature: (feature: number | string) =>
+  /** With `only`, the other bodies come without their shape. */
+  inspectFeature: (feature: number | string, only?: string[]) =>
     requestJson<{
       info: Record<string, any>;
       position: number | null;
@@ -162,7 +163,7 @@ export const api = {
       baseBodies: BodySnapshot[];
     }>('/api/feature/inspect', {
       method: 'POST',
-      body: JSON.stringify({ feature }),
+      body: JSON.stringify({ feature, only }),
     }),
   commitFeature: (payload: {
     command: string;

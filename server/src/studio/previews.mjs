@@ -196,11 +196,11 @@ async function isoCurvesOn(br, bodies, n, isNew) {
   return out;
 }
 
-/** Bodies as they stand just before a feature: what its dialog picks against while editing. */
-export async function bodiesBefore(position) {
+/** Bodies as they stand just before a feature: what its dialog picks against while editing. With `only`, the others come without their shape. */
+export async function bodiesBefore(position, only = null) {
   return desk.twin.use(async () => {
     await desk.twin.stand(position - 1);
-    return (await snapshotBodiesFrom(desk.copy, true)).bodies;
+    return (await snapshotBodiesFrom(desk.copy, true, readShapes, { only })).bodies;
   });
 }
 

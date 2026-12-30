@@ -23,8 +23,10 @@ const SHORT: [RegExp, string][] = [
   [/a G2 corner .*where an edge is not rounded/, 'Smooth fillet corners needs every edge at a corner to be selected.'],
   [/the face is not on a frame member/, 'Pick the end face of a frame.'],
   [/face can't be moved by this amount/, 'The face cannot be moved this far. Try another distance.'],
-  [/the blend failed \(status/, 'This does not fit here. Try a smaller size or fewer edges.'],
-  [/\bfailed \(status \d+\)/, 'This cannot be built. Try other sizes or selections.'],
+  [/closed or zero-length rib curve/, 'Pick an open curve for the rib.'],
+  [/dimension line cannot be placed between the measu/, 'The dimension cannot be placed there.'],
+  [/^(?!.*that fits is).*the blend failed \(status/, 'This does not fit here. Try a smaller size or fewer edges.'],
+  [/^(?!.*that fits is).*\bfailed \(status \d+\)/, 'This cannot be built. Try other sizes or selections.'],
 ];
 
 /** What the engine says, without its own names for things. */
@@ -33,7 +35,8 @@ export function readable(e: unknown): string {
   const short = SHORT.find(([like]) => like.test(said));
   if (short) return short[1];
   const text = said
-    .replace(/\s*\(conflicts with [^)]*\)/, '')
+    .replace(/\s*\((it )?conflicts with [^)]*\)/, '')
+    .replace(/^.*\bthe (largest (?:\w+ )?that fits is )/i, 'This does not fit here: the $1')
     .replace(/^\s*invalid (input|parameters)( for `[^`]*`)?:\s*/i, '')
     .replace(/(expression: )?unknown parameter `?([^`\s]+)`?/, 'there is no variable called "$2"')
     // The engine's own word for the part of it that failed.

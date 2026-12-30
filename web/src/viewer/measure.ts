@@ -44,6 +44,9 @@ function simple(s: SelectionItem, state: AppState): Simple | null {
   return line && dir ? { t: 'line', p: line, d: dir } : null;
 }
 
+/** Shown as 0°. Closer than this an angle cannot be told from rounding anyway. */
+const PARALLEL = 5e-4;
+
 function between(a: Simple, b: Simple): Reading[] {
   const order = { point: 0, line: 1, plane: 2 };
   if (order[a.t] > order[b.t]) [a, b] = [b, a];
@@ -57,12 +60,12 @@ function between(a: Simple, b: Simple): Reading[] {
   }
   if (a.t === 'line' && b.t === 'line') {
     const angle = turn(a.d, b.d);
-    if (angle < 1e-6) return [gap('Parallel distance', sub(v, scale(a.d, dot(v, a.d))))];
+    if (angle < PARALLEL) return [gap('Parallel distance', sub(v, scale(a.d, dot(v, a.d))))];
     return [{ label: 'Angle', value: angle, power: 0 }];
   }
   const n = (b as { n: Vec3 }).n;
   const angle = a.t === 'line' ? 90 - turn(a.d, n) : turn((a as { n: Vec3 }).n, n);
-  if (angle < 1e-6) return [gap('Parallel distance', scale(n, dot(v, n)))];
+  if (angle < PARALLEL) return [gap('Parallel distance', scale(n, dot(v, n)))];
   return [{ label: 'Angle', value: angle, power: 0 }];
 }
 

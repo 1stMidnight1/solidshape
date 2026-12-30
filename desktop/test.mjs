@@ -220,9 +220,10 @@ try {
   await until('the app to start', async () => (await pages()).length, 300);
   w = await look();
   if (fresh) {
-    await until('the download', async () => /Downloading the CAD engine… [1-9]/.test(await page()), 120);
-    await w.picture('1 download');
-    say('the engine is being downloaded');
+    // With a fast connection it is over before anyone looks.
+    const seen = await until('the download', async () => /Downloading the CAD engine… [1-9]|Set up SolidShape/.exec(await page())?.[0], 120);
+    if (seen.startsWith('Down')) await w.picture('1 download');
+    say(seen.startsWith('Down') ? 'the engine is being downloaded' : 'the engine is there already');
   }
   await until('the page for the first account', async () => /Set up SolidShape|Create/.test(await page()) && (await w.run('return !!document.querySelector("form input[name=password]")')), 400);
   say('the app is ready');
@@ -267,6 +268,8 @@ try {
   }
   // Starting with the computer: it goes on without a window then.
   const settings = async () => {
+    // The names of the computers arrive a little later and move the button.
+    await until('the names', () => w.run('return document.querySelectorAll(".ss-device .name").length === 2 && !!localStorage.getItem("solidshape.devices")'));
     await w.on('.ss-device');
     await w.click('Host settings…');
     await until('the settings', () => w.run('return !!document.querySelector(\'[role=switch][aria-label="Keep computer awake"]\')'));

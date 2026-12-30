@@ -5,8 +5,8 @@ import { nextId, renumber } from '../cache.mjs';
 import { apart, at, desk, desks, later, thisDesk, withDocument } from '../desks.mjs';
 import { nameOf, stampOf } from '../files.mjs';
 import { Links } from '../links.mjs';
-import { gist, readZip } from '../scfile.mjs';
-import { TAB_CACHE_DIR, WARM_DIR, activeTab, history, isDrawing, makeTab, metaState, packTabMeta, useLinks } from './base.mjs';
+import { gist, readOwn, readZip } from '../scfile.mjs';
+import { TAB_CACHE_DIR, WARM_DIR, activeTab, history, isDrawing, makeTab, metaState, packTabMeta, unpackTabMeta, useLinks } from './base.mjs';
 import { ask, report } from './front.mjs';
 import { writeAhead } from './previews.mjs';
 import { factsOf, isDirty, isSlow, isTab, listOfTabs, loadTab, noteRev, openDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, tabsFor, working } from './saving.mjs';
@@ -425,6 +425,8 @@ export async function travel(way) {
   const ahead = tab.ahead || [];
   // The present state is the last of the trail.
   const list = way < 0 ? trail.slice(0, -1).reverse() : ahead.map((id) => history.entries.find((e) => e.id === id)).filter(Boolean);
+  // With another state loaded the engine forgets what it can redo.
+  let left = false;
   const design = await desk.bridge.inspect();
   const undone = history.undone(tab.load, depthOf(design), design?.redo ?? 0).map((e) => e.id);
   await saveActiveTabSnapshot();
@@ -437,6 +439,9 @@ export async function travel(way) {
       const s = history.studioIn(entry, tab);
       const file = s?.mark && history.file(s.mark);
       if (!file || !fs.existsSync(file)) continue;
+      const { ui } = readOwn(file) ?? {};
+      if (ui && [await gist(file), looksOf(unpackTabMeta(ui))].join() === before) continue;
+      left = true;
       const { name, type, key, ...facts } = { ...factsOf(s) };
       fs.copyFileSync(file, tabSnapshotPath(tab.id));
       Object.assign(tab, facts, { filePath: tabSnapshotPath(tab.id), metaPending: true, mark: s.mark });
@@ -458,10 +463,16 @@ export async function travel(way) {
       return true;
     }
     // There was no other state to go to.
+    if (!left) {
+      if (way > 0) tab.ahead = null;
+      else tab.past = { load: tab.load, more: false };
+      return false;
+    }
     fs.copyFileSync(back, was.file);
     Object.assign(tab, was.facts, { filePath: was.file, meta: was.meta, metaPending: false, mark: null });
     await loadTab(tab);
-    if (way > 0) tab.ahead = null;
+    tab.ahead = way > 0 ? null : [...undone, ...ahead];
+    if (way < 0) tab.past = { load: tab.load, more: false };
     return false;
   } finally {
     fs.rmSync(back, { force: true });

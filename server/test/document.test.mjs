@@ -189,3 +189,19 @@ test('a sketch opened and cancelled as it was leaves nothing to undo', async () 
   assert.equal(undone.result.unchanged, undefined);
   near(volume(undone.state), 4000);
 });
+
+test('undo with nothing left to undo keeps what can be redone', async () => {
+  await s.create('Too far');
+  // Both ways wait for the history to note each state, as it does while someone works.
+  const rest = (ms = 1500) => new Promise((r) => setTimeout(r, ms));
+  for (const i of [1, 2, 3]) {
+    await s.run('solid.box', { length: 10, width: 10, height: 10, corner: [20 * i, 0, 0], operation: 'new' });
+    await rest();
+  }
+  await Promise.all([1, 2, 3].map(() => s.run('edit.undo')));
+  for (let i = 0; i < 2; i++) await assert.rejects(s.run('edit.undo'), /Nothing to undo/);
+  for (let i = 0; i < 3; i++) await s.run('edit.redo');
+  near(volume(await s.state()), 3000);
+  await assert.rejects(s.run('edit.redo'), /Nothing to redo/);
+  near(volume(await s.state()), 3000);
+});

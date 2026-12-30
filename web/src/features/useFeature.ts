@@ -17,9 +17,9 @@ const lastSizes: Partial<Record<DialogKind, Values>> = (() => {
   }
 })();
 
-/** Sizes typed in another unit stay behind. */
+/** Sizes in another unit stay behind, and those with variables, which another document does not have. */
 const carried = (kind: DialogKind, unit: string): Values =>
-  Object.fromEntries(Object.entries(lastSizes[kind] ?? {}).filter(([, v]) => !/^[-\d.]+ (mm|in)$/.test(String(v)) || String(v).endsWith(unit)));
+  Object.fromEntries(Object.entries(lastSizes[kind] ?? {}).filter(([, v]) => !/[a-z"]/i.test(String(v).replace(new RegExp(`^([-\\d./ ]+) (${unit}|deg)$`), '$1'))));
 
 export function useFeature(state: AppState, onState: (s: AppState) => void, onError: (m: string) => void) {
   const [session, setSession] = useState<Session | null>(null);
@@ -190,7 +190,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         if (!box || !accepts(box, item)) return s;
         const list = s.sels[box.key] || [];
         const have = list.some((x) => x.kind === item.kind && x.id === item.id);
-        const next = have ? list.filter((x) => !(x.kind === item.kind && x.id === item.id)) : box.max === 1 ? [item] : [...list, item];
+        const next = have ? list.filter((x) => !(x.kind === item.kind && x.id === item.id)) : [...(box.max ? list.slice(0, box.max - 1) : list), item];
         const sels = { ...s.sels, [box.key]: next };
         const touched = box.key === 'scope' ? new Set(s.touched).add('scope') : s.touched;
         // A box for a single entity is done after one click: the next empty one takes over.

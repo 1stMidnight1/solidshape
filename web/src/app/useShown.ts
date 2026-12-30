@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { useEffect, useMemo, useRef } from 'react';
 import { api } from '../api';
 import { isEmpty } from '../mesh';
-import { planeFrame } from '../features/defs';
+import { approx, planeFrame } from '../features/common';
 import { tracesOfDetail } from '../features/trace';
 import { looseEnds } from '../features/SketchInspect';
 import type { BodySnapshot } from '../types';
@@ -186,10 +186,7 @@ export function useShown(app: AppParts) {
     }
     const key = feature.build?.drag;
     if (!key) return;
-    if (dragFrom.current == null) {
-      const m = String(session.values[key]).match(/^\s*([-\d.]+)\s*([a-z]*)/i);
-      dragFrom.current = m ? (Number(m[1]) || 0) * (LENGTHS[m[2]] ?? 1) : 0;
-    }
+    dragFrom.current ??= approx(session.values[key], { state, bodies: [], editing: false });
     const value = Math.max(step, round(dragFrom.current + delta));
     feature.setValue(key, `${Number(value.toFixed(4))} ${inch ? 'in' : 'mm'}`);
     if (done) dragFrom.current = null;

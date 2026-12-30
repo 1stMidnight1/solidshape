@@ -235,7 +235,7 @@ export async function changeFeatures(a: { action: string; features?: string[]; n
       const places = rows.flatMap((t, i) => (ids.includes(t.id) ? [i] : []));
       const last = places[places.length - 1];
       // A folder holds features that follow each other, so scattered ones gather at the last of them.
-      if (last - places[0] >= places.length) await run('timeline.move_many', { features: places.slice(0, -1).map((i) => rows[i].id), after: rows[last - 1].id, allow_errors: true });
+      if (last - places[0] >= places.length) await run('timeline.move_many', { features: places.slice(0, -1).map((i) => rows[i].id), before: rows[last].id, allow_errors: true });
       await run('timeline.group', { name: a.name, features: ids, parent: null });
       break;
     }

@@ -450,7 +450,7 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
         // A folder holds features that follow each other, so scattered ones gather at the last of them.
         if (at[at.length - 1] - at[0] >= at.length) {
           const features = at.slice(0, -1).map((i) => rows[i].id);
-          await run('timeline.move_many', { features, after: rows[at[at.length - 1] - 1].id, allow_errors: true }, gesture);
+          await run('timeline.move_many', { features, before: rows[at[at.length - 1]].id, allow_errors: true }, gesture);
         }
         const r = await run('timeline.group', { name, features: ids, parent: null }, gesture);
         setSelection([]);

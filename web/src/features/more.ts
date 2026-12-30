@@ -201,6 +201,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       const flats = planes.map((x) => flat(c, x)).filter((f): f is { origin: Vec3; normal: Vec3 } => Boolean(f));
       if (!list.length && !flats.length) return null;
       if (list.some((b) => !isSurface(b))) return 'Pick surfaces, planes and flat faces. Of a part, pick the faces.';
+      if (v.op !== 'new' && !mergedWith(v, s, c).length) return 'Pick parts for the merge scope.';
       const names = list.map((b) => b.name);
       const part = nextPart(c);
       const before: Step[] = [];
@@ -210,7 +211,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
         if (v.keep) before.push({ command: 'solid.move', params: { bodies: names, translate: [0, 0, 0], copy: true } });
         made = { command: 'surface.stitch', params: { bodies: v.keep ? names.map((n) => `${n} (2)`) : names, body_name: part } };
         if (v.op === 'new') return { ...made, before, op: 'modify', consumes: [] };
-        return { before: [...before, made], command: 'solid.combine', params: combine(v, s, c, part), op: 'modify', consumes: [] };
+        return { ...combine(v, s, c, part, [...before, made]), op: 'modify', consumes: [] };
       }
       const at = insidePoint(list, flats);
       if (!at) return 'These do not shut in a space yet.';
@@ -232,7 +233,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       const gone = [...rest, ...(v.keep ? [] : names)];
       const clear = { command: 'solid.remove', params: { bodies: gone } };
       if (v.op === 'new') return { ...clear, before, op: 'modify', consumes: [] };
-      return { before: [...before, clear], command: 'solid.combine', params: combine(v, s, c, part), op: 'modify', consumes: [] };
+      return { ...combine(v, s, c, part, [...before, clear]), op: 'modify', consumes: [] };
     },
   },
 
@@ -691,9 +692,14 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
   },
 };
 
-function combine(v: Values, s: Sels, c: Ctx, tool: string): Record<string, any> {
-  const targets = v.mergeAll ? c.bodies.filter((b) => !isSurface(b)).map((b) => b.name) : bodyNames(s.scope);
-  return { target: targets[0], tools: [tool, ...targets.slice(1)], operation: { add: 'join', remove: 'cut', intersect: 'intersect' }[v.op as string] };
+const mergedWith = (v: Values, s: Sels, c: Ctx) => (v.mergeAll ? c.bodies.filter((b) => !isSurface(b)).map((b) => b.name) : bodyNames(s.scope));
+/** What was enclosed joins all parts of the merge scope, or is taken from each of them. */
+function combine(v: Values, s: Sels, c: Ctx, tool: string, before: Step[]): Step & { before: Step[] } {
+  const targets = mergedWith(v, s, c);
+  const step = (target: string, tools: string[], operation: string, more = {}) => ({ command: 'solid.combine', params: { target, tools, operation, ...more } });
+  if (v.op === 'add') return { before, ...step(targets[0], [tool, ...targets.slice(1)], 'join') };
+  const each = targets.map((t, i) => step(t, [tool], v.op === 'remove' ? 'cut' : 'intersect', i < targets.length - 1 ? { keep_tools: true } : {}));
+  return { before: [...before, ...each.slice(0, -1)], ...each[each.length - 1] };
 }
 
 /** The way out of a surface over its border. */

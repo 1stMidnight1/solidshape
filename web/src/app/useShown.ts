@@ -92,7 +92,8 @@ export function useShown(app: AppParts) {
   const posOf = useMemo(() => new Map(state.timeline.map((t) => [t.id, t.pos])), [state.timeline]);
   const picked = useMemo(() => (session ? Object.entries(session.sels).flatMap(([k, v]) => (k === 'scope' ? [] : v)) : selection), [session, selection]);
   /** Only the box being filled lights up in the view. */
-  const marks = useMemo(() => (session ? (session.focus ? session.sels[session.focus] || [] : picked) : selection), [session, picked, selection]);
+  // While parts get a color it is the color that shows; the list tells which they are.
+  const marks = useMemo(() => (session ? (session.focus ? session.sels[session.focus] || [] : picked) : utility === 'appearances' ? [] : selection), [session, picked, selection, utility]);
   const drawnSketches = useMemo(() => {
     const used = new Set(session ? picked.map((m) => m.sketch) : []);
     // A sketch that is a step of the feature being edited is about to be drawn anew.

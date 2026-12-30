@@ -141,6 +141,12 @@ function meets(p: Profile, way: Vec3, c: Ctx, body?: string): Vec3 | null {
   const far = (q: Vec3) => size(sub(q, p.origin));
   return hits.length ? hits.reduce((a, b) => (far(b) < far(a) ? b : a)) : null;
 }
+/** How far it has to go to leave every part behind; `k` is what a step along the way counts along the normal. */
+function pastAll(p: Profile, k: number, c: Ctx): number {
+  let most = 1;
+  for (const b of c.bodies) eachPoint(b, (q) => (most = Math.max(most, dot(sub(q, p.origin), p.normal) / k)));
+  return most * 1.01 + 1;
+}
 const NOTHING_MET = 'The extrusion does not meet a part there. Try the other direction.';
 
 /** An extrusion that leans: the profile moves along a helper line without turning. */
@@ -152,11 +158,7 @@ function slanted(v: Values, s: Sels, c: Ctx, p: Profile, d: Vec3): Build | strin
   /** How far along the direction one side goes: a length to work with, or the reason there is none. */
   const reach = (end: string, depth: string, to: SelectionItem | undefined, way: number): string | number | null => {
     if (end === 'blind') return depth;
-    if (end === 'all') {
-      let most = 1;
-      for (const b of c.bodies) eachPoint(b, (q) => (most = Math.max(most, (way * dot(sub(q, p.origin), p.normal)) / lean)));
-      return most * 1.01 + 1;
-    }
+    if (end === 'all') return pastAll(p, way * lean, c);
     let spot: Vec3 | null | undefined;
     if (end === 'next' || end === 'part') {
       if (end === 'part' && !to) return null;
@@ -272,7 +274,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       ] },
       ...(v.end === 'blind' || v.end === 'all' ? [{ t: 'check', key: 'symmetric', label: 'Symmetric' } as Field] : []),
       { t: 'check', key: 'draft', label: 'Draft', kids: [{ t: 'num', key: 'draftAngle', label: 'Draft angle', unit: 'deg', flip: 'draftFlip' }] },
-      ...(v.symmetric
+      ...(v.symmetric && (v.end === 'blind' || v.end === 'all')
         ? []
         : [
             {
@@ -304,9 +306,11 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         flip = flip !== lean < 0;
       }
       const sign = flip ? -1 : 1;
+      const symmetric = v.symmetric && (v.end === 'blind' || v.end === 'all');
       let reach = approx(v.depth, c, 25);
       if (v.end === 'blind') params.distance = v.depth;
       else if (v.end === 'next' && !v.gap) params.to_next = true;
+      else if (v.end === 'all' && v.body === 'surface') params.distance = symmetric ? 2 * Math.max(pastAll(p, 1, c), pastAll(p, -1, c)) : pastAll(p, sign, c);
       else if (v.end === 'all') params.through_all = true;
       else {
         const to = s.to?.[0];
@@ -318,12 +322,12 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         if (v.end !== 'vertex' && v.body !== 'surface' && to?.kind !== 'plane') params.extend_to_face = true;
         if (v.gap) params.to_offset = signed(v.gapDist, !v.gapFlip);
       }
-      params.direction = v.symmetric && (v.end === 'blind' || v.end === 'all') ? 'symmetric' : flip ? 'negative' : 'positive';
-      if (v.symmetric) reach /= 2;
-      if (v.second && !v.symmetric) {
-        if (v.end2 === 'all') params.through_all2 = true;
+      params.direction = symmetric ? 'symmetric' : flip ? 'negative' : 'positive';
+      if (symmetric) reach /= 2;
+      if (v.second && !symmetric) {
+        if (v.end2 === 'all') Object.assign(params, v.body === 'surface' ? { distance2: pastAll(p, -sign, c) } : { through_all2: true });
         else if (v.end2 === 'blind') params.distance2 = v.depth2;
-        else if (v.body === 'surface') return 'The second end of a surface can only be blind.';
+        else if (v.body === 'surface') return 'The second end of a surface can only be Blind or Through all.';
         else if (v.end2 === 'next' || v.end2 === 'part') {
           if (v.end2 === 'part' && !s.to2?.length) return null;
           params.to2 = meets(p, along([0, 0, 0], p.normal, -sign), c, v.end2 === 'part' ? s.to2[0].body : undefined);

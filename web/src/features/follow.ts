@@ -27,7 +27,7 @@ const isWorkedOut = (kind: DialogKind, v: Values, s: Sels = {}) =>
   (kind === 'revolve' && s.axis?.[0]?.kind === 'sketchCurve' && Boolean(s.axis[0].axis && !s.axis[0].dir)) ||
   (kind === 'gusset' && v.shape === 'rectangle') ||
   (kind === 'endCap' && v.shape && v.shape !== 'match') ||
-  (kind === 'extrude' && (v.dir || v.end === 'part' || (v.end === 'next' && v.gap) || (v.second && ['next', 'part'].includes(v.end2)) || (v.body === 'surface' && v.startOn && v.startType === 'entity')));
+  (kind === 'extrude' && (v.dir || v.end === 'part' || (v.end === 'next' && v.gap) || (v.second && ['next', 'part'].includes(v.end2)) || (v.body === 'surface' && ((v.startOn && v.startType === 'entity') || v.end === 'all' || (v.second && v.end2 === 'all')))));
 
 /** What a feature was built from, in short; it changes when the geometry it was worked out from does. */
 export function signature(b: Build): string {

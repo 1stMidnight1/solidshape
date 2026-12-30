@@ -387,7 +387,8 @@ export class SketchTools {
       })
       .then(() => this.fitTexts())
       .catch((e) => {
-        this.points = [];
+        // Other tools let go of their points with the last click; what is there now belongs to the next shape.
+        if (this.tool === 'line') this.points = [];
         this.pending = [];
         this.laid = [];
         this.extending = null;
@@ -645,6 +646,7 @@ export class SketchTools {
     const drawn = this.draft().filter((c) => this.tool !== 'arcElliptical' || c.type === 'path');
     this.snap = null;
     const under = this.busy;
+    let follow: Snap | null = null;
     const pts = [...this.points, s];
     this.points = pts;
     const construction = this.construction || undefined;
@@ -653,9 +655,11 @@ export class SketchTools {
         if (pts.length > 1) void this.enqueue(() => this.addLine(pts[0], pts[pts.length - 2], s, construction));
         break;
       case 'rectCenter':
-      case 'rectCorner':
-        if (pts.length === 2) void this.enqueue(() => this.addRect(pts[0], s, construction));
+      case 'rectCorner': {
+        const center = this.tool === 'rectCenter';
+        if (pts.length === 2) void this.enqueue(() => this.addRect(center, pts[0], s, construction));
         break;
+      }
       case 'circle':
         if (pts.length === 2) void this.enqueue(() => this.addCircle(pts[0], s, construction));
         break;
@@ -679,7 +683,7 @@ export class SketchTools {
               angle: (Math.atan2(v[1], v[0]) * 180) / Math.PI,
             });
             await this.attach(pts[0], result.support_circle && `${result.support_circle}.center`);
-            this.done(result.support_circle ? [result.support_circle] : []);
+            this.offer([{ curve: result.support_circle }]);
           });
         }
         break;
@@ -690,8 +694,7 @@ export class SketchTools {
             const id = result.created?.curves?.[0];
             await this.second(pts[0]);
             await this.attach(s, `${id}.end`);
-            this.done([id]);
-            this.pending = this.pending.map((p) => ({ ...p, drawn: true, flip: true }));
+            this.offer([{ curve: id, drawn: true, flip: true }]);
           });
         }
         break;
@@ -705,12 +708,10 @@ export class SketchTools {
               await this.attach(pts[0], String(made.start));
               await this.attach(pts[1], String(made.end));
             }
-            this.done();
-            this.pending = [
+            this.offer([
               { curve: a, across: c },
               { curve: b, across: d },
-            ];
-            this.emit();
+            ]);
           });
         }
         break;
@@ -725,8 +726,7 @@ export class SketchTools {
               const made = p.point ?? (await this.run('sketch.point', { point: p.at })).result.point;
               if (made) await this.run('sketch.constraint.coincident', { a: made, b: id }).catch(() => {});
             }
-            this.done([id]);
-            this.pending = this.pending.map((p) => ({ ...p, rim: [-1, 0] }));
+            this.offer([{ curve: id, rim: [-1, 0] }]);
           });
         }
         break;
@@ -740,9 +740,7 @@ export class SketchTools {
               await this.attach(pts[0], String(made.center));
               await this.attach(pts[1], String(made.major));
             }
-            this.done();
-            this.pending = [major, minor].filter(Boolean).map((curve) => ({ curve, middle: true }));
-            this.emit();
+            this.offer([major, minor].filter(Boolean).map((curve) => ({ curve, middle: true })));
           });
         }
         break;
@@ -775,7 +773,6 @@ export class SketchTools {
             if (center) await this.align(pts[0], String(center));
             await this.attach(pts[2], end(start));
             await this.attach(s, end(s.at));
-            this.done();
           });
         }
         break;
@@ -784,7 +781,7 @@ export class SketchTools {
           const { path, ratio } = this.picture;
           const box = pictureBox(this.where(pts[0]), s.at, ratio);
           this.picture = null;
-          this.done();
+          this.points = [];
           this.host.setTool('select');
           void this.enqueue(() => this.addPicture(path, box, pts[0]));
         }
@@ -797,13 +794,12 @@ export class SketchTools {
           void this.enqueue(async () => {
             const { result } = await this.run('sketch.conic', { start: ref(pts[0]), end: ref(pts[1]), apex: ref(s), rho: 0.5, construction });
             const id = String(result.created?.curves?.[0]);
-            this.done();
             const c = this.curve(id);
             if (!c) return;
             await this.align(pts[0], c.start);
             await this.align(pts[1], c.end);
             await this.align(s, c.apex);
-            this.editRho(id);
+            if (this.waiting) this.editRho(id);
           });
         }
         break;
@@ -811,18 +807,14 @@ export class SketchTools {
         const from = this.detail && outward(this.detail, this.where(pts[0]));
         if (!from) this.points = [];
         else if (pts.length === 2) {
+          // In a chain the next line starts where the arc ends.
+          const next = (follow = this.chained ? { ...s } : null);
           void this.enqueue(async () => {
             const { result } = await this.run('sketch.arc.tangent', { start: from.ref, end: s.point ?? s.at });
             const id = result.created?.curves?.[0];
             if (!s.point) await this.attach(s, this.freeEndOf(id, s.at));
-            const on = this.chained;
-            this.done([id]);
-            this.pending = this.pending.map((p) => ({ ...p, middle: true }));
-            if (on) {
-              const end = s.point ?? this.freeEndOf(id, s.at);
-              this.switchLine();
-              this.points = [{ ...s, point: end ?? undefined }];
-            }
+            if (next) next.made = s.point ?? this.freeEndOf(id, s.at) ?? undefined;
+            else this.offer([{ curve: id, middle: true }]);
             this.emit();
           });
         }
@@ -840,7 +832,7 @@ export class SketchTools {
             const id = result.created?.curves?.[0];
             await this.second(pts[0], pts[1]);
             await this.attach(s, this.freeEndOf(id, s.at));
-            this.done([id]);
+            this.offer([{ curve: id }]);
           });
         }
         break;
@@ -853,7 +845,7 @@ export class SketchTools {
               through: s.at,
               construction,
             });
-            this.done(result.created?.curves);
+            this.offer((result.created?.curves || []).slice(0, 1).map((curve: string) => ({ curve })));
           });
         }
         break;
@@ -864,13 +856,17 @@ export class SketchTools {
           const made = result.created?.points?.[0] ?? result.point;
           if (s.point && made) await this.run('sketch.constraint.coincident', { a: made, b: s.point });
           await this.align(s, made);
-          this.points = [];
-          this.emit();
         });
-        this.points = [];
         break;
     }
-    if (this.busy > under) this.lay(drawn);
+    if (this.busy > under) {
+      this.lay(drawn);
+      // The shape is complete: the next click starts another, however long the engine takes for this one.
+      if (follow) {
+        this.switchLine();
+        this.points = [follow];
+      } else if (this.tool !== 'line') this.points = [];
+    }
     this.emit();
   }
 
@@ -984,9 +980,13 @@ export class SketchTools {
     return String(dist2(c.start_at, near) < dist2(c.end_at, near) ? c.start : c.end);
   }
 
-  private done(sized: string[] = []) {
-    this.points = [];
-    this.pending = sized.slice(0, 1).map((curve) => ({ curve }));
+  /** Nothing was started since the shape that is being added. */
+  private get waiting() {
+    return !this.points.length && this.busy < 2 && draws(this.tool);
+  }
+  /** Size boxes for the shape just added. */
+  private offer(sizes: PendingDim[]) {
+    if (this.waiting) this.pending = sizes.filter((d) => d.curve);
     this.emit();
   }
 
@@ -1026,10 +1026,9 @@ export class SketchTools {
     this.emit();
   }
 
-  private async addRect(from: Snap, to: Snap, construction?: boolean) {
+  private async addRect(center: boolean, from: Snap, to: Snap, construction?: boolean) {
     // Corners on a curve stay on it; the engine joins the ones on a point itself.
     const [a, b] = [from, to].map((s) => (s.on ? s.ref : s.at));
-    const center = this.tool === 'rectCenter';
     const { result, detail } = await this.run(
       center ? 'sketch.rectangle.center' : 'sketch.rectangle.two_point',
       center ? { center: a, corner: b, construction } : { p0: a, p1: b, construction }
@@ -1039,11 +1038,10 @@ export class SketchTools {
     const level = lines.filter((c) => Math.abs(c.start_at![1] - c.end_at![1]) < 1e-6).sort((p, q) => p.start_at![1] - q.start_at![1]);
     const plumb = lines.filter((c) => Math.abs(c.start_at![0] - c.end_at![0]) < 1e-6).sort((p, q) => p.start_at![0] - q.start_at![0]);
     await this.second(from, to);
-    this.points = [];
-    this.pending = [level[0], plumb[0]].filter(Boolean).map((c) => ({ curve: String(c.id) }));
+    const sizes: PendingDim[] = [level[0], plumb[0]].filter(Boolean).map((c) => ({ curve: String(c.id) }));
     // A corner rectangle keeps its height on the far side once the width is set.
-    if (!center && plumb.length === 2 && this.pending[1]) this.pending[1].then = String(plumb[1].id);
-    this.emit();
+    if (!center && plumb.length === 2 && sizes[1]) sizes[1].then = String(plumb[1].id);
+    this.offer(sizes);
   }
 
   private async addCircle(c: Snap, rim: Snap, construction?: boolean) {
@@ -1054,8 +1052,7 @@ export class SketchTools {
     });
     const id = result.created?.curves?.[0];
     if (!c.point) await this.align(c, `${id}.center`);
-    this.done([id]);
-    if (this.pending[0]) this.pending[0].rim = norm2(sub2(rim.at, c.at));
+    this.offer([{ curve: id, rim: norm2(sub2(rim.at, c.at)) }]);
   }
 
   /** The curve being drawn right now, as curves the overlay can trace. */

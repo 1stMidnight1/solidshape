@@ -479,9 +479,11 @@ export function regionGeometry(r: Region, basis: Basis, lift: number): THREE.Buf
 }
 
 export function closestOnCurve(c: SketchCurve, p: Vec2): { at: Vec2; d: number } | null {
-  if (c.type === 'circle' && c.center_at && c.radius) {
-    const v = norm2(sub2(p, c.center_at));
-    const at = add2(c.center_at, v, c.radius);
+  if ((c.type === 'circle' || (c.type === 'arc' && c.start_at && c.end_at)) && c.center_at && c.radius) {
+    const v = sub2(p, c.center_at);
+    const { a0, sweep } = c.type === 'arc' ? arcSweep(c) : { a0: 0, sweep: Math.PI * 2 };
+    const past = (((Math.atan2(v[1], v[0]) - a0) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const at = past <= sweep ? add2(c.center_at, [Math.cos(a0 + past), Math.sin(a0 + past)], c.radius) : dist2(p, c.start_at!) < dist2(p, c.end_at!) ? c.start_at! : c.end_at!;
     return { at, d: dist2(at, p) };
   }
   const pts = curvePoints(c);

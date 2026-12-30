@@ -72,8 +72,8 @@ export type Box = { x0: number; y0: number; x1: number; y1: number };
 export const brings = (t: SketchTool) => t === 'use' || t === 'intersect';
 const patterns = (t: SketchTool) => t === 'patternLinear' || t === 'patternCircular';
 const threads = (t: SketchTool) => t === 'spline' || t === 'bezier';
-const START_SIZE = 5;
-const SLOT_SIZE = 20;
+const startsAt = () => (LENGTH.name === 'in' ? 0.25 * 25.4 : 5);
+const slotWidth = () => (LENGTH.name === 'in' ? 0.75 * 25.4 : 20);
 const START_SIDES = 6;
 
 export interface SketchHost {
@@ -251,7 +251,7 @@ export class SketchTools {
   /** Curves or points selected before the tool was chosen. */
   preset: string[] = [];
   /** Fillet radius, chamfer distance or offset before it is made. */
-  size = START_SIZE;
+  size = startsAt();
   /** The size was set by dragging the arrow. */
   private sized = false;
   side: 1 | -1 = 1;
@@ -368,7 +368,7 @@ export class SketchTools {
     this.hoverAt = null;
     this.extending = null;
     this.trail = [];
-    this.size = this.tool === 'slot' ? SLOT_SIZE : START_SIZE;
+    this.size = this.tool === 'slot' ? slotWidth() : startsAt();
     this.sized = false;
     this.grabbed = null;
     this.axis = null;
@@ -614,7 +614,7 @@ export class SketchTools {
     }
     if (modifies(this.tool)) {
       this.clickModify(x, y);
-      if (!this.sized && (this.tool === 'sketchFillet' || this.tool === 'sketchChamfer')) this.size = startSize(this.corners(), (ref) => this.curve(ref) ?? undefined, this.tool === 'sketchFillet', START_SIZE);
+      if (!this.sized && (this.tool === 'sketchFillet' || this.tool === 'sketchChamfer')) this.size = startSize(this.corners(), (ref) => this.curve(ref) ?? undefined, this.tool === 'sketchFillet', startsAt());
       // A pick shows as picked, not as hovered, until the cursor moves on.
       if (this.tool !== 'extend' || !this.extending) this.hoverAt = this.hoverRef = null;
       this.rested = { x, y };
@@ -2175,7 +2175,7 @@ export class SketchTools {
     this.grabbed ??= { size: this.size, side: this.side };
     const k = this.tool === 'offset' ? null : this.corners()[0];
     const rate = k && this.tool === 'sketchFillet' ? cornerCut(k, 1).rate : 1;
-    const step = this.px > 0.5 ? 1 : this.px > 0.05 ? 0.1 : 0.01;
+    const step = (this.px > 0.5 ? 1 : this.px > 0.05 ? 0.1 : 0.01) * (LENGTH.name === 'in' ? 1.27 : 1);
     const v = Math.round((this.grabbed.size + delta / rate) / step) * step;
     this.size = Math.max(step, k ? v : Math.abs(v));
     this.sized = true;
@@ -2205,7 +2205,7 @@ export class SketchTools {
       this.emit();
       return;
     }
-    this.size = START_SIZE;
+    this.size = startsAt();
     void this.enqueue(async () => {
       const corners: unknown[] = [];
       const now = new Map<string, string>();

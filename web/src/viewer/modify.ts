@@ -1,5 +1,5 @@
 import type { SketchCurve, SketchDetail, Vec2 } from '../types';
-import { add2, arcSweep, curvePoints, dist2, dot2, insideRegion, isImprint, norm2, sketchRegions, sub2 } from './sketchGeom';
+import { LENGTH, add2, arcSweep, curvePoints, dist2, dot2, insideRegion, isImprint, norm2, sketchRegions, sub2 } from './sketchGeom';
 
 /** Geometry behind the tools that change existing curves: corners, offsets, extensions. */
 
@@ -174,8 +174,9 @@ export function startSize(corners: Corner[], curve: (ref: string) => SketchCurve
   }
   const most = 0.95 * Math.min(...[...need.values()].map((n) => n.room / n.rate));
   if (!(most < usual) || most <= 0) return usual;
-  const ten = 10 ** Math.floor(Math.log10(most));
-  return Number(((most >= 5 * ten ? 5 : most >= 2 * ten ? 2 : 1) * ten).toPrecision(1));
+  const own = most / LENGTH.mm;
+  const ten = 10 ** Math.floor(Math.log10(own));
+  return Number(((own >= 5 * ten ? 5 : own >= 2 * ten ? 2 : 1) * ten).toPrecision(1)) * LENGTH.mm;
 }
 
 /* ---------------------------------------------------------------- offset */

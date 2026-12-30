@@ -59,6 +59,8 @@ export function readable(e: unknown): string {
     .replace(/\s*\([\w]+(::\w+)+\)/g, '')
     .replace(/\bSMLib\b/g, 'the engine')
     .replace(/^not supported yet:\s*/i, 'Not possible yet: ')
+    .replace(/\s*\(tangent propagation blended [^)]*\)/, '')
+    .replace(/ times the (\w+) given\b/, ' times the $1 entered')
     // Points are given in full, which tells nobody anything.
     .replace(/(,?\s+at)?\s*\((-?\d+(\.\d+)?, ){2}-?\d+(\.\d+)?\)/g, '')
     .replace(/\s*\(`?find_commands .*\)/, '')

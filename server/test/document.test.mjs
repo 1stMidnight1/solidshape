@@ -281,3 +281,24 @@ test('what goes wrong in a hidden step shows on its feature', async () => {
   const off = await s.run('timeline.suppress', { features: [state.timeline.at(-1).id], suppressed: true });
   assert.match(off.state.timeline.find((t) => t.name === 'Thicken 1').error, /unknown body/);
 });
+
+test('the rollback bar stays where it is while an earlier feature is changed', async () => {
+  await s.create('Bar');
+  await plate();
+  const block = (distance, more) =>
+    s.feature('solid.combine', { target: 'Part 1', tools: ['Block'], operation: 'join' }, { name: 'Extrude 3', before: [{ command: 'solid.extrude', params: { faces: [[10, 10, 5]], distance, operation: 'new_body', body_name: 'Block' } }], ...more });
+  const made = await block('10 mm');
+  const flat = await s.feature('solid.combine', { target: 'Part 1', tools: ['Slab'], operation: 'join' }, { name: 'Two steps', before: [{ command: 'solid.box', params: { length: 5, width: 5, height: 5, corner: [40, 0, 0], operation: 'new', body_name: 'Slab' } }] });
+  await s.run('solid.box', { length: 10, width: 10, height: 10, corner: [100, 0, 0], operation: 'new' });
+  await s.run('timeline.roll_to', { position: flat.state.timeline.length });
+  const rolled = (state) => state.timeline.map((t) => Boolean(t.rolled_back));
+  const was = rolled(await s.state());
+  assert.deepEqual(was.slice(-2), [false, true]);
+  const again = await block('12 mm', { editing: made.result.feature });
+  assert.deepEqual(rolled(again.state), was);
+  near(volume(again.state), 40 * 20 * 17 + 125);
+  // One that is made in another way has other steps.
+  const other = await s.feature('solid.box', { length: 40, width: 20, height: 12, corner: [0, 0, 5], operation: 'join' }, { name: 'Extrude 3', editing: made.result.feature });
+  assert.deepEqual(rolled(other.state).slice(-2), [false, true]);
+  near(volume(other.state), 40 * 20 * 17 + 125);
+});

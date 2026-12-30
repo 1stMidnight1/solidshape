@@ -161,7 +161,7 @@ export async function answer(req, res, url, pathname, person) {
         let result;
         let id;
         // That may be more steps than the engine takes back; the history can then.
-        if (body.before?.length > 50) {
+        if (body.before?.length > 45) {
           const write = await noteState();
           if (write) void history.then(write).catch(() => {});
         }

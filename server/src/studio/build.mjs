@@ -290,6 +290,13 @@ export async function changeFeature(id, job) {
   if (left.length) await desk.bridge.execute('timeline.delete', { features: left }, { also: lookAfter('feature') }).catch(() => {});
   return made;
 }
+/** Where the rollback bar stands, for rolling back to it. */
+function barOf(design) {
+  const line = design?.timeline || [];
+  const n = line.findIndex((t) => t.rolled_back);
+  return n < 0 ? { position: 'end' } : n ? { feature: line[n - 1].id } : { position: 0 };
+}
+
 async function remake(id, job) {
   if (job.command === 'joint.create') {
     await desk.bridge.execute(job.again.command, job.again.params);
@@ -367,12 +374,12 @@ async function remake(id, job) {
         if (!same) await clear();
         await desk.bridge.execute('timeline.redefine', { feature: id, command, params: filled });
         if (same) await clear();
-        await desk.bridge.execute('timeline.roll_to', { position: 'end' }, { also: lookAfter('feature') });
+        await desk.bridge.execute('timeline.roll_to', barOf(was), { also: lookAfter('feature') });
         const { error } = (await desk.bridge.inspect()).timeline.find((t) => t.id === id);
         if (error) throw new Error(error);
         r = { feature: id, filled };
       } else {
-        await roll('end');
+        await desk.bridge.execute('timeline.roll_to', barOf(was));
         r = await redefine(parts);
         await clear();
       }
@@ -392,18 +399,36 @@ async function remake(id, job) {
     tm().partKinds[id] = kinds;
     return r;
   }
-  const parts = [];
-  for (const [i, s] of before.entries()) {
-    if (s.draw) await redraw(had[i], s.draw);
-    else await desk.bridge.execute('timeline.redefine', { feature: had[i], command: s.command, params: fillParts(s.params, parts) });
-    parts.push(s.draw ? await helperSketch(desk.bridge, had[i]) : { feature: had[i] });
+  const change = async () => {
+    const parts = [];
+    for (const [i, s] of before.entries()) {
+      if (s.draw) await redraw(had[i], s.draw);
+      else await desk.bridge.execute('timeline.redefine', { feature: had[i], command: s.command, params: fillParts(s.params, parts) });
+      parts.push(s.draw ? await helperSketch(desk.bridge, had[i]) : { feature: had[i] });
+    }
+    return redefine(parts);
+  };
+  const at = order.indexOf(id) + 1;
+  if (!before.length || at === order.length || or || tm().built[id]?.command !== command) return change();
+  // What comes after is worked out once, not again for each step.
+  const was = await desk.bridge.inspect();
+  const depth = depthOf(was);
+  try {
+    await desk.bridge.execute('timeline.roll_to', { position: at });
+    const r = await change();
+    await desk.bridge.execute('timeline.roll_to', barOf(was), { also: lookAfter('feature') });
+    return r;
+  } catch (e) {
+    const more = depthOf(await desk.bridge.inspect()) - depth;
+    if (more > 0) await desk.bridge.run(Array(more).fill(['edit.undo', {}]));
+    throw e;
   }
-  return redefine(parts);
 }
 
 /** Puts a feature of another kind in the place of one, under the same id, so that what comes after still finds its faces. */
 async function replaceFeature(id, { command, params }) {
-  const line = (await desk.bridge.inspect())?.timeline || [];
+  const was = await desk.bridge.inspect();
+  const line = was?.timeline || [];
   const at = line.findIndex((t) => t.id === id);
   const old = await desk.bridge.execute('timeline.inspect', { feature: id });
   const worked = new Set(line.slice(at + 1).filter((t) => !t.error).map((t) => t.id));
@@ -414,7 +439,7 @@ async function replaceFeature(id, { command, params }) {
     made = await desk.bridge.execute('timeline.inspect', { feature });
     await desk.bridge.execute('timeline.delete', { features: [feature] });
   } finally {
-    await desk.bridge.execute('timeline.roll_to', { position: 'end' });
+    await desk.bridge.execute('timeline.roll_to', barOf(was));
   }
   const names = old.definition?.body_names;
   const def = { ...made.definition, type: made.type, id, name: line[at].name };
@@ -422,7 +447,7 @@ async function replaceFeature(id, { command, params }) {
   await desk.bridge.execute('timeline.delete', { features: [id] });
   await desk.bridge.execute('timeline.roll_to', { position: at });
   const r = await desk.bridge.execute('timeline.add', { feature: def });
-  await desk.bridge.execute('timeline.roll_to', { position: 'end' });
+  await desk.bridge.execute('timeline.roll_to', barOf(was));
   // What lost its hold on the shape looks for it again where it was picked.
   for (const t of (await desk.bridge.inspect())?.timeline || []) {
     const built = tm().built[t.id];

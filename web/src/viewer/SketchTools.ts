@@ -301,6 +301,11 @@ export class SketchTools {
     if (!detail || other) {
       this.reset();
       this.laid = [];
+    } else if (!this.busy) {
+      // Undo can take away what is being drawn on.
+      const gone = (id?: string) => Boolean(id && id !== FIRST && !this.pointAt(id));
+      this.points = this.points.flatMap((s, i) => (!gone(s.made ?? s.point) ? [s] : i || gone(s.point) ? [] : [{ ...s, made: undefined }]));
+      this.pending = this.pending.filter((d) => this.curve(d.curve));
     }
     this.emit();
   }

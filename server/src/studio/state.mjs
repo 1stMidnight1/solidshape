@@ -13,6 +13,9 @@ import { sketchers, stepOut } from './tabs.mjs';
 /** Sketches the engine made for the faces a feature starts from; they stand right before it. */
 export const faceSketches = (d) => [d, ...(d?.sections || [])].filter((s) => s?.profiles?.type === 'linked_faces' && s.sketch != null).map((s) => s.sketch);
 
+/** The sketches a feature is made from. */
+export const sketchesIn = (d) => [d, d?.points, ...(d?.sections || [])].map((s) => s?.sketch).filter((id) => id != null);
+
 async function definitions() {
   const own = desk.bridge.memo.get(`timeline.inspect${JSON.stringify({ features: [desk.sketch] })}`);
   if (own && desk.defined.design === desk.bridge.loaded) for (const f of own.features) desk.defined.map.set(f.id, f);
@@ -48,11 +51,7 @@ async function annotateTimeline(timeline) {
   return timeline.map((item, i) => {
     const f = defs.get(item.id);
     const d = f?.definition || {};
-    const parents = new Set();
-    if (d.sketch != null) parents.add(d.sketch);
-    if (d.points?.sketch != null) parents.add(d.points.sketch);
-    for (const s of d.sections || []) if (s.sketch != null) parents.add(s.sketch);
-    for (const id of d.features || []) parents.add(id);
+    const parents = new Set([...sketchesIn(d), ...(d.features || [])]);
     return {
       ...item,
       // What goes wrong in a hidden step goes wrong in the feature it belongs to.

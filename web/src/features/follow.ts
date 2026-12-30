@@ -1,7 +1,7 @@
 import { readable } from '../wording';
 import * as THREE from 'three';
 import { api } from '../api';
-import type { AppState, DialogKind, SelectionItem, TimelineItem } from '../types';
+import type { AppState, DialogKind, SelectionItem, TimelineItem, Vec3 } from '../types';
 import { bodyModel, edgeItem, faceItem, findEdge, findFace, vertexItem, type BodyModel } from '../viewer/bodyModel';
 import { sketchCurveItem } from '../viewer/pick';
 import { toCad, toThree } from '../viewer/rig';
@@ -64,7 +64,14 @@ export function asNow(sels: Sels, models: BodyModel[], state: AppState): Sels {
     }
     if (s.kind === 'edge') {
       const e = findEdge(models, s);
-      return e ? edgeItem(e.m, e.e, state.timeline) : s;
+      const n = e && edgeItem(e.m, e.e, state.timeline);
+      // Where nothing says which way a round edge faces, it goes on facing the way it did.
+      if (n?.axis && s.axis && !(n.axis.sure && s.axis.sure)) {
+        const { origin, dir } = n.axis;
+        const back = dir.reduce((sum, x, i) => sum + x * s.axis!.dir[i], 0) < 0;
+        return { ...n, axis: { origin, dir: back ? (dir.map((x) => -x) as Vec3) : dir } };
+      }
+      return n || s;
     }
     if (s.kind === 'vertex') {
       const m = models.find((x) => x.snap.name === s.body);

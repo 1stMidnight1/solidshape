@@ -423,6 +423,13 @@ export type SelectionKind =
   | 'feature'
   | 'joint';
 
+/** A centre line. `sure` when a face says which way it goes, rather than the order something was drawn in. */
+export interface Axis {
+  origin: Vec3;
+  dir: Vec3;
+  sure?: boolean;
+}
+
 export interface SelectionItem {
   kind: SelectionKind;
   /** Unique within its kind. */
@@ -437,7 +444,7 @@ export interface SelectionItem {
   /** Straight edges and sketch lines. */
   dir?: Vec3;
   /** Cylindrical faces and circular edges. */
-  axis?: { origin: Vec3; dir: Vec3 };
+  axis?: Axis;
   /** Where a straight edge or sketch line begins and ends. */
   ends?: [Vec3, Vec3];
   /** A point on a round edge or curve. */

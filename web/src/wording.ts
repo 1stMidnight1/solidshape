@@ -27,6 +27,7 @@ const SHORT: [RegExp, string][] = [
   [/face can't be moved by this amount/, 'The face cannot be moved this far. Try another distance.'],
   [/positive integer from 1 to 500|at most 500 instances|too many stored pattern instances/, 'A pattern in a sketch can have up to 500 copies. For more, pattern the feature instead.'],
   [/the view fits the sheet's drawing area, .* at no preset scale/, 'The view does not fit there. Place it further from the border.'],
+  [/edges? skipped: .*meet tangentially/, 'Some edges were skipped because the faces beside them already meet smoothly.'],
   [/tolerance is finite, 1e-9 to 10000 mm/, 'Enter a tolerance between 0 and 10,000 mm.'],
   [/unknown (curve|point|entity) `/, 'A picked item is no longer there. Pick it again.'],
   [/valid parameter name|reserved parameter path/, 'A name starts with a letter and has only letters, digits and _.'],

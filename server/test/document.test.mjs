@@ -184,9 +184,15 @@ test('a sketch opened and cancelled as it was leaves nothing to undo', async () 
   assert.equal(left.state.activeSketch, null);
   assert.equal(left.state.doc.undo, state.doc.undo);
   await s.run('sketch.edit', { sketch });
+  assert.equal((await s.run('sketch.finish')).result.unchanged, true);
+  await s.run('sketch.edit', { sketch });
   await s.run('sketch.circle.center', { center: [10, 10], radius: 3 });
   const undone = await s.run('sketch.cancel');
   assert.equal(undone.result.unchanged, undefined);
+  await s.run('sketch.edit', { sketch });
+  await s.run('sketch.circle.center', { center: [10, 10], radius: 3 });
+  assert.equal((await s.run('sketch.finish')).result.unchanged, undefined);
+  await s.run('edit.undo');
   near(volume(undone.state), 4000);
 });
 

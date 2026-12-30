@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { corners, edgePoints, type Mesh } from '../mesh';
-import type { BodySnapshot, EdgeInfo, FaceInfo, SelectionItem, TimelineItem, Vec3 } from '../types';
+import type { Axis, BodySnapshot, EdgeInfo, FaceInfo, SelectionItem, TimelineItem, Vec3 } from '../types';
 import { toCad, toThree } from './rig';
 
 export interface EdgeModel {
@@ -10,7 +10,7 @@ export interface EdgeModel {
   /** Direction, when the edge is straight. */
   dir: Vec3 | null;
   /** Centre line, when the edge is circular. */
-  axis: { origin: Vec3; dir: Vec3 } | null;
+  axis: Axis | null;
   /** The space it takes up, once asked for. */
   box?: THREE.Box3;
 }
@@ -248,7 +248,7 @@ function placed(m: BodyModel, snap: BodySnapshot, place: number[]): BodyModel {
       info: { ...e.info, start: point(e.info.start), end: point(e.info.end), mid: point(e.info.mid) },
       segs: e.segs.map((p) => p.clone().applyMatrix4(view)),
       dir: way(e.dir),
-      axis: e.axis && { origin: point(e.axis.origin), dir: way(e.axis.dir) },
+      axis: e.axis && { ...e.axis, origin: point(e.axis.origin), dir: way(e.axis.dir) },
     })),
     outline: line(m.outline),
     threads: line(m.threads),
@@ -440,25 +440,22 @@ function circleAxis(segs: THREE.Vector3[]): { origin: Vec3; dir: Vec3 } | null {
 }
 
 /** The axis from the engine's own numbers: what is drawn is rounded, and parts placed by it would be off a little. */
-function exactAxis(info: EdgeInfo, drawn: { origin: Vec3; dir: Vec3 } | null, all: FaceInfo[]): { origin: Vec3; dir: Vec3 } | null {
+function exactAxis(info: EdgeInfo, drawn: Axis | null, all: FaceInfo[]): Axis | null {
   if (!drawn || !info.start || !info.end || !info.mid) return drawn;
   const [a, m, b] = [info.start, info.mid, info.end].map(toThree);
-  if (a.distanceTo(b) > 1e-6) {
-    const k = circleAxis([a, a, m, m, b, b]);
-    if (!k) return drawn;
-    return toThree(k.dir).dot(toThree(drawn.dir)) < 0 ? { origin: k.origin, dir: k.dir.map((x) => -x) as Vec3 } : k;
-  }
-  const center = a.clone().add(m).multiplyScalar(0.5);
-  if (center.distanceTo(toThree(drawn.origin)) > 1e-2) return drawn;
-  // Which way a whole circle faces, the flat or round face beside it tells.
-  const d = toThree(drawn.dir);
+  const whole = a.distanceTo(b) <= 1e-6;
+  const center = whole ? a.clone().add(m).multiplyScalar(0.5) : null;
+  const k = center ? { origin: toCad(center), dir: drawn.dir } : circleAxis([a, a, m, m, b, b]);
+  if (!k || (center && center.distanceTo(toThree(drawn.origin)) > 1e-2)) return drawn;
+  // Which way it faces, the flat face beside it tells, or else the round one: the order it is drawn in changes.
+  const d = toThree(k.dir);
   const names = splitTopLevel(info.name || '');
-  for (const f of all) {
-    const n = names.includes(f.name) && (f.plane_normal ?? f.cylinder?.axis);
+  const beside = all.filter((f) => names.includes(f.name));
+  for (const n of [...beside.map((f) => f.plane_normal), ...beside.map((f) => f.cylinder?.axis)]) {
     const way = n && toThree(n).normalize();
-    if (way && Math.abs(way.dot(d)) > 0.9999) return { origin: toCad(center), dir: toCad(way.dot(d) < 0 ? way.negate() : way) };
+    if (way && Math.abs(way.dot(d)) > 0.9999) return { origin: k.origin, dir: toCad(center ? way : way.dot(d) < 0 ? d.negate() : d), sure: true };
   }
-  return { origin: toCad(center), dir: drawn.dir };
+  return k;
 }
 
 /** Hidden step -> the feature it belongs to. */

@@ -19,7 +19,7 @@ import { opened, report } from './front.mjs';
 import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan } from './previews.mjs';
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
 import { appearancesIn, countAndSize, lookAfter, placements, withHelpers } from './shapes.mjs';
-import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, matchConfig, noteGesture, notePattern, setAside } from './state.mjs';
+import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, matchConfig, noteGesture, notePattern, setAside, sketchesIn } from './state.mjs';
 import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, noteState, saveNow, settle, tabsOf, tellOf, tooLong, travel } from './steps.mjs';
 import { addTab, bringFor, callOf, change, deskWith, dropVariables, freshen, goTo, insertShape, moving, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
 import { broadcast, deskOf, lead, present, refreshAll, seats, tell, tellCommon } from './windows.mjs';
@@ -168,6 +168,8 @@ export async function answer(req, res, url, pathname, person) {
         if (body.editing != null) edited(body.editing);
         const before = await desk.bridge.inspect();
         const depth = depthOf(before);
+        // A sketch it was made from already stays as it is, shown or hidden.
+        const used = body.editing != null && body.consumes?.length ? sketchesIn((await desk.bridge.execute('timeline.inspect', { feature: body.editing }).catch(() => null))?.definition) : [];
         if (body.editing != null) {
           result = await changeFeature(body.editing, body);
           id = body.editing;
@@ -197,7 +199,7 @@ export async function answer(req, res, url, pathname, person) {
         if (id != null && body.ui) tm().featureUi[id] = body.ui;
         if (id != null && body.sig) tm().sig[id] = body.sig;
         for (const sid of (body.consumes || []).map(Number)) {
-          if (tm().hiddenSketches.has(sid)) continue;
+          if (tm().hiddenSketches.has(sid) || used.includes(sid)) continue;
           tm().hiddenSketches.add(sid);
           if (id != null) (tm().hid[id] ??= []).push(sid);
         }
@@ -329,7 +331,7 @@ export async function answer(req, res, url, pathname, person) {
           }
         }
         // Nothing was changed in the sketch: it closes without a step to undo.
-        const idle = command === 'sketch.cancel' && desk.entered === desk.bridge.revision;
+        const idle = /^sketch\.(cancel|finish)$/.test(command) && desk.entered === desk.bridge.revision;
         if (idle) command = 'sketch.finish';
         tellOf(command, params);
         if (command === 'material.assign') {

@@ -160,7 +160,7 @@ export const App: React.FC = () => {
       if (Number.isFinite(at)) gesture ??= `${command}-${Date.now()}`;
       const r = await api.execute(command, params, undefined, gesture);
       setState(r.state);
-      return Number.isFinite(at) ? { ...r, state: await followAll(r.state, at, gesture!, setState, fail) } : r;
+      return Number.isFinite(at) && !r.result?.unchanged ? { ...r, state: await followAll(r.state, at, gesture!, setState, fail) } : r;
     },
     [setState, fail]
   );

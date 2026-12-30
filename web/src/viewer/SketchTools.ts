@@ -22,6 +22,7 @@ import {
   linePair,
   norm2,
   pointLine,
+  roundGap,
   spacingText,
   sub2,
   type DimShape,
@@ -2540,26 +2541,9 @@ export class SketchTools {
     if (!round(a) && round(b)) [a, b] = [b, a];
     const k = round(a);
     if (!k) return null;
-    const gap = (p: Vec2, q: Vec2, spare: Vec2): DimPlan => {
-      const d = dist2(p, q);
-      return { shape: { kind: 'linear', a: p, b: q, u: d > 1e-9 ? norm2(sub2(q, p)) : spare, value: d }, entities: [a.ref, b.ref], orientation: b.line ? undefined : 'aligned' };
-    };
-    const towards = (to: Vec2, spare: Vec2 = [1, 0]) => (dist2(to, k.c) > 1e-9 ? norm2(sub2(to, k.c)) : spare);
-    if (b.line) {
-      const e = norm2(sub2(b.line[1], b.line[0]));
-      const foot = add2(b.line[0], e, dot2(sub2(k.c, b.line[0]), e));
-      const w = towards(foot, [-e[1], e[0]]);
-      return gap(add2(k.c, w, k.r), foot, w);
-    }
-    if (b.at) return gap(add2(k.c, towards(b.at), k.r), b.at, towards(b.at));
-    const m = round(b);
-    if (!m || (a.curve!.type === 'arc' && b.curve!.type === 'arc' && this.capped(a.curve!, b.curve!))) return null;
-    const w = towards(m.c);
-    const d = dist2(k.c, m.c);
-    // Side by side the near edges count, one inside the other those on the side where they are closest.
-    if (d > Math.abs(k.r - m.r)) return gap(add2(k.c, w, k.r), add2(m.c, w, -m.r), w);
-    const s = k.r > m.r ? 1 : -1;
-    return gap(add2(k.c, w, s * k.r), add2(m.c, w, s * m.r), w);
+    const to = b.line ?? b.at ?? round(b);
+    if (!to || ('c' in to && a.curve!.type === 'arc' && b.curve!.type === 'arc' && this.capped(a.curve!, b.curve!))) return null;
+    return { shape: roundGap(k, to), entities: [a.ref, b.ref], orientation: b.line ? undefined : 'aligned' };
   }
   /** Both ends of a slot: two lines run from one arc to the other. */
   private capped(a: SketchCurve, b: SketchCurve) {

@@ -14,7 +14,7 @@ import { modelDimensions } from '../model-dimensions.mjs';
 import { FRAME } from '../pack.mjs';
 import { writeWithDrawings } from '../scfile.mjs';
 import { EXPORT_DIR, TAB_NAMES, UPLOAD_DIR, activeTab, checkAsked, history, links, makeTab, metaState, packTabMeta, people, personOf, tabsHere, tm, took } from './base.mjs';
-import { bringMaterial, carryName, changeFeature, followInstances, forgetLook, nameParts, runFeature, syncRenames } from './build.mjs';
+import { bringMaterial, carryName, changeFeature, followInstances, forgetLook, nameParts, runFeature, syncRenames, takeBack } from './build.mjs';
 import { opened, report } from './front.mjs';
 import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan } from './previews.mjs';
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
@@ -161,17 +161,21 @@ export async function answer(req, res, url, pathname, person) {
         let result;
         let id;
         // That may be more steps than the engine takes back; the history can then.
-        if (body.before?.length > 45) {
+        if (body.before?.length > 25) {
           const write = await noteState();
           if (write) void history.then(write).catch(() => {});
         }
         if (body.editing != null) edited(body.editing);
         const before = await desk.bridge.inspect();
         const depth = depthOf(before);
+        const refuse = async (e) => {
+          await takeBack(depth).catch(() => {});
+          throw e;
+        };
         // A sketch it was made from already stays as it is, shown or hidden.
         const used = body.editing != null && body.consumes?.length ? sketchesIn((await desk.bridge.execute('timeline.inspect', { feature: body.editing }).catch(() => null))?.definition) : [];
         if (body.editing != null) {
-          result = await changeFeature(body.editing, body);
+          result = await changeFeature(body.editing, body).catch(refuse);
           id = body.editing;
           if (result?.canvas != null) {
             delete tm().featureUi[id];
@@ -181,7 +185,7 @@ export async function answer(req, res, url, pathname, person) {
           const same = result.joint == null && (await desk.bridge.inspect()).timeline.some((t) => t.id === id && t.name === body.name);
           if (body.name && !same) await (result.joint != null ? desk.bridge.execute('joint.edit', { joint: id, name: body.name }) : desk.bridge.execute('timeline.rename', { feature: id, name: body.name })).catch(() => {});
         } else {
-          result = await runFeature(desk.bridge, body, body.name);
+          result = await runFeature(desk.bridge, body, body.name).catch(refuse);
           desk.built = true;
           id = result?.feature ?? result?.joint;
           if (result?.joint != null) desk.told.add(`Insert joint : ${body.name}`);
@@ -324,7 +328,7 @@ export async function answer(req, res, url, pathname, person) {
         const depth = tm().undoDepth;
         if (way && tm().adopted.at(-1)?.[0] !== depth) {
           const design = await desk.bridge.inspect();
-          if (!design?.[way < 0 ? 'undo' : 'redo'] || (way < 0 && tooLong(design))) {
+          if (!design?.[way < 0 ? 'undo' : 'redo'] || (way < 0 ? tooLong(design) : tm().refused === depth)) {
             if (!canTravel(way, design) || !hasDocument() || !(await travel(way))) throw new Error(`Nothing to ${way < 0 ? 'undo' : 'redo'}.`);
             tellOf(command, params);
             return { result: {}, state: await collectFullState() };

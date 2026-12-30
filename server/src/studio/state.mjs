@@ -270,6 +270,7 @@ export async function collectFullState(exact = false) {
   if (meta.undoDepth) activeTab().ahead = null;
   // What was undone and has been replaced by a new step can't be redone.
   if (!design?.redo) meta.gestures = meta.gestures.filter(([, to]) => to <= meta.undoDepth);
+  if (!design?.redo) meta.refused = null;
   keepDialogs(meta, design);
   const timeline = await annotateTimeline(Array.isArray(design?.timeline) ? design.timeline : []);
   const autoIds = new Set(timeline.filter((t) => t.auto).map((t) => t.id));
@@ -381,7 +382,7 @@ export async function collectFullState(exact = false) {
       undo: meta.undoDepth,
       redo: design?.redo ?? 0,
       canUndo: Boolean(design?.undo) || canTravel(-1, design),
-      canRedo: Boolean(design?.redo) || canTravel(1, design),
+      canRedo: (Boolean(design?.redo) && tm().refused !== tm().undoDepth) || canTravel(1, design),
       marker: design?.marker ?? 0,
       viewing: desk.old && { id: desk.old.id, name: desk.old.name, t: desk.old.t },
     },

@@ -302,3 +302,25 @@ test('the rollback bar stays where it is while an earlier feature is changed', a
   assert.deepEqual(rolled(other.state).slice(-2), [false, true]);
   near(volume(other.state), 40 * 20 * 17 + 125);
 });
+
+test('a refused feature leaves nothing behind, a refused change neither', async () => {
+  await s.create('Refused');
+  await plate();
+  const slab = (height, radius, more) =>
+    s.feature('solid.fillet', { edges: [[0, 0, 2.5]], radius }, { name: 'Fillet 1', before: [{ command: 'solid.box', params: { length: 5, width: 5, height, corner: [100, 0, 0], operation: 'new', body_name: 'Slab' } }], ...more });
+  const shown = ({ doc, timeline, bodies }) => [doc.undo, doc.canUndo, doc.canRedo, timeline.map((t) => t.name), bodies.map((b) => [b.name, Math.round(b.volumeMm3)])];
+  const start = shown(await s.state());
+  await assert.rejects(slab('5 mm', '500 mm'));
+  assert.deepEqual(shown(await s.state()), start);
+  await assert.rejects(s.run('edit.redo'), /Nothing to redo/);
+  const made = await slab('5 mm', '2 mm');
+  const then = shown(await s.state());
+  await assert.rejects(slab('6 mm', '500 mm', { editing: made.result.feature }));
+  assert.deepEqual(shown(await s.state()), then);
+  // What is undone from there can be redone up to there.
+  await s.run('edit.undo');
+  assert.deepEqual(shown(await s.state()).toSpliced(2, 1), start.toSpliced(2, 1));
+  assert.equal((await s.state()).doc.canRedo, true);
+  await s.run('edit.redo');
+  assert.deepEqual(shown(await s.state()), then);
+});

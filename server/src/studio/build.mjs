@@ -143,7 +143,8 @@ export async function runFeature(br, { command, params = {}, before = [], or, st
     const r = await run({ command, params }).catch((e) => (or ? run(or).catch(() => Promise.reject(e)) : Promise.reject(e)));
     return { ...r, parts: parts.map((p) => p.feature), filled: fillParts(params, parts) };
   } catch (e) {
-    if (parts.length) await br.execute('timeline.delete', { features: parts.map((p) => p.feature) }).catch(() => {});
+    // In the document itself all of it is taken back: see `takeBack`.
+    if (parts.length && br !== desk.bridge) await br.execute('timeline.delete', { features: parts.map((p) => p.feature) }).catch(() => {});
     throw e;
   }
 }
@@ -273,7 +274,7 @@ function withNames(id, value) {
   return go(value);
 }
 
-/** Changes a feature made with `runFeature`, keeping its place and its id. */
+/** Changes a feature made with `runFeature`, keeping its place and its id. When it fails, some of it may have been done: see `takeBack`. */
 export async function changeFeature(id, job) {
   // The outline of a picked face is a sketch that the engine draws again for each change, and leaves the old one behind.
   const outlines = async () => {
@@ -290,6 +291,14 @@ export async function changeFeature(id, job) {
   if (left.length) await desk.bridge.execute('timeline.delete', { features: left }, { also: lookAfter('feature') }).catch(() => {});
   return made;
 }
+/** Undoes what was done of a change that was refused then. Nobody can redo it. */
+export async function takeBack(depth) {
+  const more = depthOf(await desk.bridge.inspect()) - depth;
+  if (more <= 0) return;
+  await desk.bridge.run(Array(more).fill(['edit.undo', {}]));
+  tm().refused = depth;
+}
+
 /** Where the rollback bar stands, for rolling back to it. */
 function barOf(design) {
   const line = design?.timeline || [];
@@ -301,13 +310,7 @@ async function remake(id, job) {
   if (job.command === 'joint.create') {
     await desk.bridge.execute(job.again.command, job.again.params);
     // Limits have a command of their own.
-    let done = 1;
-    try {
-      for (const [index, l] of (job.limits || []).entries()) done += Boolean(await desk.bridge.execute('joint.limits', { joint: id, index, ...(l ? { min: l[0], max: l[1] } : {}) }));
-    } catch (e) {
-      await desk.bridge.run(Array(done).fill(['edit.undo', {}]));
-      throw e;
-    }
+    for (const [index, l] of (job.limits || []).entries()) await desk.bridge.execute('joint.limits', { joint: id, index, ...(l ? { min: l[0], max: l[1] } : {}) });
     return { joint: id };
   }
   if (job.again) return { ...(await desk.bridge.execute(job.again.command, job.again.params)), component: job.again.params.component };
@@ -343,7 +346,6 @@ async function remake(id, job) {
   if (!same) ({ params = {}, before = [], or } = job);
   if (!same || flat) {
     const was = await desk.bridge.inspect();
-    const depth = depthOf(was);
     const roll = (position) => desk.bridge.execute('timeline.roll_to', { position });
     const parts = [];
     const clear = async () => {
@@ -351,78 +353,69 @@ async function remake(id, job) {
       if (gone.length) await desk.bridge.execute('timeline.delete', { features: gone });
     };
     let r;
-    try {
-      if (!same) {
-        await roll(order.indexOf(had[0] ?? id));
-        await runParts(desk.bridge, before, parts);
-      } else
-        for (const [i, s] of before.entries()) {
-          const at = (await line()).indexOf(had[i]);
-          await roll(s.draw ? at : at + 1);
-          if (s.draw) {
-            await runParts(desk.bridge, [s], parts);
-            continue;
-          }
-          // A step that is no sketch keeps its id, so that what comes after still finds the faces it made.
-          await desk.bridge.execute('timeline.redefine', { feature: had[i], command: s.command, params: fillParts(s.params, parts) });
-          parts.push(await helperStep(desk.bridge, had[i]));
+    if (!same) {
+      await roll(order.indexOf(had[0] ?? id));
+      await runParts(desk.bridge, before, parts);
+    } else
+      for (const [i, s] of before.entries()) {
+        const at = (await line()).indexOf(had[i]);
+        await roll(s.draw ? at : at + 1);
+        if (s.draw) {
+          await runParts(desk.bridge, [s], parts);
+          continue;
         }
-      const filled = fillParts(params, parts);
-      // Changed and cleared up while it is rolled back, everything is worked out once instead of three times.
-      if (!or && tm().built[id]?.command === command) {
-        // The old steps go first: one of them may have used up a part that is needed now.
-        if (!same) await clear();
-        await desk.bridge.execute('timeline.redefine', { feature: id, command, params: filled });
-        if (same) await clear();
-        await desk.bridge.execute('timeline.roll_to', barOf(was), { also: lookAfter('feature') });
-        const { error } = (await desk.bridge.inspect()).timeline.find((t) => t.id === id);
-        if (error) throw new Error(error);
-        r = { feature: id, filled };
-      } else {
-        await desk.bridge.execute('timeline.roll_to', barOf(was));
-        r = await redefine(parts);
-        await clear();
+        // A step that is no sketch keeps its id, so that what comes after still finds the faces it made.
+        await desk.bridge.execute('timeline.redefine', { feature: had[i], command: s.command, params: fillParts(s.params, parts) });
+        parts.push(await helperStep(desk.bridge, had[i]));
       }
-      if (!same) {
-        // The part that another step makes now keeps its name.
-        const now = (await desk.bridge.inspect()).bodies.map((b) => b.name);
-        const [lost, fresh] = [was.bodies.filter((b) => !now.includes(b.name)), now.filter((n) => !was.bodies.some((b) => b.name === n))];
-        if (lost.length === 1 && fresh.length === 1) await desk.bridge.execute('body.rename', { body: fresh[0], name: lost[0].name });
-      }
-    } catch (e) {
-      const more = depthOf(await desk.bridge.inspect()) - depth;
-      if (more > 0) await desk.bridge.run(Array(more).fill(['edit.undo', {}]));
-      throw e;
+    const filled = fillParts(params, parts);
+    // Changed and cleared up while it is rolled back, everything is worked out once instead of three times.
+    if (!or && tm().built[id]?.command === command) {
+      // The old steps go first: one of them may have used up a part that is needed now.
+      if (!same) await clear();
+      await desk.bridge.execute('timeline.redefine', { feature: id, command, params: filled });
+      if (same) await clear();
+      await desk.bridge.execute('timeline.roll_to', barOf(was), { also: lookAfter('feature') });
+      const { error } = (await desk.bridge.inspect()).timeline.find((t) => t.id === id);
+      if (error) throw new Error(error);
+      r = { feature: id, filled };
+    } else {
+      await desk.bridge.execute('timeline.roll_to', barOf(was));
+      r = await redefine(parts);
+      await clear();
+    }
+    if (!same) {
+      // The part that another step makes now keeps its name.
+      const now = (await desk.bridge.inspect()).bodies.map((b) => b.name);
+      const [lost, fresh] = [was.bodies.filter((b) => !now.includes(b.name)), now.filter((n) => !was.bodies.some((b) => b.name === n))];
+      if (lost.length === 1 && fresh.length === 1) await desk.bridge.execute('body.rename', { body: fresh[0], name: lost[0].name });
     }
     (tm().partsWas[id] ??= []).push(had);
     tm().parts[id] = parts.map((p) => p.feature);
     tm().partKinds[id] = kinds;
     return r;
   }
-  const change = async () => {
+  const change = async (upTo = async () => {}) => {
     const parts = [];
     for (const [i, s] of before.entries()) {
+      await upTo(had[i]);
       if (s.draw) await redraw(had[i], s.draw);
       else await desk.bridge.execute('timeline.redefine', { feature: had[i], command: s.command, params: fillParts(s.params, parts) });
       parts.push(s.draw ? await helperSketch(desk.bridge, had[i]) : { feature: had[i] });
     }
+    await upTo(id);
     return redefine(parts);
   };
-  const at = order.indexOf(id) + 1;
-  if (!before.length || at === order.length || or || tm().built[id]?.command !== command) return change();
+  // One by one, many steps are not worked out again for each before them. It takes the engine twice as many, and it takes back only so many.
+  const singly = before.length > 3 && before.length < 80;
+  if (!before.length || (order.at(-1) === id && !singly) || or || tm().built[id]?.command !== command) return change();
   // What comes after is worked out once, not again for each step.
   const was = await desk.bridge.inspect();
-  const depth = depthOf(was);
-  try {
-    await desk.bridge.execute('timeline.roll_to', { position: at });
-    const r = await change();
-    await desk.bridge.execute('timeline.roll_to', barOf(was), { also: lookAfter('feature') });
-    return r;
-  } catch (e) {
-    const more = depthOf(await desk.bridge.inspect()) - depth;
-    if (more > 0) await desk.bridge.run(Array(more).fill(['edit.undo', {}]));
-    throw e;
-  }
+  const roll = (feature) => desk.bridge.execute('timeline.roll_to', { feature });
+  if (!singly) await roll(id);
+  const r = await change(singly ? roll : undefined);
+  await desk.bridge.execute('timeline.roll_to', barOf(was), { also: lookAfter('feature') });
+  return r;
 }
 
 /** Puts a feature of another kind in the place of one, under the same id, so that what comes after still finds its faces. */

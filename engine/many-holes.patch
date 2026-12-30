@@ -1,0 +1,278 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 215c7ef1..37b92aa2 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3673,6 +3673,16 @@ version = "0.2.16"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+ 
++[[package]]
++name = "libmimalloc-sys"
++version = "3.7.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0c332fe7553efa50a4235f786c4d1c4f84c7d22ad125e0d5eeaaaf2bea28bbd2"
++dependencies = [
++ "cc",
++ "rustversion",
++]
++
+ [[package]]
+ name = "libredox"
+ version = "0.1.25"
+@@ -3785,6 +3795,16 @@ dependencies = [
+  "autocfg",
+ ]
+ 
++[[package]]
++name = "mimalloc"
++version = "3.7.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e946aba5f3f43cc5637f603fb533f7506a17908d3a0a23a9c034892fb6602217"
++dependencies = [
++ "libmimalloc-sys",
++ "rustversion",
++]
++
+ [[package]]
+ name = "minisign-verify"
+ version = "0.3.0"
+@@ -6786,6 +6806,7 @@ dependencies = [
+  "cad-values",
+  "image",
+  "log",
++ "mimalloc",
+  "png",
+  "serde",
+  "serde_json",
+diff --git a/apps/solidcraft-cli/Cargo.toml b/apps/solidcraft-cli/Cargo.toml
+index 880dc453..6ad7dd3c 100644
+--- a/apps/solidcraft-cli/Cargo.toml
++++ b/apps/solidcraft-cli/Cargo.toml
+@@ -79,6 +79,7 @@ log = { workspace = true }
+ png = { workspace = true }
+ serde = { workspace = true }
+ serde_json = { workspace = true }
++mimalloc = { version = "3.7.3", default-features = false }
+ 
+ # The Windows launcher (src/bundle_stub.rs) leaves Ctrl+C to the app through a safe API (already in
+ # the tree through the app).
+diff --git a/apps/solidcraft-cli/src/main.rs b/apps/solidcraft-cli/src/main.rs
+index 760e8840..c17f7bb9 100644
+--- a/apps/solidcraft-cli/src/main.rs
++++ b/apps/solidcraft-cli/src/main.rs
+@@ -3,6 +3,10 @@
+ //! Kept to this one line because the same code also runs from the desktop app on macOS, where the
+ //! app bundle ships one engine binary under two names (packaging/macos/package.sh).
+ 
++/// The engine makes and drops a great many small things; the allocator of Windows takes a third of its time.
++#[global_allocator]
++static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
++
+ fn main() -> std::process::ExitCode {
+     solidcraft_cli::run()
+ }
+diff --git a/solidcore/crates/solidcore-kernel/src/topology/brep/p9.rs b/solidcore/crates/solidcore-kernel/src/topology/brep/p9.rs
+index 5ef3f001..655bc84c 100644
+--- a/solidcore/crates/solidcore-kernel/src/topology/brep/p9.rs
++++ b/solidcore/crates/solidcore-kernel/src/topology/brep/p9.rs
+@@ -3137,7 +3137,9 @@ fn sync_loop_cache(b: &mut Brep, face: FaceId, loop_: LoopId) -> Result<()> {
+     use crate::topology::loopuse as lu;
+     let (primary, _) = lu::loop_loopuses(b, loop_)?;
+     b.loop_mut(loop_)?.face = face;
+-    let mut edges = Vec::new();
++    // Not upstream: the list the loop has is written over, not made anew.
++    let mut edges = core::mem::take(&mut b.loop_mut(loop_)?.edges);
++    edges.clear();
+     if let LoopuseStart::Edgeuse(Some(start)) = b.loopuse(primary)?.start {
+         let limit = b.edgeuses().len();
+         let mut eu = Some(start);
+@@ -3193,6 +3195,25 @@ fn inner_loop_first_sample(k: &Kernel, b: &Brep, loop_: LoopId) -> Result<(Point
+     }
+ }
+ 
++/// The vertex the first edge use of `loop_` starts at, with the larger tolerance of the two.
++fn loop_first_vertex(b: &Brep, loop_: LoopId) -> Result<Option<(Point3, f64)>> {
++    let Some(primary) = crate::topology::loopuse::loop_loopuse(b, loop_)? else {
++        return Ok(None);
++    };
++    let LoopuseStart::Edgeuse(Some(eu)) = b.loopuse(primary)?.start else {
++        return Ok(None);
++    };
++    let record = b.edgeuse(eu)?;
++    let (Some(edge), Some(vu)) = (record.edge, record.vertexuse) else {
++        return Ok(None);
++    };
++    let Some(v) = b.vertexuse(vu)?.vertex else {
++        return Ok(None);
++    };
++    let v = b.vertex(v)?;
++    Ok(Some((v.point, v.tolerance.max(b.edge(edge)?.tolerance))))
++}
++
+ fn redistribute_inner_loops(
+     k: &Kernel,
+     b: &mut Brep,
+@@ -3240,7 +3261,8 @@ fn redistribute_inner_loops(
+     // other loop (each piece a face is built of, its loop closing on the face's natural
+     // domain) reads neither. They only read the B-rep, and nothing before the first loop
+     // writes it, so they are the boxes the face had here.
+-    let mut boxes = None;
++    type Box3 = Option<crate::geom::extent3d::Extent3d>;
++    let mut boxes: Option<(Box3, Box3)> = None;
+ 
+     // Not upstream: the classifications below are by the two faces' outer loops, which stay
+     // as they are while inner loops move, so past the first one each face's outer loop is
+@@ -3260,6 +3282,15 @@ fn redistribute_inner_loops(
+         if loop_ == new_loop || loop_ == start_loop {
+             continue;
+         }
++        // Not upstream: a loop lies in one of the two faces as a whole, so a vertex of it outside
++        // the box says the same as the sample below, which has to be evaluated.
++        if let Some((Some(bbox), _)) = boxes {
++            if let Some((point, tolerance)) = loop_first_vertex(b, loop_)? {
++                if !bbox.contains_point(point, tolerance * 100.0) {
++                    continue;
++                }
++            }
++        }
+         let (mut point, mut tolerance) = inner_loop_first_sample(k, b, loop_)?;
+         let (new_outer_box, kept_outer_box) = if let Some(both) = boxes {
+             both
+diff --git a/solidcore/crates/solidcore-kernel/src/topology/face/p1.rs b/solidcore/crates/solidcore-kernel/src/topology/face/p1.rs
+index 154e603e..78c5bb59 100644
+--- a/solidcore/crates/solidcore-kernel/src/topology/face/p1.rs
++++ b/solidcore/crates/solidcore-kernel/src/topology/face/p1.rs
+@@ -665,6 +665,36 @@ pub fn calculate_uv_domain_from_uv_trim_curves(
+     Ok(out)
+ }
+ 
++/// Loops from which on [`calculate_uv_domain_from_uv_trim_curves_into`] leaves out holes.
++const MANY_LOOPS: usize = 8;
++
++fn surface_is_plane(b: &Brep, f: FaceId) -> Result<bool> {
++    match fp2::surface(b, f)? {
++        Some(s) => s.is_kind_of(crate::surface::surface::p2::PLANE_TYPE),
++        None => Ok(false),
++    }
++}
++
++/// Whether every edge use of a loop use has a UV trim curve, its own or its mate's.
++fn loop_has_uv_trims(b: &Brep, lu: LoopuseId) -> Result<bool> {
++    let Some(start) = eu1::loopuse_start_edgeuse(b, lu)? else {
++        return Ok(false);
++    };
++    let mut eu = start;
++    // A chain that does not close is told by the full walk.
++    for _ in 0..b.edgeuses().len() {
++        if eu1::uv_trim_curve(b, eu)?.0.is_none() {
++            return Ok(false);
++        }
++        match b.edgeuse(eu)?.ccw {
++            Some(next) if next == start => return Ok(true),
++            Some(next) => eu = next,
++            None => return Ok(false),
++        }
++    }
++    Ok(false)
++}
++
+ /// Calculates the trim domain, retaining initialized and partial outputs on error.
+ ///
+ /// The output follows native assignment order: the face/surface intersection remains
+@@ -703,14 +733,36 @@ pub fn calculate_uv_domain_from_uv_trim_curves_into(
+         .intersect(&surf_domain)
+         .unwrap_or_else(|_| Extent2d::new());
+ 
++    // Not upstream: on a plane the holes lie within the outer loop, which is the first, so
++    // they add nothing to the union below. Those that have their UV trim curves are left out:
++    // a face with thousands of holes is asked for its domain at every one that is imprinted.
++    let mut loopuses = upward_loopuses(b, f)?;
++    let planar = !want_max_gap
++        && !want_2nd_max_gap
++        && loopuses.len() > MANY_LOOPS
++        && surface_is_plane(b, f)?;
++    if planar {
++        let mut needed = Vec::with_capacity(8);
++        for (i, &lu) in loopuses.iter().enumerate() {
++            if i == 0 || !loop_has_uv_trims(b, lu)? {
++                needed.push(lu);
++            }
++        }
++        loopuses = needed;
++    }
++
+     // place a UVTrimCurve on each Face->Edgeuse
+-    match create_uv_trim_curves(k, b, f) {
++    let placed = if planar {
++        super::p3::create_uv_trim_curves_on(k, b, f, false, None, None, Some(&loopuses)).map(|_| ())
++    } else {
++        create_uv_trim_curves(k, b, f)
++    };
++    match placed {
+         Ok(()) => {}
+         Err(e) if e.is_unported_or_cancelled() => return Err(e),
+         // Return the default from above.
+         Err(_) => return Ok(()),
+     }
+-    let loopuses = upward_loopuses(b, f)?;
+ 
+     // Build union of all face->Edgeuse UVBoundingBoxes
+     // Save Loop Edgeuse_to_Edgeuse End_to_End gaps
+diff --git a/solidcore/crates/solidcore-kernel/src/topology/face/p3.rs b/solidcore/crates/solidcore-kernel/src/topology/face/p3.rs
+index d4130a81..c716c3e2 100644
+--- a/solidcore/crates/solidcore-kernel/src/topology/face/p3.rs
++++ b/solidcore/crates/solidcore-kernel/src/topology/face/p3.rs
+@@ -2016,6 +2016,24 @@ pub fn create_uv_trim_curves_notified(
+     adjust_tolerances: bool,
+     opt_uv_curves: Option<(&mut [Option<Curve>], &[OrientType])>,
+     env: Option<&mut NotifyEnv<'_>>,
++) -> Result<UvTrimCurveGaps> {
++    create_uv_trim_curves_on(k, b, f, adjust_tolerances, opt_uv_curves, env, None)
++}
++
++/// Not upstream: [`create_uv_trim_curves_notified`] for some loop uses of the face only, when
++/// the others are known to have theirs.
++///
++/// # Errors
++///
++/// Those of [`create_uv_trim_curves_notified`].
++pub(crate) fn create_uv_trim_curves_on(
++    k: &Kernel,
++    b: &mut Brep,
++    f: FaceId,
++    adjust_tolerances: bool,
++    opt_uv_curves: Option<(&mut [Option<Curve>], &[OrientType])>,
++    env: Option<&mut NotifyEnv<'_>>,
++    only: Option<&[LoopuseId]>,
+ ) -> Result<UvTrimCurveGaps> {
+     // queried before the surface owner is cleared, as upstream: the surface is still
+     // face-owned, so `GetSingularities`' approximation tolerance
+@@ -2035,7 +2053,7 @@ pub fn create_uv_trim_curves_notified(
+     // (recorded on the B-rep: a nested `smsurf_GetSurfaceCache` of the face's surface
+     // then finds no face, so it does not build the face's UV trim curves itself)
+     b.begin_surface_owner_cleared(f);
+-    let result = create_uv_trim_curves_body(k, b, f, adjust_tolerances, opt_uv_curves, &pre, env);
++    let result = create_uv_trim_curves_body(k, b, f, adjust_tolerances, opt_uv_curves, &pre, env, only);
+     // SmRescueSurfaceOwner's destructor restores the owner on every return
+     b.end_surface_owner_cleared(f);
+     if let Some(s) = b.face_mut(f)?.surface.as_mut() {
+@@ -2063,6 +2081,7 @@ fn create_uv_trim_curves_body(
+     mut opt_uv_curves: Option<(&mut [Option<Curve>], &[OrientType])>,
+     pre: &PreRescue,
+     mut env: Option<&mut NotifyEnv<'_>>,
++    only: Option<&[LoopuseId]>,
+ ) -> Result<UvTrimCurveGaps> {
+     let mut mean_cs_gap = 0.0;
+     let mut max_cs_gap = 0.0_f64;
+@@ -2079,7 +2098,10 @@ fn create_uv_trim_curves_body(
+         srf_uv_domain,
+     } = *pre;
+ 
+-    let loopuses = upward_loopuses(b, f)?;
++    let loopuses = match only {
++        Some(some) => some.to_vec(),
++        None => upward_loopuses(b, f)?,
++    };
+     for lu in loopuses {
+         let edgeuses = lu1::edgeuses(b, lu, None, None)?;
+         for &eu in &edgeuses {

@@ -7,7 +7,7 @@ import { at, desk, desks, thisDesk } from '../desks.mjs';
 import { openDrawing } from '../drawing.mjs';
 import { copyFile, nameOf, renameFiles, stampOf, studiosFolder } from '../files.mjs';
 import { readZip, solvedBy, writeWithOwn } from '../scfile.mjs';
-import { ENGINE, SOLVER } from '../engine.mjs';
+import { ENGINE, SOLVER, ownEngine } from '../engine.mjs';
 import { TAB_CACHE_DIR, WARM_DIR, activeTab, isDrawing, links, makeTab, metaState, ownData, packTabMeta, tm, unpackTabMeta } from './base.mjs';
 import { release } from './held.mjs';
 import { syncPreviewFile, writeAhead, written } from './previews.mjs';
@@ -191,13 +191,14 @@ async function openWarm(tab, file) {
   // Written by this process, or known to it.
   if (recallFile(file)) return open(file);
   const data = await fs.promises.readFile(file);
-  const warm = path.join(WARM_DIR, `${ENGINE}-${crypto.createHash('sha1').update(data).digest('hex')}.sc`);
+  const own = ownEngine();
+  const warm = path.join(WARM_DIR, `${ENGINE}${own ? '+' : ''}-${crypto.createHash('sha1').update(data).digest('hex')}.sc`);
   if (fs.existsSync(warm)) {
     fs.utimesSync(warm, new Date(), new Date());
     return open(warm);
   }
   const res = await open(file);
-  if (performance.now() - t0 > 1500 && solvedBy(data) !== SOLVER) tab.warm = warm;
+  if (performance.now() - t0 > 1500 && (own || solvedBy(data) !== SOLVER)) tab.warm = warm;
   return res;
 }
 

@@ -8,7 +8,7 @@ import type { Accept, SelectionItem, TabItem } from '../types';
 import { bodyItem, bodyModel, findEdge, findFace } from '../viewer/bodyModel';
 import { toThree } from '../viewer/rig';
 import { brings } from '../viewer/SketchTools';
-import { DEFAULT_FRAMES } from '../viewer/sketchGeom';
+import { Basis, DEFAULT_FRAMES, sketchFrame } from '../viewer/sketchGeom';
 import { CORNER, PLANE_BOX, READ_ONLY, SHAPE_FILES, WHOLE_PARTS, same } from './state';
 import type { AppParts } from './parts';
 
@@ -127,6 +127,10 @@ export function usePicking(app: AppParts) {
       }
       if (inSketch && !moving) {
         if (!['plane', 'origin'].includes(item.kind)) return;
+        // Of the planes only those that cross the sketch mean something in it, least of all its own.
+        const frame = item.kind === 'plane' ? DEFAULT_FRAMES[item.id] ?? state.planes.find((p) => p.name === item.id)?.frame : null;
+        const own = sketchFrame(state.activeSketchDetail);
+        if (frame && own && Math.abs(new Basis(frame).n.dot(new Basis(own).n)) > 1 - 1e-6) return;
         if (tool === 'dimension' || tool === 'mirror') sketch.take(item);
         else if (tool !== 'select' && tool !== 'constraint') return;
         else onPick(item);
@@ -134,7 +138,7 @@ export function usePicking(app: AppParts) {
       }
       onPick(item);
     },
-    [session, feature, state.timeline, inSketch, moving, tool, sketch, onPick]
+    [session, feature, state.timeline, state.planes, state.activeSketchDetail, inSketch, moving, tool, sketch, onPick]
   );
 
   const chooseConstraint = useCallback(

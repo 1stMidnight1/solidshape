@@ -7,7 +7,7 @@ import type { CameraRig } from './rig';
 import { toCad, toThree } from './rig';
 import type { Cut, PlaneDraw, SketchDraw } from './scene';
 import { cutsOf, planeCorners, wiresOf } from './scene';
-import { Basis, closestOnCurve, curvePoints, hiddenPoints, insideRegion, isDrawn, linePair, norm2, sketchRegions, sub2 } from './sketchGeom';
+import { Basis, closestOnCurve, curvePoints, drawnRegions, hiddenPoints, insideRegion, isDrawn, linePair, norm2, sketchRegions, sub2 } from './sketchGeom';
 
 export interface PickWorld {
   rig: CameraRig;
@@ -305,7 +305,7 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
       const eps = Math.max(0.05, 1 / rig.pose.ppm);
       if (face && t > face.t + eps) continue;
       if (surface && t > surface.t + eps) continue;
-      for (const r of sketchRegions(s.detail)) {
+      for (const r of s.id === w.open ? drawnRegions(s.detail) : sketchRegions(s.detail)) {
         if (!insideRegion(at, r)) continue;
         surface = { t: t - eps, item: regionItem(s, r.key, r.point) };
         break;
@@ -439,7 +439,7 @@ export function pickAll(w: PickWorld, x: number, y: number): SelectionItem[] {
       if (p) found.push({ t: at(p) - 0.01, item: sketchCurveItem(s, k.id, p) });
     }
     const on = s.basis.hit(ray);
-    const r = on && sketchRegions(s.detail).find((k) => insideRegion(on, k));
+    const r = on && (s.id === w.open ? drawnRegions(s.detail) : sketchRegions(s.detail)).find((k) => insideRegion(on, k));
     if (r) found.push({ t: at(s.basis.to3(on!)) - 0.005, item: regionItem(s, r.key, r.point) });
   }
   for (const p of w.planes) {

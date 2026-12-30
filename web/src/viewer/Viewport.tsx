@@ -247,7 +247,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     under: (x, y) => {
       const r = canvasRef.current!.getBoundingClientRect();
       sketch.listed = { x: x - r.left, y: y - r.top };
-      return pickAll({ ...world, sketches: allSketches.filter((s) => s === active || props.shownSketches.has(s.id)) }, x - r.left, y - r.top);
+      return pickAll({ ...world, open: active?.id, sketches: allSketches.filter((s) => s === active || props.shownSketches.has(s.id)) }, x - r.left, y - r.top);
     },
     cursor: () => over.current,
     view: (q) => rig.animateTo(rig.fitPose(corners(), q)),

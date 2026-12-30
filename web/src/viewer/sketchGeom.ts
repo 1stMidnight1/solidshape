@@ -432,6 +432,19 @@ export function ownRegions(detail: SketchDetail | null | undefined): Region[] {
   return all.filter((r) => !letters.includes(r) || letters.filter((o) => o !== r && o.holes.some((h) => insidePolygon(r.point, h))).length % 2 === 0);
 }
 
+const shapeCache = new WeakMap<SketchDetail, Region[]>();
+/** What can be picked while the sketch is open: only what drawn curves close off, not the rest of the face it lies on. */
+export function drawnRegions(detail: SketchDetail): Region[] {
+  let shapes = shapeCache.get(detail);
+  if (!shapes) {
+    const all = sketchRegions(detail);
+    const drawn = (detail.curves || []).filter(isDrawn);
+    const own = drawn.length === detail.curves?.length ? null : sketchRegions({ ...detail, curves: drawn });
+    shapeCache.set(detail, (shapes = own ? all.filter((r) => own.some((o) => insideRegion(r.point, o))) : all));
+  }
+  return shapes;
+}
+
 export function triangulate(outer: Vec2[], holes: Vec2[][]): { pts: Vec2[]; tris: number[][] } {
   const v = (p: Vec2) => new THREE.Vector2(p[0], p[1]);
   const tris = THREE.ShapeUtils.triangulateShape(outer.map(v), holes.map((h) => h.map(v)));

@@ -24,7 +24,7 @@ export const UtilityPanel: React.FC<UtilityPanelProps> = (props) => {
     case 'variables':
       return <Variables {...props} />;
     case 'configurations':
-      return <Configurations state={props.state} run={(command, params) => api.execute(command, params).catch((e) => (props.onNotice(e instanceof Error ? e.message : String(e), true), Promise.reject(e)))} onClose={props.onClose} />;
+      return <Configurations state={props.state} run={(command, params) => configure(props, command, params)} onClose={props.onClose} />;
     case 'appearances':
       return <Appearances {...props} />;
     case 'docDetails':
@@ -49,14 +49,27 @@ const useRun = (onNotice: UtilityPanelProps['onNotice']) => {
   return { busy, run };
 };
 
+/** Another configuration has other sizes, which what was worked out from them follows. */
+async function configure({ onState, onNotice }: UtilityPanelProps, command: string, params: Record<string, unknown>) {
+  const gesture = `config-${Date.now()}`;
+  try {
+    const { state } = await api.execute(command, params, undefined, gesture);
+    if (/^config\.(activate|row)$/.test(command)) await followAll(state, 0, gesture, onState, (m) => onNotice(m, true));
+  } catch (e) {
+    onNotice(e instanceof Error ? e.message : String(e), true);
+    throw e;
+  }
+}
+
 const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onClose }) => {
   const [name, setName] = useState('');
   const [expr, setExpr] = useState('10 mm');
   const { run } = useRun(onNotice);
   const manage = (payload: Parameters<typeof api.manageParameter>[0]) => run(async () => {
-      const r = await api.manageParameter(payload);
+      const gesture = `variable-${Date.now()}`;
+      const r = await api.manageParameter({ ...payload, gesture });
       onState(r.state);
-      await followAll(r.state, 0, `follow-${Date.now()}`, onState, (m) => onNotice(m, true));
+      await followAll(r.state, 0, gesture, onState, (m) => onNotice(m, true));
     });
   const all = ownVariables(state.params);
   const brought = new Set(Object.values(state.uses).flat());

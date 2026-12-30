@@ -142,11 +142,13 @@ export const App: React.FC = () => {
   useEffect(() => setNotice((n) => (n?.at && n.at !== version ? null : n)), [version]);
 
   const run = useCallback(
-    async (command: string, params: Record<string, unknown> = {}) => {
-      const at = command === 'sketch.finish' ? (latest.current.timeline.find((t) => t.id === latest.current.activeSketch)?.pos ?? Infinity) : /^timeline\.(delete|suppress|move_many)$/.test(command) ? 0 : Infinity;
-      const r = await api.execute(command, params);
+    async (command: string, params: Record<string, unknown> = {}, gesture?: string) => {
+      const at = command === 'sketch.finish' ? (latest.current.timeline.find((t) => t.id === latest.current.activeSketch)?.pos ?? Infinity) : /^(timeline\.(delete|suppress|move_many)|config\.activate)$/.test(command) ? 0 : Infinity;
+      // What follows a change is undone along with it.
+      if (Number.isFinite(at)) gesture ??= `${command}-${Date.now()}`;
+      const r = await api.execute(command, params, undefined, gesture);
       setState(r.state);
-      return Number.isFinite(at) ? { ...r, state: await followAll(r.state, at, `follow-${Date.now()}`, setState, fail) } : r;
+      return Number.isFinite(at) ? { ...r, state: await followAll(r.state, at, gesture!, setState, fail) } : r;
     },
     [setState, fail]
   );

@@ -267,7 +267,7 @@ export async function answer(req, res, url, pathname, person) {
         }
         if (body.expression != null) await matchConfig('parameters.change');
         const state = await collectFullState();
-        if (state.doc.undo > depth + 1) noteGesture('parameters', `config-${Date.now()}`, depth, state.doc.undo);
+        noteGesture('parameters', body.gesture ?? `config-${Date.now()}`, depth, state.doc.undo);
         return { result, state };
       });
     }

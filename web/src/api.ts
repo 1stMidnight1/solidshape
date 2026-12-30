@@ -199,6 +199,8 @@ export const api = {
     expression?: string;
     new_name?: string;
     comment?: string;
+    /** Changes with the same mark are undone together. */
+    gesture?: string;
   }) =>
     requestJson<{ result: unknown; state: AppState }>('/api/parameters', {
       method: 'POST',

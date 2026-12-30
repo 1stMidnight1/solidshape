@@ -151,6 +151,36 @@ test('patterns of faces leave copies out', async () => {
   }
 });
 
+test('what was measured follows variables, configurations and sketches, and is undone with them', async () => {
+  await use('create_document', { name: 'Follows' });
+  await use('variables', { set: [{ name: 'width', value: 60 }, { name: 'off', value: 5 }] });
+  await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', center: 'origin', width: '#width', height: 40 }] });
+  await use('add_feature', { type: 'extrude', name: 'Plate', options: { depth: 10 }, selections: { profiles: 'region:Base@0,0' } });
+  // As far as the plate is wide.
+  await use('add_feature', { type: 'transform', name: 'Move', options: { type: 'line' }, selections: { seeds: 'Part 1', line: { kind: 'edge', part: 'Part 1', near: [0, 20, 10] } } });
+  const at = async () => Math.abs(Math.round(Number(/center of mass[^\d-]*(-?[\d.]+)/i.exec(await use('mass_properties', { parts: ['Part 1'] }))[1])));
+  assert.equal(await at(), 60);
+  await use('variables', { set: [{ name: 'width', value: 80 }] });
+  assert.equal(await at(), 80);
+  await use('undo');
+  assert.equal(await at(), 60);
+  await use('configurations', { configure: ['width'], rows: [{ name: 'Wide', values: { width: 100 } }] });
+  await use('configurations', { show: 'Wide' });
+  assert.equal(await at(), 100);
+  await use('undo');
+  assert.equal(await at(), 60);
+
+  await use('create_sketch', { on: 'Top', name: 'Ring', steps: [{ op: 'circle', center: [5, 0], diameter: 10, id: 'c' }, { op: 'constrain', type: 'horizontal', items: ['origin', 'c.center'] }, { op: 'dimension', items: ['origin', 'c.center'], value: '#off' }] });
+  await use('create_sketch', { on: 'Front', name: 'Profile', steps: [{ op: 'rectangle', corner: [130, 0], width: 5, height: 5 }] });
+  await use('add_feature', { type: 'revolve', name: 'Hoop', selections: { profiles: 'region:Profile@132,2', axis: { kind: 'curve', sketch: 'Ring', shape: 'circle' } } });
+  const hoop = async () => Number(/volume ([\d.]+)/.exec(await use('mass_properties', { parts: ['Part 2'] }))[1]) / (2 * Math.PI * 25);
+  assert.ok(Math.abs((await hoop()) - 127.5) < 0.01);
+  await use('variables', { set: [{ name: 'off', value: 25 }] });
+  assert.ok(Math.abs((await hoop()) - 107.5) < 0.01);
+  await use('undo');
+  assert.ok(Math.abs((await hoop()) - 127.5) < 0.01);
+});
+
 test('takes in files and gives them out', async () => {
   const link = String(await use('export', { format: 'step', name: 'Plate' })).match(/http\S+/)[0];
   const step = Buffer.from(await (await fetch(link)).arrayBuffer());

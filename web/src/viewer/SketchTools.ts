@@ -1599,7 +1599,7 @@ export class SketchTools {
     });
   }
   /** Deletes things of the sketch. An offset that loses its size stays an offset, at whatever distance the rest gives it. */
-  remove(refs: string[]) {
+  remove(refs: string[], gesture?: string) {
     return this.enqueue(async () => {
       const { constraints = [], curves = [] } = this.detail!;
       const sizes = constraints.filter((k) => k.type === 'offset_distance' && !refs.includes(String(k.output)));
@@ -1615,7 +1615,7 @@ export class SketchTools {
       const rest = refs.filter((r) => !dropped.includes(r) && !gone.has(sizes.find((k) => String(k.id) === r)?.param));
       if (rest.length) await this.run('sketch.delete', { entities: this.whole(rest) });
       for (const chain of chains) await this.unbind(chain);
-    });
+    }, gesture);
   }
   /**
    * Holds an offset by ordinary constraints. The engine places a copy after its original and nothing else can move it,

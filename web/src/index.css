@@ -1037,6 +1037,8 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-dlg-row.num.text .ss-num::placeholder { color: var(--ss-text-disabled); }
 .ss-dlg-error, .ss-dlg-warn { margin: 6px 5px; padding: 5px 7px; background: var(--ss-error-bg); font-size: 12px; user-select: text; }
 .ss-dlg-warn { background: var(--ss-warn-bg); }
+.ss-dlg-warn button { display: block; height: 24px; margin: 6px 0 2px; padding: 0 12px; background: transparent; border: 1px solid var(--ss-text-secondary); border-radius: var(--ss-radius-sm); color: var(--ss-text-primary); font-size: 12px; cursor: pointer; }
+.ss-dlg-warn button:hover { background: var(--ss-bg-control-hover); }
 
 .ss-selbox { flex: 1; min-width: 0; min-height: 26px; border: 1px solid var(--ss-text-muted); border-radius: 1px; cursor: pointer; }
 .ss-selbox .cap { height: 24px; font-size: 12px; padding: 0 6px; line-height: 26px; color: var(--ss-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

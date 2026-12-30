@@ -166,6 +166,9 @@ process.on('exit', () => {
   for (const proc of engines) proc.kill('SIGKILL');
 });
 
+/** A pattern of hundreds of copies. A count that is a formula may be anything. */
+const manyCopies = (command, p) => /^solid\.pattern\./.test(command ?? '') && !((Number(p?.count1 ?? p?.count ?? 1)) * Number(p?.count2 ?? 1) <= 500);
+
 /**
  * Persistent stdio JSON-RPC bridge to `solidcraft-cli mcp --headless --structured`.
  * Keeps a single warm SolidCraft B-rep engine session per server instance.
@@ -195,6 +198,8 @@ export class SolidCraftBridge {
     this.taken = 0;
     /** Features in the design, as of the last look at it. */
     this.size = 0;
+    /** A part here has thousands of faces, so an answer can take minutes. */
+    this.slow = false;
     /** Which design is in the engine, see `marksOf`. */
     this.loaded = null;
     /** The engine went away by itself; `onLost` brings its document back before anything else runs. */
@@ -287,6 +292,9 @@ export class SolidCraftBridge {
   }
 
   _rpc(method, params, timeoutMs = 120000) {
+    const { commands, id: only, params: its } = params?.arguments ?? {};
+    if ((commands ?? [{ command: only, params: its }]).some((c) => manyCopies(c.command, c.params))) this.slow = true;
+    if (this.slow) timeoutMs = Math.max(timeoutMs, 30 * 60000);
     return new Promise((resolve, reject) => {
       if (!this.proc?.stdin.writable) {
         return reject(new Error('solidcraft-cli stdin not writable'));

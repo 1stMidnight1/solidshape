@@ -49,7 +49,7 @@ function raised(b: Part, faces: FaceInfo[]): boolean {
  * The engine leaves no copies out of a pattern of faces. So each hole or boss becomes a part of its own: what the part
  * loses or gains when the faces are deleted from a copy of it. That is patterned, and cut from or joined to the part.
  */
-export function byParts(groups: FaceGroup[], c: Ctx, command: string, layout: Record<string, any>): Build {
+export function byParts(groups: FaceGroup[], c: Ctx, command: string, ...layouts: Record<string, any>[]): Build {
   const { body } = groups[0];
   const before: Step[] = [];
   const step = (command: string, params: Record<string, any>) => `@${before.push({ command, params }) - 1}!`;
@@ -61,7 +61,7 @@ export function byParts(groups: FaceGroup[], c: Ctx, command: string, layout: Re
     const up = raised(bodyOf(c, body)!, faces);
     const one = up ? copy() : bare;
     step('solid.combine', { target: one, tools: [up ? bare : body], operation: 'cut', keep_tools: !up });
-    made[up ? 'join' : 'cut'].push(`${step(command, { bodies: [one], ...(/path|mirror/.test(command) ? {} : { join: false }), ...layout })}*`);
+    for (const layout of layouts) made[up ? 'join' : 'cut'].push(`${step(command, { bodies: [one], ...(/path|mirror/.test(command) ? {} : { join: false }), ...layout })}*`);
     step('solid.remove', { bodies: [one] });
   }
   const ends = (['cut', 'join'] as const).filter((k) => made[k].length).map((operation): Step => ({ command: 'solid.combine', params: { target: body, tools: made[operation], operation } }));
@@ -71,6 +71,8 @@ export function byParts(groups: FaceGroup[], c: Ctx, command: string, layout: Re
 /** A pattern as it is asked for, in the way that works when it is one of faces and copies are skipped, or `always`. */
 export function skipping(v: Values, s: Sels, c: Ctx, build: Build, always = false): Build | string {
   if ([v.n, v.second && v.n2].some((n) => n && amount(n, c, 1) < 1)) return 'The instance count must be 1 or more.';
+  const many = (n: unknown) => Math.max(1, amount(n, c, 1));
+  build = { ...build, copies: (v.n ? many(v.n) : 1) * (v.second && v.n2 ? many(v.n2) : 1) };
   if (v.type !== 'face') return build;
   const parts = pickedFaces(s.faces, c);
   if (parts.length !== 1) return 'Pick faces of one part.';

@@ -23,8 +23,9 @@ test('a plate fills up to the border', () => {
     const seed = circle(50, 30, 3);
     const r = fillGrid([...rect(0, 0, 100, 60), ...loop(seed)], [hull(seed)], [10, 0], b, gap);
     assert.equal(r.total, count(100, 60, 50, 30, 3, [10, 0], b, gap));
-    assert.equal(r.total + r.skip.length, r.counts[0] * r.counts[1]);
-    assert.ok(!r.skip.includes(1) && new Set(r.skip).size === r.skip.length);
+    const [{ counts, skip }] = r.grids;
+    assert.equal(r.total + skip.length, counts[0] * counts[1]);
+    assert.ok(!skip.includes(1) && new Set(skip).size === skip.length);
   }
 });
 
@@ -35,13 +36,40 @@ test('copies keep clear of other holes, and small ones are not swallowed', () =>
   const one = fillGrid([...plate, ...loop(circle(70, 50, 0.5))], [hull(seed)], [10, 0], [0, 10], 1);
   assert.equal(one.total, free.total - 1);
   // Two steps along the first way: place 3 of it, times the second way's count.
-  assert.deepEqual(one.skip.filter((n) => !free.skip.includes(n)), [3 * free.counts[1] + 1]);
+  assert.deepEqual(one.grids[0].skip.filter((n) => !free.grids[0].skip.includes(n)), [3 * free.grids[0].counts[1] + 1]);
 });
 
 test('a bent outline is followed', () => {
   const seed = circle(10, 10, 2);
   const l = loop([[0, 0], [100, 0], [100, 20], [20, 20], [20, 100], [0, 100]]);
   assert.equal(fillGrid([...l, ...loop(seed)], [hull(seed)], [10, 0], [0, 10], 1).total, 9 + 8);
+});
+
+test('more places than one pattern takes are made as quarters, each place once', () => {
+  const [w, h, cx, cy] = [300, 200, 80, 90];
+  const seed = circle(cx, cy, 0.5);
+  const { grids, total } = fillGrid([...rect(0, 0, w, h), ...loop(seed)], [hull(seed)], [2, 0], [1, Math.sqrt(3)], 1);
+  assert.equal(grids.length, 4);
+  const there = new Set(['0,0']);
+  for (const { counts, way, skip } of grids) {
+    assert.ok(counts[0] * counts[1] <= 10000);
+    const left = new Set(skip);
+    for (let i = 0; i < counts[0]; i++)
+      for (let j = 0; j < counts[1]; j++) {
+        if ((!i && !j) || left.has(i * counts[1] + j + 1)) continue;
+        const key = `${i * way[0]},${j * way[1]}`;
+        assert.ok(!there.has(key), key);
+        there.add(key);
+      }
+  }
+  assert.equal(there.size, total);
+  let n = 0;
+  for (let i = -400; i <= 400; i++)
+    for (let j = -200; j <= 200; j++) {
+      const [x, y] = [cx + 2 * i + j, cy + j * Math.sqrt(3)];
+      if (Math.min(x, y, w - x, h - y) >= 1.5 - 1e-9) n++;
+    }
+  assert.equal(total, n);
 });
 
 test('what cannot be filled is said', () => {

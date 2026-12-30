@@ -17,6 +17,9 @@ const lastSizes: Partial<Record<DialogKind, Values>> = (() => {
   }
 })();
 
+/** A pattern with more instances than this is only built once the user says so. */
+const LOTS = 1000;
+
 /** Sizes in another unit stay behind, and those with variables, which another document does not have. */
 const carried = (kind: DialogKind, unit: string): Values =>
   Object.fromEntries(Object.entries(lastSizes[kind] ?? {}).filter(([, v]) => !/[a-z"]/i.test(String(v).replace(new RegExp(`^([-\\d./ ]+) (${unit}|deg)$`), '$1'))));
@@ -27,6 +30,8 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const [opacity, setOpacity] = useState(0.7);
   const [final, setFinal] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** How many instances the user has agreed to in this dialog. */
+  const [agreed, setAgreed] = useState(LOTS);
   /** The same at once, so that a double click does not build the feature twice; who asks again gets the same answer. */
   const sending = useRef<Promise<AppState | undefined> | null>(null);
   const seq = useRef(0);
@@ -47,7 +52,18 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const fields = useMemo(() => (session && def ? def.fields(session.values, session.sels, ctx) : []), [session, def, ctx]);
   const missing = useMemo(() => (session ? missingIn(session, fields).map((f) => f.key) : []), [fields, session]);
   const built = useMemo<Build | string | null>(() => (session && !missing.length ? buildOf(session, ctx) : null), [session, missing, ctx]);
-  const build = built && typeof built !== 'string' ? built : null;
+  const whole = built && typeof built !== 'string' ? built : null;
+  const copies = whole?.copies ?? 0;
+  // One that is there already was agreed to when it was made.
+  const reopened = useRef(false);
+  useEffect(() => {
+    if (!whole || !reopened.current) return;
+    reopened.current = false;
+    if (copies > LOTS) setAgreed(copies);
+  }, [whole, copies]);
+  /** Waits for an answer. */
+  const lots = copies > agreed ? copies : null;
+  const build = lots ? null : whole;
 
   const stopPreview = useCallback(() => {
     seq.current++;
@@ -146,6 +162,8 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     dialogs.current++;
     setPreview(null);
     setFinal(false);
+    setAgreed(LOTS);
+    reopened.current = Boolean(s.editing);
     setSession(s);
   }, []);
   const open = useCallback(
@@ -255,7 +273,8 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   return {
     /** What a bare number stands for. */
     unit: state.doc.units,
-    session, hasLater, def, fields, missing, build, preview, error, invalid, busy, opacity, final,
+    session, hasLater, def, fields, missing, build, preview, error, invalid, busy, opacity, final, lots,
+    agree: () => setAgreed(copies),
     setOpacity, setFinal, open, edit, editComposite, editJoint, close, accept, setValue, pick, removePick, update,
   };
 }

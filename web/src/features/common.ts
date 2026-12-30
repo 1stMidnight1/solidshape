@@ -78,6 +78,8 @@ export interface Build {
   outline?: Vec3[][];
   /** Isoparametric curves to show on its faces: how many each way. */
   iso?: number;
+  /** How many instances a pattern makes, for a question first when there are very many. */
+  copies?: number;
   /** Sketches the feature uses up: hidden once it is accepted. */
   consumes: number[];
 }

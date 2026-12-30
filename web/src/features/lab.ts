@@ -213,6 +213,8 @@ export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: F
       const two = v.shape === 'hex' ? add(add([0, 0, 0], one, 0.5), side, Math.sqrt(3) / 2) : side;
       const step = approx(v.dist, c);
       if (!(step > 0)) return 'Distance must be more than 0.';
+      // Picked by mistake instead of the wall of a hole in it.
+      if (t.face && picked.some((x) => x.body === t.face!.body && x.faces.some((f) => f.index === t.face!.index))) return 'Faces to pattern: pick the walls of the hole or boss, not the face to fill.';
       const shapes = outlines(v, s, c, t.flat, picked);
       if (!shapes.length) return 'What to pattern leaves no faces to go by.';
       const zero = t.flat([0, 0, 0]);
@@ -222,15 +224,17 @@ export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: F
       };
       const grid = fillGrid(t.border, shapes, way(one), way(two), approx(v.gap, c));
       if (typeof grid === 'string') return grid;
-      const layout = { dir1: one, spacing1: v.dist, count1: grid.counts[0], alignment: 'center', dir2: two, spacing2: v.dist, count2: grid.counts[1], alignment2: 'center' };
-      const skip = grid.skip.length ? { skip: grid.skip } : {};
-      if ('faces' in seed) return byParts(picked, c, 'solid.pattern.rectangular', { ...layout, ...skip });
-      return {
-        command: 'solid.pattern.rectangular',
-        params: { ...seed, ...layout, ...skip },
-        op: v.type === 'part' ? 'new' : 'modify',
-        consumes: [],
-      };
+      const turned = (d: Vec3, way?: 1 | -1): Vec3 => (way === -1 ? [-d[0], -d[1], -d[2]] : d);
+      const layouts = grid.grids.map(({ counts, way, skip }) => ({
+        dir1: turned(one, way?.[0]), spacing1: v.dist, count1: counts[0], dir2: turned(two, way?.[1]), spacing2: v.dist, count2: counts[1],
+        ...(way ? {} : { alignment: 'center', alignment2: 'center' }),
+        ...(skip.length ? { skip } : {}),
+      }));
+      const copies = grid.total * Math.max(1, picked.length);
+      if ('faces' in seed) return { ...byParts(picked, c, 'solid.pattern.rectangular', ...layouts), copies };
+      const steps = layouts.map((l) => ({ command: 'solid.pattern.rectangular', params: { ...seed, ...l } }));
+      const last = steps.pop()!;
+      return { ...last, ...(steps.length ? { before: steps } : {}), op: v.type === 'part' ? 'new' : 'modify', consumes: [], copies };
     },
   },
 

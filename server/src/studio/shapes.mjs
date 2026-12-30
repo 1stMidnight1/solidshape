@@ -360,6 +360,7 @@ function partOf({ name, key, home, mesh, faces, size }, shape, now = true) {
   if (key) desk.largeMeshes.delete(key);
   if (now) {
     desk.faceCount.set(name, faces.length);
+    if (faces.length > 2000) for (const br of [desk.bridge, desk.copy]) if (br) br.slow = true;
     desk.volumes.set(name, body.volumeMm3);
   }
   return body;

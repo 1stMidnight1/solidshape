@@ -15,8 +15,6 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
         part: [1/4, 2/4, 3/4, 4/4]
-        include:
-          - { os: ubuntu-latest, part: 1/1 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

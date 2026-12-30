@@ -15,8 +15,6 @@ const DATA = process.env.SOLIDSHAPE_HISTORY_DIR || path.join(WINDOWS ? process.e
 const PORT = Number(process.env.PORT || 4040);
 /** Another one at every start, since Windows may hold the last one for a while. */
 let talk = 9555;
-/** GitHub's Intel Macs cannot show anything in 3D. There the part is made without the mouse. */
-const VIEW = !process.env.WITHOUT_VIEW;
 fs.mkdirSync(pictures, { recursive: true });
 
 /** How many times longer than usual things may take. */
@@ -235,16 +233,11 @@ try {
   await until('the dialog', () => w.run('return document.activeElement.value === "Untitled document"'));
   await w.type('Bracket');
   await w.key('Enter');
-  if (VIEW) await draw();
-  else {
-    await until('the page without a view', async () => /WebGL/.test(await page()));
-    const made = { command: 'solid.box', params: { length: 74, width: 49, height: 10, corner: [0, 0, 0], operation: 'new' }, name: 'Box', ui: { values: {}, picks: {} }, consumes: [], editing: null };
-    await w.run(`const r = await fetch(location.pathname + '/api/feature/commit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(made))} }); if (!r.ok) throw new Error(await r.text());`);
-  }
+  await draw();
   let made = await part(w);
   const size = made.bounds.max.map((v, i) => v - made.bounds.min[i]);
   assert.ok(Math.abs(size[2] - 10) < 1e-6 && Math.abs(made.volumeMm3 - size[0] * size[1] * 10) < 1e-3 * made.volumeMm3, JSON.stringify(made));
-  if (VIEW) await w.key('f');
+  await w.key('f');
   await w.picture('6 part');
   say(`a part of ${size.map((v) => v.toFixed(1)).join(' × ')} mm is made`);
 
@@ -262,10 +255,6 @@ try {
   await w.picture('7 again');
   say('the part is there again');
 
-  if (!VIEW) {
-    await w.run('location.href = "/"');
-    await until('the documents', async () => /Recent/.test(await page()));
-  }
   // Starting with the computer: it goes on without a window then.
   const settings = async () => {
     // The names of the computers arrive a little later and move the button.
@@ -305,7 +294,7 @@ try {
   await until('the restart', async () => (await since()) > before);
   await until('the page to be back', async () => /Bracket/.test(await page()));
   say('it restarts from its settings');
-  if (VIEW) assert.deepEqual(w.errors, []);
+  assert.deepEqual(w.errors, []);
   shut(w);
   await isOver();
   say('done');

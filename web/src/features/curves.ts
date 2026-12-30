@@ -490,6 +490,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       if (!s.curves?.length) return null;
       const to = s.to?.[0];
       if (v.end === 'to' && !to) return null;
+      if (v.end === 'blind' && !(approx(v.dist, c, 25) > 0)) return 'Distance must be more than 0.';
       let goal: ((p: Vec3) => number) | null = null;
       if (to) {
         const f = to.kind === 'plane' ? planeFrame(c, to) : null;
@@ -559,6 +560,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
           } else on = { kind: 'line', closed: false, pts: [e.p, add(e.p, e.out)] };
           const u = reach(lengthOf(on), on, true);
           if (u == null) return 'The curve does not reach that entity.';
+          if (bent && (u * lengthOf(on) + (t.kind === 'arc' ? lengthOf(t) : 0)) * size(e.bend) > 6.28) return 'The arc would close to a full circle. Use a smaller distance.';
           const more = part(on, 0, u);
           if (t.kind === on.kind) {
             // One longer line or arc.

@@ -325,6 +325,7 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         const traces = drawn.flatMap((x) => tracesOf(c, x));
         bent = traces.some((t) => t.kind !== 'line');
         if (traces.some((t) => t.kind === 'free')) return 'Frames follow lines and arcs only.';
+        if (traces.some((t) => t.closed)) return 'Frames cannot follow a full circle. Use arcs instead.';
         Object.assign(params, { sketch: sketches[0], lines: ids });
       }
       if (v.overrides && s.corners?.length && !bent) {

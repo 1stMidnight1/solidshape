@@ -199,11 +199,24 @@ test('undo with nothing left to undo keeps what can be redone', async () => {
     await rest();
   }
   await Promise.all([1, 2, 3].map(() => s.run('edit.undo')));
+  assert.equal((await s.state()).doc.canUndo, false);
   for (let i = 0; i < 2; i++) await assert.rejects(s.run('edit.undo'), /Nothing to undo/);
   for (let i = 0; i < 3; i++) await s.run('edit.redo');
   near(volume(await s.state()), 3000);
   await assert.rejects(s.run('edit.redo'), /Nothing to redo/);
   near(volume(await s.state()), 3000);
+});
+
+test('a click with several steps is redone at once after another was undone', async () => {
+  await s.create('Replaced');
+  await s.run('sketch.create', { plane: 'XY' });
+  const circle = (x, gesture) => s.post('/api/execute', { command: 'sketch.circle.center', params: { center: [x, 0], radius: 3 }, gesture });
+  const count = (state) => state.activeSketchDetail.curves.length;
+  await circle(0, 'alone');
+  assert.equal(count((await s.run('edit.undo')).state), 0);
+  for (const x of [0, 10, 20]) await circle(x, 'together');
+  assert.equal(count((await s.run('edit.undo')).state), 0);
+  assert.equal(count((await s.run('edit.redo')).state), 3);
 });
 
 test('limits on a drawing go along with the size', async () => {

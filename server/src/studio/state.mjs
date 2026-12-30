@@ -128,6 +128,8 @@ export async function keepOutline(sketch) {
 export function noteGesture(command, id, before, after) {
   const meta = tm();
   if (command === 'edit.undo' || command === 'edit.redo' || after <= before) return;
+  // What was undone before this change is gone, and with it what belonged together there.
+  meta.gestures = meta.gestures.filter(([, to]) => to <= before);
   if (!id) return;
   const last = meta.gestures.at(-1);
   if (last && last[2] === id && last[1] === before) last[1] = after;

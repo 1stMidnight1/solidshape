@@ -4,6 +4,7 @@ import { bodyModel } from '../viewer/bodyModel';
 import { throughAll } from '../viewer/pick';
 import { toCad } from '../viewer/rig';
 import { Basis, frameNormal, sketchFrame } from '../viewer/sketchGeom';
+import { skipping } from './faceCopies';
 import { type Values, type Option, type Field, type Ctx, type FeatureDef, approx, signed, count, detailOf, planeRef, planeFrame, bodyNames, type Profile, profile, centroidOf, along, operation, adaptOp, LOFT_ENDS, BODY_TABS, isoField, isoOf, OP_TABS, PROFILES, PLANAR, AXIS, scope, opOf, axisRef, patternFields, seedBox, seeds, facePoints, edgeRefs, edgeMid, inTurns, edgeArrow, direction, lineRef, pointRef, type Build, type Sels, type Step } from './common';
 import { curvesOf, flat, MORE, nextSurface, pathOf, sketchesOf, skipField, skipped, surface, WAY } from './more';
 import { CURVE_FEATURES, connectorAt, shifted } from './curves';
@@ -958,7 +959,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         if (!d2) return null;
         Object.assign(params, { dir2: d2, spacing2: v.dist2, count2: count(v.n2), reversed2: v.flip2, alignment2: v.centered2 ? 'center' : undefined });
       }
-      return { command: 'solid.pattern.rectangular', params, op: v.type === 'part' ? 'new' : 'modify', flip: 'flip', consumes: [] };
+      return skipping(v, s, c, { command: 'solid.pattern.rectangular', params, op: v.type === 'part' ? 'new' : 'modify', flip: 'flip', consumes: [] });
     },
   },
 
@@ -983,13 +984,13 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const n = count(v.n);
       // Without equal spacing the angle is between neighbours; the engine wants the whole turn.
       const angle = v.equal || n < 2 ? v.angle : `${approx(v.angle, c, 30) * (n - 1)} deg`;
-      return {
+      return skipping(v, s, c, {
         command: 'solid.pattern.circular',
         params: { ...seed, axis: axisRef(a), angle, count: n, reversed: v.flip, alignment: v.centered ? 'center' : undefined, ...skipped(v) },
         op: v.type === 'part' ? 'new' : 'modify',
         flip: 'flip',
         consumes: [],
-      };
+      });
     },
   },
 

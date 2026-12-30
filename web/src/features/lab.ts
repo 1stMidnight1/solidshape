@@ -4,9 +4,10 @@ import { corners, eachPoint } from '../mesh';
 import { ownerFeature } from '../viewer/bodyModel';
 import { Basis, sketchFrame, sketchRegions } from '../viewer/sketchGeom';
 import { toCad } from '../viewer/rig';
-import { approx, bodyNames, count, detailOf, direction, patternFields, seedBox, seeds, type Build, type Ctx, type FeatureDef, type Field, type Option, type Sels, type Step, type Values } from './common';
+import { approx, bodyNames, count, detailOf, direction, patternFields, seedBox, seeds, type Ctx, type FeatureDef, type Field, type Option, type Sels, type Values } from './common';
 import { BELT } from './beltDialog';
 import { autoLayout } from './layout';
+import { byParts, grower, pickedFaces, type FaceGroup } from './faceCopies';
 import { fillGrid, hull, type Line, type P } from './fill';
 import { ISO, UNIFIED, inch, major } from './more';
 import { add, bodyOf, cross, dot, size, sub, unit, wallOf } from './shape';
@@ -56,79 +57,34 @@ function longest({ border, axes: [x, y] }: Target): Vec3 {
  * What picked faces stand for: the hole, pocket or boss around each of them, as far as one feature made it. A hole
  * drawn along with its plate is one with the whole plate, so there only the picked faces count.
  */
-function shapesOf(list: SelectionItem[], c: Ctx, t: Target): { body: string; faces: FaceInfo[] }[] {
-  const out: { body: string; faces: FaceInfo[] }[] = [];
+function shapesOf(list: SelectionItem[], c: Ctx, t: Target): FaceGroup[] {
+  const out: FaceGroup[] = [];
   const wide = (pts: P[]) => [0, 1].map((k) => pts.reduce((m, p) => Math.max(m, p[k]), -Infinity) - pts.reduce((m, p) => Math.min(m, p[k]), Infinity));
   const whole = wide(t.border.flat());
-  for (const body of new Set(list.map((x) => x.body!))) {
-    const b = bodyOf(c, body);
-    if (!b) continue;
-    const picked = list.filter((x) => x.body === body).flatMap((x) => b.faces.find((f) => f.name === x.ref) ?? b.faces.find((f) => f.index === x.index) ?? []);
-    const beside = new Map<number, Set<number>>();
-    const { sides } = b.mesh;
-    for (let i = 0; i < sides.length; i += 4) {
-      const [p, q] = [sides[i + 2], sides[i + 3]];
-      if (p < 0 || q < 0 || p === q) continue;
-      for (const [k, o] of [[p, q], [q, p]]) (beside.get(k) ?? beside.set(k, new Set()).get(k)!).add(o);
-    }
-    const grow = (from: FaceInfo, may: (f: FaceInfo) => boolean) => {
-      const all = [from];
-      for (let i = 0; i < all.length; i++) for (const k of beside.get(all[i].index) ?? []) {
-        const f = b.faces.find((x) => x.index === k);
-        if (f && !all.includes(f) && may(f)) all.push(f);
-      }
-      return all;
-    };
+  for (const { b, picked } of pickedFaces(list, c)) {
+    const grow = grower(b);
     const done = new Set<FaceInfo>();
     for (const f of picked) {
       if (done.has(f)) continue;
       const maker = ownerFeature(f.name);
-      let faces = maker == null ? [] : grow(f, (x) => ownerFeature(x.name) === maker && !(t.face?.body === body && t.face.index === x.index));
+      let faces = maker == null ? [] : grow(f, (x) => ownerFeature(x.name) === maker && !(t.face?.body === b.name && t.face.index === x.index));
       const size = wide(faces.flatMap((x) => corners(b, x.index).flat().map(t.flat)));
       if (!faces.length || size.some((d, k) => d > whole[k] - 1e-3)) faces = grow(f, (x) => picked.includes(x));
       faces.forEach((x) => done.add(x));
-      out.push({ body, faces });
+      out.push({ body: b.name, faces });
     }
   }
   return out;
 }
 /** The features that made these faces and nothing else, by name; null where one of them made more. */
-function makersOf(list: ReturnType<typeof shapesOf>, c: Ctx): string[] | null {
+function makersOf(list: FaceGroup[], c: Ctx): string[] | null {
   const mine = list.flatMap((x) => x.faces);
   const ids = new Set(mine.map((f) => ownerFeature(f.name)));
   if (ids.has(null) || c.bodies.some((b) => b.faces.some((f) => ids.has(ownerFeature(f.name)) && !mine.includes(f)))) return null;
   return c.state.timeline.filter((x) => ids.has(x.id)).map((x) => x.name);
 }
-/** Whether faces go round material that was added, not round a hole. */
-function raised(b: { mesh: Ctx['bodies'][number]['mesh'] }, faces: FaceInfo[]): boolean {
-  const all = faces.flatMap((f) => corners(b, f.index));
-  const mid = all.flat().reduce((m, p) => add(m, p, 1 / (3 * all.length)), [0, 0, 0] as Vec3);
-  return all.reduce((sum, [p, q, r]) => sum + dot(sub(p, mid), cross(sub(q, p), sub(r, p))), 0) > 0;
-}
-/**
- * The engine leaves no copies out of a pattern of faces. So each hole or boss becomes a part of its own: what the part
- * loses or gains when the faces are deleted from a copy of it. That is patterned, and cut from or joined to the part.
- */
-function byParts(picked: ReturnType<typeof shapesOf>, c: Ctx, layout: Record<string, any>, skip: number[]): Build {
-  const { body } = picked[0];
-  const before: Step[] = [];
-  const step = (command: string, params: Record<string, any>) => `@${before.push({ command, params }) - 1}!`;
-  const copy = () => step('solid.move', { bodies: [body], translate: [0, 0, 0], copy: true });
-  const made: Record<'cut' | 'join', string[]> = { cut: [], join: [] };
-  for (const { faces } of picked) {
-    const bare = copy();
-    step('face.delete', { faces: faces.map((f) => f.point ?? f.centroid), body: bare, heal: true });
-    const up = raised(bodyOf(c, body)!, faces);
-    const one = up ? copy() : bare;
-    step('solid.combine', { target: one, tools: [up ? bare : body], operation: 'cut', keep_tools: !up });
-    made[up ? 'join' : 'cut'].push(`${step('solid.pattern.rectangular', { bodies: [one], join: false, ...layout, ...(skip.length ? { skip } : {}) })}*`);
-    step('solid.remove', { bodies: [one] });
-  }
-  const ends = (['cut', 'join'] as const).filter((k) => made[k].length).map((operation): Step => ({ command: 'solid.combine', params: { target: body, tools: made[operation], operation } }));
-  return { ...ends[ends.length - 1], before: [...before, ...ends.slice(0, -1)], op: 'modify', consumes: [] };
-}
 /** The outlines of what is copied, as seen on the target. */
-function outlines(v: Values, s: Sels, c: Ctx, flat: (p: Vec3) => P, picked: ReturnType<typeof shapesOf>): P[][] {
+function outlines(v: Values, s: Sels, c: Ctx, flat: (p: Vec3) => P, picked: FaceGroup[]): P[][] {
   if (v.type === 'part')
     return bodyNames(s.seeds).flatMap((name) => {
       const pts: P[] = [];
@@ -264,10 +220,11 @@ export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: F
       const grid = fillGrid(t.border, shapes, way(one), way(two), approx(v.gap, c));
       if (typeof grid === 'string') return grid;
       const layout = { dir1: one, spacing1: v.dist, count1: grid.counts[0], alignment: 'center', dir2: two, spacing2: v.dist, count2: grid.counts[1], alignment2: 'center' };
-      if ('faces' in seed) return byParts(picked, c, layout, grid.skip);
+      const skip = grid.skip.length ? { skip: grid.skip } : {};
+      if ('faces' in seed) return byParts(picked, c, 'solid.pattern.rectangular', { ...layout, ...skip });
       return {
         command: 'solid.pattern.rectangular',
-        params: { ...seed, ...layout, ...(grid.skip.length ? { skip: grid.skip } : {}) },
+        params: { ...seed, ...layout, ...skip },
         op: v.type === 'part' ? 'new' : 'modify',
         consumes: [],
       };

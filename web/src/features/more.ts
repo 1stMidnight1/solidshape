@@ -32,6 +32,7 @@ import {
   type Step,
   type Values,
 } from './common';
+import { skipping } from './faceCopies';
 import { across, add, bodyOf, closes, cross, dot, edgesOf, facesBeside, insidePoint, isSurface, pointBeside, reachOf, rimOf, roundFace, size, sub, unit, wallOf } from './shape';
 import { frameNormal, isDrawn } from '../viewer/sketchGeom';
 import { inOrder, tracesOf } from './trace';
@@ -378,7 +379,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
     icon: 'patternCurve',
     defaults: { type: 'part', op: 'new', spacing: 'equal', dist: '25 mm', n: '2', flip: false, orient: 'path' },
     fields: (v) => [
-      ...patternFields('pattern').map((f) => (f.t === 'select' ? { ...f, options: f.options.filter((o) => o.id !== 'face') } : f)),
+      ...patternFields('pattern'),
       ...seedBox(v, 'pattern'),
       { t: 'box', key: 'path', label: 'Path to pattern along', accept: CURVES, whole: true },
       { t: 'select', key: 'spacing', options: [{ id: 'equal', label: 'Equal spacing' }, { id: 'distance', label: 'Distance' }] },
@@ -396,7 +397,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       Object.assign(params, pathOf(c, path));
       Object.assign(params, v.spacing === 'equal' ? { even_spacing: true } : { spacing: v.dist });
       const b: Build = { command: 'solid.pattern.path', params, op: v.type === 'part' ? 'new' : 'modify', flip: 'flip', consumes: sketchesOf(path) };
-      if (!join) return b;
+      if (!join) return skipping(v, s, c, b, true);
       const seedsAt = bodyNames(s.seeds);
       const copies = seedsAt.flatMap((n) => Array.from({ length: count(v.n) - 1 }, (_, i) => `${n} (${i + 2})`));
       return { ...b, before: [{ command: b.command, params }], command: 'solid.combine', params: { target: seedsAt[0], tools: [...seedsAt.slice(1), ...copies], operation: 'join' }, op: 'modify' };

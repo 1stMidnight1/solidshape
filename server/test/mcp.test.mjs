@@ -124,6 +124,33 @@ test('fills a face with a hole that was drawn along with the plate', async () =>
   near(await holes(), 43);
 });
 
+test('patterns of faces leave copies out', async () => {
+  await use('create_document', { name: 'Holes' });
+  await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', center: 'origin', width: 100, height: 100 }, { op: 'circle', center: [-30, 0], diameter: 8 }] });
+  await use('add_feature', { type: 'extrude', name: 'Plate', options: { depth: 10 }, selections: { profiles: 'region:Base@20,20' } });
+  await use('create_sketch', { on: 'Top', name: 'Way', steps: [{ op: 'line', from: [-30, 0], to: [30, 0] }, { op: 'circle', center: [0, 0], diameter: 2 }] });
+  const holes = async () => Math.round((100000 - Number(/volume ([\d.]+)/.exec(await use('mass_properties'))[1])) / (Math.PI * 16)) / 10;
+  const faces = { part: 'Part 1', shape: 'cylinder' };
+  const rows = [
+    ['linearPattern', { type: 'face', dist: 15, n: 5, flip: true, skip: true, skipped: '2, 4' }, { dir: { kind: 'edge', part: 'Part 1', near: [0, 50, 10] } }, 3],
+    ['circularPattern', { type: 'face', n: 8, skip: true, skipped: '3 7' }, { axis: { kind: 'curve', sketch: 'Way', shape: 'circle' } }, 6],
+    ['curvePattern', { type: 'face', n: 5 }, { path: { kind: 'curve', sketch: 'Way', shape: 'line' } }, 5],
+    ['curvePattern', { type: 'face', n: 5, skip: true, skipped: '3' }, { path: { kind: 'curve', sketch: 'Way', shape: 'line' } }, 4],
+  ];
+  for (const [type, options, selections, want] of rows) {
+    await use('add_feature', { type, name: 'Copies', options, selections: { faces, ...selections } });
+    assert.equal(await holes(), want, type);
+    if (options.skip) {
+      await use('edit_feature', { feature: 'Copies', options: { skipped: '2' } });
+      assert.equal(await holes(), options.n - 1, type);
+      await use('undo');
+      assert.equal(await holes(), want, type);
+    }
+    await use('undo');
+    assert.equal(await holes(), 1, type);
+  }
+});
+
 test('takes in files and gives them out', async () => {
   const link = String(await use('export', { format: 'step', name: 'Plate' })).match(/http\S+/)[0];
   const step = Buffer.from(await (await fetch(link)).arrayBuffer());

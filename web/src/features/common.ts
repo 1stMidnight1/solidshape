@@ -271,7 +271,8 @@ export const opOf = (v: Values): PreviewOp => (v.op === 'new' ? 'new' : v.op);
 
 /** An axis pick as the engine takes it. */
 export function axisRef(s: SelectionItem): unknown {
-  if (s.kind === 'sketchCurve') return { sketch: s.sketch, curve: s.ref };
+  // Of sketch curves the engine takes lines only.
+  if (s.kind === 'sketchCurve') return s.axis && !s.dir ? { ...s.axis } : { sketch: s.sketch, curve: s.ref };
   return { [s.kind]: s.point, body: s.body };
 }
 

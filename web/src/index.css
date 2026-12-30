@@ -125,6 +125,10 @@ input[type="text"], input[type="number"] {
   background: var(--ss-border-strong);
   border-radius: 3px;
 }
+/* Firefox. Where both are known, these would take the place of the ones above. */
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--ss-border-strong) transparent; }
+}
 
 /* ==================== Shell Grid ==================== */
 .ss-app {
@@ -937,6 +941,7 @@ input[type="text"], input[type="number"] {
 .ss-dlg footer { display: flex; align-items: center; gap: 8px; flex: none; height: 20px; padding: 2px 5px 0; }
 .ss-dlg footer input[type='range'] { flex: none; width: 112px; margin-right: auto; height: 13px; appearance: none; background: linear-gradient(var(--ss-text-muted), var(--ss-text-muted)) center / 100% 2px no-repeat; }
 .ss-dlg footer input[type='range']::-webkit-slider-thumb { appearance: none; width: 11px; height: 11px; border: 1.5px solid var(--ss-text-primary); border-radius: 50%; background: var(--ss-bg-canvas); cursor: pointer; }
+.ss-dlg footer input[type='range']::-moz-range-thumb { box-sizing: border-box; width: 11px; height: 11px; border: 1.5px solid var(--ss-text-primary); border-radius: 50%; background: var(--ss-bg-canvas); cursor: pointer; }
 .ss-dlg footer:has(.final) { height: 23.5px; padding: 0 5px 1.5px; }
 .ss-dlg footer .final { position: relative; top: -1.6px; width: 48px; height: 21px; padding: 0; background: none; border: 1px solid var(--ss-text-secondary); border-radius: 3px; font-size: 13px; cursor: pointer; }
 .ss-dlg footer .final:hover { background: var(--ss-bg-control); }

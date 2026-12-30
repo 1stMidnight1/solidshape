@@ -63,75 +63,80 @@ const BottomBarView: React.FC<BottomBarProps> = ({
       <button type="button" className="ss-tab-plus" title="Insert new tab" onClick={openPlus}>
         <Icon name="plus" size={15} />
       </button>
-      {tabs.map((tab) => (
-        <button
-          key={tab.id}
-          type="button"
-          className={`ss-tab ${tab.id === activeTabId ? 'active' : ''} ${tab.twin ? 'twin' : ''}`}
-          onClick={() => onSelectTab(tab.id)}
-          onDoubleClick={() => {
-            setDraft(tab.name);
-            setRenamingId(tab.id);
-          }}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            const drawable = tab.type === 'part-studio' || tab.type === 'assembly';
-            onOpenMenu(e.clientX, e.clientY - (drawable ? 131 : 105), [
-              {
-                label: 'Rename',
-                onClick: () => {
-                  setDraft(tab.name);
-                  setRenamingId(tab.id);
+      {tabs.map((tab) => {
+        // Firefox gives neither clicks nor the space bar to a box inside a button.
+        const Tab = renamingId === tab.id ? 'div' : 'button';
+        return (
+          <Tab
+            key={tab.id}
+            type={renamingId === tab.id ? undefined : 'button'}
+            className={`ss-tab ${tab.id === activeTabId ? 'active' : ''} ${tab.twin ? 'twin' : ''}`}
+            onClick={() => onSelectTab(tab.id)}
+            onDoubleClick={() => {
+              if (renamingId === tab.id) return;
+              setDraft(tab.name);
+              setRenamingId(tab.id);
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              const drawable = tab.type === 'part-studio' || tab.type === 'assembly';
+              onOpenMenu(e.clientX, e.clientY - (drawable ? 131 : 105), [
+                {
+                  label: 'Rename',
+                  onClick: () => {
+                    setDraft(tab.name);
+                    setRenamingId(tab.id);
+                  },
                 },
-              },
-              { label: 'Properties…', onClick: () => onTabProperties(tab.id) },
-              ...(tab.type === 'variable-studio' ? [] : [{ label: 'Export…', onClick: () => onExportTab(tab.id) }]),
-              ...(drawable ? [{ label: `Create drawing of ${tab.name}…`, onClick: () => onDraw(tab.key) }] : []),
-              { label: 'Duplicate', onClick: () => onDuplicateTab(tab.id) },
-              {
-                label: 'Delete',
-                disabled: tabs.length <= 1,
-                danger: true,
-                // Undo does not reach across studios.
-                onClick: () => window.confirm(`Delete ${tab.name}? This cannot be undone.`) && onCloseTab(tab.id),
-              },
-            ]);
-          }}
-        >
-          <Icon name={TAB_ICONS[tab.type]} size={14} />
-          {renamingId === tab.id ? (
-            <input
-              type="text"
-              autoFocus
-              className="ss-inline-rename"
-              value={draft}
-              onClick={(e) => e.stopPropagation()}
-              onChange={(e) => setDraft(e.target.value)}
-              onFocus={(e) => {
-                dropped.current = false;
-                e.target.select();
-              }}
-              onBlur={() => {
-                setRenamingId(null);
-                if (dropped.current) return;
-                const next = draft.trim();
-                if (next && next !== tab.name) onRenameTab(tab.id, next);
-              }}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === 'Enter') e.currentTarget.blur();
-                if (e.key === 'Escape') {
-                  dropped.current = true;
+                { label: 'Properties…', onClick: () => onTabProperties(tab.id) },
+                ...(tab.type === 'variable-studio' ? [] : [{ label: 'Export…', onClick: () => onExportTab(tab.id) }]),
+                ...(drawable ? [{ label: `Create drawing of ${tab.name}…`, onClick: () => onDraw(tab.key) }] : []),
+                { label: 'Duplicate', onClick: () => onDuplicateTab(tab.id) },
+                {
+                  label: 'Delete',
+                  disabled: tabs.length <= 1,
+                  danger: true,
+                  // Undo does not reach across studios.
+                  onClick: () => window.confirm(`Delete ${tab.name}? This cannot be undone.`) && onCloseTab(tab.id),
+                },
+              ]);
+            }}
+          >
+            <Icon name={TAB_ICONS[tab.type]} size={14} />
+            {renamingId === tab.id ? (
+              <input
+                type="text"
+                autoFocus
+                className="ss-inline-rename"
+                value={draft}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => setDraft(e.target.value)}
+                onFocus={(e) => {
+                  dropped.current = false;
+                  e.target.select();
+                }}
+                onBlur={() => {
                   setRenamingId(null);
-                }
-              }}
-            />
-          ) : (
-            <span title={tab.twin ? `${tab.name}\nChanged on ${tab.twin.on}, ${when(tab.twin.t)}` : tab.name}>{tab.name}</span>
-          )}
-          <AtTab tab={tab.key} />
-        </button>
-      ))}
+                  if (dropped.current) return;
+                  const next = draft.trim();
+                  if (next && next !== tab.name) onRenameTab(tab.id, next);
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                  if (e.key === 'Escape') {
+                    dropped.current = true;
+                    setRenamingId(null);
+                  }
+                }}
+              />
+            ) : (
+              <span title={tab.twin ? `${tab.name}\nChanged on ${tab.twin.on}, ${when(tab.twin.t)}` : tab.name}>{tab.name}</span>
+            )}
+            <AtTab tab={tab.key} />
+          </Tab>
+        );
+      })}
     </footer>
   );
 };

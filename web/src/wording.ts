@@ -23,6 +23,7 @@ const SHORT: [RegExp, string][] = [
   [/a G2 corner .*where an edge is not rounded/, 'Smooth fillet corners needs every edge at a corner to be selected.'],
   [/the face is not on a frame member/, 'Pick the end face of a frame.'],
   [/face can't be moved by this amount/, 'The face cannot be moved this far. Try another distance.'],
+  [/positive integer from 1 to 500|at most 500 instances|too many stored pattern instances/, 'A pattern in a sketch can have up to 500 copies. For more, pattern the feature instead.'],
   [/closed or zero-length rib curve/, 'Pick an open curve for the rib.'],
   [/dimension line cannot be placed between the measu/, 'The dimension cannot be placed there.'],
   [/^(?!.*that fits is).*the blend failed \(status/, 'This does not fit here. Try a smaller size or fewer edges.'],

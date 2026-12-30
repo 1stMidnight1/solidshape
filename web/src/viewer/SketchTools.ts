@@ -2063,6 +2063,7 @@ export class SketchTools {
         if (what === 'count') {
           const n = countOf(text);
           if (n == null) return this.host.error('Enter a whole number of copies.');
+          if (n * (this.tool === 'patternCircular' ? 1 : now.counts[way ? 0 : 1]) > MOST) return this.host.error(TOO_MANY);
           this.pattern = { ...now, counts: way ? [now.counts[0], n] : [n, now.counts[1]] };
         } else {
           const v = lengthOf(text);
@@ -2083,6 +2084,7 @@ export class SketchTools {
       apply: (text) => {
         const n = countOf(text);
         if (n == null || n < 2) return this.host.error('Enter a whole number of copies, 2 or more.');
+        if (n > MOST) return this.host.error(TOO_MANY);
         if (n === label.count) return;
         void this.enqueue(async () => void (await this.run(circular ? 'sketch.pattern.circular' : 'sketch.pattern.rectangular', { pattern: id, [label.way ? 'count2' : 'count']: n })));
       },
@@ -2869,8 +2871,11 @@ function ovalPiece(c: Vec2, major: Vec2, minor: number, from: Vec2, to: Vec2, cl
 /** A whole number, possibly worked out: "2*3". */
 export function countOf(text: string): number | null {
   const v = numberOf(text);
-  return v != null && Number.isInteger(v) && v >= 1 && v <= 500 ? v : null;
+  return v != null && Number.isInteger(v) && v >= 1 ? v : null;
 }
+/** The engine does not take more in one pattern of a sketch. */
+const MOST = 500;
+const TOO_MANY = 'A pattern in a sketch can have up to 500 copies. For more, pattern the feature instead.';
 /** In mm; a bare number is in the unit of the document. */
 const signedLength = (text: string) => lengthIn(text, LENGTH.mm);
 const lengthOf = (text: string) => {

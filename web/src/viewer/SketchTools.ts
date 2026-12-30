@@ -1452,7 +1452,15 @@ export class SketchTools {
     }
     if (this.tool === 'extend') this.extending = freeEnd(this.detail!, hit.c, hit.at);
     else if (this.tool === 'trim') void this.enqueue(async () => void (await this.run('sketch.trim', { curve: hit.c.id, at: hit.at })));
-    else void this.enqueue(async () => void (await this.run('sketch.break', { curve: hit.c.id, points: [hit.at] })));
+    else {
+      // A closed curve falls apart at two places: the first one waits for the second.
+      const ref = String(hit.c.id);
+      const first = this.picks.find((p) => p.ref === ref)?.at;
+      const closed = hit.c.type === 'circle' || hit.c.type === 'ellipse' || Boolean(hit.c.periodic);
+      if (closed && first && dist2(first, hit.at) < POINT_PX * this.px) return;
+      this.picks = closed && !first ? [{ ref, at: hit.at }] : [];
+      if (!this.picks.length) void this.enqueue(async () => void (await this.run('sketch.break', { curve: ref, points: first ? [first, hit.at] : [hit.at] })));
+    }
   }
 
   /** A spline, away from the points it already has. */

@@ -385,6 +385,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         return <circle key={ref + cls} className={`ss-ov-point pick ${cls}`} cx={s.x} cy={s.y} r="6" />;
       })}
 
+      {sketch.tool === 'split' && sketch.picks[0]?.at ? <circle className="ss-ov-point pick" cx={p2(sketch.picks[0].at).x} cy={p2(sketch.picks[0].at).y} r="6" /> : null}
       {sketch.hoverAt ? <circle className="ss-ov-point pick hot" cx={p2(sketch.hoverAt).x} cy={p2(sketch.hoverAt).y} r="6" /> : null}
 
       {dims.map((k) => {

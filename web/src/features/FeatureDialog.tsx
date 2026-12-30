@@ -119,14 +119,14 @@ export const FeatureDialog: React.FC<{ f: FeatureApi; note: string | null }> = (
       {f.lots ? (
         <div className="ss-dlg-warn">
           This pattern has {f.lots.toLocaleString()} instances. It may take several minutes to build and slow down the document.
-          <button type="button" onClick={f.agree}>
-            Continue
-          </button>
           {f.fields.some((x) => x.key === 'simple') ? (
-            <button type="button" title="Draws the instances without building them" onClick={() => f.setValue('simple', true)}>
+            <button type="button" className="main" title="Draws the instances without building them" onClick={() => f.setValue('simple', true)}>
               Simplify
             </button>
           ) : null}
+          <button type="button" onClick={f.agree}>
+            Continue
+          </button>
         </div>
       ) : null}
       {f.error ? <div className="ss-dlg-error">{readable(f.error)}</div> : f.preview?.warning && !HARMLESS.test(f.preview.warning) ? <div className="ss-dlg-warn">{readable(f.preview.warning)}</div> : null}

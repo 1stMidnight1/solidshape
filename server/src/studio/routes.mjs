@@ -917,7 +917,7 @@ export async function answer(req, res, url, pathname, person) {
     // How long each feature takes to build, measured on the second engine so nobody waits for it.
     if (pathname === '/api/times' && req.method === 'POST') {
       const times = await desk.twin.use(async () => {
-        await desk.copy.execute('timeline.compute_all', {}, { timeout: 600000 });
+        await desk.copy.execute('timeline.compute_all', {});
         // The design is the same, but every feature counts as built anew.
         desk.twin.at = null;
         return ((await desk.copy.inspect())?.timeline || []).map((t) => ({ id: t.id, ms: t.ms ?? null }));

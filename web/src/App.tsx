@@ -3,7 +3,7 @@ import { docId, downloadDoc, go } from './library';
 import { useElsewhere } from './account/Presence';
 import { names, persons, type Present } from './present';
 import { useSession } from './session';
-import { api, connectWebSocket, joinSketch, onServer, sayOpen, shapeOfImage } from './api';
+import { api, connectWebSocket, joinSketch, onServer, sayOpen, shapeOfImage, stopWaiting } from './api';
 import { TopBar } from './components/TopBar';
 import { LeftRail } from './components/LeftRail';
 import { VariableStudio } from './components/VariableStudio';
@@ -19,6 +19,7 @@ import { isPlane, isSketch, rowItem } from './app/rows';
 import { BottomBar } from './components/BottomBar';
 import { followAll } from './features/follow';
 import { UtilityPanel } from './components/UtilityPanels';
+import { Modal } from './components/Modal';
 import { NO_SECTION, type Section } from './components/Analysis';
 import type { SettingsTab } from './components/Settings';
 import { SelectOther } from './components/Popups';
@@ -76,6 +77,8 @@ export const App: React.FC = () => {
   const [host, setHost] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [utility, setUtility] = useState<DialogKind | null>(null);
+  /** Something takes very long: where, for whether to go on with it. */
+  const [late, setLate] = useState<number | null>(null);
   const [waiting, setWaiting] = useState<string | null>(null);
   /** An existing sketch that let go of its plane and waits for another one. */
   const [moving, setMoving] = useState(false);
@@ -302,9 +305,10 @@ export const App: React.FC = () => {
       // Something about the document changed at another tab. If it was this one, its new state is on the way.
       if (m.type === 'doc') setRawState((s) => ({ ...s, doc: { ...s.doc, name: m.name!, path: m.path!, outside: m.outside }, tabs: m.tabs!.some((t) => t.id === s.activeTabId) ? m.tabs! : s.tabs }));
       if (m.type === 'failed') setClosed({ title: 'This document can’t be opened', text: readable(new Error(m.text)), retry: true });
+      if (m.type === 'late') setLate(m.desk ?? null);
       if (m.type === 'bye') setClosed({ title: 'This document was closed', text: m.text ?? '', retry: false });
     });
-    const close = connectWebSocket(setState, setOnline);
+    const close = connectWebSocket(setState, (on) => (setOnline(on), setLate(null)));
     // Quicker than the engine, so that there is something to see at once.
     api.lastView().then(({ name, state }) => setRawState((s) => (s === EMPTY ? state ?? { ...s, doc: { ...s.doc, name } } : s))).catch(() => {});
     return () => (off(), close());
@@ -707,6 +711,11 @@ export const App: React.FC = () => {
 
   return (
     <div className={`ss-app ${opening ? 'opening' : ''}`}>
+      {late != null ? (
+        <Modal title="This is taking longer than expected" action="Keep waiting" cancel="Stop" onAction={() => setLate(null)} onStop={() => (stopWaiting(late), setLate(null))} onClose={() => setLate(null)}>
+          <p>You can keep waiting, or stop it. If you stop it, your last change is discarded.</p>
+        </Modal>
+      ) : null}
       <TopBar
         docName={state.doc.name}
         units={state.doc.units}

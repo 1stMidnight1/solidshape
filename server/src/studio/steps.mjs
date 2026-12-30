@@ -538,6 +538,8 @@ export async function begin({ doc, path: file, units, shape, called }) {
 
 /** The engine of this desk went down with its tab. The tab is loaded again as it was noted last, or as it was before if that keeps failing. */
 export async function revive() {
+  const { stopped } = desk.bridge;
+  desk.bridge.stopped = false;
   await desk.bridge.start();
   desk.twin.forget();
   desk.sketch = desk.reopen = null;
@@ -555,5 +557,5 @@ export async function revive() {
   await loadTab(tab);
   await readPendingMeta(tab);
   broadcast({ type: 'state', state: await collectFullState() });
-  tell({ type: 'notice', text: 'The CAD engine stopped and was started again. Your document is back; only the very last change may be missing.' }, present(thisDesk()));
+  tell({ type: 'notice', text: `${stopped ? 'Stopped.' : 'The CAD engine stopped and was started again.'} Your document is back; only the very last change may be missing.` }, present(thisDesk()));
 }

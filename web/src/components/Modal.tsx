@@ -15,11 +15,13 @@ interface ModalProps {
   left?: React.ReactNode;
   /** What the other button says; without it there is only the main one. */
   cancel?: string | null;
+  /** What it does when that is not to close the dialog. */
+  onStop?: () => void;
   children: React.ReactNode;
 }
 
 /** A dialog in the middle of the window that keeps everything else waiting. */
-export const Modal: React.FC<ModalProps> = ({ title, action, off, wide, onAction, onClose, more, left, cancel = 'Cancel', children }) => {
+export const Modal: React.FC<ModalProps> = ({ title, action, off, wide, onAction, onClose, more, left, cancel = 'Cancel', onStop, children }) => {
   const box = useRef<HTMLFormElement>(null);
   useOnTop(box, onClose);
   return (
@@ -56,7 +58,7 @@ export const Modal: React.FC<ModalProps> = ({ title, action, off, wide, onAction
           </button>
           {more}
           {cancel ? (
-            <button type="button" className="ss-secondary-btn" onClick={onClose}>
+            <button type="button" className="ss-secondary-btn" onClick={onStop ?? onClose}>
               {cancel}
             </button>
           ) : null}

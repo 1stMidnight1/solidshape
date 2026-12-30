@@ -166,8 +166,10 @@ function passOn(req, res, studio, to, headers) {
     sendJson(res, 502, { error: 'This document stopped answering. It is being opened again.' });
     if (process.env.SOLIDSHAPE_DEBUG) console.error(e);
   });
+  // Browsers give up on an answer of which nothing came for five minutes.
+  const still = setInterval(() => !res.headersSent && !res.destroyed && res.writeProcessing(), 60000);
   // A window that no longer waits for a preview cuts it off.
-  res.on('close', () => !res.writableFinished && out.destroy());
+  res.on('close', () => (clearInterval(still), !res.writableFinished && out.destroy()));
   req.pipe(out);
 }
 

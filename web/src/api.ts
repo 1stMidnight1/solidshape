@@ -310,6 +310,8 @@ interface ServerMessage {
   name?: string;
   path?: string | null;
   outside?: AppState['doc']['outside'];
+  /** `late`: where the engine takes very long, null when that is over. */
+  desk?: number | null;
   /** `present` */
   people?: Array<{ window: string; id: string; name: string; picture: number | null; tab: string | null; open: Open | null }>;
 }
@@ -328,6 +330,8 @@ export function sayOpen(open: Open | null) {
   opened = open;
   say({ type: 'open', open });
 }
+/** Gives up what the engine takes so long for. */
+export const stopWaiting = (desk: number) => say({ type: 'stop', desk });
 /** Draws along in the sketch somebody else has open. */
 export const joinSketch = () => say({ type: 'join' });
 

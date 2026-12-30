@@ -36,6 +36,7 @@ export async function openWindow(s, doc, user, { tab = '', stay = false } = {}) 
       if (m.type === 'state') [w.state, w.times] = [m.state, (w.times ?? 0) + 1];
       if (m.type === 'present') w.people = m.people;
       if (m.type === 'notice') w.notices.push(m.text);
+      if (m.type === 'late') w.late = m.desk;
       if (m.type === 'doc') w.doc = m;
       if (m.type === 'failed') w.failed = m.text;
     });

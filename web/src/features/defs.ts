@@ -553,6 +553,8 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         }
         params.connectors = rows;
       }
+      // While it is changed, the engine keeps those of these it is not told about.
+      if (c.editing) Object.assign(params, { continuity: ends, connectors: [], leave: [null, null], ...params });
       if (v.body !== 'solid') return walls(v, s, c, 'surface.loft', params, { consumes: [...consumes], ...isoOf(v, c) });
       return { command: 'solid.loft', params: { ...params, exact_regions: true, ...operation(v, s, c) }, op: opOf(v), consumes: [...consumes], ...isoOf(v, c) };
     },

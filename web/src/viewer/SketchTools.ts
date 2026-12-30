@@ -1551,16 +1551,18 @@ export class SketchTools {
     const face = { text: v.text, font: v.font, bold: v.bold, italic: v.italic };
     void this.enqueue(async () => {
       if (v.link) {
-        const old = this.textBox(v.link);
         await this.run('sketch.edit_text', { link: v.link, ...face });
         const box = this.textBox(v.link);
-        if (!old || !box) return;
+        if (!box) return;
         // The rectangle becomes as long as the new words, and keeps its height.
         const ratio = (this.detail?.constraints || []).find((k) => k.helper && k.param && [k.a, k.b].some((i) => this.detail?.curves?.[i as number]?.id === box.diagonal?.id));
-        if (ratio) await this.run('parameters.change', { name: ratio.param, expression: slope(box.height, this.textWidth(v.link, box.base)) });
-        const now = this.textBox(v.link);
-        const n = now && norm2(sub2(now.up.at, now.from));
-        if (now && n) await this.run('sketch.drag', { entity: now.up.id, from: now.up.at, to: add2(now.from, n, old.height) }).catch(() => {});
+        if (!ratio) return;
+        const width = this.textWidth(v.link, box.base);
+        const [from, to] = [box.base.start_at!, box.base.end_at!];
+        const u = norm2(sub2(to, from));
+        await this.run('sketch.delete', { entities: [ratio.id] });
+        await this.run('sketch.drag', { entity: box.base.end, from: to, to: add2(from, u, width) }).catch(() => {});
+        await this.run('sketch.dimension', { entities: [box.base.id, box.diagonal!.id], value: slope(box.height, width), text_at: add2(add2(from, u, width / 2), sub2(box.up.at, from), 0.25), $held: true });
         return;
       }
       const [p, q] = corners.map((s) => this.where(s));

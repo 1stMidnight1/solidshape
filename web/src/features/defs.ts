@@ -400,7 +400,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       if (!s.axis?.length) return null;
       const params: Record<string, any> = { ...p.params, axis: axisRef(s.axis[0]), angle: v.full ? '360 deg' : signed(v.angle, v.flip) };
       if (!v.full && v.type === 'sym') Object.assign(params, v.body === 'solid' ? { direction: 'symmetric' } : { symmetric: true });
-      if (!v.full && v.type === 'two') params.angle2 = v.angle2;
+      if (!v.full && v.type === 'two') params.angle2 = signed(v.angle2, v.flip);
       if (v.body !== 'solid') return walls(v, s, c, 'surface.revolve', params, { flip: 'flip', consumes: p.consumes });
       return { command: 'solid.revolve', params: { ...params, ...operation(v, s, c) }, op: opOf(v), flip: 'flip', consumes: p.consumes };
     }),

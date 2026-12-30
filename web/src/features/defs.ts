@@ -12,6 +12,7 @@ import { JOINT } from './joints';
 import { METAL_FEATURES } from './metal';
 import { LAB } from './lab';
 import { bodyOf, dot, facesBeside, edgesOf, isSurface, normalAt, rayHit, tangentFaces, size, sub, unit } from './shape';
+import { mmIn } from './sums';
 import { at, inOrder, tracesOf } from './trace';
 
 export * from './common';
@@ -1547,10 +1548,11 @@ function holeCallout(v: Values, pts: SelectionItem[], sketch: number, c: Ctx): C
   if (!frame || !at) return null;
   const dia = approx(v.dia, c, 5);
   const depth = approx(v.depth, c, 0);
+  const shown = (mm: number) => round(mm / mmIn(c.state.doc.units), 3);
   const b = new Basis(frame);
   const reach = throughAll(b.to3(at), b.n, c.bodies.filter((x) => x.visible && !isEmpty(x)).map(bodyModel));
   const thru = v.end === 'all' || (reach > 0 && depth >= reach - 1e-6);
-  return { text: `${v.type === 'tapped' ? threadName(v, 2) : `Ø${round(dia, 3)}`} ${thru ? 'THRU' : `↧ ${round(depth, 3)}`}`, frame, at, r: dia / 2 };
+  return { text: `${v.type === 'tapped' ? threadName(v, 2) : `Ø${shown(dia)}`} ${thru ? 'THRU' : `↧ ${shown(depth)}`}`, frame, at, r: dia / 2 };
 }
 const round = (n: number, digits: number) => Number(n.toFixed(digits));
 const fraction = (t: string) => {

@@ -265,13 +265,14 @@ export function smooth(a: SketchCurve, b: SketchCurve): boolean {
 }
 
 /** Direction in which a curve leaves the sketch at one of its ends. */
-export function outward(detail: SketchDetail, at: Vec2): { dir: Vec2; ref: string } | null {
-  for (const c of detail.curves || []) {
+export function outward(detail: SketchDetail, at: Vec2): { dir: Vec2; ref: string; curve: string } | null {
+  // Of a drawn curve and a construction line that end here the drawn one counts.
+  for (const c of [...(detail.curves || [])].sort((a, b) => Number(Boolean(a.construction)) - Number(Boolean(b.construction)))) {
     if (c.helper || !c.start_at || !c.end_at) continue;
     for (const end of ['start', 'end'] as const) {
       if (dist2(c[`${end}_at`] as Vec2, at) > NEAR) continue;
       const u = inward(c, end === 'start');
-      return { dir: [-u[0], -u[1]], ref: String(c[end] ?? `${c.id}.${end}`) };
+      return { dir: [-u[0], -u[1]], ref: String(c[end] ?? `${c.id}.${end}`), curve: String(c.id) };
     }
   }
   return null;

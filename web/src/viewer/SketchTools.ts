@@ -694,6 +694,7 @@ export class SketchTools {
               sides,
               angle: (Math.atan2(v[1], v[0]) * 180) / Math.PI,
             });
+            if (construction && result.curves?.length) await this.run('sketch.construction', { curves: result.curves, value: true });
             await this.attach(pts[0], result.support_circle && `${result.support_circle}.center`);
             this.offer([{ curve: result.support_circle }]);
           });
@@ -823,8 +824,9 @@ export class SketchTools {
           // In a chain the next line starts where the arc ends.
           const next = (follow = this.chained ? { ...s } : null);
           void this.enqueue(async () => {
-            const { result } = await this.run('sketch.arc.tangent', { start: from.ref, end: s.point ?? s.at });
+            const { result } = await this.run('sketch.arc.tangent', { start: from.ref, end: s.point ?? s.at, curve: from.curve });
             const id = result.created?.curves?.[0];
+            if (construction) await this.run('sketch.construction', { curves: [id], value: true });
             if (!s.point) await this.attach(s, this.freeEndOf(id, s.at));
             if (next) next.made = s.point ?? this.freeEndOf(id, s.at) ?? undefined;
             else this.offer([{ curve: id, middle: true }]);
@@ -853,11 +855,15 @@ export class SketchTools {
         if (pts.length === 3) {
           void this.enqueue(async () => {
             const { result } = await this.run('sketch.arc.three_point', {
-              start: pts[0].point ?? pts[0].at,
-              end: pts[1].point ?? pts[1].at,
+              start: ref(pts[0]),
+              end: ref(pts[1]),
               through: s.at,
               construction,
             });
+            await this.second(pts[0], pts[1]);
+            // Drawn through a point it stays on it.
+            const id = result.created?.curves?.[0];
+            if (s.point && id) await this.run('sketch.constraint.coincident', { a: s.point, b: id }).catch(() => {});
             this.offer((result.created?.curves || []).slice(0, 1).map((curve: string) => ({ curve })));
           });
         }
@@ -966,6 +972,10 @@ export class SketchTools {
     if (!made || s.kind === 'free') return;
     if (s.kind === 'cross') {
       for (const b of s.on!) await this.run('sketch.constraint.coincident', { a: made, b }).catch(() => {});
+      return;
+    }
+    if (s.kind === 'mid') {
+      await this.run('sketch.constraint.midpoint', { point: made, line: s.on![0] }).catch(() => {});
       return;
     }
     const to = s.point ?? (typeof s.ref === 'string' ? s.ref.split(':')[1] : null);

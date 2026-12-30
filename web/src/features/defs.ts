@@ -677,7 +677,9 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         const e = b?.edges.find((x) => x.index === edges[0].index);
         const from = v.varFlip ? e?.end : e?.start;
         // "0.5: 3 mm, 0.75: 4 mm"
-        const mid = String(v.mids || '').split(/[,;]/).map((t) => t.match(/^\s*(0?\.\d+)\s*[:=]\s*(.+?)\s*$/)).filter((m): m is RegExpMatchArray => Boolean(m)).map((m) => [Number(m[1]), /^[\d.]+$/.test(m[2]) ? `${m[2]} mm` : m[2]]);
+        const typed = String(v.mids || '').split(/[,;]/).filter((t) => t.trim()).map((t) => t.match(/^\s*(0?\.\d+)\s*[:=]\s*(.+?)\s*$/));
+        if (typed.includes(null)) return 'Points on edges are a position between 0 and 1 and a radius, such as 0.5: 3 mm.';
+        const mid = typed.map((m) => [Number(m![1]), /^[\d.]+$/.test(m![2]) ? `${m![2]} ${c.state.doc.units}` : m![2]]);
         Object.assign(params, { type: 'variable', radius2: v.endRadius, smooth: v.transition, ...(from ? { start: from } : {}), ...(mid.length ? { mid } : {}) });
       }
       // Rounds that run past the end of a short edge only build before the edges beside them are rounded.

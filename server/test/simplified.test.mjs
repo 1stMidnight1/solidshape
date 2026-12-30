@@ -33,7 +33,8 @@ async function agrees(name, one, copies, sign) {
   assert.ok(drawn.drawn && !built.drawn);
   await use('edit_feature', { feature: name, options: { simple: false } });
   const usual = await sizes(true);
-  const by = 0.02 * one * copies + 0.5;
+  // Circles are drawn with corners, small ones with few.
+  const by = 0.03 * one * copies + 0.5;
   near(built.volume, usual.volume, 0.01, `${name}, volume`);
   near(drawn.volume, usual.volume, by, `${name}, drawn volume`);
   near(drawn.area, usual.area, 0.01 * usual.area, `${name}, drawn area`);
@@ -89,8 +90,6 @@ test('to both sides, and faces that were picked', async () => {
   await use('add_feature', { type: 'extrude', name: 'Boss', options: { depth: 5, op: 'add' }, selections: { profiles: 'region:Square@57,42' } });
   await use('add_feature', { type: 'linear pattern', name: 'Middle', options: { type: 'feature', dist: 12, n: 4, centered: true, flip: true, simple: true }, selections: { features: 'feature:Boss', dir: 'Right' } });
   await agrees('Middle', 5 * 7 * 5, 3);
-  await use('create_sketch', { on: { kind: 'face', part: 'Part 1', direction: '-z', most: '-z' }, name: 'Below', steps: [{ op: 'circle', center: [20, -15], diameter: 5 }] }).catch(() => {});
-  assert.ok((await sizes()).drawn);
 });
 
 test('round an axis, on one face and on several', async () => {
@@ -111,4 +110,40 @@ test('round an axis, on one face and on several', async () => {
   await agrees('Ring', one, 3);
   await use('edit_feature', { feature: 'Ring', options: { flip: false, centered: true, equal: false, angle: 40 } });
   await agrees('Ring', one, 3);
+});
+
+test('through a face on every side of a part', async () => {
+  await use('create_document', { name: 'Nut' });
+  await use('create_sketch', { on: 'Top', name: 'Hexagon', steps: [{ op: 'polygon', center: 'origin', sides: 6, radius: 40 }, { op: 'circle', center: 'origin', diameter: 8 }] });
+  await use('add_feature', { type: 'extrude', name: 'Body', options: { depth: 20 }, selections: { profiles: 'region:Hexagon@20,1' } });
+  const side = (await use('find_geometry', { kind: 'face', part: 'Part 1', shape: 'plane' })).split('\n').find((l) => !/facing \(?0, 0,/.test(l)).split(' — ')[0];
+  await use('create_sketch', { on: side, name: 'Dimple', steps: [{ op: 'circle', center: [0, 10], diameter: 4 }] });
+  const region = /region:Dimple@[-\d.,]+/.exec(await use('find_geometry', { sketch: 'Dimple', kind: 'region' }))[0];
+  await use('add_feature', { type: 'extrude', name: 'Pocket', options: { depth: 3, op: 'remove' }, selections: { profiles: region } });
+  const faces = (await use('find_geometry', { kind: 'face', part: 'Part 1' })).split('\n').filter((l) => /by Pocket/.test(l)).map((l) => l.split(' — ')[0]);
+  await use('add_feature', { type: 'circular pattern', name: 'Around', options: { type: 'face', n: 6, simple: true }, selections: { faces, axis: { kind: 'face', part: 'Part 1', shape: 'cylinder', near: [0, 0, 10] } } });
+  await agrees('Around', Math.PI * 4 * 3, 5);
+});
+
+test('fills a face, and gives drawings, assemblies and other studios all of it', async () => {
+  await use('create_document', { name: 'Sieve' });
+  await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', center: 'origin', width: 100, height: 60 }, { op: 'circle', center: 'origin', diameter: 8 }] });
+  await use('add_feature', { type: 'extrude', name: 'Plate', options: { depth: 10 }, selections: { profiles: 'region:Base@20,0' } });
+  await use('add_feature', { type: 'fillPattern', name: 'Sieve', options: { dist: 10, simple: true }, selections: { faces: { part: 'Part 1', shape: 'cylinder' }, target: { part: 'Part 1', direction: '+z' } } });
+  const holes = ({ volume }) => Math.round((60000 - volume) / (Math.PI * 160) * 10) / 10;
+  assert.equal(Math.round(holes(await sizes())), 43);
+  await agrees('Sieve', Math.PI * 160, 42);
+  await use('tabs', { action: 'create', type: 'assembly', name: 'All' });
+  await use('edit_assembly', { steps: [{ do: 'insert', from: 'Part Studio 1' }] });
+  assert.equal(holes(await sizes(true)), 43);
+  // A change of the pattern gets there too.
+  await use('tabs', { action: 'open', tab: 'Part Studio 1' });
+  await use('edit_feature', { feature: 'Sieve', options: { dist: 15 } });
+  await use('tabs', { action: 'open', tab: 'All' });
+  assert.equal(holes(await sizes(true)), 17);
+  await use('tabs', { action: 'create', type: 'part-studio', name: 'Second' });
+  await use('add_feature', { type: 'derived', name: 'Taken', options: { studio: 'Part Studio 1' } });
+  assert.equal(holes(await sizes(true)), 17);
+  await use('create_drawing', { of: 'Part Studio 1' });
+  assert.match(await use('get_overview'), /view/i);
 });

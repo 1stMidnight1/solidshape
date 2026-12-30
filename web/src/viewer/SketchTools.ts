@@ -775,7 +775,8 @@ export class SketchTools {
             const end = (at: Vec2) => {
               const k = this.curve(String(arc.id));
               const ids = k?.points?.map(String) || [];
-              const [a, b] = [ids[0], ids[ids.length - 1]];
+              // A short piece comes back as a conic, which has ends and no points.
+              const [a, b] = [ids[0] ?? String(k?.start), ids[ids.length - 1] ?? String(k?.end)];
               return dist2(this.pointAt(a) ?? at, at) < dist2(this.pointAt(b) ?? at, at) ? a : b;
             };
             const center = pts[0].point ?? (await this.run('sketch.point', { point: pts[0].kind === 'free' ? c : pts[0].ref })).result.point;

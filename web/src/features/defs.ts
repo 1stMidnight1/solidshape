@@ -1020,12 +1020,12 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       if (!seed || !s.plane?.length) return null;
       const { join, ...rest } = seed;
       const p = s.plane[0];
-      return {
+      return skipping(v, s, c, {
         command: 'solid.mirror',
         params: { ...rest, plane: planeRef(c, p), ...(v.type === 'part' ? { combine: Boolean(join) } : {}) },
         op: v.type === 'part' ? 'new' : 'modify',
         consumes: [],
-      };
+      }, true);
     },
   },
 

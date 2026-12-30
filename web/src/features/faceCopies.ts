@@ -61,7 +61,7 @@ export function byParts(groups: FaceGroup[], c: Ctx, command: string, layout: Re
     const up = raised(bodyOf(c, body)!, faces);
     const one = up ? copy() : bare;
     step('solid.combine', { target: one, tools: [up ? bare : body], operation: 'cut', keep_tools: !up });
-    made[up ? 'join' : 'cut'].push(`${step(command, { bodies: [one], ...(command === 'solid.pattern.path' ? {} : { join: false }), ...layout })}*`);
+    made[up ? 'join' : 'cut'].push(`${step(command, { bodies: [one], ...(/path|mirror/.test(command) ? {} : { join: false }), ...layout })}*`);
     step('solid.remove', { bodies: [one] });
   }
   const ends = (['cut', 'join'] as const).filter((k) => made[k].length).map((operation): Step => ({ command: 'solid.combine', params: { target: body, tools: made[operation], operation } }));

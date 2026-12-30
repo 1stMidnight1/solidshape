@@ -300,7 +300,7 @@ export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: F
             designation: std.sizes ? std.name(v.size, Number(v.pitch), w!.inside) : custom,
             modeled,
             ...(v.end === 'blind' ? { extent: 'length', length: v.length } : { extent: 'full' }),
-            ...(std.taper ? {} : { starts: count(v.starts), hand: v.right ? 'right' : 'left' }),
+            ...(std.taper ? {} : { starts: count(v.starts, c), hand: v.right ? 'right' : 'left' }),
             ...(v.chamfer ? { tip: v.chEnds, chamfer_angle: v.chAngle, chamfer_depth: v.chWidth } : {}),
             ...(modeled && v.fade ? { ease_out: 'standard' } : {}),
             ...(modeled && v.offsets && !std.taper && approx(clear, c) ? { clearance: clear } : {}),

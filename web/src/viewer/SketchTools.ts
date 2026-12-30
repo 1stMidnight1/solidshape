@@ -27,6 +27,7 @@ import {
   type DimShape,
   isDriven,
 } from './sketchGeom';
+import { lengthIn, numberOf } from '../features/sums';
 import { autoConstrain, type AutoOptions } from './autoConstrain';
 import { clearPlace, dimTexts } from './spread';
 import {
@@ -1737,7 +1738,7 @@ export class SketchTools {
       value: text,
       at,
       apply: (typed) => {
-        const v = grip === 'turn' ? valueOf(typed.replace(/\s*(deg|°)\s*$/, '')) : grip === 'scale' ? valueOf(typed) : signedLength(typed);
+        const v = grip === 'turn' || grip === 'scale' ? numberOf(typed) : signedLength(typed);
         if (v == null || (grip === 'scale' && v <= 0)) return this.host.error('Enter a number.');
         if (this.shift && Math.abs(v - value) > 5e-4) this.shift = { ...this.shift, now: applied(this.shift.base, grip, v) };
       },
@@ -1778,7 +1779,7 @@ export class SketchTools {
   /** The engine has no way to change a conic's shape, so it is laid again on the same points. */
   private async setRho(id: string, text: string) {
     const c = this.curve(id);
-    const rho = valueOf(text);
+    const rho = numberOf(text);
     if (rho == null || rho <= 0 || rho >= 1) throw new Error('Rho has to be between 0 and 1.');
     if (!c || Math.abs(rho - (c.rho ?? 0.5)) < 1e-9) return;
     await this.run('sketch.conic', { start: c.start, end: c.end, apex: c.apex, rho, construction: c.construction || undefined });
@@ -2811,45 +2812,15 @@ function ovalPiece(c: Vec2, major: Vec2, minor: number, from: Vec2, to: Vec2, cl
 
 /** A whole number, possibly worked out: "2*3". */
 export function countOf(text: string): number | null {
-  const v = valueOf(text);
+  const v = numberOf(text);
   return v != null && Number.isInteger(v) && v >= 1 && v <= 500 ? v : null;
 }
-const UNITS: Record<string, number> = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8 };
-function lengthOf(text: string): number | null {
-  const m = text.trim().match(/^(.*?)\s*(mm|cm|m|in|ft)?$/)!;
-  const v = valueOf(m[1]);
-  return v == null ? null : Math.abs(v) * (UNITS[m[2]] ?? LENGTH.mm);
-}
-function signedLength(text: string): number | null {
-  const v = lengthOf(text);
-  return v == null ? null : (valueOf(text.trim().replace(/\s*(mm|cm|m|in|ft)$/, '')) ?? 0) < 0 ? -v : v;
-}
-/** Plus, minus, times, divided by and brackets. */
-export function valueOf(text: string): number | null {
-  const t = text.match(/\d+\.?\d*|\.\d+|[-+*/()]/g) || [];
-  if (!t.length || t.join('') !== text.replace(/\s/g, '')) return null;
-  let i = 0;
-  const atom = (): number => {
-    const k = t[i++];
-    if (k === '-') return -atom();
-    if (k === '+') return atom();
-    if (k !== '(') return k === undefined ? NaN : Number(k);
-    const v = sum();
-    return t[i++] === ')' ? v : NaN;
-  };
-  const product = (): number => {
-    let v = atom();
-    while (t[i] === '*' || t[i] === '/') v = t[i++] === '*' ? v * atom() : v / atom();
-    return v;
-  };
-  const sum = (): number => {
-    let v = product();
-    while (t[i] === '+' || t[i] === '-') v = t[i++] === '+' ? v + product() : v - product();
-    return v;
-  };
-  const v = sum();
-  return i === t.length && Number.isFinite(v) ? v : null;
-}
+/** In mm; a bare number is in the unit of the document. */
+const signedLength = (text: string) => lengthIn(text, LENGTH.mm);
+const lengthOf = (text: string) => {
+  const v = signedLength(text);
+  return v == null ? null : Math.abs(v);
+};
 
 /** What the engine calls a picked piece of the model or of another sketch. */
 const planeName = (id: string) => ({ Top: 'XY', Front: 'XZ', Right: 'YZ' })[id] ?? id;

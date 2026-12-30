@@ -2,7 +2,7 @@
 import type { BodySnapshot, Vec3 } from '../types';
 import { eachPoint } from '../mesh';
 import { LENGTHS, show } from '../viewer/measure';
-import { approx, type Ctx, type FeatureDef, type Field, type Step } from './common';
+import { amount, approx, type Ctx, type FeatureDef, type Field, type Step } from './common';
 import { layFlat, matrixOf, nest, thicknessOf, type Flat, type Place } from './nest';
 import { bodyOf, isSurface } from './shape';
 
@@ -85,7 +85,7 @@ export const autoLayout: FeatureDef = {
         if (picks.length) return flat === null ? `${b.name} is not flat.` : `${b.name} is ${mm(flat)} thick, not ${mm(t)}.`;
         continue;
       }
-      const n = Math.round(approx(times, c));
+      const n = Math.round(amount(times, c));
       if (!(n >= 1)) return 'Quantity must be at least 1.';
       items.push({ body: b.name, flat, segs: flat.segs, count: n });
     }

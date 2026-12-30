@@ -3,7 +3,7 @@ import { corners } from '../mesh';
 import { bodyModel } from '../viewer/bodyModel';
 import { toCad } from '../viewer/rig';
 import { frameNormal, sketchFrame } from '../viewer/sketchGeom';
-import { AXIS, approx, centroidOf, count, detailOf, direction, planeFrame, type Build, type Ctx, type FeatureDef, type Field, type Option, type Step, type Values } from './common';
+import { AXIS, amount, approx, centroidOf, count, detailOf, direction, planeFrame, type Build, type Ctx, type FeatureDef, type Field, type Option, type Step, type Values } from './common';
 import { across, add, bodyOf, cross, dot, isSurface, size, sub, unit, reachOf } from './shape';
 import { at, bezier, circleOf, classify, drawn, endOf, far, inOrder, lengthOf, part, smooth, tracesOf, type Trace } from './trace';
 
@@ -82,7 +82,7 @@ function helix(v: Values, s: Record<string, SelectionItem[]>, c: Ctx): Build | s
     }
     dir = dir.map((k) => -k) as Vec3;
   }
-  const n = approx(v.turns, c, 4);
+  const n = amount(v.turns, c, 4);
   const pitch = approx(v.pitch, c, 25);
   let turns = n;
   if (v.input === 'pitch') turns = height / (pitch || 1);
@@ -362,7 +362,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       if (v.closed) return pts.length < 3 ? 'A closed spline needs three points.' : curve([spline(smooth(pts, { closed: true }))]);
       const way = (box: string, flip: boolean, m: unknown) => {
         const d = s[box]?.[0] && direction(s[box][0], c);
-        return d ? (unit(d).map((k) => k * (flip ? -1 : 1) * approx(m, c, 1)) as Vec3) : undefined;
+        return d ? (unit(d).map((k) => k * (flip ? -1 : 1) * amount(m, c, 1)) as Vec3) : undefined;
       };
       const [start, end] = [way('d0', v.flip0, v.m0), way('d1', v.flip1, v.m1)];
       return curve([spline(start || end ? smooth(pts, { start, end }) : pts)]);
@@ -435,7 +435,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const chord = unit(sub(b.p, a.p));
       const lead = (e: typeof a, cont: string, straight: Vec3) => (cont === 'g0' || size(e.out) < 0.5 ? straight : e.out);
       const [ta, tb] = [lead(a, v.cont0, chord), lead(b, v.cont1, chord.map((x) => -x) as Vec3)];
-      const [la, lb] = [d * approx(v.m0, c, 1), d * approx(v.m1, c, 1)];
+      const [la, lb] = [d * amount(v.m0, c, 1), d * amount(v.m1, c, 1)];
       if (v.cont0 !== 'g2' && v.cont1 !== 'g2') return curve([{ command: 'sketch.spline3d.control_point', params: { points: [a.p, add(a.p, ta, la / 3), add(b.p, tb, lb / 3), b.p] } }]);
       const inner = (e: typeof a, t: Vec3, l: number, cont: string) => {
         const p1 = add(e.p, t, l / 5);
@@ -635,10 +635,10 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       { t: 'check', key: 'equal', label: 'Equal spacing' },
       v.equal ? { t: 'num', key: 'n', label: 'Number of curves', unit: '' } : { t: 'text', key: 'pos', label: 'Positions' },
     ],
-    build: (v, s) => {
+    build: (v, s, c) => {
       const f = s.face?.[0];
       if (!f) return null;
-      const n = count(v.n);
+      const n = count(v.n, c);
       const list = v.equal ? Array.from({ length: n }, (_, i) => (i + 1) / (n + 1)) : (String(v.pos).match(/\d*\.?\d+/g) || []).map(Number);
       if (!list.length) return 'Type positions between 0 and 1, such as 0.25, 0.5.';
       if (list.some((t) => t < 0 || t > 1)) return 'Positions run from 0 to 1.';

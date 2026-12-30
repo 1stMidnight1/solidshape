@@ -2,7 +2,7 @@ import type { Accept, BodySnapshot, DialogKind, EdgeInfo, SelectionItem, Vec3 } 
 import { corners } from '../mesh';
 import { splitTopLevel } from '../viewer/bodyModel';
 import { sketchFrame, frameNormal } from '../viewer/sketchGeom';
-import { approx, centroidOf, detailOf, direction, nextPart, profile, signed, type Build, type Ctx, type Sels, type FeatureDef, type Field, type Step, type Values } from './common';
+import { amountRef, approx, centroidOf, detailOf, direction, nextPart, profile, signed, type Build, type Ctx, type Sels, type FeatureDef, type Field, type Step, type Values } from './common';
 import { SIZES } from './frameSizes';
 import { curvesOf, flat, nextSurface, sketchesOf, WAY } from './more';
 import { add, bodyOf, cross, dot, edgesOf, facesBeside, normalAt, rayHit, size, sub, unit } from './shape';
@@ -442,7 +442,7 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         {
           command: 'sheet.manage_rules',
           params: {
-            name: rule, thickness: v.thick, bend_radius: v.radius, k_factor: v.k, gap: v.gap, corner_relief_shape: v.corner, bend_relief_shape: v.bend, active: true,
+            name: rule, thickness: v.thick, bend_radius: v.radius, k_factor: amountRef(v.k, c), gap: v.gap, corner_relief_shape: v.corner, bend_relief_shape: v.bend, active: true,
             ...(v.corner === 'rectangular' || v.corner === 'round' ? { corner_relief: v.cornerSize } : {}),
           },
         },

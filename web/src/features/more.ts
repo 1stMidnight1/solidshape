@@ -7,6 +7,7 @@ import {
   bodyNames,
   centroidOf,
   count,
+  countRef,
   detailOf,
   direction,
   edgeRefs,
@@ -266,13 +267,13 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
             ? { command: 'surface.chamfer', params: { a: p, b: q, distance: v.radius, ...(v.asym ? { distance2: v.radius2, flip: v.flip } : {}), trim } }
             : { command: 'surface.fillet', params: { a: p, b: q, radius: v.radius, type, trim } };
         const own = (x: SelectionItem) => ({ body: x.body, point: x.point });
-        if (a.body !== b.body) return { ...blend(own(a), own(b), alone ? 'none' : 'both'), op: alone ? 'new' : 'modify', consumes: [], ...isoOf(v) };
+        if (a.body !== b.body) return { ...blend(own(a), own(b), alone ? 'none' : 'both'), op: alone ? 'new' : 'modify', consumes: [], ...isoOf(v, c) };
         // Copies of the two faces are blended, and only the blend stays.
         const names = [nextSurface(c), nextSurface(c, 1)];
         const copy = (x: SelectionItem, body_name: string) => ({ command: 'surface.offset', params: { faces: [x.point], body: x.body, distance: 0, body_name } });
         return {
           before: [copy(a, names[0]), copy(b, names[1]), blend({ body: names[0], point: a.point }, { body: names[1], point: b.point }, 'none')],
-          command: 'solid.remove', params: { bodies: names }, op: 'modify', consumes: [], ...isoOf(v),
+          command: 'solid.remove', params: { bodies: names }, op: 'modify', consumes: [], ...isoOf(v, c),
         };
       }
       if (v.control === 'chamfer') {
@@ -282,9 +283,9 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       }
       if (v.asym) {
         if (type) return 'Use only one of Width, Curvature and Asymmetric.';
-        return { command: 'solid.fillet', params: { between_faces: [a.point, b.point], body: a.body, type: 'two_distance', distance: v.radius, distance2: v.radius2, flip: v.flip }, op: 'modify', flip: 'flip', consumes: [], ...isoOf(v) };
+        return { command: 'solid.fillet', params: { between_faces: [a.point, b.point], body: a.body, type: 'two_distance', distance: v.radius, distance2: v.radius2, flip: v.flip }, op: 'modify', flip: 'flip', consumes: [], ...isoOf(v, c) };
       }
-      return { command: 'solid.fillet', params: { between_faces: [a.point, b.point], body: a.body, radius: v.radius, type }, op: 'modify', consumes: [], ...isoOf(v) };
+      return { command: 'solid.fillet', params: { between_faces: [a.point, b.point], body: a.body, radius: v.radius, type }, op: 'modify', consumes: [], ...isoOf(v, c) };
     },
   },
 
@@ -393,13 +394,13 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       const path = s.path || [];
       if (!seed || !path.length) return null;
       const { join, ...rest } = seed;
-      const params: Record<string, any> = { ...rest, count: count(v.n), orientation: v.orient, flip: v.flip, ...skipped(v) };
+      const params: Record<string, any> = { ...rest, count: countRef(v.n, c), orientation: v.orient, flip: v.flip, ...skipped(v) };
       Object.assign(params, pathOf(c, path));
       Object.assign(params, v.spacing === 'equal' ? { even_spacing: true } : { spacing: v.dist });
       const b: Build = { command: 'solid.pattern.path', params, op: v.type === 'part' ? 'new' : 'modify', flip: 'flip', consumes: sketchesOf(path) };
       if (!join) return skipping(v, s, c, b, true);
       const seedsAt = bodyNames(s.seeds);
-      const copies = seedsAt.flatMap((n) => Array.from({ length: count(v.n) - 1 }, (_, i) => `${n} (${i + 2})`));
+      const copies = seedsAt.flatMap((n) => Array.from({ length: count(v.n, c) - 1 }, (_, i) => `${n} (${i + 2})`));
       return { ...b, before: [{ command: b.command, params }], command: 'solid.combine', params: { target: seedsAt[0], tools: [...seedsAt.slice(1), ...copies], operation: 'join' }, op: 'modify' };
     },
   },
@@ -545,7 +546,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       const consumes = sketchesOf([...(s.u || []), ...(s.w || [])]);
       if (u.length + w.length < 2) return null;
       if (u.length === 1 || (!u.length && w.length < 2)) return 'Pick at least two U profiles.';
-      return surface(v, s, c, 'surface.boundary', { u: u.length ? u : w, ...(u.length && w.length ? { v: w } : {}) }, { consumes, ...isoOf(v) });
+      return surface(v, s, c, 'surface.boundary', { u: u.length ? u : w, ...(u.length && w.length ? { v: w } : {}) }, { consumes, ...isoOf(v, c) });
     },
   },
 
@@ -569,18 +570,18 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
         if (list.length < 3 || list.length > 4) return 'Edges and sketch curves together fill loops of three or four sides.';
         // Opposite sides pair up.
         const at = list.map((x) => chainRef(c, x));
-        return surface(v, s, c, 'surface.boundary', { u: [at[0], at[2]], v: [at[1], ...(at[3] ? [at[3]] : [])] }, { consumes: sketchesOf(drawn), ...isoOf(v) });
+        return surface(v, s, c, 'surface.boundary', { u: [at[0], at[2]], v: [at[1], ...(at[3] ? [at[3]] : [])] }, { consumes: sketchesOf(drawn), ...isoOf(v, c) });
       }
       if (drawn.length) {
         const ids = sketchesOf(drawn);
         if (ids.length > 1) return 'All curves must come from the same sketch.';
         const curves = drawn.flatMap((x) => curvesOf(c, x));
         const inSpace = curves.some((k) => /^w/.test(k));
-        if (inSpace) return surface(v, s, c, 'surface.patch', { sketch: ids[0], profiles_3d: [0] }, { consumes: ids, ...isoOf(v) });
-        return surface(v, s, c, 'surface.patch', { sketch: ids[0], profiles: [{ curves }] }, { consumes: ids, ...isoOf(v) });
+        if (inSpace) return surface(v, s, c, 'surface.patch', { sketch: ids[0], profiles_3d: [0] }, { consumes: ids, ...isoOf(v, c) });
+        return surface(v, s, c, 'surface.patch', { sketch: ids[0], profiles: [{ curves }] }, { consumes: ids, ...isoOf(v, c) });
       }
       const points = v.guides ? (s.pts || []).map((p) => p.point) : [];
-      return surface(v, s, c, 'surface.patch', { body: list[0].body, edges: list.map((e) => e.point), ...(v.cont === 'g0' ? {} : { continuity: v.cont }), ...(points.length ? { points } : {}) }, isoOf(v));
+      return surface(v, s, c, 'surface.patch', { body: list[0].body, edges: list.map((e) => e.point), ...(v.cont === 'g0' ? {} : { continuity: v.cont }), ...(points.length ? { points } : {}) }, isoOf(v, c));
     },
   },
 
@@ -662,10 +663,10 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
         // A strip along each edge by itself.
         const strips = list.map((e, i) => ({ command: 'surface.ruled', params: { ...params, corners: 'mitre', body: e.body, edges: [e.point], body_name: nextSurface(c, i) } }));
         if (strips.length > 1 && v.op === 'add') return 'Without corners the strips do not hang together. Use New.';
-        if (strips.length > 1) return { before: strips.slice(0, -1), ...strips[strips.length - 1], op: 'modify', flip: 'flip', consumes: [], ...isoOf(v) };
+        if (strips.length > 1) return { before: strips.slice(0, -1), ...strips[strips.length - 1], op: 'modify', flip: 'flip', consumes: [], ...isoOf(v, c) };
         params.corners = 'mitre';
       }
-      return surface(v, s, c, 'surface.ruled', params, { flip: 'flip', ...isoOf(v) });
+      return surface(v, s, c, 'surface.ruled', params, { flip: 'flip', ...isoOf(v, c) });
     },
   },
 

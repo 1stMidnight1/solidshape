@@ -3,7 +3,8 @@ import type { PreviewArrow, SelectionItem, SketchDetail, Vec2 } from '../types';
 import type { CameraRig } from './rig';
 import { toThree } from './rig';
 import { patternNotes } from './pattern';
-import { valueOf, type PatternView, type SketchTools } from './SketchTools';
+import type { PatternView, SketchTools } from './SketchTools';
+import { numberOf } from '../features/sums';
 import type { ShiftGrip } from './shift';
 import { Icon, GLYPHS, glyphPath } from '../icons';
 import { sharpCorners } from './modify';
@@ -923,7 +924,7 @@ const TallyInput: React.FC<{ x: number; y: number; value: string; onEnd: (text?:
     setText(value);
     requestAnimationFrame(() => ref.current?.select());
   }, [value]);
-  const worth = valueOf(text);
+  const worth = /[\p{L}°]/u.test(text) ? null : numberOf(text);
   return (
     <div className="ss-tally" style={{ left: x, top: y }}>
       <input

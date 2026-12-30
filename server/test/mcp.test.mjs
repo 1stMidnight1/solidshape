@@ -233,6 +233,21 @@ test('rounds off a slot along an arc', async () => {
   assert.equal(text.match(/arc .* radius 3 /g)?.length, 2);
 });
 
+test('counts can be worked out and follow variables', async () => {
+  await use('create_document', { name: 'Counts' });
+  await use('variables', { set: [{ name: 'n', value: 3 }, { name: 'turn', value: '20 deg' }] });
+  await use('create_sketch', { on: 'Top', name: 'Dot', steps: [{ op: 'circle', center: [40, 0], radius: 2 }] });
+  await use('add_feature', { type: 'extrude', name: 'Pin', options: { depth: 10 }, selections: { profiles: 'region:Dot@40,0' } });
+  const parts = async () => String(await use('get_overview')).match(/part:Part/g).length;
+  await use('add_feature', { type: 'linearPattern', name: 'Row', options: { n: '2*2', dist: '10' }, selections: { seeds: 'Part 1', dir: 'Front' } });
+  assert.equal(await parts(), 4);
+  await use('undo');
+  await use('add_feature', { type: 'circularPattern', name: 'Ring', options: { n: '#n+1', equal: false, angle: '#turn' }, selections: { seeds: 'Part 1', axis: { kind: 'curve', sketch: 'Dot', shape: 'circle' } } });
+  assert.equal(await parts(), 4);
+  await use('variables', { set: [{ name: 'n', value: 5 }] });
+  assert.equal(await parts(), 6);
+});
+
 test('ends with the connection', async () => {
   const { devices } = await s.post('/api/account/devices');
   const app = devices.find((d) => d.app);

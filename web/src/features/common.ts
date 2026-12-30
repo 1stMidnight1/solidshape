@@ -1,5 +1,5 @@
 /** What the feature dialogs are made of: fields, values and selections as the engine takes them. */
-import { worth } from './sums';
+import { mmIn, namedIn, valueOf, worth } from './sums';
 import { corners } from '../mesh';
 import type {
   Accept,
@@ -100,28 +100,30 @@ export interface FeatureDef {
 
 /** What a number box is worth here: in mm, or in degrees. `fallback` when it is empty or says nothing. */
 export function approx(text: unknown, c: Ctx, fallback = 0): number {
-  return worth(String(text ?? ''), (name) => c.state.params.find((x) => x.name === name)?.value) ?? fallback;
+  return worth(String(text ?? ''), namedIn(c.state.params), mmIn(c.state.doc.units)) ?? fallback;
 }
 /** The sizes a dialog starts with, as round numbers of the document's unit: 25 mm becomes 1 in. Holes and threads have sizes of their own. */
 export function startIn(defaults: Values, kind: string, unit: string): Values {
   if (unit !== 'in' || /hole|thread/i.test(kind)) return defaults;
   return Object.fromEntries(Object.entries(defaults).map(([k, v]) => [k, typeof v === 'string' && /^[\d.]+ mm$/.test(v) ? `${Number((parseFloat(v) / 25).toFixed(4))} in` : v]));
 }
-/** Finishes what was typed: a bare number gets its unit. Null: not something that can be evaluated. */
-export function tidy(text: string, unit: string): string | null {
-  const t = text.trim().replace(/#/g, '');
-  if (!t) return null;
-  if (/^[-+]?(\d+\.?\d*|\.\d+)$/.test(t)) return unit ? `${Number(t)} ${unit}` : String(Number(t));
-  if (/^[-+]?(\d+\.?\d*|\.\d+)\s*(mm|cm|m|in|ft|deg|rad|°|")$/.test(t)) return t.replace(/^([-+]?[\d.]+)\s*/, '$1 ').replace('°', 'deg').replace('"', 'in');
-  return /^[\w\s.+\-*/()^,]+$/.test(t) && /[a-z0-9)]$/i.test(t) ? t : null;
-}
+export { tidy } from './sums';
 export const neg = (e: string) => {
   const m = e.match(/^-\s*([\d.]+\s*\w*)$/);
   if (m) return m[1];
   return /^[\d.]+\s*\w*$/.test(e) ? `-${e}` : `-(${e})`;
 };
 export const signed = (e: string, minus: boolean) => (minus ? neg(e) : e);
-export const count = (v: unknown) => Math.max(1, Math.round(Number(String(v).match(/[\d.]+/)?.[0] ?? 1)));
+const plainly = (text: unknown, c: Ctx) => valueOf(String(text ?? ''), namedIn(c.state.params), mmIn(c.state.doc.units));
+/** What a box without a unit is worth. A variable that is just 3 is a length to the engine; here it is the number. */
+export function amount(text: unknown, c: Ctx, fallback = 0): number {
+  const n = plainly(text, c);
+  return n ? n[0] / mmIn(c.state.doc.units) ** n[1] : fallback;
+}
+/** The same for the engine: what is worked out from variables goes on following them. */
+export const amountRef = (text: unknown, c: Ctx) => (plainly(text, c)?.[1] === 1 ? `(${text})/(1 ${c.state.doc.units})` : String(text));
+export const count = (v: unknown, c: Ctx) => Math.max(1, Math.round(amount(v, c, 1)));
+export const countRef = (v: unknown, c: Ctx): number | string => (/[a-z]/i.test(String(v)) ? amountRef(v, c) : count(v, c));
 
 /* ---------------------------------------------------------------- selections */
 
@@ -235,7 +237,7 @@ export const LOFT_ENDS: Option[] = [
 ];
 /** "Show isocurves", with how many each way. */
 export const isoField = (label = 'Show isocurves'): Field => ({ t: 'check', key: 'iso', label, kids: [{ t: 'num', key: 'isoN', label: 'Count', unit: '' }] });
-export const isoOf = (v: Values): { iso?: number } => (v.iso ? { iso: Math.min(100, count(v.isoN)) } : {});
+export const isoOf = (v: Values, c: Ctx): { iso?: number } => (v.iso ? { iso: Math.min(100, count(v.isoN, c)) } : {});
 export const BODY_TABS: Field = {
   t: 'tabs',
   key: 'body',

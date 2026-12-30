@@ -5,7 +5,7 @@ import { throughAll } from '../viewer/pick';
 import { toCad } from '../viewer/rig';
 import { Basis, frameNormal, sketchFrame } from '../viewer/sketchGeom';
 import { skipping } from './faceCopies';
-import { type Values, type Option, type Field, type Ctx, type FeatureDef, approx, signed, count, detailOf, planeRef, planeFrame, bodyNames, type Profile, profile, centroidOf, along, operation, adaptOp, LOFT_ENDS, BODY_TABS, isoField, isoOf, OP_TABS, PROFILES, PLANAR, AXIS, scope, opOf, axisRef, patternFields, seedBox, seeds, facePoints, edgeRefs, edgeMid, inTurns, edgeArrow, direction, lineRef, pointRef, type Build, type Sels, type Step } from './common';
+import { type Values, type Option, type Field, type Ctx, type FeatureDef, approx, signed, count, countRef, amount, amountRef, detailOf, planeRef, planeFrame, bodyNames, type Profile, profile, centroidOf, along, operation, adaptOp, LOFT_ENDS, BODY_TABS, isoField, isoOf, OP_TABS, PROFILES, PLANAR, AXIS, scope, opOf, axisRef, patternFields, seedBox, seeds, facePoints, edgeRefs, edgeMid, inTurns, edgeArrow, direction, lineRef, pointRef, type Build, type Sels, type Step } from './common';
 import { curvesOf, flat, MORE, nextSurface, pathOf, sketchesOf, skipField, skipped, surface, WAY } from './more';
 import { CURVE_FEATURES, connectorAt, shifted } from './curves';
 import { JOINT } from './joints';
@@ -443,7 +443,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const params: Record<string, any> = { ...p.params, orientation, ...pathOf(c, path) };
       const consumes = [...p.consumes, ...sketchesOf(path)];
       if (v.twistOn) params.twist = v.twist;
-      if (v.scaleOn) params.scale = v.scale;
+      if (v.scaleOn) params.scale = amountRef(v.scale, c);
       if (v.body !== 'solid') return walls(v, s, c, 'surface.sweep', params, { consumes });
       return { command: 'solid.sweep', params: { ...params, ...operation(v, s, c) }, op: opOf(v), consumes };
     },
@@ -504,12 +504,12 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const smoothEnds = ends.some((x) => x !== 'g0');
       if (how.includes('angle')) {
         if (smoothEnds) return 'At an angle cannot be combined with another end condition.';
-        params.leave = (['start', 'end'] as const).map((k, i) => (how[i] === 'angle' ? { angle: approx(v[`${k}Angle`], c, 0), strength: Math.min(2.99, Math.max(0.01, approx(v[`${k}Mag`], c, 1))) } : null));
+        params.leave = (['start', 'end'] as const).map((k, i) => (how[i] === 'angle' ? { angle: approx(v[`${k}Angle`], c, 0), strength: Math.min(2.99, Math.max(0.01, amount(v[`${k}Mag`], c, 1))) } : null));
       }
       if (smoothEnds || params.leave) {
         if (v.guides && s.rails?.length) return 'Guides cannot be combined with end conditions.';
         if (smoothEnds) params.continuity = ends;
-        const crown = [v.startMag, v.endMag].map((m, i) => (ends[i] === 'g0' ? 0 : Math.min(3, Math.max(-0.9, approx(m, c, 1) - 1))));
+        const crown = [v.startMag, v.endMag].map((m, i) => (ends[i] === 'g0' ? 0 : Math.min(3, Math.max(-0.9, amount(m, c, 1) - 1))));
         if (smoothEnds && v.body !== 'solid' && crown.some(Boolean)) params.crown = crown;
       }
       if (v.guides && s.rails?.length) {
@@ -549,8 +549,8 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         }
         params.connectors = rows;
       }
-      if (v.body !== 'solid') return walls(v, s, c, 'surface.loft', params, { consumes: [...consumes], ...isoOf(v) });
-      return { command: 'solid.loft', params: { ...params, exact_regions: true, ...operation(v, s, c) }, op: opOf(v), consumes: [...consumes], ...isoOf(v) };
+      if (v.body !== 'solid') return walls(v, s, c, 'surface.loft', params, { consumes: [...consumes], ...isoOf(v, c) });
+      return { command: 'solid.loft', params: { ...params, exact_regions: true, ...operation(v, s, c) }, op: opOf(v), consumes: [...consumes], ...isoOf(v, c) };
     },
   },
 
@@ -951,13 +951,13 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const dir = s.dir?.[0] && direction(s.dir[0], c);
       if (!seed || !dir) return null;
       const params: Record<string, any> = {
-        ...seed, dir1: dir, spacing1: v.dist, count1: count(v.n), reversed: v.flip,
+        ...seed, dir1: dir, spacing1: v.dist, count1: countRef(v.n, c), reversed: v.flip,
         alignment: v.centered ? 'center' : undefined, ...skipped(v),
       };
       if (v.second) {
         const d2 = s.dir2?.[0] && direction(s.dir2[0], c);
         if (!d2) return null;
-        Object.assign(params, { dir2: d2, spacing2: v.dist2, count2: count(v.n2), reversed2: v.flip2, alignment2: v.centered2 ? 'center' : undefined });
+        Object.assign(params, { dir2: d2, spacing2: v.dist2, count2: countRef(v.n2, c), reversed2: v.flip2, alignment2: v.centered2 ? 'center' : undefined });
       }
       return skipping(v, s, c, { command: 'solid.pattern.rectangular', params, op: v.type === 'part' ? 'new' : 'modify', flip: 'flip', consumes: [] });
     },
@@ -981,12 +981,12 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const seed = seeds(v, s);
       const a = s.axis?.[0];
       if (!seed || !a) return null;
-      const n = count(v.n);
+      const n = count(v.n, c);
       // Without equal spacing the angle is between neighbours; the engine wants the whole turn.
-      const angle = v.equal || n < 2 ? v.angle : `${approx(v.angle, c, 30) * (n - 1)} deg`;
+      const angle = v.equal || n < 2 ? v.angle : /[a-z]/i.test(`${v.n}${v.angle}`.replace(/\b(deg|rad)\b/g, '')) ? `(${v.angle})*(${countRef(v.n, c)}-1)` : `${approx(v.angle, c, 30) * (n - 1)} deg`;
       return skipping(v, s, c, {
         command: 'solid.pattern.circular',
-        params: { ...seed, axis: axisRef(a), angle, count: n, reversed: v.flip, alignment: v.centered ? 'center' : undefined, ...skipped(v) },
+        params: { ...seed, axis: axisRef(a), angle, count: countRef(v.n, c), reversed: v.flip, alignment: v.centered ? 'center' : undefined, ...skipped(v) },
         op: v.type === 'part' ? 'new' : 'modify',
         flip: 'flip',
         consumes: [],
@@ -1200,7 +1200,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       } else {
         const p = s.point?.[0];
         if (!p) return null;
-        const size = v.uniform ? { factor: v.scale } : { factors: [v.sx, v.sy, v.sz] };
+        const size = v.uniform ? { factor: amountRef(v.scale, c) } : { factors: [v.sx, v.sy, v.sz].map((x) => amountRef(x, c)) };
         const at = p.point ?? [0, 0, 0];
         if (!v.copy) return { command: 'solid.scale', params: { bodies, ...size, origin: at }, ...done };
         return { before: [{ command: 'solid.move', params: { bodies, translate: [0, 0, 0], copy: true } }], command: 'solid.scale', params: { bodies: bodies.map((n) => `${n} (2)`), ...size, origin: at }, ...done };

@@ -471,12 +471,12 @@ const ThemeList: React.FC<{ list: ThemePreset[]; shown: ThemePreset; changed: bo
   };
   return (
     <div className="ss-theme-list" onKeyDown={key} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}>
-      <button type="button" role="combobox" aria-label="Theme" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button type="button" role="combobox" aria-label="Theme" aria-haspopup="listbox" aria-expanded={open} onClick={(e) => (e.currentTarget.focus(), setOpen(!open))}>
         <Theme theme={shown} />
         <Icon name="chevronDown" size={14} />
       </button>
       {open ? (
-        // Pressing the mouse here must not take the focus from the button.
+        // Pressing the mouse here must not take the focus from the button. On a Mac a click does not give it either.
         <div ref={list} role="listbox" aria-label="Theme" onMouseDown={(e) => e.preventDefault()}>
           {themes.map((p, i) => (
             <React.Fragment key={p.id}>

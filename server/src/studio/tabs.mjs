@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { nextId, recallFile, rememberFile } from '../cache.mjs';
 import { Desk, apart, at, desk, desks, inside, later, thisDesk, withDocument } from '../desks.mjs';
+import { keepLimits } from '../drawing.mjs';
 import { stampOf } from '../files.mjs';
 import { stateOf } from '../links.mjs';
 import { readOwn, writeWithDrawings, writeWithOwn } from '../scfile.mjs';
@@ -451,6 +452,16 @@ async function updateDrawing(tab) {
 
 /** Opens a studio of the document, with everything it takes from others as it is there now. */
 export async function showTab(tab) {
+  await bringTab(tab);
+  if (desk.old || !isDrawing(tab)) return;
+  const kept = await keepLimits(desk.bridge, tab.meta.limits).catch((e) => console.warn('[Limits]', e.message));
+  if (!kept) return;
+  tab.meta.limits = kept.limits;
+  if (!kept.moved) return;
+  await saveActiveTabSnapshot();
+  await loadTab(tab);
+}
+async function bringTab(tab) {
   desk.tab = tab;
   if (!desk.old) for (const key of Object.keys(tab.from || {})) if (tabOf(key)) await freshen(tabOf(key)).catch((e) => console.warn('[Links]', e.message));
   await readPendingMeta(tab);

@@ -258,11 +258,20 @@ export const namedIn =
     return p?.value == null ? undefined : [p.value, own(UNIT, unit)?.[1] ?? (/²$/.test(unit) ? 2 : /³$|^ml$/.test(unit) ? 3 : 0)];
   };
 
+/** Is "1,000" a thousand or one? Better asked than guessed; the engine takes it for one. */
+export const unclear = (text: string) => /(^|[^\d.,])[1-9]\d{0,2}(,\d{3})+(?![\d,])/.test(text) && !/\(|^\s*"/.test(text);
+/** Refuses that. */
+export function plain(text: string): string {
+  if (unclear(text)) throw new Error('Enter the number without a comma, for example 1000 or 1.0.');
+  return text;
+}
+
 /** Finishes what was typed: what has no unit gets that of its box. Null: not something that can be worked out. */
 export function tidy(text: string, unit: string): string | null {
   const t = text.trim().replace(/#/g, '');
   if (!t) return null;
-  if (/^[-+]?(\d+\.?\d*|\.\d+)$/.test(t)) return unit ? `${Number(t)} ${unit}` : String(Number(t));
+  if (unclear(t)) return null;
+  if (/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t)) return unit ? `${Number(t)} ${unit}` : String(Number(t));
   if (/^[-+]?(\d+\.?\d*|\.\d+)\s*(mm|cm|m|in|ft|deg|rad|°|")$/.test(t)) return t.replace(/^([-+]?[\d.]+)\s*/, '$1 ').replace('°', 'deg').replace('"', 'in');
   if (!/^[\p{L}\p{N}_\s.+\-*/()^,;%"″'′°×·÷−]+$/u.test(t) || !/[\p{L}\p{N}_)"″'′°]$/u.test(t)) return null;
   if (!unit || /[\p{L}_"″'′°]/u.test(t)) return t;

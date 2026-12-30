@@ -26,6 +26,7 @@ const SHORT: [RegExp, string][] = [
   [/positive integer from 1 to 500|at most 500 instances|too many stored pattern instances/, 'A pattern in a sketch can have up to 500 copies. For more, pattern the feature instead.'],
   [/the view fits the sheet's drawing area, .* at no preset scale/, 'The view does not fit there. Place it further from the border.'],
   [/unknown (curve|point|entity) `/, 'A picked item is no longer there. Pick it again.'],
+  [/valid parameter name|reserved parameter path/, 'A name starts with a letter and has only letters, digits and _.'],
   [/closed or zero-length rib curve/, 'Pick an open curve for the rib.'],
   [/dimension line cannot be placed between the measu/, 'The dimension cannot be placed there.'],
   [/^(?!.*that fits is).*the blend failed \(status/, 'This does not fit here. Try a smaller size or fewer edges.'],

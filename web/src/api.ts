@@ -1,5 +1,6 @@
 import { beat } from './beat';
 import { docId, gate } from './library';
+import { plain } from './features/sums';
 import { readMesh } from './mesh';
 import { rowsFrom } from './rows';
 import { setPresent, type Open, type Present } from './present';
@@ -192,7 +193,7 @@ export const api = {
   finePreview: () => requestJson<{ bodies?: BodySnapshot[]; stale?: boolean }>('/api/preview/fine', { method: 'POST', body: '{}' }),
   /** The part with the sketch that is open finished and every later feature applied. */
   finalBodies: () => requestJson<{ bodies: BodySnapshot[] }>('/api/final', { method: 'POST', body: '{}' }),
-  manageParameter: (payload: {
+  manageParameter: async (payload: {
     action: 'add' | 'change' | 'delete' | 'insert' | 'detach';
     name?: string;
     /** Key of a Variable Studio, to insert or detach it. */
@@ -205,7 +206,7 @@ export const api = {
   }) =>
     requestJson<{ result: unknown; state: AppState }>('/api/parameters', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, expression: payload.expression && plain(payload.expression) }),
     }),
   createTab: (type: TabItem['type'] = 'part-studio', name?: string) =>
     requestJson<{ state: AppState }>('/api/tabs/create', {

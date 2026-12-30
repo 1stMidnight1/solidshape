@@ -26,7 +26,7 @@ export interface Actions {
   show(what: { bodies?: string[]; sketches?: number[]; planes?: string[] }, visible: boolean): void;
   isolate(names: string[] | null): void;
   opacity(names: string[], value: number): void;
-  appearance(name: string): void;
+  appearance(names: string[]): void;
   material(names: string[]): void;
   exportBodies(names: string[]): void;
   drawPart(name: string): void;
@@ -141,7 +141,7 @@ export function bodyMenu(names: string[], state: AppState, a: Actions): MenuEntr
     one && item('Rename', () => a.rename(`b${names[0]}`), { shortcut: keyOf('rename') }),
     one && item('Properties…', () => a.properties(names[0])),
     item('Assign material…', () => a.material(names), { shortcut: keyOf('material') }),
-    one && item('Edit appearance…', () => a.appearance(names[0]), { shortcut: keyOf('appearances') }),
+    item('Edit appearance…', () => a.appearance(names), { shortcut: keyOf('appearances') }),
     names.length > 1 && item('Composite part…', () => a.open('compositePart', names.map(bodyItem))),
     one && item(`Create drawing of ${names[0]}…`, () => a.drawPart(names[0])),
     item('Export…', () => a.exportBodies(names), { shortcut: keyOf('export') }),
@@ -184,7 +184,7 @@ export function instanceMenu(picked: InstanceItem[], state: AppState, a: Actions
     item(grounded ? 'Unground' : 'Ground', () => a.ground(picked.map((o) => o.id), !grounded), { shortcut: keyOf('ground') }),
     picked.length > 1 && item('Rigid group', () => a.rigidGroup(picked.map((o) => o.id)), { shortcut: keyOf('rigidGroup') }),
     SEP,
-    names.length === 1 && item('Edit appearance…', () => a.appearance(names[0]), { shortcut: keyOf('appearances') }),
+    names.length === 1 && item('Edit appearance…', () => a.appearance(names), { shortcut: keyOf('appearances') }),
     ...looks(names, state, a, ''),
     SEP,
     item('Export…', () => a.exportBodies(names), { shortcut: keyOf('export') }),
@@ -288,8 +288,8 @@ export function canvasMenu(s: SelectionItem | null, picked: SelectionItem[], at:
     ...view,
     (flat || s.kind === 'region') && item('View normal to', () => a.normalTo(s), { shortcut: keyOf('normal') }),
     SEP,
-    solid && names.length === 1 && item(`Assign material for ${names[0]}…`, () => a.material(names), { shortcut: keyOf('material') }),
-    solid && names.length === 1 && item(`Edit appearance for ${names[0]}…`, () => a.appearance(names[0]), { shortcut: keyOf('appearances') }),
+    solid && item(`Assign material for ${names.length === 1 ? names[0] : `${names.length} parts`}…`, () => a.material(names), { shortcut: keyOf('material') }),
+    solid && item(`Edit appearance for ${names.length === 1 ? names[0] : `${names.length} parts`}…`, () => a.appearance(names), { shortcut: keyOf('appearances') }),
     SEP,
     solid && item(names.length === 1 ? `Delete ${names[0]}…` : 'Delete parts…', () => a.removeBodies(names), { danger: true }),
     owner && item(`Delete ${owner.name}`, () => a.remove([owner.id]), { danger: true }),

@@ -205,3 +205,25 @@ test('undo with nothing left to undo keeps what can be redone', async () => {
   await assert.rejects(s.run('edit.redo'), /Nothing to redo/);
   near(volume(await s.state()), 3000);
 });
+
+test('limits on a drawing go along with the size', async () => {
+  await s.create('Limits');
+  await plate();
+  const part = (await s.state()).tabs[0];
+  const { state } = await s.post('/api/drawing/create', { source: part.key, template: 'iso-a3-part', projection: 'third', views: true, dimensions: true });
+  const drawing = state.tabs.find((t) => t.type === 'drawing');
+  const sheet = state.drawing.sheet;
+  const dimension = (await s.run('drawing.scene', { sheet })).result.dimensions[0].dimension;
+  const look = async () => (await s.run('drawing.dimension.inspect', { dimension })).result;
+  assert.equal((await look()).value, 5);
+  await s.run('drawing.dimension.edit', { dimension, set: { tolerance: { upper: 5.2, lower: 4.9 } } });
+  for (const [size, upper, lower] of [[8, 8.2, 7.9], [6.5, 6.7, 6.4]]) {
+    await s.post('/api/tabs/switch', { id: part.id });
+    const { result } = await s.run('parameters.list');
+    await s.run('parameters.change', { name: result.parameters.find((p) => p.input === 'Distance').name, expression: `${size} mm` });
+    await s.post('/api/tabs/switch', { id: drawing.id });
+    const now = await look();
+    assert.equal(now.value, size);
+    assert.deepEqual([now.record.tolerance.upper, now.record.tolerance.lower], [upper, lower]);
+  }
+});

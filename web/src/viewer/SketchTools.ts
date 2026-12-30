@@ -28,7 +28,7 @@ import {
   type DimShape,
   isDriven,
 } from './sketchGeom';
-import { lengthIn, numberOf } from '../features/sums';
+import { lengthIn, numberOf, plain } from '../features/sums';
 import { autoConstrain, type AutoOptions } from './autoConstrain';
 import { clearPlace, dimTexts } from './spread';
 import {
@@ -2699,7 +2699,7 @@ export class SketchTools {
       } else if (withUnit(value, unit) !== box.value) {
         // A size keeps the unit it was made with, and a sum without one would count in that.
         const other = LENGTH.name === 'in' || / in\b/.test(box.value);
-        const sized = other && unit !== 'deg' && /^[\d\s.+\-*/()]*[\s+\-*/()][\d\s.+\-*/()]*$/.test(value.trim()) ? `(${value.trim()}) ${unit}` : withUnit(value, unit);
+        const sized = other && unit !== 'deg' && /^[\d\s.,+\-*/()]*[\s+\-*/()][\d\s.,+\-*/()]*$/.test(value.trim()) ? `(${value.trim()}) ${unit}` : withUnit(value, unit);
         await this.run('parameters.change', { name: box.param, expression: box.wrap === 'turn' ? rest(withUnit(value, 'deg')) : box.wrap ? halved(sized) : sized });
       }
       if (box.mode === 'edit' && box.free) await this.freeOffset(box.id, box.free);
@@ -2920,6 +2920,6 @@ function arcThrough(a: Vec2, m: Vec2, b: Vec2): SketchCurve | null {
 }
 
 export function withUnit(text: string, unit = LENGTH.name): string {
-  const t = text.trim().replace(/^#/, '');
-  return /^[-+]?[\d.]+$/.test(t) ? `${t} ${unit}` : t;
+  const t = plain(text).trim().replace(/^#/, '');
+  return /^[-+]?[\d.,]+(e[-+]?\d+)?$/i.test(t) ? `${t} ${unit}` : t;
 }

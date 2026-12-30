@@ -180,7 +180,8 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   const world: PickWorld = {
     rig,
     models: known,
-    planes: active ? [] : planes,
+    // The plane a dialog is about to add cannot be picked for itself.
+    planes: active ? [] : planes.filter((p) => !p.faint),
     sketches: active ? [active] : sketches,
     timeline: props.timeline,
     originVisible: originVisible || Boolean(active),

@@ -1,6 +1,18 @@
+/** What the engine says at length, and what is said instead. */
+const SHORT: [RegExp, string][] = [
+  [/\bno plane .*\(a plane is /, 'A plane this uses is missing. Pick it again.'],
+  [/a drafted plane is square to the pull/, 'Pick faces that are not square to the pull direction.'],
+  [/is where earlier rounds meet/, 'Pick the edge that runs into this corner, not the edge between the fillets.'],
+  [/fillet executive failed|variable fillet: operation/, 'The fillet cannot be made here. Try a smaller radius or fewer edges.'],
+  [/face can't be moved by this amount/, 'The face cannot be moved this far. Try another distance.'],
+];
+
 /** What the engine says, without its own names for things. */
 export function readable(e: unknown): string {
-  const text = (e instanceof Error ? e.message : String(e))
+  const said = e instanceof Error ? e.message : String(e);
+  const short = SHORT.find(([like]) => like.test(said));
+  if (short) return short[1];
+  const text = said
     .replace(/\s*\(conflicts with [^)]*\)/, '')
     .replace(/^\s*invalid (input|parameters)( for `[^`]*`)?:\s*/i, '')
     .replace(/^not supported yet:\s*/i, 'Not possible yet: ')

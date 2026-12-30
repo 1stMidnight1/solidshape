@@ -20,6 +20,7 @@ import { asideStep, noteHeld, release, slowOnes, watch } from './held.mjs';
 import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan } from './previews.mjs';
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
 import { appearancesIn, countAndSize, lookAfter, placements, withHelpers } from './shapes.mjs';
+import { gridResult, gridSteps } from './grid.mjs';
 import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, matchConfig, noteBar, noteGesture, notePattern, setAside, sketchesIn } from './state.mjs';
 import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, noteState, saveNow, settle, tabsOf, tellOf, tooLong, travel } from './steps.mjs';
 import { addTab, bringFor, callOf, change, checkTab, deskWith, dropVariables, freshen, goTo, insertShape, moving, readPendingMeta, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
@@ -426,7 +427,11 @@ export async function answer(req, res, url, pathname, person) {
         const cut = command === 'sketch.cancel' && desk.interrupted ? { fresh: desk.fresh === desk.sketch, id: desk.sketch } : null;
         const slow = command === 'sketch.finish' && !idle ? await slowOnes(body.gesture, (await desk.bridge.inspect()).timeline.findIndex((t) => t.id === desk.sketch)) : [];
         noteHeld(body.gesture, slow);
-        const result = await desk.bridge.run([...first, ...asideStep(slow), ...Array(run ? run[1] - run[0] : 1).fill([command, params])], { also: lookAfter(command) });
+        const grid = await gridSteps(command, params);
+        if (grid) body.gesture ||= `grid-${Date.now()}`;
+        let result = await desk.bridge.run(grid?.steps ?? [...first, ...asideStep(slow), ...Array(run ? run[1] - run[0] : 1).fill([command, params])], { also: lookAfter(command), all: Boolean(grid) });
+        if (grid) result = await gridResult(grid, result);
+        if (result?.lost) tell({ type: 'notice', text: 'Dimensions and constraints on copies of the pattern were removed.' }, [seat]);
         if (/^sketch\.create(3d)?$/.test(command)) desk.fresh = result?.sketch ?? null;
         else if (/^sketch\.(edit|open)$/.test(command)) {
           desk.fresh = null;
@@ -474,6 +479,7 @@ export async function answer(req, res, url, pathname, person) {
         // Ids of undone sizes are given out again; where the old one's text was says nothing about the new one.
         const texts = body.gesture && tm().dimText[open];
         if (texts) for (const id of [...(result?.created?.dimensions || []), ...(params.pattern || !result?.pattern ? [] : [result.pattern, `${result.pattern}:2`])]) delete texts[id];
+        if (grid?.text && tm().dimText[open]?.[grid.text]) tm().dimText[open][result.created.dimensions.at(-1)] = tm().dimText[open][grid.text];
         if (command === 'timeline.suppress' || (command === 'config.row' && params.values)) {
           body.gesture ||= `config-${Date.now()}`;
           await matchConfig(command, params);

@@ -4,7 +4,7 @@ import { apart, desk, thisDesk } from '../desks.mjs';
 import { drawingOf } from '../drawing.mjs';
 import { readImages, readWires } from '../images.mjs';
 import { ENGINE } from '../engine.mjs';
-import { UPLOAD_DIR, activeTab, isDrawing, metaState, tabsHere, tm } from './base.mjs';
+import { UPLOAD_DIR, WAYS, activeTab, isDrawing, metaState, tabsHere, tm } from './base.mjs';
 import { markDrawn } from './build.mjs';
 import { boundsOf, placements, readShapes, refine, resolvePlaneFrames, snapshotBodiesFrom } from './shapes.mjs';
 import { canTravel, depthOf } from './steps.mjs';
@@ -206,15 +206,16 @@ export function notePattern(command, params, result, sketchId) {
   const old = params.pattern ? list[result.pattern] : null;
   list[result.pattern] = {
     kind: command.endsWith('circular') ? 'circular' : 'linear',
-    source: params.entities || old?.source || [],
+    source: params.entities ? [params.entities].flat() : old?.source || [],
+    way: old ? old.way : Object.fromEntries(WAYS.filter((k) => params[k] != null).map((k) => [k, params[k]])),
     // Undoing a change brings back constraints it took away.
     ids: [...new Set([...(old?.ids || []), ...mine])],
   };
 }
 
-/** Patterns as they are now, counted from the constraints that hold their copies. */
-function markPatterns(detail, sketchId) {
-  detail.patterns = Object.entries(tm().patterns[sketchId] || {}).flatMap(([id, p]) => {
+/** Patterns as they are now, counted from the constraints that hold their copies. `rows` is the second one of the engine where one pattern needs two. */
+export function patternsIn(detail, sketchId) {
+  return Object.entries(tm().patterns[sketchId] || {}).flatMap(([id, p]) => {
     const all = (detail.constraints || []).filter((k) => k.type === 'pattern_point' && p.ids.includes(k.id));
     const own = all.filter((k) => k.p === all[0].p);
     if (!own.length) return [];
@@ -222,9 +223,11 @@ function markPatterns(detail, sketchId) {
     const along = (axis) => [...new Set([0, ...own.map((k) => round(k.offset[axis]))])].sort((a, b) => Math.abs(a) - Math.abs(b));
     const [x, y] = [along(0), along(1)];
     const circular = p.kind === 'circular';
+    const far = (detail.constraints || []).find((k) => k.type === 'pattern_spacing' && k.second && p.ids.includes(k.id));
     return [
       {
         id,
+        ...(far && far.pattern !== id ? { rows: far.pattern } : {}),
         kind: p.kind,
         source: p.source,
         counts: circular ? [own.length + 1, 1] : [x.length, y.length],
@@ -331,7 +334,7 @@ export async function collectFullState(exact = false) {
     activeSketchDetail.dimText = tm().dimText[desk.sketch] || {};
     markHelpers(activeSketchDetail, desk.sketch);
     markUsed(activeSketchDetail, desk.sketch);
-    markPatterns(activeSketchDetail, desk.sketch);
+    activeSketchDetail.patterns = patternsIn(activeSketchDetail, desk.sketch);
     markOffsets(activeSketchDetail);
     if (tm().built[desk.sketch]?.steps) markDrawn(activeSketchDetail);
     await lookAt([activeSketchDetail]);

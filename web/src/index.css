@@ -158,13 +158,10 @@ input[type="text"], input[type="number"] {
   align-items: center;
   gap: 7px;
   padding-right: 6px;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
   color: var(--ss-text-primary);
-  text-decoration: none;
-  white-space: nowrap;
 }
+/* The p hangs below the line. */
+.ss-brand .word, .ss-enter .brand .word { transform: translateY(8.8%); }
 
 .ss-doc-title-btn {
   background: transparent;
@@ -1542,9 +1539,9 @@ button.ss-probe-row.on { background: var(--ss-accent-select); }
 .ss-sheetview .over .chosen { stroke: #e08a00; }
 .ss-sheetview .over .broken { stroke: var(--ss-error); fill: rgba(189, 48, 57, 0.08); }
 .ss-sheetview .over .ghost { stroke: #389648; stroke-dasharray: calc(var(--px) * 5px) calc(var(--px) * 4px); fill: rgba(56, 150, 72, 0.06); }
-.ss-sheetview .over .sketch { fill: none; stroke: #2e7d3b; stroke-width: calc(var(--px) * 1.4px); }
-.ss-sheetview .over .cutting { stroke: #2e7d3b; stroke-width: calc(var(--px) * 1.8px); stroke-dasharray: calc(var(--px) * 14px) calc(var(--px) * 4px) calc(var(--px) * 3px) calc(var(--px) * 4px); }
-.ss-sheetview .over .tip, .ss-sheetview .over .value { fill: #2e7d3b; stroke: none; }
+.ss-sheetview .over .sketch { fill: none; stroke: var(--ss-accent-solid); stroke-width: calc(var(--px) * 1.4px); }
+.ss-sheetview .over .cutting { stroke: var(--ss-accent-solid); stroke-width: calc(var(--px) * 1.8px); stroke-dasharray: calc(var(--px) * 14px) calc(var(--px) * 4px) calc(var(--px) * 3px) calc(var(--px) * 4px); }
+.ss-sheetview .over .tip, .ss-sheetview .over .value { fill: var(--ss-accent-solid); stroke: none; }
 .ss-sheetview .over .value { font-family: var(--ss-font-ui); }
 .ss-sheetview .over .spot { r: calc(var(--px) * 3.5px); fill: #e08a00; stroke: none; }
 .ss-sheetview .over .spot.open { r: calc(var(--px) * 5.5px); fill: none; stroke: #e08a00; stroke-width: calc(var(--px) * 2px); }
@@ -1651,7 +1648,7 @@ button.ss-probe-row.on { background: var(--ss-accent-select); }
 .ss-settings .ss-people .ss-input.fit { flex: none; width: auto; }
 .ss-modal p.note { margin: 10px 0 0; font-size: 12px; }
 @media (max-width: 680px) {
-  .ss-brand span, .ss-devices .to, .ss-branch-badge { display: none; }
+  .ss-brand .word, .ss-devices .to, .ss-branch-badge { display: none; }
   .ss-topbar { gap: 6px; width: 100vw; min-width: 0; }
   .ss-topbar-left { min-width: 0; }
   .ss-topbar-right { flex: none; }

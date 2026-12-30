@@ -4,7 +4,7 @@ import { ago, when } from '../account/when';
 import { ContextMenu } from '../components/ContextMenu';
 import { Devices } from '../components/Devices';
 import { Modal } from '../components/Modal';
-import { Icon } from '../icons';
+import { Icon, Logo } from '../icons';
 import { OPENS, downloadDoc, go, library, onHost, onMove, type Doc, type Folder, type Library } from '../library';
 import { hostsApi, useHosts } from '../host/host';
 import { syncing } from '../host/syncing';
@@ -411,8 +411,7 @@ export const Documents: React.FC = () => {
       <header className="ss-topbar">
         <div className="ss-topbar-left">
           <div className="ss-brand">
-            <Icon name="brand" size={22} />
-            <span>solidshape</span>
+            <Logo size={22} />
           </div>
         </div>
         <label className="search">

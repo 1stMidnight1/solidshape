@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { steady } from '../steady';
-import { Icon } from '../icons';
+import { Icon, Logo } from '../icons';
 import { keyOf, tipOf } from '../keys';
 import type { MenuEntry, TabItem } from '../types';
 import { AccountButton } from '../account/AccountButton';
@@ -101,8 +101,7 @@ const TopBarView: React.FC<TopBarProps> = ({
           href="/"
           title={tipOf('Documents', 'openFile')}
         >
-          <Icon name="brand" size={22} />
-          <span>solidshape</span>
+          <Logo size={22} />
         </a>
         <button type="button" className="ss-icon-btn" title="Document menu" onClick={openHamburger}>
           <Icon name="menu" size={18} />

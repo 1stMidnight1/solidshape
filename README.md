@@ -1,6 +1,6 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# solidshape
+# SolidShape
 
 Parametric CAD as a desktop app or in the browser, laid out and working like Onshape's Part Studio, on the open-source [SolidCraft](https://github.com/tangency-labs/solidcraft) engine (0.76.0). It runs on your own computer. Use it there, or from any other device over Tailscale.
 

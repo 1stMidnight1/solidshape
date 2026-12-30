@@ -1,6 +1,6 @@
 {
-  "name": "solidshape",
-  "short_name": "solidshape",
+  "name": "SolidShape",
+  "short_name": "SolidShape",
   "description": "Onshape-style parametric Part Studio UI powered by SolidCraft",
   "start_url": "/",
   "display": "standalone",
@@ -11,7 +11,13 @@
       "src": "/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
     }
   ]
 }

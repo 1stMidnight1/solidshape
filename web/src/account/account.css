@@ -5,8 +5,7 @@
 
 .ss-enter { display: flex; width: 100vw; height: 100vh; height: 100dvh; padding: 24px 16px; background: var(--ss-bg-canvas); overflow-y: auto; }
 .ss-enter .box { width: min(360px, 100%); margin: auto; padding: 26px 28px 28px; background: var(--ss-bg-panel); border: 1px solid var(--ss-border-subtle); border-radius: 8px; font-size: 13.5px; }
-.ss-enter .brand { display: flex; align-items: center; gap: 9px; margin-bottom: 20px; color: var(--ss-text-primary); font-size: 18px; font-weight: 600; }
-.ss-enter .brand svg { color: var(--ss-accent); }
+.ss-enter .brand { display: flex; align-items: center; gap: 9px; margin-bottom: 20px; color: var(--ss-text-primary); }
 .ss-enter h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
 .ss-enter p { margin: 0; color: var(--ss-text-secondary); line-height: 1.5; }
 .ss-enter form { display: grid; gap: 13px; margin-top: 18px; }

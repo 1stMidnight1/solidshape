@@ -60,7 +60,7 @@
     "artifactName": "SolidShape-${os}-${arch}.${ext}",
     "win": {
       "target": "nsis",
-      "icon": "icon.png"
+      "icon": "icon.ico"
     },
     "nsis": {
       "oneClick": true,

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Icon } from '../icons';
+import { Logo } from '../icons';
 import { account, useSession, type Linked } from '../session';
 import { settings } from '../settings';
 import { applyTheme } from '../themes';
@@ -31,8 +31,7 @@ const Page: React.FC<React.PropsWithChildren<{ title: string; lead?: string }>> 
     <main className="ss-enter">
       <div className="box">
         <div className="brand">
-          <Icon name="brand" size={30} />
-          <span>solidshape</span>
+          <Logo size={30} />
         </div>
         <h1>{title}</h1>
         {lead ? <p>{lead}</p> : null}

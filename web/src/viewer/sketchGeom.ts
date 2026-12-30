@@ -282,18 +282,31 @@ export function sketchRegions(detail: SketchDetail | null | undefined): Region[]
   const segs: Array<{ a: Vec2; b: Vec2; id: string; cuts: number[] }> = [];
   const bounds = single((detail.curves || []).filter((c) => !c.construction));
   const touch = touches(bounds);
+  /** Where the pieces of each curve start and end in the list, and the box around them. */
+  const spans: Array<{ from: number; to: number; box: [number, number, number, number] }> = [];
   for (const c of bounds) {
+    const from = segs.length;
+    const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
     const pts = touchedPoints(c, touch);
     for (let i = 0; i + 1 < pts.length; i++) {
       if (dist2(pts[i], pts[i + 1]) > 1e-7) segs.push({ a: pts[i], b: pts[i + 1], id: String(c.id), cuts: [0, 1] });
     }
+    for (const s of segs.slice(from)) for (const [x, y] of [s.a, s.b]) {
+      if (x < box[0]) box[0] = x;
+      if (y < box[1]) box[1] = y;
+      if (x > box[2]) box[2] = x;
+      if (y > box[3]) box[3] = y;
+    }
+    if (segs.length > from) spans.push({ from, to: segs.length, box });
   }
   const EPS = 1e-6;
-  for (let i = 0; i < segs.length; i++) {
+  // Curves apart from one another are not compared piece by piece.
+  const apart = (p: number[], q: number[]) => p[2] < q[0] - EPS || p[0] > q[2] + EPS || p[3] < q[1] - EPS || p[1] > q[3] + EPS;
+  const cross = (i: number, from: number, to: number) => {
     const s = segs[i];
     const d = sub2(s.b, s.a);
     const l = len2(d);
-    for (let j = i + 1; j < segs.length; j++) {
+    for (let j = from; j < to; j++) {
       const t = segs[j];
       if (Math.max(s.a[0], s.b[0]) < Math.min(t.a[0], t.b[0]) - EPS || Math.min(s.a[0], s.b[0]) > Math.max(t.a[0], t.b[0]) + EPS) continue;
       if (Math.max(s.a[1], s.b[1]) < Math.min(t.a[1], t.b[1]) - EPS || Math.min(s.a[1], s.b[1]) > Math.max(t.a[1], t.b[1]) + EPS) continue;
@@ -319,19 +332,31 @@ export function sketchRegions(detail: SketchDetail | null | undefined): Region[]
         }
       }
     }
-  }
+  };
+  spans.forEach((s, n) => {
+    const near = spans.slice(n + 1).filter((t) => !apart(s.box, t.box));
+    for (let i = s.from; i < s.to; i++) {
+      cross(i, i + 1, s.to);
+      for (const t of near) cross(i, t.from, t.to);
+    }
+  });
 
   const verts: Vec2[] = [];
-  const index = new Map<string, number>();
+  /** The points by the square of 0.1 µm they lie in; a number can stand for more than one square. */
+  const index = new Map<number, Array<{ x: number; y: number; id: number }>>();
+  const slot = (x: number, y: number) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663)) | 0;
   const vid = (p: Vec2) => {
     const gx = Math.round(p[0] * 1e4);
     const gy = Math.round(p[1] * 1e4);
     for (let dx = -1; dx <= 1; dx++)
       for (let dy = -1; dy <= 1; dy++) {
-        const hit = index.get(`${gx + dx},${gy + dy}`);
-        if (hit != null) return hit;
+        const list = index.get(slot(gx + dx, gy + dy));
+        if (list) for (const v of list) if (v.x === gx + dx && v.y === gy + dy) return v.id;
       }
-    index.set(`${gx},${gy}`, verts.length);
+    const here = slot(gx, gy);
+    const list = index.get(here);
+    if (list) list.push({ x: gx, y: gy, id: verts.length });
+    else index.set(here, [{ x: gx, y: gy, id: verts.length }]);
     return verts.push(p) - 1;
   };
   const edges = new Map<string, { a: number; b: number; ids: Set<string> }>();
@@ -448,7 +473,13 @@ export function drawnRegions(detail: SketchDetail): Region[] {
     const all = sketchRegions(detail);
     const drawn = (detail.curves || []).filter(isDrawn);
     const own = drawn.length === detail.curves?.length ? null : sketchRegions({ ...detail, curves: drawn });
-    shapeCache.set(detail, (shapes = own ? all.filter((r) => own.some((o) => insideRegion(r.point, o))) : all));
+    // Most are the same in both.
+    const same = new Map(own?.map((o) => [o.key, o]));
+    const within = (r: Region) => {
+      const o = same.get(r.key);
+      return (o && insideRegion(r.point, o)) || own!.some((x) => insideRegion(r.point, x));
+    };
+    shapeCache.set(detail, (shapes = own ? all.filter(within) : all));
   }
   return shapes;
 }
@@ -459,7 +490,26 @@ export function triangulate(outer: Vec2[], holes: Vec2[][]): { pts: Vec2[]; tris
   return { pts: [...outer, ...holes.flat()], tris };
 }
 
+/** The middle of the longest way across along a few level lines; triangles take long with many holes. */
+function widest(outer: Vec2[], holes: Vec2[][]): Vec2 {
+  const ys = outer.map((p) => p[1]);
+  const [low, high] = [ys.reduce((a, b) => Math.min(a, b)), ys.reduce((a, b) => Math.max(a, b))];
+  let best: Vec2 = outer[0];
+  let most = -1;
+  for (let k = 1; k < 100; k++) {
+    // Uneven, so that no line runs along the drawn ones.
+    const y = low + ((high - low) * (k + 0.137)) / 100.5;
+    const at: number[] = [];
+    for (const l of [outer, ...holes])
+      for (let i = 0, j = l.length - 1; i < l.length; j = i++) if (l[i][1] > y !== l[j][1] > y) at.push(((l[j][0] - l[i][0]) * (y - l[i][1])) / (l[j][1] - l[i][1]) + l[i][0]);
+    at.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < at.length; i += 2) if (at[i + 1] - at[i] > most) [most, best] = [at[i + 1] - at[i], [(at[i] + at[i + 1]) / 2, y]];
+  }
+  return best;
+}
+
 function interiorPoint(outer: Vec2[], holes: Vec2[][]): Vec2 {
+  if (holes.length > 100) return widest(outer, holes);
   const { pts, tris } = triangulate(outer, holes);
   let best: Vec2 = outer[0];
   let area = -1;
@@ -594,7 +644,7 @@ export function dimShape(detail: SketchDetail, k: Record<string, unknown>): DimS
       return a?.center_at && a.radius && to ? roundGap({ c: a.center_at, r: a.radius }, to, value, k.axis === 'horizontal' ? [1, 0] : k.axis === 'vertical' ? [0, 1] : undefined) : null;
     }
     case 'pattern_spacing': {
-      const p = detail.patterns?.find((x) => x.id === k.pattern);
+      const p = detail.patterns?.find((x) => x.id === k.pattern || x.rows === k.pattern);
       const a = p && middleOfAll(sourceOf(detail, p));
       if (!a) return null;
       const way = k.second ? 1 : 0;

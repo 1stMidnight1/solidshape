@@ -66,6 +66,7 @@ SolidCraft does these by itself, always the same way.
 | Sheet metal | Finish sheet metal model | The flat pattern is always up to date |
 | Sheet metal | Corner, Bend relief | Set once in the sheet metal model |
 | Sketch | Show errors | Constraints that conflict are refused as they are made |
+| Drawings | Section, detail and auxiliary views of an isometric or detail view | They start from a view that looks square at the part |
 | Export | Version | STEP AP242, IGES 5.3 and Rhino 8 |
 
 ## Not planned

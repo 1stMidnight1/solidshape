@@ -262,11 +262,14 @@ const ROLES: Options = [
   { id: 'exact', label: 'Basic' },
 ];
 interface DimensionFacts {
+  /** What it measures, in mm or degrees. */
+  value?: number | null;
   measured_text?: string;
   text?: string;
   record: { override_text?: string | null; decimals?: number | null; tolerance?: Record<string, any> | null; role?: string };
 }
-/** With `tolerance` it was opened to give the dimension one. */
+const tidy = (n: number) => Number(n.toFixed(6));
+/** With `tolerance` it was opened to give the dimension one. Limits are given as distances from the size too, though the engine keeps them as sizes. */
 export const DimensionDialog: React.FC<Shared & { id: string; tolerance?: boolean }> = ({ id, tolerance: wanted, run, fail, send, onClose }) => {
   const [facts, setFacts] = useState<DimensionFacts | null>(null);
   const [v, setV] = useState({ text: '', decimals: '', role: 'normal', tolerance: 'none', plus: '0.1', minus: '0.1', fit: 'H7' });
@@ -275,8 +278,8 @@ export const DimensionDialog: React.FC<Shared & { id: string; tolerance?: boolea
     api.ask<DimensionFacts>('drawing.dimension.inspect', { dimension: id }).then(
       (f) => {
         const t = f.record.tolerance ?? null;
-        const plus = t?.plus ?? t?.upper;
-        const minus = t?.minus ?? t?.lower;
+        const plus = t?.plus ?? (t?.upper != null ? tidy(t.upper - (f.value ?? 0)) : null);
+        const minus = t?.minus ?? (t?.lower != null ? tidy((f.value ?? 0) - t.lower) : null);
         const now = {
           text: f.record.override_text ?? '',
           decimals: f.record.decimals == null ? '' : String(f.record.decimals),
@@ -299,7 +302,7 @@ export const DimensionDialog: React.FC<Shared & { id: string; tolerance?: boolea
   const number = (t: string) => (t.trim() !== '' && Number.isFinite(Number(t)) ? Number(t) : null);
   const tolerance = (): Record<string, unknown> | null => {
     const [plus, minus] = [number(v.plus), number(v.tolerance === 'symmetric' ? v.plus : v.minus)];
-    return v.tolerance === 'none' ? null : v.tolerance === 'fit' ? { fit: v.fit.trim() } : v.tolerance === 'limits' ? { upper: plus, lower: minus } : { plus, minus };
+    return v.tolerance === 'none' ? null : v.tolerance === 'fit' ? { fit: v.fit.trim() } : v.tolerance === 'limits' ? { upper: tidy((facts.value ?? 0) + (plus ?? 0)), lower: tidy((facts.value ?? 0) - (minus ?? 0)) } : { plus, minus };
   };
   const fine = v.tolerance === 'none' || (v.tolerance === 'fit' ? v.fit.trim() !== '' : number(v.plus) != null && (v.tolerance === 'symmetric' || number(v.minus) != null));
   const accept = () => {
@@ -322,8 +325,8 @@ export const DimensionDialog: React.FC<Shared & { id: string; tolerance?: boolea
         <Text label="Fit" value={v.fit} onChange={(fit) => set({ fit })} onAccept={accept} />
       ) : (
         <>
-          <Text focus={wanted} label={v.tolerance === 'limits' ? 'Upper limit' : v.tolerance === 'symmetric' ? 'Plus/minus' : 'Plus'} value={v.plus} onChange={(plus) => set({ plus })} onAccept={accept} />
-          {v.tolerance === 'symmetric' ? null : <Text label={v.tolerance === 'limits' ? 'Lower limit' : 'Minus'} value={v.minus} onChange={(minus) => set({ minus })} onAccept={accept} />}
+          <Text focus={wanted} label={v.tolerance === 'symmetric' ? 'Plus/minus' : 'Plus'} value={v.plus} onChange={(plus) => set({ plus })} onAccept={accept} />
+          {v.tolerance === 'symmetric' ? null : <Text label="Minus" value={v.minus} onChange={(minus) => set({ minus })} onAccept={accept} />}
         </>
       )}
       <p className="ss-panel-note">{'{value}'} in the text stands for the measured size.</p>

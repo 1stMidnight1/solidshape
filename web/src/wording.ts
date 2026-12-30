@@ -15,6 +15,11 @@ const SHORT: [RegExp, string][] = [
   [/is where earlier rounds meet/, 'Pick the edge that runs into this corner, not the edge between the fillets.'],
   [/fillet executive failed|variable fillet: operation/, 'The fillet cannot be made here. Try a smaller radius or fewer edges.'],
   [/the intersection of .* projects to nothing/, 'These do not meet.'],
+  [/the offset is refused: where it is tangent to an open face/, 'The shell cannot be made here. Try another thickness or other faces to remove.'],
+  [/a blend on a moved face could not be taken off/, 'The fillets beside this face cannot follow. Remove or suppress them first.'],
+  [/loft walls cross between sections/, 'The loft crosses itself between its profiles. Add a profile in between.'],
+  [/the picks lie on \d+ bodies/, 'Pick edges of one part at a time.'],
+  [/a drafted face is neither a plane nor a cone/, 'Only flat, cylindrical and conical faces can be drafted.'],
   [/a G2 corner .*where an edge is not rounded/, 'Smooth fillet corners needs every edge at a corner to be selected.'],
   [/the face is not on a frame member/, 'Pick the end face of a frame.'],
   [/face can't be moved by this amount/, 'The face cannot be moved this far. Try another distance.'],
@@ -28,6 +33,10 @@ export function readable(e: unknown): string {
   const text = said
     .replace(/\s*\(conflicts with [^)]*\)/, '')
     .replace(/^\s*invalid (input|parameters)( for `[^`]*`)?:\s*/i, '')
+    // The engine's own word for the part of it that failed.
+    .replace(/^\s*SMLib [\w ]+: (SMLib rejected the input: |operation: )?/, '')
+    .replace(/\s*\([\w]+(::\w+)+\)/g, '')
+    .replace(/\bSMLib\b/g, 'the engine')
     .replace(/^not supported yet:\s*/i, 'Not possible yet: ')
     // Points are given in full, which tells nobody anything.
     .replace(/(,?\s+at)?\s*\((-?\d+(\.\d+)?, ){2}-?\d+(\.\d+)?\)/g, '')

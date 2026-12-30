@@ -369,14 +369,28 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
     const on = (e: KeyboardEvent) => {
       if (/^(Shift|Control|Alt|Meta)$/.test(e.key)) return;
       if (!held.current && sketch.busy) void holdKeys(() => sketch.idle());
-      const queue = held.current as KeyboardEvent[] | null;
+      const queue = held.current;
       if (queue) {
         e.preventDefault();
         queue.push(e);
       } else keys.current(e);
     };
+    // A click in the drawing area does not overtake a key that is still waiting: it may be meant for the tool of that key.
+    let down = false;
+    const click = (e: MouseEvent) => {
+      const starts = e.type === 'pointerdown' || e.type === 'dblclick';
+      if (!e.isTrusted || !held.current || !(starts ? e.button === 0 && held.current.length && e.target instanceof HTMLCanvasElement : down)) return;
+      if (e.type !== 'dblclick') down = !/up$|cancel$/.test(e.type);
+      e.stopImmediatePropagation();
+      held.current.push(e);
+    };
+    const kinds = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'dblclick'] as const;
     window.addEventListener('keydown', on);
-    return () => window.removeEventListener('keydown', on);
+    for (const k of kinds) window.addEventListener(k, click, true);
+    return () => {
+      window.removeEventListener('keydown', on);
+      for (const k of kinds) window.removeEventListener(k, click, true);
+    };
   }, [sketch, holdKeys]);
 
   const save = () => api.saveFile().then((r) => notify(r.all ? 'All changes saved.' : 'Saved. The open sketch is saved when you finish it.')).catch(fail);

@@ -98,7 +98,7 @@ export interface AppParts {
   setLook: Setter<Look>;
   setPerspective: Setter<boolean>;
   keys: React.RefObject<(e: KeyboardEvent) => void>;
-  held: React.RefObject<KeyboardEvent[] | null>;
+  held: React.RefObject<Array<KeyboardEvent | MouseEvent> | null>;
   holdKeys: <T>(job: () => Promise<T>) => Promise<T>;
   setConstruction: Setter<boolean>;
   meta: (payload: Record<string, unknown>) => Promise<void>;

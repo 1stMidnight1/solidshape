@@ -54,6 +54,14 @@ import { usePicking } from './app/usePicking';
 import { useShown } from './app/useShown';
 import { pictureOf } from './picture';
 
+/** Does what a click that had to wait was meant to do, on what it began on. */
+let clicked: EventTarget | null = null;
+const again = (e: MouseEvent) => {
+  if (e.type === 'pointerdown') clicked = e.target;
+  const now = e.type === 'dblclick' ? new MouseEvent(e.type, e) : new PointerEvent(e.type, e);
+  (e.type === 'dblclick' ? e.target : clicked)?.dispatchEvent(now);
+};
+
 export const App: React.FC = () => {
   const [state, setRawState] = useState<AppState>(EMPTY);
   const [online, setOnline] = useState(false);
@@ -190,24 +198,27 @@ export const App: React.FC = () => {
     setMoved(null);
   };
 
-  /** Keys pressed while the server is still opening something wait their turn, so nobody has to type slower on a slow link. */
-  const held = useRef<KeyboardEvent[] | null>(null);
+  /** Keys pressed while the server is still opening something wait their turn, so nobody has to type slower on a slow link. Clicks after them wait too. */
+  const held = useRef<Array<KeyboardEvent | MouseEvent> | null>(null);
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   const holdKeys = useCallback(async <T,>(job: () => Promise<T>): Promise<T> => {
     if (held.current) return job();
-    const queue: KeyboardEvent[] = [];
+    const queue: Array<KeyboardEvent | MouseEvent> = [];
     held.current = queue;
     try {
       return await job();
     } finally {
-      const next = () => {
+      const next = async () => {
+        await sketchRef.current?.idle().catch(() => {});
         const e = queue.shift();
         if (!e) {
           held.current = null;
           return;
         }
-        keys.current(e);
-        setTimeout(next, 0);
+        if (e instanceof KeyboardEvent) keys.current(e);
+        else again(e);
+        // What a key did has to be drawn before a click can follow.
+        setTimeout(next, e instanceof KeyboardEvent && !(queue[0] instanceof KeyboardEvent) ? 30 : 0);
       };
       // Give React a moment to draw what just opened.
       setTimeout(next, 30);

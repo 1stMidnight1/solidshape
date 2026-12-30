@@ -986,11 +986,14 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const a = s.axis?.[0];
       if (!seed || !a) return null;
       const n = count(v.n, c);
+      const all = approx(v.angle, c, 30) * (n - 1);
+      // The last one of a full turn would sit on the first, and the engine spreads what is between them over the turn.
+      const full = !v.equal && n > 2 && Math.abs(Math.abs(all) - 360) < 1e-6;
       // Without equal spacing the angle is between neighbours; the engine wants the whole turn.
-      const angle = v.equal || n < 2 ? v.angle : /[a-z]/i.test(`${v.n}${v.angle}`.replace(/\b(deg|rad)\b/g, '')) ? `(${v.angle})*(${countRef(v.n, c)}-1)` : `${approx(v.angle, c, 30) * (n - 1)} deg`;
+      const angle = full ? `${Math.sign(all) * 360} deg` : v.equal || n < 2 ? v.angle : /[a-z]/i.test(`${v.n}${v.angle}`.replace(/\b(deg|rad)\b/g, '')) ? `(${v.angle})*(${countRef(v.n, c)}-1)` : `${all} deg`;
       return skipping(v, s, c, {
         command: 'solid.pattern.circular',
-        params: { ...seed, axis: axisRef(a), angle, count: countRef(v.n, c), reversed: v.flip, alignment: v.centered ? 'center' : undefined, ...skipped(v) },
+        params: { ...seed, axis: axisRef(a), angle, count: full ? n - 1 : countRef(v.n, c), reversed: v.flip, alignment: v.centered ? 'center' : undefined, ...skipped(v) },
         op: v.type === 'part' ? 'new' : 'modify',
         flip: 'flip',
         consumes: [],

@@ -408,11 +408,13 @@ input[type="text"], input[type="number"] {
   color: var(--ss-text-primary);
   cursor: pointer;
 }
-.ss-tools button:hover:not(:disabled) { background: var(--ss-bg-control); }
+/* A tool and its arrow light up as one button. */
+.ss-tools .split { display: inline-flex; flex-shrink: 0; border-radius: var(--ss-radius-sm); }
+.ss-tools .split:hover:not(:has(:disabled)), .ss-tools .search:hover { background: var(--ss-bg-control); }
 .ss-tools button:disabled { opacity: 0.3; cursor: default; }
 .ss-tools .tool { width: 34px; }
 .ss-tools .tool.wide { width: 84px; gap: 4px; font-size: 14px; }
-.ss-tools .tool.active, .ss-tools .more.active { background: var(--ss-bg-control-hover); }
+.ss-tools .split.active, .ss-tools .split.active:hover { background: var(--ss-bg-control-hover); }
 .ss-tools .more { width: 18px; }
 .ss-tools .more i {
   width: 7px;
@@ -423,12 +425,12 @@ input[type="text"], input[type="number"] {
   transform: rotate(45deg);
 }
 .ss-tools .gap {
-  flex: 0 0 4px;
+  flex: 0 0 3px;
   height: 26px;
   border-left: 1px solid var(--ss-border-strong);
-  margin-left: -1px;
+  margin-left: 2px;
 }
-.ss-tools .tool.wide + .gap { flex-basis: 6px; }
+.ss-tools .split:has(.wide) + .gap { flex-basis: 6px; }
 .ss-tools .search {
   height: 26px;
   margin: 0 10px;

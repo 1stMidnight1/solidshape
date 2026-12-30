@@ -102,15 +102,15 @@ const Toolbar: React.FC<Pick<ToolbarProps, 'onOpenMenu' | 'onSearch' | 'onCustom
         t === '|' ? (
           <span key={i} className="gap" />
         ) : (
-          <React.Fragment key={t.id}>
-            <button type="button" className={`tool ${t.active || open === i ? 'active' : ''} ${t.label ? 'wide' : ''}`} title={tipFor(t)} disabled={t.off} onClick={t.run}>
+          <span key={t.id} className={`split ${t.active || open === i ? 'active' : ''}`}>
+            <button type="button" className={`tool ${t.active ? 'active' : ''} ${t.label ? 'wide' : ''}`} title={tipFor(t)} disabled={t.off} onClick={t.run}>
               <Icon name={t.icon} size={20} />
               {t.label ? <span>{t.label}</span> : null}
             </button>
             {t.menu ? (
               <button
                 type="button"
-                className={`more ${open === i ? 'active' : ''}`}
+                className="more"
                 title={`More ${t.name.toLowerCase()} tools`}
                 onClick={(e) => {
                   const r = e.currentTarget.previousElementSibling!.getBoundingClientRect();
@@ -125,7 +125,7 @@ const Toolbar: React.FC<Pick<ToolbarProps, 'onOpenMenu' | 'onSearch' | 'onCustom
                 <i />
               </button>
             ) : null}
-          </React.Fragment>
+          </span>
         )
       )}
       <button type="button" className="search" title={tipOf('Search tools', 'search')} onClick={onSearch}>

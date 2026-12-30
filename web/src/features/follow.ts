@@ -16,13 +16,19 @@ import { FEATURES } from './defs';
  */
 const WORKED_OUT = new Set<DialogKind>([
   ...(Object.keys(CURVE_FEATURES) as DialogKind[]),
-  'transform', 'moveFace', 'enclose', 'plane', 'mutualTrim', 'thread', 'bodyDraft', 'deleteFace', 'linearPattern', 'circularPattern', 'curvePattern', 'draft', 'jog', 'faceBlend', 'fillPattern', 'advancedThread', 'belt', 'autoLayout', 'spurGear',
+  'transform', 'moveFace', 'enclose', 'plane', 'mutualTrim', 'thread', 'bodyDraft', 'deleteFace', 'linearPattern', 'circularPattern', 'curvePattern', 'draft', 'jog', 'faceBlend', 'replaceFace', 'fillPattern', 'advancedThread', 'belt', 'autoLayout', 'spurGear',
 ]);
 const isWorkedOut = (kind: DialogKind, v: Values, s: Sels = {}) =>
   WORKED_OUT.has(kind) ||
   ((kind === 'flange' || kind === 'bend') && ((v.end && v.end !== 'blind') || (v.angleType && v.angleType !== 'angle') || ['centre', 'inner', 'middle'].includes(v.align))) ||
   (kind === 'sheetMetal' && v.type === 'extrude' && v.end !== 'blind') ||
   (kind === 'hole' && v.end === 'next') ||
+  (kind === 'loft' && (v.startEnd !== 'none' || v.endEnd !== 'none')) ||
+  (kind === 'sweep' && ['direction', 'faces'].includes(v.keep)) ||
+  (kind === 'split' && v.type === 'part' && !v.both) ||
+  (kind === 'offsetSurface' && Boolean(s.faces?.some((x) => x.kind === 'region' || x.kind === 'sketch'))) ||
+  (kind === 'ruledSurface' && v.type !== 'normal') ||
+  (kind === 'extendSurface' && v.end === 'vertex') ||
   // Round a circle of a sketch, for which the engine has no axis.
   (kind === 'revolve' && s.axis?.[0]?.kind === 'sketchCurve' && Boolean(s.axis[0].axis && !s.axis[0].dir)) ||
   (kind === 'gusset' && v.shape === 'rectangle') ||

@@ -252,6 +252,17 @@ test('rounds off a slot along an arc', async () => {
   assert.match(String(await use('edit_sketch', { sketch: 'Bent', steps: [{ op: 'dimension', items: ['a1.start', 'a1.end'], value: 45 }] })), /4 degrees of freedom/);
 });
 
+test('a slot along a tight spline moves and changes its width', async () => {
+  const points = [[-40, 0], [-10, 20], [20, -10], [45, 10]];
+  const free = Number(/(\d+) degrees of freedom/.exec(await use('create_sketch', { on: 'Top', name: 'Bare', steps: [{ op: 'spline', points }] }))[1]);
+  const text = String(await use('create_sketch', { on: 'Top', name: 'Wave', steps: [{ op: 'spline', points, id: 's' }, { op: 'slot', along: ['s'], width: 20 }] }));
+  assert.match(text, new RegExp(`${free} degrees of freedom`));
+  const size = /(k\d+) offset distance/.exec(text)[1];
+  // Its sides need fewer pieces when it is narrower.
+  const thin = String(await use('edit_sketch', { sketch: 'Wave', steps: [{ op: 'set_dimension', dimension: size, value: 6 }] }));
+  assert.equal(thin.match(/arc .* radius 3 /g)?.length, 2);
+});
+
 test('counts can be worked out and follow variables', async () => {
   await use('create_document', { name: 'Counts' });
   await use('variables', { set: [{ name: 'n', value: 3 }, { name: 'turn', value: '20 deg' }] });

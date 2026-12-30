@@ -1,6 +1,6 @@
 /** Sketches, drawn step by step in one call. What a step cannot do by itself goes through the tools of the sketcher. */
 import { api } from '../api';
-import { isSketch } from '../app/rows';
+import { isSketch, isUsed } from '../app/rows';
 import { approx, planeFrame, planeRef, tidy } from '../features/common';
 import { followAll } from '../features/follow';
 import { nextName } from '../features/dialog';
@@ -36,10 +36,11 @@ class Sketcher {
     this.state = state;
     // The size of a pixel only matters to somebody who looks at it.
     this.tools = new SketchTools({ pose: { ppm: 10 } } as unknown as CameraRig, {
-      run: (command, params) => this.run(command, params),
+      run: (command, params) => this.step(command, params),
       error: (m) => void (this.failed ??= m),
       hint: () => {},
       setTool: () => {},
+      used: () => isUsed(this.state),
       frame: (plane) => DEFAULT_FRAMES[plane] ?? this.state.planes.find((p) => p.name === plane)?.frame ?? null,
       adopt: async (sketch, ids) => this.show((await api.updateMeta({ adopt: { sketch, ids } })).state),
       place: async (sketch, texts) => {
@@ -56,7 +57,10 @@ class Sketcher {
     this.basis = new Basis(frame);
     this.tools.setContext(detail, this.basis);
   }
-  async run(command: string, params: Record<string, unknown>, ui?: FeatureUi) {
+  run(command: string, params: Record<string, unknown>, ui?: FeatureUi) {
+    return ui ? this.step(command, params, ui) : this.tools.run(command, params);
+  }
+  private async step(command: string, params: Record<string, unknown>, ui?: FeatureUi) {
     const r = await api.execute(command, params, ui, mark());
     this.show(r.state);
     return { result: r.result, detail: r.state.activeSketchDetail };

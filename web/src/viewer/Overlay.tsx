@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { SketchCurve, PreviewArrow, SelectionItem, SketchDetail, Vec2 } from '../types';
+import type { PreviewArrow, SelectionItem, SketchDetail, Vec2 } from '../types';
 import type { CameraRig } from './rig';
 import { toThree } from './rig';
 import { patternNotes } from './pattern';
@@ -9,7 +9,7 @@ import type { ShiftGrip } from './shift';
 import { Icon, GLYPHS, glyphPath } from '../icons';
 import { sharpCorners } from './modify';
 import { dimTexts } from './spread';
-import { bare, Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, heldSides, hiddenPoints, isDrawn, isDriven, isPulled, linePair, middleAt, shownDims, type DimShape } from './sketchGeom';
+import { bare, Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isDriven, isPulled, linePair, middleAt, shownDims, type DimShape } from './sketchGeom';
 import { planeCorners, type PlaneDraw } from './scene';
 
 type P = { x: number; y: number };
@@ -231,17 +231,11 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
 
   const dims = shownDims(detail);
   const texts = dimTexts(detail, px);
-  const held = heldSides(detail);
-  const bent = (c: SketchCurve) => isPulled(c) && !held.has(String(c.id));
   const defined = new Map<string, boolean>();
   for (const c of detail.curves || []) for (const e of ['start', 'end', 'center']) if (c[e]) defined.set(String(c[e]), Boolean(c.fully_constrained));
   const real = new Set(
     (detail.curves || []).filter(isDrawn).flatMap((c) => [c.start, c.end, c.center, `${c.id}.start`, `${c.id}.end`, `${c.id}.center`])
   );
-
-  // The ends of the held sides of an offset look like the sides themselves.
-  const follow = detail.fully_constrained ? [] : (detail.curves || []).filter((c) => held.has(String(c.id)));
-  const trailing = new Set(follow.flatMap((c) => [String(c.start), String(c.end)]));
 
   // The ends of the axes that hold an ellipse are not shown either.
   const hidden = hiddenPoints(detail);
@@ -257,7 +251,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
   const sides = sketch.sideHandle();
   // Points that sit on a curve without ending it are open circles.
   const riding = new Set((detail.constraints || []).filter((k) => k.type === 'midpoint' || k.type === 'point_on_curve').map((k) => String(detail.points?.[k.p as number]?.id)));
-  const pulls = new Set((detail.curves || []).flatMap((c) => (bent(c) ? c.points || [] : []).map(String)));
+  const pulls = new Set((detail.curves || []).flatMap((c) => (isPulled(c) ? c.points || [] : []).map(String)));
   const plan = sketch.tool === 'dimension' && !sketch.box && !sketch.rested ? sketch.plan(sketch.picks, sketch.cursor) : null;
   const box = sketch.box;
   const signs = signsOf(detail, p2);
@@ -325,16 +319,16 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         if (Math.hypot(...p.at) < 1e-9 && !picked.has(String(p.id))) return null;
         const own = !real.has(String(p.id));
         if (/^corner/.test(String(p.id))) return null;
-        const cls = picked.has(String(p.id)) ? 'sel' : !trailing.has(String(p.id)) && (p.fully_constrained ?? defined.get(String(p.id))) ? 'done' : '';
+        const cls = picked.has(String(p.id)) ? 'sel' : (p.fully_constrained ?? defined.get(String(p.id))) ? 'done' : '';
         if (pulls.has(String(p.id)) && !cls) return <circle key={String(p.id)} className="ss-ov-corner" cx={s.x} cy={s.y} r="3.4" />;
         if (own && !cls && riding.has(String(p.id))) return <circle key={String(p.id)} className="ss-ov-corner" cx={s.x} cy={s.y} r="3.2" />;
         return <circle key={String(p.id)} className={`ss-ov-node ${cls}`} cx={s.x} cy={s.y} r={own ? 3.6 : 3.3} />;
       })}
 
       {/* Control points pull a Bezier curve, handles bend the ends of a spline. */}
-      {(detail.curves || []).map((c) => (bent(c) && c.points_at ? <path key={String(c.id)} className="ss-ov-web" d={pathOf(c.points_at.map(p2))} /> : null))}
+      {(detail.curves || []).map((c) => (isPulled(c) && c.points_at ? <path key={String(c.id)} className="ss-ov-web" d={pathOf(c.points_at.map(p2))} /> : null))}
       {(detail.curves || []).map((c) => {
-        if (!bent(c) || !c.points_at || sketch.tool !== 'select') return null;
+        if (!isPulled(c) || !c.points_at || sketch.tool !== 'select') return null;
         const pts = curvePoints(c);
         const tip = pts[pts.length >> 1];
         const id = `deg:${c.id}`;

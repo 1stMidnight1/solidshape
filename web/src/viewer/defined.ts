@@ -1,5 +1,4 @@
 import type { SketchCurve, SketchDetail } from '../types';
-import { heldSides } from './sketchGeom';
 
 type Row = Map<number, number>;
 
@@ -16,9 +15,6 @@ export function definedCurves(detail: SketchDetail): Set<string> {
   const texts = new Map((detail.links || []).filter((l) => l.kind === 'text').map((l) => [l.id, String(l.source.style?.path)]));
   const letter = (c: SketchCurve) => (c.link ? texts.get(c.link) : undefined);
   const done = new Set(curves.filter((c) => c.fully_constrained && !letter(c)).map((c) => String(c.id)));
-  // The engine holds the sides of an offset; they are only as settled as what they follow.
-  const sides = heldSides(detail);
-  if (curves.some((c) => !done.has(String(c.id)))) for (const id of sides) done.delete(id);
   if (detail.fully_constrained || done.size === curves.length) return new Set(curves.map((c) => String(c.id)));
 
   const index = new Map(points.map((p, i) => [String(p.id), i]));

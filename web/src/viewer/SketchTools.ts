@@ -2,6 +2,7 @@ import type { Frame, SelectionItem, SketchCurve, SketchDetail, SketchTool, Vec2 
 import { toThree, type CameraRig } from './rig';
 import {
   Basis,
+  sketchFrame,
   add2,
   arcSweep,
   closestOnCurve,
@@ -30,10 +31,12 @@ import {
 } from './sketchGeom';
 import { lengthIn, numberOf, plain } from '../features/sums';
 import { autoConstrain, type AutoOptions } from './autoConstrain';
+import { laidOffsets, stiffCaps, type Laid } from './renew';
 import { clearPlace, dimTexts } from './spread';
 import {
   chainOf,
   chainsOf,
+  type Run,
   beyond,
   cornerAt,
   cornerOf,
@@ -83,6 +86,8 @@ export interface SketchHost {
   /** Tells what the tool waits for; null takes it away. */
   hint(message: string | null): void;
   setTool(tool: SketchTool): void;
+  /** Whether later features may be built on this sketch. */
+  used(): boolean;
   /** Where a plane of the Part Studio lies. */
   frame(plane: string): Frame | null;
   /** Makes curves of the outline of the sketch's face part of the drawing. */
@@ -296,18 +301,33 @@ export class SketchTools {
 
   setContext(detail: SketchDetail | null, basis: Basis | null) {
     const other = (detail?.id ?? detail?.sketch) !== (this.detail?.id ?? this.detail?.sketch);
+    const was = this.detail;
     this.detail = detail;
     this.basis = basis;
     if (!detail || other) {
       this.reset();
       this.laid = [];
-    } else if (!this.busy) {
+    } else if (was !== detail) this.forget(was!);
+    if (detail && !other && !this.busy) {
       // Undo can take away what is being drawn on.
       const gone = (id?: string) => Boolean(id && id !== FIRST && !this.pointAt(id));
       this.points = this.points.flatMap((s, i) => (!gone(s.made ?? s.point) ? [s] : i || gone(s.point) ? [] : [{ ...s, made: undefined }]));
       this.pending = this.pending.filter((d) => this.curve(d.curve));
     }
     this.emit();
+  }
+
+  /** Undo can take away what is picked, or the size that is being typed. */
+  private forget(was: SketchDetail) {
+    const had = new Set([...(was.curves || []), ...(was.points || [])].map((x) => String(x.id)));
+    const gone = (ref: string) => had.has(ref.split('.')[0]) && !this.curve(ref) && !this.pointAt(ref);
+    const lost = (p: DimPick) => gone(p.ref) || (p.corner && [p.corner.pair.a, p.corner.pair.b].some(gone));
+    if (this.picks.some(lost)) this.picks = this.picks.filter((p) => !lost(p));
+    if (!this.picks.length) this.pattern = null;
+    if (this.axis && !this.axis.item && gone(this.axis.ref)) this.axis = null;
+    const { box } = this;
+    const sizes = (d: SketchDetail) => d.constraints?.some((k) => box?.mode === 'edit' && String(k.id) === box.id);
+    if (sizes(was) && !sizes(this.detail!)) this.box = null;
   }
 
   setTool(tool: SketchTool) {
@@ -384,8 +404,74 @@ export class SketchTools {
 
   /** One click or drag can take several engine steps; they are undone together. */
   private gesture = '';
-  private run(command: string, params: Record<string, unknown>) {
+  private direct(command: string, params: Record<string, unknown>) {
     return this.host.run(command, params, this.gesture);
+  }
+  /** One engine step. An offset or slot that stands in its way only because of how it was made is made again. */
+  async run(command: string, params: Record<string, unknown>) {
+    if (command === 'sketch.drag') await this.loosen();
+    try {
+      return await this.direct(command, params);
+    } catch (e) {
+      const said = String(e);
+      if (/over-constrain|already determine|neither entity can move/.test(said) && (await this.loosen())) return this.direct(command, params);
+      // Sides that are made again are other curves, which a later feature would not find.
+      if (!/shape changed at this distance/.test(said) || !this.detail || this.host.used()) throw e;
+      const list = laidOffsets(this.detail).filter((o) => o.held);
+      if (command === 'sketch.drag' && list.length) {
+        const { entity, from, to } = params;
+        return this.renew(list, () => this.direct(command, params), () => this.direct(command, { entity, from: to, to: from }));
+      }
+      const own = this.detail.constraints?.filter((k) => k.type === 'offset_distance' && k.param === params.name).map((k) => String(k.output));
+      const one = list.filter((o) => o.sides.some((id) => own?.includes(id)));
+      if (command !== 'parameters.change' || !one.length) throw e;
+      return this.renew(one, undefined, undefined, String(params.expression));
+    }
+  }
+  /** Frees slots whose round ends hold the curve in their middle. Says whether there were any. */
+  private async loosen(): Promise<boolean> {
+    const list = this.detail ? stiffCaps(this.detail) : [];
+    for (const { cap, point, side } of list) {
+      await this.direct('sketch.detach_point', { curve: cap, point });
+      await this.direct('sketch.constraint.tangent', { a: side, b: cap });
+    }
+    return list.length > 0;
+  }
+  /** Takes offsets away, does something, and lays them again; if that fails everything is as it was. */
+  private async renew(list: Laid[], job?: () => Promise<unknown>, back?: () => Promise<unknown>, text?: string) {
+    let last = await this.direct('sketch.delete', { entities: list.flatMap((o) => [...o.sides, ...o.caps]) });
+    let left = list;
+    const lay = async (size?: string) => {
+      while (left.length) {
+        last = await this.layAgain(left[0], size);
+        left = left.slice(1);
+      }
+    };
+    try {
+      await job?.();
+    } catch (e) {
+      await lay();
+      throw e;
+    }
+    try {
+      await lay(text);
+    } catch (e) {
+      await back?.();
+      await lay();
+      throw e;
+    }
+    return last;
+  }
+  private async layAgain(o: Laid, text = o.text) {
+    const chain = o.chain.map((c) => this.curve(String(c.id))!);
+    let made: string | undefined;
+    if (o.both) made = await this.layBoth(chainOf(chain)!, text, o.construction);
+    else {
+      const { result } = await this.direct('sketch.offset', { curves: chain.map((c) => c.id), distance: text, chain: false, side: o.at, construction: o.construction || undefined });
+      made = result.created?.dimensions?.[0];
+    }
+    if (o.label && made && this.detail) await this.host.place(Number(this.detail.id ?? this.detail.sketch), { [made]: o.label });
+    return { result: {} as Record<string, any>, detail: this.detail };
   }
 
   private enqueue(job: () => Promise<void>, gesture?: string): Promise<void> {
@@ -426,6 +512,18 @@ export class SketchTools {
   /** What was drawn or changed so far is done. Undo waits for it, or it would take back what came before. */
   idle() {
     return this.queue;
+  }
+  /** Undo and redo: done after the steps before, and the steps after wait for the sketch as it is then. */
+  back(job: () => Promise<{ state: { activeSketchDetail: SketchDetail | null } }>): Promise<unknown> {
+    this.busy++;
+    const done = this.queue.then(job).then(({ state }) => {
+      const frame = sketchFrame(state.activeSketchDetail);
+      if (state.activeSketchDetail && frame) this.setContext(state.activeSketchDetail, new Basis(frame));
+    });
+    this.queue = done.catch(() => {}).finally(() => {
+      this.busy--;
+    });
+    return done;
   }
 
   curve(id: string): SketchCurve | null {
@@ -1517,7 +1615,7 @@ export class SketchTools {
 
   /** A spline, away from the points it already has. */
   private takesPoint({ c, at }: { c: SketchCurve; at: Vec2 }) {
-    return c.type === 'spline' && !isRound(c) && !c.link && !(!c.control && c.points_at?.some((p) => dist2(p, at) < POINT_PX * this.px));
+    return c.type === 'spline' && !isRound(c) && !c.link && !c.offset && !(!c.control && c.points_at?.some((p) => dist2(p, at) < POINT_PX * this.px));
   }
   private async addSplinePoint(c: SketchCurve, at: Vec2) {
     if (!c.control) {
@@ -1904,38 +2002,46 @@ export class SketchTools {
   }
 
   /** A slot is an offset to both sides with an arc round each end. */
-  async makeSlot(curves: SketchCurve[], size: number, text = len(size)) {
-    for (const chain of chainsOf(curves)) {
-      const caps = slotCaps(chain, size / 2);
-      // Ends that are held where the offset puts them would hold the curve in the middle as well once an arc
-      // goes round it: it could not be turned or dimensioned any more. So they are free, and tangent to the arc.
-      const free = caps.length > 0 && chain.every((r) => r.c.type === 'line' || r.c.type === 'arc');
-      const { result } = await this.run('sketch.offset', {
-        curves: chain.map((r) => r.c.id),
-        distance: halved(text),
-        chain: false,
-        symmetric: true,
-        free_ends: free || undefined,
-        construction: this.construction || undefined,
-      });
-      const sides = (result.created?.curves || []) as string[];
-      const ends = sides.flatMap((id) => [this.curve(id)?.start, this.curve(id)?.end]).filter(Boolean).map(String);
-      for (const { curve, center } of caps) {
-        // How a spline leaves its end is only known roughly, but no other end of the sides is anywhere near.
-        const near = (at: Vec2) => {
-          const all = ends.map((id) => ({ id, d: dist2(this.pointAt(id) ?? [Infinity, 0], at) })).sort((a, b) => a.d - b.d);
-          return all[0]?.d < size / 8 ? all[0].id : undefined;
-        };
-        const [start, end] = [near(curve.start_at!), near(curve.end_at!)];
-        if (!start || !end) continue;
-        const cap = (await this.run('sketch.arc.center_point', { center, start, end, construction: this.construction || undefined })).result.created?.curves?.[0];
-        if (!free || !cap) continue;
-        for (const p of [start, end]) {
-          const side = sides.find((id) => [this.curve(id)?.start, this.curve(id)?.end].map(String).includes(p));
-          if (side) await this.run('sketch.constraint.tangent', { a: side, b: String(cap) });
-        }
+  async makeSlot(picked: SketchCurve[], size: number, text = len(size)) {
+    // Undo may have taken away what was picked.
+    const curves = picked.map((c) => this.curve(String(c.id))).filter((c): c is SketchCurve => Boolean(c));
+    for (const chain of chainsOf(curves)) await this.layBoth(chain, halved(text), this.construction, size / 2);
+  }
+  /** Lays both sides and the round ends along a chain. Returns the id of the size. */
+  private async layBoth(chain: Run[], half: string, construction: boolean, radius?: number): Promise<string | undefined> {
+    const open = Boolean(chain[0].c.start_at) && slotCaps(chain, 1).length > 0;
+    // Ends that are held where the offset puts them would hold the curve in the middle as well once an arc
+    // goes round it: it could not be turned or dimensioned any more. So they are free, and tangent to the arc.
+    const free = open && chain.every((r) => r.c.type === 'line' || r.c.type === 'arc');
+    const { result } = await this.direct('sketch.offset', {
+      curves: chain.map((r) => r.c.id),
+      distance: half,
+      chain: false,
+      symmetric: true,
+      free_ends: free || undefined,
+      construction: construction || undefined,
+    });
+    const size: string | undefined = result.created?.dimensions?.[0];
+    const r = radius ?? Math.abs(Number(this.detail?.constraints?.find((k) => String(k.id) === size)?.value));
+    const sides = (result.created?.curves || []) as string[];
+    const ends = sides.flatMap((id) => [this.curve(id)?.start, this.curve(id)?.end]).filter(Boolean).map(String);
+    for (const { curve, center } of open ? slotCaps(chain, r) : []) {
+      // How a spline leaves its end is only known roughly, but no other end of the sides is anywhere near.
+      const near = (at: Vec2) => {
+        const all = ends.map((id) => ({ id, d: dist2(this.pointAt(id) ?? [Infinity, 0], at) })).sort((a, b) => a.d - b.d);
+        return all[0]?.d < r / 4 ? all[0].id : undefined;
+      };
+      const [start, end] = [near(curve.start_at!), near(curve.end_at!)];
+      if (!start || !end) continue;
+      const cap = (await this.direct('sketch.arc.center_point', { center, start, end, construction: construction || undefined })).result.created?.curves?.[0];
+      if (!free || !cap) continue;
+      for (const p of [start, end]) {
+        const side = sides.find((id) => [this.curve(id)?.start, this.curve(id)?.end].map(String).includes(p));
+        if (side) await this.direct('sketch.constraint.tangent', { a: side, b: String(cap) });
       }
     }
+    if (!free) await this.loosen();
+    return size;
   }
 
   /** An edge of the model for Offset and Slot. */
@@ -2185,6 +2291,7 @@ export class SketchTools {
     }
     if (this.tool !== 'offset' && this.tool !== 'slot') return null;
     const curves = this.picks.map((p) => this.curve(p.ref)).filter((c): c is SketchCurve => Boolean(c));
+    if (!curves.length) return null;
     if (this.tool === 'slot') {
       const r = this.size / 2;
       const chains = chainsOf(curves);

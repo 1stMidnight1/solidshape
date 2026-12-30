@@ -181,7 +181,7 @@ export function startSize(corners: Corner[], curve: (ref: string) => SketchCurve
 
 /* ---------------------------------------------------------------- offset */
 
-interface Run {
+export interface Run {
   c: SketchCurve;
   a: Vec2;
   b: Vec2;

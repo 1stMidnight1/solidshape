@@ -93,7 +93,8 @@ function markOffsets(detail) {
     const source = (c) => c && !chain.has(c) && !c.fully_constrained;
     const loose =
       constraints.some((p) => p.type === 'parallel' && chain.has(curves[p.b]) && source(curves[p.a])) ||
-      [...chain].some((c) => c.center && curves.some((o) => o.center === c.center && source(o)));
+      [...chain].some((c) => c.center && curves.some((o) => o.center === c.center && source(o))) ||
+      ([...chain].some((c) => c.type === 'spline') && curves.some((c) => c.type === 'spline' && !c.link && source(c)));
     for (const c of chain) {
       c.offset = true;
       if (loose) c.fully_constrained = false;

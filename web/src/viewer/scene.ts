@@ -502,6 +502,8 @@ export class StudioScene {
   constructor(canvas: HTMLCanvasElement, private rig: CameraRig) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.localClippingEnabled = true;
+    // The graphics card can take everything away, as after sleep or a new driver. three.js brings it back, but not onto the screen.
+    canvas.addEventListener('webglcontextrestored', () => (this.dirty = true));
     this.renderer.setPixelRatio(density());
     for (const name of ['bodies', 'images', 'ghosts', 'planes', 'sketches', 'wires', 'active', 'marks', 'hover', 'callout']) {
       this.layers[name] = new THREE.Group();

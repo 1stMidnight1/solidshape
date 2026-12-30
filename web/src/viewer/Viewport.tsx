@@ -165,6 +165,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     for (const b of models) for (const v of [b.box.min, b.box.max]) m = Math.max(m, Math.abs(v.x), Math.abs(v.y), Math.abs(v.z));
     return Math.max(PLANE_HALF, m * 1.1);
   }, [models]);
+  useLayoutEffect(() => rig.see(half * 1.8), [rig, half]);
 
   const planes = useMemo<PlaneDraw[]>(() => {
     const hidden = new Set(props.hiddenPlanes);
@@ -295,7 +296,14 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     const ro = new ResizeObserver(size);
     ro.observe(wrapRef.current!);
     let raf = 0;
+    let dots = window.devicePixelRatio;
     const loop = (now: number) => {
+      // Moved to another screen: the window can stay as large and still have other pixels.
+      if (window.devicePixelRatio !== dots) {
+        dots = window.devicePixelRatio;
+        size();
+        setReady((n) => n + 1);
+      }
       rig.tick(now);
       pump.current();
       scene.frame();

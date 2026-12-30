@@ -57,10 +57,10 @@ export function tellCommon(everyone = false) {
   tell({ type: 'doc', ...now }, [...seats.values()].filter((s) => s.desk && !s.desk.old && (everyone || s.desk !== thisDesk())));
 }
 
-/** Tells the windows that look at this tab its new state. The one that asked for a change gets it with its answer. */
-export function broadcast(payload, answer = null) {
+/** Tells the windows that look at this tab its new state. The one that asked for a change gets it with its answer. With `closer` it is the same model, only read more closely. */
+export function broadcast(payload, answer = null, { closer = false } = {}) {
   if (payload.type !== 'state') return tell(payload);
-  touch();
+  if (!closer) touch();
   keepView(payload.state);
   tell(payload, present(thisDesk()).filter((s) => !answer?.browser || answer.browser !== s.browser));
   tellCommon();

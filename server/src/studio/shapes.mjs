@@ -309,11 +309,11 @@ export async function refine() {
         fine = (await readInSteps(desk.bridge, group.map((b) => b.name), valid)) && (await readAside(group, valid));
         if (!fine || !open.length || performance.now() - shown < 1000) continue;
         const state = await desk.bridge.runSerial(() => valid() && collectFullState());
-        if (state) broadcast({ type: 'state', state });
+        if (state) broadcast({ type: 'state', state }, null, { closer: true });
         shown = performance.now();
       }
       const state = fine && (await desk.bridge.runSerial(() => valid() && collectFullState(true)));
-      if (state) broadcast({ type: 'state', state });
+      if (state) broadcast({ type: 'state', state }, null, { closer: true });
       else {
         desk.wanted = true;
         await new Promise((r) => setTimeout(r, 100));

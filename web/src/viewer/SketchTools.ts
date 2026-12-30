@@ -2440,6 +2440,12 @@ export class SketchTools {
     if (step.do === 'constrain') {
       const refs: Record<string, string> = {};
       for (const [k, i] of Object.entries(step.refs)) refs[k] = await id(i);
+      // The engine takes no ellipse here, but its centre is a point like any other.
+      if (step.command === 'concentric' && Object.values(refs).some((r) => this.curve(r)?.type === 'ellipse')) {
+        const [a, b] = Object.values(refs).map((r) => this.curve(r)?.center ?? r);
+        await constrain('coincident', { a, b });
+        return;
+      }
       await constrain(step.command, { ...refs, ...step.extra });
     } else if (step.do === 'list') {
       const refs: string[] = [];

@@ -179,6 +179,11 @@ const spot = (item: SelectionItem, shape = 'point'): Found => {
   const p = item.point ?? [0, 0, 0];
   return { item, shape, middle: p, distance: (q) => Math.hypot(...p.map((x, i) => x - q[i])), reach: (v) => dot(p, v) };
 };
+const polyline = (pts: THREE.Vector3[]): Pick<Found, 'length' | 'distance' | 'reach'> => ({
+  length: pts.slice(1).reduce((n, p, i) => n + p.distanceTo(pts[i]), 0),
+  distance: (p) => Math.min(...pts.slice(1).map((q, i) => new THREE.Line3(pts[i], q).closestPointToPoint(toThree(p), true, Q).distanceTo(toThree(p)))),
+  reach: (v) => pts.reduce((n, p) => n + p.dot(toThree(v)), 0) / pts.length,
+});
 function curves(k: Drawn): Found[] {
   return [
     ...(k.detail.curves || []).filter(isDrawn).map((c): Found => {
@@ -190,16 +195,16 @@ function curves(k: Drawn): Found[] {
         shape: line ? 'line' : c.type === 'circle' ? 'circle' : c.type === 'arc' ? 'arc' : 'other',
         dir: item.dir ?? item.axis?.dir,
         radius: c.radius,
-        length: pts.slice(1).reduce((n, p, i) => n + p.distanceTo(pts[i]), 0),
         middle: item.point ?? toCad(pts[pts.length >> 1]),
         owner: k.name,
-        distance: (p) => Math.min(...pts.slice(1).map((q, i) => new THREE.Line3(pts[i], q).closestPointToPoint(toThree(p), true, Q).distanceTo(toThree(p)))),
-        reach: (v) => pts.reduce((n, p) => n + p.dot(toThree(v)), 0) / pts.length,
+        ...polyline(pts),
       };
     }),
     ...(k.detail.wires || []).map((w): Found => {
       const item = sketchCurveItem(k, w.id);
-      return { ...spot(item, item.dir ? 'line' : item.axis ? 'arc' : 'other'), dir: item.dir ?? item.axis?.dir, owner: k.name };
+      const pts = (w.pts?.length ? w.pts : [w.start, w.end]).map(toThree);
+      const middle = toCad(pts.length === 2 ? pts[0].clone().lerp(pts[1], 0.5) : pts[pts.length >> 1]);
+      return { item, shape: item.dir ? 'line' : item.axis ? 'arc' : 'other', dir: item.dir ?? item.axis?.dir, middle, owner: k.name, ...polyline(pts) };
     }),
   ];
 }

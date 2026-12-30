@@ -244,6 +244,15 @@ export class SolidCraftBridge {
 
     const proc = this.proc;
     engines.add(proc);
+    // One that just stopped takes nothing in anymore; its end is told below.
+    proc.stdin.on('error', () => {});
+    proc.on('error', (e) => {
+      if (proc.pid) return;
+      engines.delete(proc);
+      for (const entry of this.pending.values()) entry.reject(new Error(`The CAD engine could not be started: ${e.message}`));
+      this.pending.clear();
+      this.proc = null;
+    });
     proc.on('exit', (code) => {
       engines.delete(proc);
       if (proc.closing) return;

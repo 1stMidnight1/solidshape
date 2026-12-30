@@ -1110,7 +1110,7 @@ const server = http.createServer(async (req, res) => {
       const file = accounts.pictureFile(pathname.slice(21));
       if (!fs.existsSync(file)) return void res.writeHead(404).end();
       res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'private, max-age=31536000, immutable' });
-      return void fs.createReadStream(file).pipe(res);
+      return void fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
     }
     if (pathname === '/api/people') return sendJson(res, 200, { people: [...accounts.users.keys()].map((id) => accounts.card(id)) });
     if (host.home && /^\/api\/users(\/|$)/.test(pathname)) return sendJson(res, 403, { error: `Accounts are managed on ${home.name}.` });
@@ -1221,7 +1221,7 @@ const server = http.createServer(async (req, res) => {
         res.setHeader('X-Name', encodeURIComponent(name));
         if (trashed || pool.get(doc)?.isOpen || !fs.existsSync(file)) return void res.writeHead(204).end();
         res.writeHead(200, { 'Content-Type': FRAME, 'Content-Encoding': 'gzip', 'Cache-Control': 'no-store' });
-        return void fs.createReadStream(file).pipe(res);
+        return void fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
       }
       if (call === '/api/picture' && req.method === 'POST') {
         const data = await readBody(req, 1 << 20);

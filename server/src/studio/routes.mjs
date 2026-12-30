@@ -276,7 +276,7 @@ export async function answer(req, res, url, pathname, person) {
       const file = path.join(UPLOAD_DIR, path.basename(decodeURIComponent(pathname)));
       if (!fs.existsSync(file)) return sendJson(res, 404, { error: 'No such picture' });
       res.writeHead(200, { 'Content-Type': PICTURES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'max-age=31536000, immutable' });
-      return fs.createReadStream(file).pipe(res);
+      return fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
     }
 
     if (pathname === '/api/upload' && req.method === 'POST') {
@@ -843,7 +843,7 @@ export async function answer(req, res, url, pathname, person) {
       });
       // An export is made for one download.
       res.on('finish', () => fs.rm(path.dirname(resolved), { recursive: true, force: true }, () => {}));
-      return fs.createReadStream(resolved).pipe(res);
+      return fs.createReadStream(resolved).on('error', () => res.destroy()).pipe(res);
     }
 
     if (pathname === '/api/history' && req.method === 'GET') {

@@ -80,7 +80,7 @@ export async function sendPage(res, pathname) {
     return void res.end(data);
   }
   res.writeHead(200, head);
-  fs.createReadStream(file).pipe(res);
+  fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
 }
 
 /** The script of the page as it is built now. A window that runs another one loads itself again. */

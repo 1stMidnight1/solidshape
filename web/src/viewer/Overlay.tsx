@@ -3,7 +3,8 @@ import type { PreviewArrow, SelectionItem, SketchDetail, Vec2 } from '../types';
 import type { CameraRig } from './rig';
 import { toThree } from './rig';
 import { patternNotes } from './pattern';
-import { valueOf, type PatternView, type SketchTools } from './SketchTools';
+import type { PatternView, SketchTools } from './SketchTools';
+import { numberOf } from '../features/sums';
 import type { ShiftGrip } from './shift';
 import { Icon, GLYPHS, glyphPath } from '../icons';
 import { sharpCorners } from './modify';
@@ -385,6 +386,7 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
         return <circle key={ref + cls} className={`ss-ov-point pick ${cls}`} cx={s.x} cy={s.y} r="6" />;
       })}
 
+      {sketch.tool === 'split' && sketch.picks[0]?.at ? <circle className="ss-ov-point pick" cx={p2(sketch.picks[0].at).x} cy={p2(sketch.picks[0].at).y} r="6" /> : null}
       {sketch.hoverAt ? <circle className="ss-ov-point pick hot" cx={p2(sketch.hoverAt).x} cy={p2(sketch.hoverAt).y} r="6" /> : null}
 
       {dims.map((k) => {
@@ -517,7 +519,9 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
           </g>
         );
       })}
-      {preview?.dims.map((d, i) => <Dimension key={i} shape={d.shape} text={d.text} px={px} basis={basis} rig={rig} cls="live" />)}
+      {sketch.tally?.id === 'width' ? null : preview?.dims.map((d, i) => (
+        <Dimension key={i} shape={d.shape} text={d.text} px={px} basis={basis} rig={rig} cls="live" {...(sketch.tool === 'slot' ? { onDown: (e: React.PointerEvent) => e.button === 0 && e.stopPropagation(), onDouble: () => sketch.askWidth(d.text) } : {})} />
+      ))}
       {preview?.label ? <CornerLabel {...preview.label} px={px} p2={p2} /> : null}
       {preview?.arrow ? (
         <DragArrow
@@ -920,7 +924,7 @@ const TallyInput: React.FC<{ x: number; y: number; value: string; onEnd: (text?:
     setText(value);
     requestAnimationFrame(() => ref.current?.select());
   }, [value]);
-  const worth = valueOf(text);
+  const worth = /[\p{L}°]/u.test(text) ? null : numberOf(text);
   return (
     <div className="ss-tally" style={{ left: x, top: y }}>
       <input

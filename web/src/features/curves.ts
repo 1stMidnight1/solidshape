@@ -3,7 +3,7 @@ import { corners } from '../mesh';
 import { bodyModel } from '../viewer/bodyModel';
 import { toCad } from '../viewer/rig';
 import { frameNormal, sketchFrame } from '../viewer/sketchGeom';
-import { AXIS, approx, centroidOf, count, detailOf, direction, planeFrame, type Build, type Ctx, type FeatureDef, type Field, type Option, type Step, type Values } from './common';
+import { AXIS, amount, approx, centroidOf, count, detailOf, direction, planeFrame, type Build, type Ctx, type FeatureDef, type Field, type Option, type Step, type Values } from './common';
 import { across, add, bodyOf, cross, dot, isSurface, size, sub, unit, reachOf } from './shape';
 import { at, bezier, circleOf, classify, drawn, endOf, far, inOrder, lengthOf, part, smooth, tracesOf, type Trace } from './trace';
 
@@ -82,8 +82,9 @@ function helix(v: Values, s: Record<string, SelectionItem[]>, c: Ctx): Build | s
     }
     dir = dir.map((k) => -k) as Vec3;
   }
-  const n = approx(v.turns, c, 4);
+  const n = amount(v.turns, c, 4);
   const pitch = approx(v.pitch, c, 25);
+  if (v.input !== 'turns' && (pitch < 0 || (v.input === 'pitch' && !pitch))) return 'Helical pitch must be more than 0.';
   let turns = n;
   if (v.input === 'pitch') turns = height / (pitch || 1);
   if (v.input === 'both') {
@@ -362,7 +363,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       if (v.closed) return pts.length < 3 ? 'A closed spline needs three points.' : curve([spline(smooth(pts, { closed: true }))]);
       const way = (box: string, flip: boolean, m: unknown) => {
         const d = s[box]?.[0] && direction(s[box][0], c);
-        return d ? (unit(d).map((k) => k * (flip ? -1 : 1) * approx(m, c, 1)) as Vec3) : undefined;
+        return d ? (unit(d).map((k) => k * (flip ? -1 : 1) * amount(m, c, 1)) as Vec3) : undefined;
       };
       const [start, end] = [way('d0', v.flip0, v.m0), way('d1', v.flip1, v.m1)];
       return curve([spline(start || end ? smooth(pts, { start, end }) : pts)]);
@@ -397,7 +398,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const targets = facesOf(c, s.targets);
       if (!curves.length || !targets.length) return null;
       const d = s.dir?.[0] && direction(s.dir[0], c);
-      if (d && sketchIds(s.edges).some((id) => Math.abs(dot(unit(d), frameNormal(sketchFrame(detailOf(c, id))!))) < 0.9999)) return 'SolidCraft projects square to the sketch only.';
+      if (d && sketchIds(s.edges).some((id) => Math.abs(dot(unit(d), frameNormal(sketchFrame(detailOf(c, id))!))) < 0.9999)) return 'The direction must be square to the sketch.';
       return curve(targets.map((t) => ({ command: 'sketch.project_to_surface', params: { curves, face: t.point, body: t.body, direction: 'curve' }, may: true })), sketchIds(s.edges));
     },
   },
@@ -422,7 +423,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const d = far(a.p, b.p);
       if (d < 1e-6) return 'These ends already meet.';
       if (v.cont0 === 'g3' || v.cont1 === 'g3') {
-        if (v.cont0 !== v.cont1) return 'SolidCraft matches flow at both ends or at neither.';
+        if (v.cont0 !== v.cont1) return 'Match flow works at both ends or at neither.';
         // Between copies of the two curves, which go again. Each copy is found by the end the bridge starts at.
         const [ta, tb] = [traceAt(c, i, a.p), traceAt(c, j, b.p)];
         if (!ta || !tb) return 'Match flow needs a curve at both ends.';
@@ -435,7 +436,8 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const chord = unit(sub(b.p, a.p));
       const lead = (e: typeof a, cont: string, straight: Vec3) => (cont === 'g0' || size(e.out) < 0.5 ? straight : e.out);
       const [ta, tb] = [lead(a, v.cont0, chord), lead(b, v.cont1, chord.map((x) => -x) as Vec3)];
-      const [la, lb] = [d * approx(v.m0, c, 1), d * approx(v.m1, c, 1)];
+      const [la, lb] = [d * amount(v.m0, c, 1), d * amount(v.m1, c, 1)];
+      if (!la || !lb) return 'Magnitude cannot be 0.';
       if (v.cont0 !== 'g2' && v.cont1 !== 'g2') return curve([{ command: 'sketch.spline3d.control_point', params: { points: [a.p, add(a.p, ta, la / 3), add(b.p, tb, lb / 3), b.p] } }]);
       const inner = (e: typeof a, t: Vec3, l: number, cont: string) => {
         const p1 = add(e.p, t, l / 5);
@@ -488,6 +490,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       if (!s.curves?.length) return null;
       const to = s.to?.[0];
       if (v.end === 'to' && !to) return null;
+      if (v.end === 'blind' && !(approx(v.dist, c, 25) > 0)) return 'Distance must be more than 0.';
       let goal: ((p: Vec3) => number) | null = null;
       if (to) {
         const f = to.kind === 'plane' ? planeFrame(c, to) : null;
@@ -557,6 +560,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
           } else on = { kind: 'line', closed: false, pts: [e.p, add(e.p, e.out)] };
           const u = reach(lengthOf(on), on, true);
           if (u == null) return 'The curve does not reach that entity.';
+          if (bent && (u * lengthOf(on) + (t.kind === 'arc' ? lengthOf(t) : 0)) * size(e.bend) > 6.28) return 'The arc would close to a full circle. Use a smaller distance.';
           const more = part(on, 0, u);
           if (t.kind === on.kind) {
             // One longer line or arc.
@@ -615,10 +619,12 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     build: (v, s, c) => {
       const f = s.targets?.[0];
       if (!s.edges?.length || !f) return null;
+      const distance = approx(v.dist, c, 25);
+      if (!(distance > 0)) return 'Distance must be more than 0.';
       const steps = s.edges.flatMap((e): Step[] =>
         e.kind === 'edge'
-          ? [{ command: 'surface.offset_curve', params: { face: f.point, body: f.body, from: { edge: e.point }, distance: approx(v.dist, c, 25) } }]
-          : curveRefs(c, [e]).map((r) => ({ command: 'surface.offset_curve', params: { face: f.point, body: f.body, from: r, distance: approx(v.dist, c, 25), flip: v.flip } }))
+          ? [{ command: 'surface.offset_curve', params: { face: f.point, body: f.body, from: { edge: e.point }, distance } }]
+          : curveRefs(c, [e]).map((r) => ({ command: 'surface.offset_curve', params: { face: f.point, body: f.body, from: r, distance, flip: v.flip } }))
       );
       if (v.mode === 'split') return { ...splitAlong(steps, [f], f.body!), flip: 'flip', consumes: sketchIds(s.edges) };
       return { ...curve(steps, sketchIds(s.edges)), flip: 'flip' };
@@ -635,12 +641,12 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       { t: 'check', key: 'equal', label: 'Equal spacing' },
       v.equal ? { t: 'num', key: 'n', label: 'Number of curves', unit: '' } : { t: 'text', key: 'pos', label: 'Positions' },
     ],
-    build: (v, s) => {
+    build: (v, s, c) => {
       const f = s.face?.[0];
       if (!f) return null;
-      const n = count(v.n);
-      const list = v.equal ? Array.from({ length: n }, (_, i) => (i + 1) / (n + 1)) : (String(v.pos).match(/\d*\.?\d+/g) || []).map(Number);
-      if (!list.length) return 'Type positions between 0 and 1, such as 0.25, 0.5.';
+      const n = count(v.n, c);
+      const list = v.equal ? Array.from({ length: n }, (_, i) => (i + 1) / (n + 1)) : String(v.pos).split(/[,;\s]+/).filter(Boolean).map((t) => amount(t, c, NaN));
+      if (!list.length || list.some(Number.isNaN)) return 'Type positions between 0 and 1, such as 0.25, 0.5.';
       if (list.some((t) => t < 0 || t > 1)) return 'Positions run from 0 to 1.';
       // A first curve across the face finds the places the others go through, and goes again.
       return curve([
@@ -667,6 +673,7 @@ export const CURVE_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       if (v.closed && pts.length < 3) return 'A closed route needs three points.';
       if (v.shape === 'spline') return curve([spline(v.closed ? smooth(pts, { closed: true }) : pts)]);
       const r = approx(v.bend, c, 0);
+      if (r < 0) return 'Bend radius cannot be negative.';
       const n = pts.length;
       // Corners become arcs; the lines run between their ends.
       const corner = pts.map((p, i) => {

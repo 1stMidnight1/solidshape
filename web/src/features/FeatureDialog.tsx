@@ -116,6 +116,14 @@ export const FeatureDialog: React.FC<{ f: FeatureApi; note: string | null }> = (
       {f.fields.map((x) => (
         <FieldRow key={`${x.t}-${x.key}`} f={f} x={x} />
       ))}
+      {f.lots ? (
+        <div className="ss-dlg-warn">
+          This pattern has {f.lots.toLocaleString()} instances. It may take several minutes to build and slow down the document.
+          <button type="button" onClick={f.agree}>
+            Continue
+          </button>
+        </div>
+      ) : null}
       {f.error ? <div className="ss-dlg-error">{readable(f.error)}</div> : f.preview?.warning && !HARMLESS.test(f.preview.warning) ? <div className="ss-dlg-warn">{readable(f.preview.warning)}</div> : null}
     </DialogFrame>
   );
@@ -470,7 +478,7 @@ export const Dropdown: React.FC<{ value: string; options: Array<{ id: string; la
         <i />
       </button>
       {open ? (
-        <div className="list" role="listbox" style={open} ref={(el) => el?.querySelector('.on')?.scrollIntoView({ block: 'nearest' })}>
+        <div className="list" role="listbox" style={open} ref={(el) => void el?.querySelector('.on')?.scrollIntoView({ block: 'nearest' })}>
           {options.map((o) => (
             <button
               key={o.id}

@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
+import { watch } from './beat.mjs';
 import { forgetBrowser } from './cache.mjs';
 import { apart, at, desk, desks, later, withDocument } from './desks.mjs';
 import { TAB_CACHE_DIR, cliPath, metaState, people, personOf, took } from './studio/base.mjs';
@@ -14,7 +15,7 @@ import { renameDocument } from './studio/saving.mjs';
 import { collectFullState } from './studio/state.mjs';
 import { begin, bringOthers, noteAsked, settle } from './studio/steps.mjs';
 import { goTo, openDesk, sketchers, tidy, withNamesOfTabs } from './studio/tabs.mjs';
-import { broadcast, deskOf, isNear, lead, present, refresh, seatOf, seats, send, tell, tellCommon, tellPeople } from './studio/windows.mjs';
+import { askWhether, broadcast, deskOf, isNear, lead, present, refresh, seatOf, seats, send, stopWaiting, tell, tellCommon, tellPeople } from './studio/windows.mjs';
 
 /** Only the front server may ask here. */
 const isFront = (req) => req.headers['x-solidshape-key'] === process.env.SOLIDSHAPE_KEY;
@@ -52,6 +53,7 @@ wss.on('connection', async (ws, req) => {
   const person = personOf(req);
   if (person) seat.person = person;
   seat.sockets.add(ws);
+  watch(ws);
   ws.on('close', () => {
     forgetBrowser(ws.browser);
     seat.sockets.delete(ws);
@@ -62,6 +64,7 @@ wss.on('connection', async (ws, req) => {
       heard(seat, JSON.parse(String(data)));
     } catch {}
   });
+  for (const d of desks) if ((seat.desk ?? d) === d && (d.bridge.late || d.copy.late)) askWhether(d, [seat]);
   try {
     await opened;
     const now = desks.includes(seat.desk) ? seat.desk : lead();
@@ -85,8 +88,9 @@ wss.on('connection', async (ws, req) => {
 });
 
 /** What a window says by itself: which dialog is on its screen, or that it draws along in the open sketch. */
-function heard(seat, { type, open }) {
+function heard(seat, { type, open, desk: n }) {
   const d = seat.desk;
+  if (type === 'stop') return stopWaiting(n);
   if (type === 'open') {
     seat.open = open && typeof open === 'object' ? { kind: String(open.kind), id: Number(open.id) || null, name: String(open.name ?? '').slice(0, 80) } : null;
     if (!d) return;
@@ -139,7 +143,11 @@ const JOBS = {
     }
   },
   /** Everything is in the file afterwards. */
-  settle: () => opened.then(() => withDocument(() => settle())).then(() => {}),
+  async settle() {
+    await opened;
+    const failed = await withDocument(() => settle());
+    if (failed) throw new Error(`The document could not be saved to its file: ${failed.message}`);
+  },
   /** Whether nobody is in the middle of something, so that windows can load anew. */
   quiet: () => opened.then(() => desks.every((d) => (d.sketch == null || !present(d).length) && !present(d).some((s) => s.open))),
   /** For the performance page. `changes`: milliseconds the last ones took. */

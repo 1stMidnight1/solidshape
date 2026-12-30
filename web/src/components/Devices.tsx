@@ -29,9 +29,20 @@ interface DevicesProps {
   onError: (e: unknown) => void;
 }
 
+type Found = Awaited<ReturnType<typeof hostDevices>>;
+/** The names of the last time stand there from the start, so that the bar does not move when the answer comes. */
+const STORE = 'solidshape.devices';
+const lastFound = (): Found | null => {
+  try {
+    return JSON.parse(localStorage.getItem(STORE) || 'null');
+  } catch {
+    return null;
+  }
+};
+
 /** The computer that does the work and the one in front of the user, each a way to its settings. */
 export const Devices: React.FC<DevicesProps> = ({ connected, engine = 'SolidCraft', open, onOpen, settingsKey, onSettings, onError }) => {
-  const [found, setFound] = useState<Awaited<ReturnType<typeof hostDevices>> | null>(null);
+  const [found, setFound] = useState(lastFound);
   const [setup, setSetup] = useState<'performance' | 'hosts' | null>(null);
   const { me, host: named, linked } = useSession();
   const doc = docId();
@@ -39,7 +50,12 @@ export const Devices: React.FC<DevicesProps> = ({ connected, engine = 'SolidCraf
   const [list, act] = useHosts(onError, open);
   const own = useSettings().deviceName.trim();
   useEffect(() => {
-    if (connected) hostDevices(doc).then(setFound, () => {});
+    if (!connected) return;
+    const take = (now: Found) => {
+      setFound(now);
+      localStorage.setItem(STORE, JSON.stringify(now));
+    };
+    hostDevices(doc).then(take, () => {});
   }, [connected, doc]);
   const here = found?.host ?? named ?? 'Host';
   const host = found?.at ?? here;

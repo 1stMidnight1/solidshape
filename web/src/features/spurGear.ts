@@ -1,7 +1,7 @@
 /** Spur gear, one of the experimental features. `gear.ts` works out the teeth. */
 import type { SelectionItem, Vec3 } from '../types';
 import { frameNormal, sketchFrame } from '../viewer/sketchGeom';
-import { OP_TABS, PLANAR, approx, bodyNames, detailOf, nextPart, opOf, operation, scope, type Build, type Ctx, type FeatureDef, type Field, type Sels, type Step, type Values } from './common';
+import { OP_TABS, PLANAR, amount, approx, bodyNames, detailOf, nextPart, opOf, operation, scope, type Build, type Ctx, type FeatureDef, type Field, type Sels, type Step, type Values } from './common';
 import { bore, boreReach, dxf, gear, type Gear } from './gear';
 import { flat } from './more';
 import { add, cross, dot, sub, unit } from './shape';
@@ -15,7 +15,7 @@ const SIZES: Record<string, { label: string; unit: 'mm' | ''; swap: (x: number) 
 const FILLETS: Record<string, number> = { none: 0, quarter: 1 / 4, third: 1 / 3, full: Infinity };
 const RAD = Math.PI / 180;
 
-const teethOf = (v: Values, c: Ctx) => Number(approx(v.teeth, c).toFixed(9));
+const teethOf = (v: Values, c: Ctx) => Number(amount(v.teeth, c).toFixed(9));
 /** `by` is the size that was typed last; the others follow from it. */
 function moduleOf(v: Values, c: Ctx): number {
   const x = approx(v[v.by], c);

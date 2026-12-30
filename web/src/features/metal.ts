@@ -2,7 +2,7 @@ import type { Accept, BodySnapshot, DialogKind, EdgeInfo, SelectionItem, Vec3 } 
 import { corners } from '../mesh';
 import { splitTopLevel } from '../viewer/bodyModel';
 import { sketchFrame, frameNormal } from '../viewer/sketchGeom';
-import { approx, centroidOf, detailOf, direction, nextPart, profile, signed, type Build, type Ctx, type Sels, type FeatureDef, type Field, type Step, type Values } from './common';
+import { amountRef, approx, centroidOf, detailOf, direction, nextPart, profile, signed, type Build, type Ctx, type Sels, type FeatureDef, type Field, type Step, type Values } from './common';
 import { SIZES } from './frameSizes';
 import { curvesOf, flat, nextSurface, sketchesOf, WAY } from './more';
 import { add, bodyOf, cross, dot, edgesOf, facesBeside, normalAt, rayHit, size, sub, unit } from './shape';
@@ -12,6 +12,7 @@ import { tracesOf } from './trace';
 
 const LINES: Accept = { kinds: ['sketchCurve', 'edge'] };
 const modify = (command: string, params: Record<string, any>, more: Partial<Build> = {}): Build => ({ command, params, op: 'modify', consumes: [], ...more });
+const onePart = (list: SelectionItem[]) => list.every((x) => x.body === list[0].body);
 const face = (f: SelectionItem) => ({ face: f.point, body: f.body, index: f.index });
 
 /* ---------------------------------------------------------------- frames */
@@ -407,7 +408,14 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     title: 'Sheet metal model',
     icon: 'sheetMetal',
     defaults: { type: 'convert', thick: '1.5 mm', radius: '2.75 mm', k: '0.44', gap: '1 mm', flip: false, keep: false, end: 'blind', depth: '25 mm', symmetric: false, side: 'side1', corner: 'round', cornerSize: '5 mm', bend: 'rectangular' },
-    adapt: (v, _s, c) => (v.rule ? {} : { rule: `Sheet metal ${c.state.timeline.filter((t) => t.ui?.kind === 'sheetMetal').length + 1}` }),
+    adapt: (v, _s, c) => {
+      if (v.rule) return {};
+      // One of its own: under a name that is in use the sizes of that other model would change.
+      const taken = c.state.timeline.map((t) => t.ui?.kind === 'sheetMetal' && t.ui.values.rule);
+      let n = 1;
+      while (taken.includes(`Sheet metal ${n}`)) n++;
+      return { rule: `Sheet metal ${n}` };
+    },
     fields: (v) => [
       { t: 'tabs', key: 'type', options: [{ id: 'convert', label: 'Convert' }, { id: 'extrude', label: 'Extrude' }, { id: 'thicken', label: 'Thicken' }] },
       ...((v.type === 'convert'
@@ -442,7 +450,7 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
         {
           command: 'sheet.manage_rules',
           params: {
-            name: rule, thickness: v.thick, bend_radius: v.radius, k_factor: v.k, gap: v.gap, corner_relief_shape: v.corner, bend_relief_shape: v.bend, active: true,
+            name: rule, thickness: v.thick, bend_radius: v.radius, k_factor: amountRef(v.k, c), gap: v.gap, corner_relief_shape: v.corner, bend_relief_shape: v.bend, active: true,
             ...(v.corner === 'rectangular' || v.corner === 'round' ? { corner_relief: v.cornerSize } : {}),
           },
         },
@@ -508,6 +516,7 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     ],
     build: (v, s, c) => {
       if (!s.edges?.length) return null;
+      if (!onePart(s.edges)) return 'Pick edges of one part.';
       const to = s.to?.[0];
       if (v.end !== 'blind' && !to) return null;
       const plain = v.end === 'blind' && (v.angleType === 'angle' || !v.angleType);
@@ -554,7 +563,7 @@ export const METAL_FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       ...(v.flat ? [] : [{ t: 'num', key: 'gap', label: 'Gap', unit: 'mm' } as Field]),
       { t: 'num', key: 'length', label: 'Total length', unit: 'mm', flip: 'flip' },
     ],
-    build: (v, s) => (s.edges?.length ? modify('sheet.hem', { edges: s.edges.map((e) => e.point), body: s.edges[0].body, length: v.length, flip: v.flip, ...(v.flat ? {} : { gap: v.gap }) }, { flip: 'flip' }) : null),
+    build: (v, s) => (!s.edges?.length ? null : !onePart(s.edges) ? 'Pick edges of one part.' : modify('sheet.hem', { edges: s.edges.map((e) => e.point), body: s.edges[0].body, length: v.length, flip: v.flip, ...(v.flat ? {} : { gap: v.gap }) }, { flip: 'flip' })),
   },
 
   tab: {

@@ -11,6 +11,8 @@ type Run = (command: string, params: Record<string, unknown>, gesture?: string) 
 interface Shared {
   run: Run;
   fail: (e: unknown) => void;
+  /** Does what the dialog is for, once, and closes it then. */
+  send: (job: () => Promise<unknown>, onFail?: (e: unknown) => void) => void;
   onClose: () => void;
 }
 type Options = Array<{ id: string; label: string }>;
@@ -204,7 +206,7 @@ interface ViewFacts {
   parent?: string;
   settings: Record<'scale' | 'visual_style' | 'tangent_edges', { set: string | null; value: string }>;
 }
-export const ViewDialog: React.FC<Shared & { id: string; label: string }> = ({ id, label, run, fail, onClose }) => {
+export const ViewDialog: React.FC<Shared & { id: string; label: string }> = ({ id, label, run, fail, send, onClose }) => {
   const [facts, setFacts] = useState<ViewFacts | null>(null);
   const [set, setSet] = useState<Record<string, string | null>>({});
   useEffect(() => {
@@ -214,7 +216,7 @@ export const ViewDialog: React.FC<Shared & { id: string; label: string }> = ({ i
   const accept = () => {
     const changed = Object.fromEntries(Object.entries(set).map(([k, v]) => [k, v || null]));
     if (!Object.keys(changed).length) return onClose();
-    void run('drawing.view.edit', { view: id, set: changed }).then(onClose, fail);
+    send(() => run('drawing.view.edit', { view: id, set: changed }));
   };
   if (!facts) return null;
   const child = Boolean(facts.parent);
@@ -265,7 +267,7 @@ interface DimensionFacts {
   record: { override_text?: string | null; decimals?: number | null; tolerance?: Record<string, any> | null; role?: string };
 }
 /** With `tolerance` it was opened to give the dimension one. */
-export const DimensionDialog: React.FC<Shared & { id: string; tolerance?: boolean }> = ({ id, tolerance: wanted, run, fail, onClose }) => {
+export const DimensionDialog: React.FC<Shared & { id: string; tolerance?: boolean }> = ({ id, tolerance: wanted, run, fail, send, onClose }) => {
   const [facts, setFacts] = useState<DimensionFacts | null>(null);
   const [v, setV] = useState({ text: '', decimals: '', role: 'normal', tolerance: 'none', plus: '0.1', minus: '0.1', fit: 'H7' });
   const [was, setWas] = useState(v);
@@ -308,7 +310,7 @@ export const DimensionDialog: React.FC<Shared & { id: string; tolerance?: boolea
     if (v.role !== was.role) change.role = v.role;
     if (['tolerance', 'plus', 'minus', 'fit'].some((k) => v[k as keyof typeof v] !== was[k as keyof typeof v])) change.tolerance = tolerance();
     if (!Object.keys(change).length) return onClose();
-    void run('drawing.dimension.edit', { dimension: id, set: change }).then(onClose, fail);
+    send(() => run('drawing.dimension.edit', { dimension: id, set: change }));
   };
   return (
     <DialogFrame title="Dimension" canAccept={fine} onAccept={accept} onCancel={onClose}>
@@ -377,7 +379,7 @@ interface FrameRecord {
 }
 export type FramePlace = Holds & { at: P2 };
 const LAST_FRAME = 'solidshape.frame';
-export const FrameDialog: React.FC<Shared & { id?: string; place?: FramePlace }> = ({ id, place, run, fail, onClose }) => {
+export const FrameDialog: React.FC<Shared & { id?: string; place?: FramePlace }> = ({ id, place, run, fail, send, onClose }) => {
   /** What the tolerance is on, as the engine's questions put it. */
   const [on, setOn] = useState<Array<'surface' | 'diameter' | 'size'> | null>(null);
   const [v, setV] = useState({ characteristic: 'flatness', tolerance: '0.1', diameter: false, material: 'none', projected: '', datums: ['', '', ''] });
@@ -453,7 +455,7 @@ export const FrameDialog: React.FC<Shared & { id?: string; place?: FramePlace }>
     };
     localStorage.setItem(LAST_FRAME, JSON.stringify({ characteristic: v.characteristic, tolerance: v.tolerance }));
     setBad(null);
-    void run(id ? 'drawing.gdt.frame.edit' : 'drawing.gdt.frame.add', id ? { frame: id, set: record } : { view: place!.view, controls: place!.controls, at: place!.at, ...record }).then(onClose, (e) => (setBad(e instanceof Error ? e.message : String(e)), fail(e)));
+    send(() => run(id ? 'drawing.gdt.frame.edit' : 'drawing.gdt.frame.add', id ? { frame: id, set: record } : { view: place!.view, controls: place!.controls, at: place!.at, ...record }), (e) => (setBad(e instanceof Error ? e.message : String(e)), fail(e)));
   };
   const letters = (i: number): Options => [
     { id: '', label: i ? 'None' : allowed.letters.length ? 'None' : 'There is no datum yet' },
@@ -493,7 +495,7 @@ export const FrameDialog: React.FC<Shared & { id?: string; place?: FramePlace }>
   );
 };
 
-export const DatumDialog: React.FC<Shared & { id: string }> = ({ id, run, fail, onClose }) => {
+export const DatumDialog: React.FC<Shared & { id: string }> = ({ id, run, fail, send, onClose }) => {
   const [was, setWas] = useState<string | null>(null);
   const [letters, setLetters] = useState('');
   useEffect(() => {
@@ -505,7 +507,7 @@ export const DatumDialog: React.FC<Shared & { id: string }> = ({ id, run, fail, 
   const accept = () => {
     if (!fine) return;
     if (letters === was) return onClose();
-    void (async () => {
+    send(async () => {
       const gesture = `datum-${Date.now()}`;
       const { result } = await run('drawing.gdt.datum.edit', { datum: id, set: { letters } }, gesture);
       // The tolerances that are measured from it go along.
@@ -513,7 +515,7 @@ export const DatumDialog: React.FC<Shared & { id: string }> = ({ id, run, fail, 
         const { record } = await api.ask<{ record: FrameRecord }>('drawing.gdt.frame.inspect', { frame });
         await run('drawing.gdt.frame.edit', { frame, set: { datums: record.datums!.map((d) => ({ letters: d.identifier === was ? letters : d.identifier, ...(d.material ? { material: d.material } : {}) })) } }, gesture);
       }
-    })().then(onClose, fail);
+    });
   };
   return (
     <DialogFrame title="Datum" invalid={!fine} canAccept={fine} onAccept={accept} onCancel={onClose}>
@@ -527,7 +529,7 @@ export const DatumDialog: React.FC<Shared & { id: string }> = ({ id, run, fail, 
 
 export type FinishPlace = { anchor: Record<string, unknown>; at: P2; angle: number };
 const LAST_FINISH = 'solidshape.finish';
-export const FinishDialog: React.FC<Shared & { id?: string; place?: FinishPlace; drawing: DrawingState }> = ({ id, place, drawing, run, fail, onClose }) => {
+export const FinishDialog: React.FC<Shared & { id?: string; place?: FinishPlace; drawing: DrawingState }> = ({ id, place, drawing, run, fail, send, onClose }) => {
   const [kind, setKind] = useState(FINISHES[0].id);
   const [value, setValue] = useState<string | null>(id ? null : localStorage.getItem(LAST_FINISH) || 'Ra 3.2');
   useEffect(() => {
@@ -536,7 +538,7 @@ export const FinishDialog: React.FC<Shared & { id?: string; place?: FinishPlace;
   }, [id]);
   if (value == null) return null;
   const accept = () => {
-    void (async () => {
+    send(async () => {
       const answers = { value: value.trim() };
       if (id) return void (await run('drawing.symbol.placed.edit', { placement: id, set: { answers } }));
       localStorage.setItem(LAST_FINISH, value.trim());
@@ -544,7 +546,7 @@ export const FinishDialog: React.FC<Shared & { id?: string; place?: FinishPlace;
       const made = drawing.symbols.find((s) => s.name === kind)?.id;
       const symbol = made ?? (await run('drawing.symbol.define', { name: kind, pieces: finishPieces(kind) }, gesture)).result.symbol;
       await run('drawing.symbol.place', { symbol, ...place, answers }, gesture);
-    })().then(onClose, fail);
+    });
   };
   return (
     <DialogFrame title="Surface finish" onAccept={accept} onCancel={onClose}>
@@ -557,7 +559,7 @@ export const FinishDialog: React.FC<Shared & { id?: string; place?: FinishPlace;
 /* ------------------------------------------------------------------ notes */
 
 export type NotePlace = { anchor: Record<string, unknown>; at: P2 };
-export const NoteDialog: React.FC<Shared & { id?: string; place?: NotePlace }> = ({ id, place, run, fail, onClose }) => {
+export const NoteDialog: React.FC<Shared & { id?: string; place?: NotePlace }> = ({ id, place, run, fail, send, onClose }) => {
   const [v, setV] = useState<{ content: string; cap: string; align: string } | null>(id ? null : { content: '', cap: '3.5', align: 'left' });
   useEffect(() => {
     if (id)
@@ -572,7 +574,7 @@ export const NoteDialog: React.FC<Shared & { id?: string; place?: NotePlace }> =
   const accept = () => {
     if (!fine) return;
     const text = { content: v.content, cap_mm: cap, align: v.align };
-    void run(id ? 'drawing.note.edit' : 'drawing.note.add', id ? { note: id, set: text } : { ...place, ...text }).then(onClose, fail);
+    send(() => run(id ? 'drawing.note.edit' : 'drawing.note.add', id ? { note: id, set: text } : { ...place, ...text }));
   };
   return (
     <DialogFrame title="Note" invalid={!fine} canAccept={fine} onAccept={accept} onCancel={onClose}>
@@ -618,7 +620,7 @@ const paperOf = (size: P2) => {
   const [long, short] = [Math.max(...size), Math.min(...size)];
   return { size: SIZES.find((s) => Math.abs(PAPER[s][0] - long) < 1 && Math.abs(PAPER[s][1] - short) < 1) ?? '', orientation: size[0] >= size[1] ? 'landscape' : 'portrait' };
 };
-export const SheetDialog: React.FC<Shared & { drawing: DrawingState; sheet: SheetInfo }> = ({ drawing, sheet, run, fail, onClose }) => {
+export const SheetDialog: React.FC<Shared & { drawing: DrawingState; sheet: SheetInfo }> = ({ drawing, sheet, run, send, onClose }) => {
   const start = { name: sheet.name, ...paperOf(sheet.size), scale: sheet.scale ?? '', projection: drawing.projection, tangent: drawing.tangentEdges, standard: drawing.standard };
   const [v, setV] = useState(start);
   const [cells, setCells] = useState<Record<string, string>>({});
@@ -634,11 +636,11 @@ export const SheetDialog: React.FC<Shared & { drawing: DrawingState; sheet: Shee
     if (v.projection !== start.projection) whole.projection = v.projection;
     if (v.tangent !== start.tangent) whole.tangent_edges = v.tangent;
     const gesture = `sheet-${Date.now()}`;
-    void (async () => {
+    send(async () => {
       if (Object.keys(whole).length) await run('drawing.set', whole, gesture);
       if (v.standard !== start.standard) await run('drawing.gdt.standard', { standard: v.standard }, gesture);
       if (Object.keys(change).length) await run('drawing.sheet.set', { sheet: sheet.id, ...change }, gesture);
-    })().then(onClose, fail);
+    });
   };
   const scales = v.scale && !SCALES.includes(v.scale) ? [v.scale, ...SCALES] : SCALES;
   return (

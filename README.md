@@ -1,6 +1,6 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# solidshape
+# SolidShape
 
 Parametric CAD as a desktop app or in the browser, laid out and working like Onshape's Part Studio, on the open-source [SolidCraft](https://github.com/tangency-labs/solidcraft) engine (0.76.0). It runs on your own computer. Use it there, or from any other device over Tailscale.
 
@@ -13,9 +13,7 @@ Download the file for your computer from [Releases](https://github.com/1stMidnig
 | | |
 | --- | --- |
 | Windows | `SolidShape-win-x64.exe`, or `-arm64` for Windows on ARM |
-| Mac | `SolidShape-mac-arm64.dmg` for Apple silicon, `-x64` for Intel. Drag SolidShape to Applications. |
-| Ubuntu, Debian | `SolidShape-linux-amd64.deb`, or `-arm64`: `sudo apt install ./SolidShape-linux-amd64.deb` |
-| Fedora | `SolidShape-linux-x86_64.rpm`, or `-aarch64`: `sudo dnf install ./SolidShape-linux-x86_64.rpm` |
+| Mac | `SolidShape-mac-arm64.dmg`, for Macs with Apple silicon. Drag SolidShape to Applications. |
 
 The apps are not signed yet, so the first time the system asks whether you trust them:
 
@@ -36,7 +34,7 @@ This runs SolidShape in the background and opens it in your browser, which also 
 irm https://raw.githubusercontent.com/1stMidnight1/solidshape/master/install.ps1 | iex
 ```
 
-**Mac or Linux**, in a terminal:
+**Mac**, in a terminal:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/1stMidnight1/solidshape/master/install.sh | sh
@@ -117,7 +115,7 @@ npm --prefix desktop start      # the app, from this folder
 npm --prefix desktop run build  # an installer for this system, in desktop/dist
 ```
 
-GitHub runs the same setup and tests on Windows, macOS and Linux for every pull request. It also makes the installers and uses each app on its system. For a release, set the version in `desktop/package.json` and `server/package.json` and push a tag such as `v0.1.0`; the installers are then in a draft under Releases.
+GitHub runs the same setup and tests on Windows and macOS for every pull request. It also makes the installers and uses each app on its system. For a release, set the version in `desktop/package.json` and `server/package.json` and push a tag such as `v0.1.0`; the installers are then in a draft under Releases.
 
 ## Docs
 

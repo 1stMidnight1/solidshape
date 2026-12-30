@@ -260,6 +260,7 @@ test('a copy of a file that no host had opened is told from what was changed sin
   const change = async (s, id, tab, size, stays) => {
     const w = await openWindow(s, id, 'owner', { stay: stays });
     if (tab) {
+      await until(() => w.state.tabs.some((t) => t.name === tab));
       await w.go(tab);
       await until(() => w.state.tabs.find((t) => t.id === w.state.activeTabId).name === tab);
       await w.box('More', size, 50);

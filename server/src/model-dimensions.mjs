@@ -146,6 +146,14 @@ const counts = async (br, from) => {
   return !(extent?.through_all || extent?.to_next);
 };
 
+/** The features, and their sketches, that left a face on a part: only their dimensions can be missing on the sheet. */
+async function makers(br) {
+  const ids = new Set();
+  for (const { name } of (await br.inspect()).bodies || []) for (const f of (await br.call('model.faces', { body: name })).faces) for (const [, id] of f.name.matchAll(/\bF(\d+):/g)) ids.add(Number(id));
+  for (const f of await br.ask([...ids].map((feature) => ['timeline.inspect', { feature }]))) if (f?.definition?.sketch != null) ids.add(Number(f.definition.sketch));
+  return ids;
+}
+
 async function partsOf(br) {
   const parts = [];
   let n = 0;
@@ -261,11 +269,12 @@ export async function modelDimensions(br, { sheet, view }) {
     const shown = new Set();
     for (const d of await br.ask((scene.dimensions || []).map((o) => ['drawing.dimension.inspect', { dimension: o.dimension }]))) if (d) shown.add(JSON.stringify(d.record.kind));
     const parts = await partsOf(br);
+    const mine = await makers(br);
     for (const from of left.values()) {
       let done = null;
       for (const want of await meaning(br, from).catch(() => [])) done ??= await match(br, want, views, parts, shown);
       if (done?.id) added.get(done.view.id).push(done.id);
-      else if (!done && (await counts(br, from))) gone.push(from);
+      else if (!done && mine.has(Number(from.sketch ?? from.feature)) && (await counts(br, from))) gone.push(from);
     }
   }
   for (const [id, ids] of added) if (ids.length && boxes.has(id)) await tidy(br, boxes.get(id), [...boxes].filter(([other]) => other !== id).map(([, b]) => b), ids);

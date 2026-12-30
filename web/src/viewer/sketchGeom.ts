@@ -35,6 +35,8 @@ export class Basis {
     return [r.dot(this.x), r.dot(this.y)];
   }
   hit(ray: THREE.Ray): Vec2 | null {
+    // Seen from its edge the plane has no place under the cursor, only ones endlessly far away.
+    if (Math.abs(ray.direction.dot(this.n)) < 1e-3) return null;
     const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(this.n, this.o);
     const p = ray.intersectPlane(plane, new THREE.Vector3());
     return p ? this.to2(p) : null;
@@ -430,6 +432,19 @@ export function ownRegions(detail: SketchDetail | null | undefined): Region[] {
   return all.filter((r) => !letters.includes(r) || letters.filter((o) => o !== r && o.holes.some((h) => insidePolygon(r.point, h))).length % 2 === 0);
 }
 
+const shapeCache = new WeakMap<SketchDetail, Region[]>();
+/** What can be picked while the sketch is open: only what drawn curves close off, not the rest of the face it lies on. */
+export function drawnRegions(detail: SketchDetail): Region[] {
+  let shapes = shapeCache.get(detail);
+  if (!shapes) {
+    const all = sketchRegions(detail);
+    const drawn = (detail.curves || []).filter(isDrawn);
+    const own = drawn.length === detail.curves?.length ? null : sketchRegions({ ...detail, curves: drawn });
+    shapeCache.set(detail, (shapes = own ? all.filter((r) => own.some((o) => insideRegion(r.point, o))) : all));
+  }
+  return shapes;
+}
+
 export function triangulate(outer: Vec2[], holes: Vec2[][]): { pts: Vec2[]; tris: number[][] } {
   const v = (p: Vec2) => new THREE.Vector2(p[0], p[1]);
   const tris = THREE.ShapeUtils.triangulateShape(outer.map(v), holes.map((h) => h.map(v)));
@@ -477,9 +492,11 @@ export function regionGeometry(r: Region, basis: Basis, lift: number): THREE.Buf
 }
 
 export function closestOnCurve(c: SketchCurve, p: Vec2): { at: Vec2; d: number } | null {
-  if (c.type === 'circle' && c.center_at && c.radius) {
-    const v = norm2(sub2(p, c.center_at));
-    const at = add2(c.center_at, v, c.radius);
+  if ((c.type === 'circle' || (c.type === 'arc' && c.start_at && c.end_at)) && c.center_at && c.radius) {
+    const v = sub2(p, c.center_at);
+    const { a0, sweep } = c.type === 'arc' ? arcSweep(c) : { a0: 0, sweep: Math.PI * 2 };
+    const past = (((Math.atan2(v[1], v[0]) - a0) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const at = past <= sweep ? add2(c.center_at, [Math.cos(a0 + past), Math.sin(a0 + past)], c.radius) : dist2(p, c.start_at!) < dist2(p, c.end_at!) ? c.start_at! : c.end_at!;
     return { at, d: dist2(at, p) };
   }
   const pts = curvePoints(c);
@@ -503,7 +520,7 @@ export const bare = (mm: number, digits = 3) => fmt(mm / LENGTH.mm, digits);
 export const len = (mm: number, digits = LENGTH.name === 'in' ? 5 : 3) => `${bare(mm, digits)} ${LENGTH.name}`;
 
 export const fmt = (v: number, digits = 3) => {
-  const s = v.toFixed(digits).replace(/\.?0+$/, '');
+  const s = digits ? v.toFixed(digits).replace(/\.?0+$/, '') : v.toFixed();
   return s === '-0' ? '0' : s;
 };
 
@@ -560,6 +577,13 @@ export function dimShape(detail: SketchDetail, k: Record<string, unknown>): DimS
     case 'angle': {
       const [a, b] = [cv(k.a), cv(k.b)].map((c) => c && linePair(c));
       return a && b ? lineAngle(a, b, detail.dimText?.[String(k.id)], (value * 180) / Math.PI) : null;
+    }
+    case 'circle_circle_distance':
+    case 'line_circle_distance':
+    case 'point_circle_distance': {
+      const [a, b] = [cv(k.c ?? k.a), cv(k.b)];
+      const to = k.type === 'point_circle_distance' ? pt(k.p) : k.type === 'line_circle_distance' ? line : b?.center_at && b.radius ? { c: b.center_at, r: b.radius } : null;
+      return a?.center_at && a.radius && to ? roundGap({ c: a.center_at, r: a.radius }, to, value, k.axis === 'horizontal' ? [1, 0] : k.axis === 'vertical' ? [0, 1] : undefined) : null;
     }
     case 'pattern_spacing': {
       const p = detail.patterns?.find((x) => x.id === k.pattern);
@@ -677,6 +701,33 @@ export function pointLine(p: Vec2, line: [Vec2, Vec2], value?: number): DimShape
   const d = dist2(p, foot);
   const u: Vec2 = d > 1e-9 ? norm2(sub2(foot, p)) : [-e[1], e[0]];
   return { kind: 'linear', a: p, b: foot, u, value: value ?? d };
+}
+
+type Round = { c: Vec2; r: number };
+/** The gap between a circle or arc and a point, a line or another one, as narrow as it is or along an axis. */
+export function roundGap(k: Round, to: Vec2 | [Vec2, Vec2] | Round, value?: number, axis?: Vec2): DimShape {
+  const gap = (p: Vec2, q: Vec2, spare: Vec2): DimShape => {
+    const d = dist2(p, q);
+    return { kind: 'linear', a: p, b: q, u: axis ?? (d > 1e-9 ? norm2(sub2(q, p)) : spare), value: value ?? d };
+  };
+  const towards = (at: Vec2, spare: Vec2 = [1, 0]): Vec2 => {
+    const v = sub2(at, k.c);
+    if (axis) return dot2(v, axis) < 0 ? [-axis[0], -axis[1]] : axis;
+    return len2(v) > 1e-9 ? norm2(v) : spare;
+  };
+  if ('c' in to) {
+    const w = towards(to.c);
+    // Side by side the near edges count, one inside the other those on the side where they are closest.
+    if (dist2(k.c, to.c) > Math.abs(k.r - to.r)) return gap(add2(k.c, w, k.r), add2(to.c, w, -to.r), w);
+    const s = k.r > to.r ? 1 : -1;
+    return gap(add2(k.c, w, s * k.r), add2(to.c, w, s * to.r), w);
+  }
+  if (typeof to[0] === 'number') return gap(add2(k.c, towards(to as Vec2), k.r), to as Vec2, towards(to as Vec2));
+  const line = to as [Vec2, Vec2];
+  const e = norm2(sub2(line[1], line[0]));
+  const foot = add2(line[0], e, dot2(sub2(k.c, line[0]), e));
+  const w = towards(foot, [-e[1], e[0]]);
+  return gap(add2(k.c, w, k.r), foot, w);
 }
 
 /** The angle between two lines, on the side of their crossing where the text is. */

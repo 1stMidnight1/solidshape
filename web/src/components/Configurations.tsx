@@ -10,7 +10,7 @@ type Run = (command: string, params: Record<string, unknown>) => Promise<unknown
 export const Configurations: React.FC<{ state: AppState; run: Run; onClose: () => void }> = ({ state, run, onClose }) => {
   const { columns, rows, active } = state.configs;
   const [fresh, setFresh] = useState('');
-  const go = (command: string, params: Record<string, unknown>) => void run(command, params).catch(() => {});
+  const go = (command: string, params: Record<string, unknown>) => run(command, params).then(() => true, () => false);
   const variables = ownVariables(state.params).filter((v) => !columns.some((c) => c.param === v.name));
   const features = state.timeline.filter((t) => !t.auto && !columns.some((c) => c.feature === t.id));
   const add = () => {

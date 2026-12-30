@@ -276,6 +276,7 @@ export class Accounts {
     this.#check(by, user);
     if (this.get(by).role !== 'owner' || !['admin', 'member'].includes(role)) throw fail(403, 'Only the owner can change roles.');
     this.get(user).role = role;
+    if (role === 'member') this.#dropInvites(user);
     await this.changed();
   }
   async remove(by, user) {
@@ -284,10 +285,15 @@ export class Accounts {
     this.users.delete(user);
     this.#own.delete(user);
     for (const [h, l] of this.links) if (l.user === user) this.links.delete(h);
+    this.#dropInvites(user);
     for (const f of [this.pictureFile(user), path.join(this.dir, `${user}.json`)]) fs.rmSync(f, { force: true });
     await this.changed();
   }
 
+  /** Who may no longer invite people must not get in with an invitation made before. */
+  #dropInvites(by) {
+    for (const [h, l] of this.links) if (l.by === by) this.links.delete(h);
+  }
   async #link(what) {
     const code = crypto.randomBytes(18).toString('base64url');
     this.links.set(sha(code), { ...what, created: Date.now() });

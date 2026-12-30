@@ -16,16 +16,24 @@ import { FEATURES } from './defs';
  */
 const WORKED_OUT = new Set<DialogKind>([
   ...(Object.keys(CURVE_FEATURES) as DialogKind[]),
-  'transform', 'moveFace', 'enclose', 'plane', 'mutualTrim', 'thread', 'bodyDraft', 'deleteFace', 'linearPattern', 'circularPattern', 'curvePattern', 'draft', 'jog', 'faceBlend', 'fillPattern', 'advancedThread', 'belt', 'autoLayout', 'spurGear',
+  'transform', 'moveFace', 'enclose', 'plane', 'mutualTrim', 'thread', 'bodyDraft', 'deleteFace', 'linearPattern', 'circularPattern', 'curvePattern', 'draft', 'jog', 'faceBlend', 'replaceFace', 'fillPattern', 'advancedThread', 'belt', 'autoLayout', 'spurGear',
 ]);
-const isWorkedOut = (kind: DialogKind, v: Values) =>
+const isWorkedOut = (kind: DialogKind, v: Values, s: Sels = {}) =>
   WORKED_OUT.has(kind) ||
   ((kind === 'flange' || kind === 'bend') && ((v.end && v.end !== 'blind') || (v.angleType && v.angleType !== 'angle') || ['centre', 'inner', 'middle'].includes(v.align))) ||
   (kind === 'sheetMetal' && v.type === 'extrude' && v.end !== 'blind') ||
   (kind === 'hole' && v.end === 'next') ||
+  (kind === 'loft' && (v.startEnd !== 'none' || v.endEnd !== 'none')) ||
+  (kind === 'sweep' && ['direction', 'faces'].includes(v.keep)) ||
+  (kind === 'split' && v.type === 'part' && !v.both) ||
+  (kind === 'offsetSurface' && Boolean(s.faces?.some((x) => x.kind === 'region' || x.kind === 'sketch'))) ||
+  (kind === 'ruledSurface' && v.type !== 'normal') ||
+  (kind === 'extendSurface' && v.end === 'vertex') ||
+  // Round a circle of a sketch, for which the engine has no axis.
+  (kind === 'revolve' && s.axis?.[0]?.kind === 'sketchCurve' && Boolean(s.axis[0].axis && !s.axis[0].dir)) ||
   (kind === 'gusset' && v.shape === 'rectangle') ||
   (kind === 'endCap' && v.shape && v.shape !== 'match') ||
-  (kind === 'extrude' && (v.dir || v.end === 'part' || (v.end === 'next' && v.gap) || (v.second && ['next', 'part'].includes(v.end2)) || (v.body === 'surface' && v.startOn && v.startType === 'entity')));
+  (kind === 'extrude' && (v.dir || v.end === 'part' || (v.end === 'next' && v.gap) || (v.second && ['next', 'part'].includes(v.end2)) || (v.body === 'surface' && ((v.startOn && v.startType === 'entity') || v.end === 'all' || (v.second && v.end2 === 'all')))));
 
 /** What a feature was built from, in short; it changes when the geometry it was worked out from does. */
 export function signature(b: Build): string {
@@ -94,7 +102,7 @@ const size = (pts: number[][]) => Math.max(...pts.slice(1).map((p, i) => Math.hy
 /** Works out again what comes after a change. `from` is the place in the timeline of what changed. */
 export async function followAll(start: AppState, from: number, gesture: string, onState: (s: AppState) => void, onError: (m: string) => void) {
   let state = start;
-  const due = (t: TimelineItem) => Boolean(t.pos > from && t.ui && t.ui.values && !t.suppressed && !t.rolled_back && FEATURES[t.ui.kind] && isWorkedOut(t.ui.kind, t.ui.values as Values));
+  const due = (t: TimelineItem) => Boolean(t.pos > from && t.ui && t.ui.values && !t.suppressed && !t.rolled_back && FEATURES[t.ui.kind] && isWorkedOut(t.ui.kind, t.ui.values as Values, t.ui.sels));
   for (const { id } of start.timeline.filter(due)) {
     const t = state.timeline.find((x) => x.id === id);
     if (!t || !due(t)) continue;

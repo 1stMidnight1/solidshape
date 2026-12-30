@@ -385,6 +385,20 @@ export const hardToRead = ({ text, panel, bars }: ThemeColors) => contrast(text,
 
 /** Drawn over the 3D view, so these follow its background and not the panels. */
 const OVER_VIEW = ['--ss-ink', '--ss-ink-paper', '--ss-hot', '--ss-handle', '--ss-handle-edge'];
+let icon: Promise<string> | null = null;
+/** The icon in the browser tab has the colors of the theme. In its file it has those of the first one. */
+async function colorTab() {
+  const link = document.querySelector<HTMLLinkElement>('link[rel=icon]');
+  if (!link) return;
+  icon ??= fetch('/icon.svg').then((r) => (r.ok ? r.text() : Promise.reject(new Error())));
+  const svg = await icon;
+  const style = getComputedStyle(document.documentElement);
+  const color = (name: string) => style.getPropertyValue(name).trim();
+  const own = svg.replace(/#ffb88a|#252220|#fff\b/g, (c) => color({ '#ffb88a': '--ss-accent', '#252220': '--ss-bg-panel' }[c] ?? '--ss-text-primary'));
+  const href = `data:image/svg+xml,${encodeURIComponent(own)}`;
+  if (link.href !== href) link.href = href;
+}
+
 /** Colors the page and returns what it used. `light` is about the 3D view. */
 export function applyTheme(s: ThemeChoice): { vars: Record<string, string>; light: boolean } {
   const { light: page, vars: own } = themeOf(s);
@@ -404,5 +418,6 @@ export function applyTheme(s: ThemeChoice): { vars: Record<string, string>; ligh
   for (const k of NAMES) if (!(k in vars)) style.removeProperty(k);
   for (const [k, v] of Object.entries(vars)) style.setProperty(k, v);
   style.colorScheme = page ? 'light' : 'dark';
+  colorTab().catch(() => (icon = null));
   return { vars, light };
 }

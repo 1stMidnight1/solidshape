@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Icon } from '../icons';
 import { api } from '../api';
 import { SHORTCUTS, clashes, comboOf, isOffered, keysOf, refused, type Shortcut } from '../keys';
 import { ownKeys, setOwnKeys, useKeys, type OwnKeys } from '../ownkeys';
+import { useOnTop } from './onTop';
 
 const KEY_NAMES: Record<string, string> = { left: '←', right: '→', up: '↑', down: '↓', esc: 'escape' };
 const Keys: React.FC<{ combo: string }> = ({ combo }) => (
@@ -19,6 +20,8 @@ const names = (list: Shortcut[]) => list.map((s) => `“${s.label}”${s.section
 /** Asks for the key of one action. */
 const EditKey: React.FC<{ about: Shortcut; onKeys: (keys: string[] | null) => void; onClose: () => void }> = ({ about, onKeys, onClose }) => {
   const [combo, setCombo] = useState('');
+  const box = useRef<HTMLDivElement>(null);
+  useOnTop(box, onClose);
   const now = keysOf(about.id);
   const why = combo ? refused(combo) : null;
   const other = combo && !why ? clashes(about, combo) : [];
@@ -35,7 +38,7 @@ const EditKey: React.FC<{ about: Shortcut; onKeys: (keys: string[] | null) => vo
         if (e.key === 'Escape') onClose();
       }}
     >
-      <div className="ss-modal ss-key-edit" role="dialog" aria-label={`Edit shortcut: ${about.label}`} onMouseDown={(e) => e.stopPropagation()}>
+      <div ref={box} className="ss-modal ss-key-edit" role="dialog" aria-label={`Edit shortcut: ${about.label}`} onMouseDown={(e) => e.stopPropagation()}>
         <h2>Edit shortcut: {about.label}</h2>
         <label>
           Press desired key combination and confirm

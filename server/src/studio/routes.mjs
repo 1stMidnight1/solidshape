@@ -20,7 +20,7 @@ import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan }
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
 import { appearancesIn, countAndSize, lookAfter, placements, withHelpers } from './shapes.mjs';
 import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, matchConfig, noteGesture, notePattern, setAside } from './state.mjs';
-import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, saveFileNow, settle, tabsOf, tellOf, travel } from './steps.mjs';
+import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, noteState, saveFileNow, settle, tabsOf, tellOf, tooLong, travel } from './steps.mjs';
 import { addTab, bringFor, callOf, change, deskWith, dropVariables, freshen, goTo, insertShape, moving, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
 import { broadcast, deskOf, lead, present, refreshAll, seats, tell, tellCommon } from './windows.mjs';
 
@@ -160,6 +160,11 @@ export async function answer(req, res, url, pathname, person) {
         if (d?.active_sketch != null) await desk.bridge.execute('sketch.finish', {});
         let result;
         let id;
+        // That may be more steps than the engine takes back; the history can then.
+        if (body.before?.length > 50) {
+          const write = await noteState();
+          if (write) void history.then(write).catch(() => {});
+        }
         if (body.editing != null) edited(body.editing);
         const before = await desk.bridge.inspect();
         const depth = depthOf(before);
@@ -267,7 +272,7 @@ export async function answer(req, res, url, pathname, person) {
         }
         if (body.expression != null) await matchConfig('parameters.change');
         const state = await collectFullState();
-        if (state.doc.undo > depth + 1) noteGesture('parameters', `config-${Date.now()}`, depth, state.doc.undo);
+        noteGesture('parameters', body.gesture ?? `config-${Date.now()}`, depth, state.doc.undo);
         return { result, state };
       });
     }
@@ -276,7 +281,7 @@ export async function answer(req, res, url, pathname, person) {
       const file = path.join(UPLOAD_DIR, path.basename(decodeURIComponent(pathname)));
       if (!fs.existsSync(file)) return sendJson(res, 404, { error: 'No such picture' });
       res.writeHead(200, { 'Content-Type': PICTURES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'max-age=31536000, immutable' });
-      return fs.createReadStream(file).pipe(res);
+      return fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
     }
 
     if (pathname === '/api/upload' && req.method === 'POST') {
@@ -303,7 +308,7 @@ export async function answer(req, res, url, pathname, person) {
 
     if (pathname === '/api/execute' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const { command } = body || {};
+      let { command } = body || {};
       // `$held` marks geometry that only holds a constraint to something outside the sketch: it stays invisible.
       // `$dropped` marks copies of a pattern that were deleted while others stay.
       const { $held: isHeld, $dropped: isDropped, ...params } = body?.params || {};
@@ -317,12 +322,15 @@ export async function answer(req, res, url, pathname, person) {
         const depth = tm().undoDepth;
         if (way && tm().adopted.at(-1)?.[0] !== depth) {
           const design = await desk.bridge.inspect();
-          if (!design?.[way < 0 ? 'undo' : 'redo']) {
+          if (!design?.[way < 0 ? 'undo' : 'redo'] || (way < 0 && tooLong(design))) {
             if (!canTravel(way, design) || !hasDocument() || !(await travel(way))) throw new Error(`Nothing to ${way < 0 ? 'undo' : 'redo'}.`);
             tellOf(command, params);
             return { result: {}, state: await collectFullState() };
           }
         }
+        // Nothing was changed in the sketch: it closes without a step to undo.
+        const idle = command === 'sketch.cancel' && desk.entered === desk.bridge.revision;
+        if (idle) command = 'sketch.finish';
         tellOf(command, params);
         if (command === 'material.assign') {
           await bringMaterial(params.material, personOf(req));
@@ -360,7 +368,11 @@ export async function answer(req, res, url, pathname, person) {
         const cut = command === 'sketch.cancel' && desk.interrupted ? { fresh: desk.fresh === desk.sketch, id: desk.sketch } : null;
         const result = await desk.bridge.run([...first, ...Array(run ? run[1] - run[0] : 1).fill([command, params])], { also: lookAfter(command) });
         if (/^sketch\.create(3d)?$/.test(command)) desk.fresh = result?.sketch ?? null;
-        else if (/^sketch\.(edit|open)$/.test(command)) desk.fresh = null;
+        else if (/^sketch\.(edit|open)$/.test(command)) {
+          desk.fresh = null;
+          desk.entered = desk.bridge.revision;
+        }
+        if (idle) result.unchanged = true;
         if (cut?.fresh) {
           body.gesture ||= `cancel-${Date.now()}`;
           await desk.bridge.execute('timeline.delete', { features: [cut.id] }).catch(() => {});
@@ -489,15 +501,14 @@ export async function answer(req, res, url, pathname, person) {
         const tab = tabOf(key);
         if (tab && tab.type === 'part-studio' && !tab.parts) {
           if (tab.filePath && fs.existsSync(tab.filePath))
-            await desk.twin.wait(async () => {
-              try {
+            await desk.twin.wait(
+              async () => {
                 await desk.copy.execute('doc.open', { path: tab.filePath });
                 const names = ((await desk.copy.inspect()).bodies || []).map((b) => b.name);
                 tab.parts = names.length ? [...(await countAndSize(desk.copy, names))].filter(([, m]) => m.volume_mm3).map(([n]) => n) : [];
-              } finally {
-                desk.twin.drop('it held another studio');
-              }
-            });
+              },
+              { lend: true }
+            );
           else tab.parts = [];
         }
         return collectFullState();
@@ -837,7 +848,7 @@ export async function answer(req, res, url, pathname, person) {
       });
       // An export is made for one download.
       res.on('finish', () => fs.rm(path.dirname(resolved), { recursive: true, force: true }, () => {}));
-      return fs.createReadStream(resolved).pipe(res);
+      return fs.createReadStream(resolved).on('error', () => res.destroy()).pipe(res);
     }
 
     if (pathname === '/api/history' && req.method === 'GET') {
@@ -905,8 +916,10 @@ export async function answer(req, res, url, pathname, person) {
 
     // How long each feature takes to build, measured on the second engine so nobody waits for it.
     if (pathname === '/api/times' && req.method === 'POST') {
-      const times = await onLoan(async () => {
+      const times = await desk.twin.use(async () => {
         await desk.copy.execute('timeline.compute_all', {});
+        // The design is the same, but every feature counts as built anew.
+        desk.twin.at = null;
         return ((await desk.copy.inspect())?.timeline || []).map((t) => ({ id: t.id, ms: t.ms ?? null }));
       });
       // A feature takes as long as its hidden steps and itself.

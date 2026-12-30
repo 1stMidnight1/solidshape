@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api, type OwnMaterial } from '../api';
+import { copyText } from '../copy';
 import { Icon } from '../icons';
 import { DialogFrame, Dropdown, NumberField, SelectBox } from '../features/FeatureDialog';
+import { lengthIn, namedIn } from '../features/sums';
 import type { AppState, SelectionItem, TimelineItem, Vec3 } from '../types';
 import { LENGTHS, readings, show, type Reading } from '../viewer/measure';
 import { fmt } from '../viewer/sketchGeom';
@@ -75,7 +77,6 @@ export const MeasurePanel: React.FC<PanelProps> = ({ state, selection, onSelecti
   }, [items, state]);
   const kinds = [...new Set((list || []).map((r) => r.label))];
   const rows = (list || []).filter((r) => type === 'all' || !kinds.includes(type) || r.label === type);
-  const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {});
   return (
     <Corner title="Measure" onClose={onClose}>
       <div className="ss-dlg-row box">
@@ -86,8 +87,8 @@ export const MeasurePanel: React.FC<PanelProps> = ({ state, selection, onSelecti
       <Pick label="Angle unit" value={angle} options={[{ id: 'deg', label: 'Degree' }, { id: 'rad', label: 'Radian' }]} onChange={(v) => setAngle((kept.angle = v as 'deg'))} />
       {rows.map((r) => (
         <div key={r.label} className="ss-reading">
-          {r.xyz && !r.value && r.label !== 'Min distance' ? <b>{r.label}</b> : <Value label={r.label} text={show(r, unit, angle)} onCopy={copy} />}
-          {r.xyz ? <Axes v={r.xyz} text={(n) => show({ value: n, power: 1 }, unit)} onCopy={copy} /> : null}
+          {r.xyz && !r.value && r.label !== 'Min distance' ? <b>{r.label}</b> : <Value label={r.label} text={show(r, unit, angle)} onCopy={copyText} />}
+          {r.xyz ? <Axes v={r.xyz} text={(n) => show({ value: n, power: 1 }, unit)} onCopy={copyText} /> : null}
         </div>
       ))}
       {error ? <p className="ss-panel-note">{error}</p> : items.length && list && !rows.length ? <p className="ss-panel-note">There is nothing to measure between these.</p> : null}
@@ -101,13 +102,13 @@ const Pick: React.FC<{ label: string; value: string; options: Array<{ id: string
     <Dropdown {...d} />
   </div>
 );
-const Value: React.FC<{ label: React.ReactNode; text: string; onCopy: (t: string) => void }> = ({ label, text, onCopy }) => (
+const Value: React.FC<{ label: React.ReactNode; text: string; onCopy: (t: string) => unknown }> = ({ label, text, onCopy }) => (
   <button type="button" className="ss-reading-row" title="Copy" onClick={() => onCopy(text)}>
     <span>{label}</span>
     <b>{text}</b>
   </button>
 );
-const Axes: React.FC<{ v: Vec3; text: (n: number) => string; onCopy: (t: string) => void }> = ({ v, text, onCopy }) => (
+const Axes: React.FC<{ v: Vec3; text: (n: number) => string; onCopy: (t: string) => unknown }> = ({ v, text, onCopy }) => (
   <>
     {(['x', 'y', 'z'] as const).map((a, i) => (
       <Value key={a} label={<i className={`axis ${a}`}>{a.toUpperCase()}</i>} text={text(v[i])} onCopy={onCopy} />
@@ -134,7 +135,7 @@ export const MassPanel: React.FC<PanelProps & { onMaterial: (names: string[]) =>
   useEffect(() => {
     let on = true;
     if (tab === 'part') {
-      if (!key) return setData(null);
+      if (!key) return setBusy(false), setData(null);
       const list = key.split('|');
       setBusy(true);
       weigh(state, list, exact === key)
@@ -150,14 +151,13 @@ export const MassPanel: React.FC<PanelProps & { onMaterial: (names: string[]) =>
         .finally(() => on && setBusy(false));
     } else {
       setFace(null);
-      if (flat) readings([flat], state).then((r) => on && setFace(Object.fromEntries(r.map((x) => [x.label, x]))));
+      if (flat) readings([flat], state).then((r) => on && setFace(Object.fromEntries(r.map((x) => [x.label, x]))), () => {});
     }
     return () => {
       on = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, tab, flat?.id, state.bodies, exact]);
-  const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {});
   const items = picked.map((n) => ({ kind: 'body' as const, id: n, label: n, body: n }));
   return (
     <Corner title="Mass and section properties" onClose={onClose}>
@@ -175,13 +175,13 @@ export const MassPanel: React.FC<PanelProps & { onMaterial: (names: string[]) =>
           </div>
           {data ? (
             <div className="ss-reading">
-              <Value label="Mass" text={data.missing.length ? '–' : data.mass >= 1000 ? `${fmt(data.mass / 1000, 4)} kg` : `${fmt(data.mass)} g`} onCopy={copy} />
-              <Value label="Volume" text={show({ value: data.volume, power: 3 }, unit)} onCopy={copy} />
-              <Value label="Surface area" text={show({ value: data.area, power: 2 }, unit)} onCopy={copy} />
+              <Value label="Mass" text={data.missing.length ? '–' : data.mass >= 1000 ? `${fmt(data.mass / 1000, 4)} kg` : `${fmt(data.mass)} g`} onCopy={copyText} />
+              <Value label="Volume" text={show({ value: data.volume, power: 3 }, unit)} onCopy={copyText} />
+              <Value label="Surface area" text={show({ value: data.area, power: 2 }, unit)} onCopy={copyText} />
               {data.center ? (
                 <>
                   <b>Center of mass</b>
-                  <Axes v={data.center} text={(n) => show({ value: n, power: 1 }, unit)} onCopy={copy} />
+                  <Axes v={data.center} text={(n) => show({ value: n, power: 1 }, unit)} onCopy={copyText} />
                 </>
               ) : null}
               {data.inertia ? (
@@ -226,7 +226,7 @@ export const MassPanel: React.FC<PanelProps & { onMaterial: (names: string[]) =>
           {face ? (
             <div className="ss-reading">
               {Object.values(face as Record<string, Reading>).filter((r) => !r.xyz).map((r) => (
-                <Value key={r.label} label={r.label} text={show(r, unit)} onCopy={copy} />
+                <Value key={r.label} label={r.label} text={show(r, unit)} onCopy={copyText} />
               ))}
             </div>
           ) : null}
@@ -363,8 +363,8 @@ export const SectionPanel: React.FC<{ state: AppState; section: Section; onSecti
             value={`${fmt(section.planes[section.at].offset / LENGTHS[unit])} ${unit}`}
             unit={unit}
             onCommit={(t) => {
-              const m = t.match(/^\s*([-+]?[\d.]+)\s*([a-z]*)\s*$/i);
-              if (m) change(section.at, { offset: Number(m[1]) * (LENGTHS[m[2] || unit] ?? 1) });
+              const offset = lengthIn(t, LENGTHS[unit], namedIn(state.params));
+              if (offset != null) change(section.at, { offset });
             }}
             onAccept={onClose}
           />

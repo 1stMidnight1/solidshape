@@ -29,6 +29,22 @@ export const send = (ws, payload) => ws.readyState === 1 && ws.send(encode(paylo
 export const tell = (payload, to = [...seats.values()]) => {
   for (const s of to) for (const ws of s.sockets) send(ws, payload);
 };
+const waitingFor = (d) => [...seats.values()].filter((s) => s.sockets.size && (s.desk ?? d) === d);
+/** Asks whoever waits for a desk whose engine takes very long whether to go on. Tells whether anybody does; what goes on by itself is in nobody's way. */
+export function askWhether(d, to = waitingFor(d)) {
+  if (!to.length || (!d.asked && to.every((s) => s.desk))) return false;
+  tell({ type: 'late', desk: d.n }, to);
+  return true;
+}
+export const askNoMore = (d) => !d.bridge.late && !d.copy.late && tell({ type: 'late', desk: null }, waitingFor(d));
+/** Somebody does not want to wait any longer. */
+export function stopWaiting(n) {
+  const d = desks.find((x) => x.n === n);
+  if (!d?.bridge.late && !d?.copy.late) return;
+  // The copy does the same as the main engine, only later.
+  if (d.bridge.late) d.bridge.stop();
+  d.copy.stop();
+}
 /** What the windows at every desk show of the document. */
 const common = () => ({ tabs: listTabs(metaState.tabs), name: metaState.displayName, path: metaState.currentFilePath, outside: metaState.outside });
 let toldCommon = null;

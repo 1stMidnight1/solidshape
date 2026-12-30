@@ -44,6 +44,9 @@ function simple(s: SelectionItem, state: AppState): Simple | null {
   return line && dir ? { t: 'line', p: line, d: dir } : null;
 }
 
+/** Shown as 0°. Closer than this an angle cannot be told from rounding anyway. */
+const PARALLEL = 5e-4;
+
 function between(a: Simple, b: Simple): Reading[] {
   const order = { point: 0, line: 1, plane: 2 };
   if (order[a.t] > order[b.t]) [a, b] = [b, a];
@@ -57,16 +60,21 @@ function between(a: Simple, b: Simple): Reading[] {
   }
   if (a.t === 'line' && b.t === 'line') {
     const angle = turn(a.d, b.d);
-    if (angle < 1e-6) return [gap('Parallel distance', sub(v, scale(a.d, dot(v, a.d))))];
+    if (angle < PARALLEL) return [gap('Parallel distance', sub(v, scale(a.d, dot(v, a.d))))];
     return [{ label: 'Angle', value: angle, power: 0 }];
   }
   const n = (b as { n: Vec3 }).n;
   const angle = a.t === 'line' ? 90 - turn(a.d, n) : turn((a as { n: Vec3 }).n, n);
-  if (angle < 1e-6) return [gap('Parallel distance', scale(n, dot(v, n)))];
+  if (angle < PARALLEL) return [gap('Parallel distance', scale(n, dot(v, n)))];
   return [{ label: 'Angle', value: angle, power: 0 }];
 }
 
 const curveLength = (pts: THREE.Vector3[]) => pts.slice(1).reduce((n, p, i) => n + p.distanceTo(pts[i]), 0);
+/** The chords cut the bends short; how much shorter every second point makes them tells the rest. */
+const bentLength = (pts: THREE.Vector3[]) => {
+  const all = curveLength(pts);
+  return pts.length < 5 || pts.length % 2 === 0 ? all : (4 * all - curveLength(pts.filter((_, i) => i % 2 === 0))) / 3;
+};
 
 /** Everything there is to say about what is selected, in the order Onshape lists it. */
 export async function readings(items: SelectionItem[], state: AppState): Promise<Reading[]> {
@@ -131,7 +139,7 @@ export async function readings(items: SelectionItem[], state: AppState): Promise
         const at = (p: [number, number]) => Math.atan2(p[1] - c.center_at![1], p[0] - c.center_at![0]);
         const sweep = at(c.end_at) - at(c.start_at);
         length += c.radius * (sweep <= 0 ? sweep + 2 * Math.PI : sweep);
-      } else if (c && frame) length += curveLength(curvePoints(c).map((p) => new Basis(frame).to3(p)));
+      } else if (c && frame) length += bentLength(curvePoints(c).map((p) => new Basis(frame).to3(p)));
       else if (wire) length += curveLength((wire.pts || [wire.start, wire.end]).map(toThree));
     } else if (alone && (s.kind === 'vertex' || s.kind === 'sketchPoint' || s.kind === 'origin')) out.push({ label: 'Position', value: 0, power: 1, xyz: s.point ?? [0, 0, 0] });
   }

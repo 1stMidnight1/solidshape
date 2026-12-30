@@ -33,7 +33,8 @@ Tools and options of Onshape that are not in SolidShape. They do not show in the
 | Part patterns, Mirror: Remove, Intersect | Copies are new parts or join the part | Use Boolean on the copies |
 | Make joint: Bend | Butt joints and overlaps only | Make the corner with a flange |
 | Cut list: editing cells | Worked out from the frames | – |
-| Curve pattern: Normal to face, patterns of faces along a curve | Turns with the curve or keeps its direction | Place each copy with its own transform; loses the live link to the curve |
+| Curve pattern: Normal to face | Turns with the curve or keeps its direction | Place each copy with its own transform; loses the live link to the curve |
+| Features measured from other geometry (such as Transform along an edge, Helix, Belt), after a change of a Variable Studio in another tab | They follow with the next change in their own studio | Work them out on the server when the tab is opened |
 | Wrap: Surface and Split | Raised or sunk only | Split by projecting the outline onto the face; exact on cylinders and cones |
 | Replace face: Flip alignment | Picks the side by itself | – |
 | Ruled surface: vertex overrides, cubic interpolation, lofted corner | One angle and distance for the whole surface | – |
@@ -66,6 +67,7 @@ SolidCraft does these by itself, always the same way.
 | Sheet metal | Finish sheet metal model | The flat pattern is always up to date |
 | Sheet metal | Corner, Bend relief | Set once in the sheet metal model |
 | Sketch | Show errors | Constraints that conflict are refused as they are made |
+| Drawings | Section, detail and auxiliary views of an isometric or detail view | They start from a view that looks square at the part |
 | Export | Version | STEP AP242, IGES 5.3 and Rhino 8 |
 
 ## Not planned

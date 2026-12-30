@@ -1,4 +1,5 @@
 /** The documents of the host, and the messages it has for every window. */
+import { beat } from './beat';
 import type { Person } from './session';
 
 export interface Doc {
@@ -44,9 +45,9 @@ export interface Library {
 
 /** Told when the host no longer knows who is asking. */
 export const gate = { out: () => {} };
-export async function call<T = { ok: true }>(url: string, body?: unknown): Promise<T> {
+export async function call<T = { ok: true }>(url: string, body?: unknown, more?: RequestInit): Promise<T> {
   const file = body instanceof Blob;
-  const res = await fetch(url, body === undefined ? undefined : { method: 'POST', body: file ? body : JSON.stringify(body), headers: { 'Content-Type': file ? 'application/octet-stream' : 'application/json' } }).catch(() => {
+  const res = await fetch(url, body === undefined ? undefined : { ...more, method: 'POST', body: file ? body : JSON.stringify(body), headers: { 'Content-Type': file ? 'application/octet-stream' : 'application/json' } }).catch(() => {
     throw new Error('The host is not answering.');
   });
   const data = await res.json().catch(() => null);
@@ -126,6 +127,7 @@ function renew(script: string | null) {
 function connect() {
   const ws = new WebSocket(`${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`);
   socket = ws;
+  beat(ws);
   const tell = (m: HostMessage) => {
     for (const fn of listeners) fn(m);
   };

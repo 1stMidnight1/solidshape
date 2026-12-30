@@ -26,6 +26,9 @@ import { StudioScene, planeCorners, setInk, wiresOf, type Cut, type Mark, type P
 import { brings, draws, type SketchTools } from './SketchTools';
 import { Basis, DEFAULT_FRAMES, curvePoints, frameNormal, isImprint, sketchFrame } from './sketchGeom';
 
+/** A press shorter than this is a click, wherever the mouse went meanwhile. In milliseconds. */
+const QUICK = 250;
+
 export interface GhostDraw {
   snap: BodySnapshot;
   /** Null: the part's own colour. */
@@ -162,6 +165,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     for (const b of models) for (const v of [b.box.min, b.box.max]) m = Math.max(m, Math.abs(v.x), Math.abs(v.y), Math.abs(v.z));
     return Math.max(PLANE_HALF, m * 1.1);
   }, [models]);
+  useLayoutEffect(() => rig.see(half * 1.8), [rig, half]);
 
   const planes = useMemo<PlaneDraw[]>(() => {
     const hidden = new Set(props.hiddenPlanes);
@@ -177,7 +181,8 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   const world: PickWorld = {
     rig,
     models: known,
-    planes: active ? [] : planes,
+    // The plane a dialog is about to add cannot be picked for itself.
+    planes: active ? [] : planes.filter((p) => !p.faint),
     sketches: active ? [active] : sketches,
     timeline: props.timeline,
     originVisible: originVisible || Boolean(active),
@@ -242,7 +247,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     under: (x, y) => {
       const r = canvasRef.current!.getBoundingClientRect();
       sketch.listed = { x: x - r.left, y: y - r.top };
-      return pickAll({ ...world, sketches: allSketches.filter((s) => s === active || props.shownSketches.has(s.id)) }, x - r.left, y - r.top);
+      return pickAll({ ...world, open: active?.id, sketches: allSketches.filter((s) => s === active || props.shownSketches.has(s.id)) }, x - r.left, y - r.top);
     },
     cursor: () => over.current,
     view: (q) => rig.animateTo(rig.fitPose(corners(), q)),
@@ -291,7 +296,14 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     const ro = new ResizeObserver(size);
     ro.observe(wrapRef.current!);
     let raf = 0;
+    let dots = window.devicePixelRatio;
     const loop = (now: number) => {
+      // Moved to another screen: the window can stay as large and still have other pixels.
+      if (window.devicePixelRatio !== dots) {
+        dots = window.devicePixelRatio;
+        size();
+        setReady((n) => n + 1);
+      }
       rig.tick(now);
       pump.current();
       scene.frame();
@@ -420,7 +432,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
   useEffect(() => {
     const el = canvasRef.current!;
     const touches = new Map<number, { x: number; y: number }>();
-    let press: { x: number; y: number; button: number; mode: 'none' | 'orbit' | 'pan' | 'zoom' | 'draw' | 'drag' | 'frame' | 'move' | 'box'; moved: boolean; pivot: THREE.Vector3; entity?: string; id: string } | null = null;
+    let press: { x: number; y: number; button: number; mode: 'none' | 'orbit' | 'pan' | 'zoom' | 'draw' | 'drag' | 'frame' | 'move' | 'box'; moved: boolean; pivot: THREE.Vector3; entity?: string; id: string; since: number; begun?: boolean } | null = null;
     let last = { x: 0, y: 0 };
     let dragging = false;
     let dragFrom: Vec2 | null = null;
@@ -450,9 +462,9 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
           ? 'frame'
           : dragOf(e)
           ? dragOf(e)!
-          : drawing()
+          : drawing() && e.button === 0
           ? 'draw'
-          : live.current.active && sketch.tool === 'select'
+          : live.current.active && sketch.tool === 'select' && e.button === 0
           ? 'drag'
           : 'none';
       let entity: string | undefined;
@@ -461,7 +473,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         entity = (hit?.kind === 'sketchPoint' || hit?.kind === 'sketchCurve') && hit.sketch === live.current.active!.id ? hit.ref : undefined;
         dragFrom = sketch.basis?.hit(rig.ray(p.x, p.y).ray) ?? null;
       }
-      press = { ...p, button: e.button, mode, moved: false, pivot: mode === 'orbit' ? pivotAt(p) : new THREE.Vector3(), entity, id: `${Date.now()}` };
+      press = { ...p, button: e.button, mode, moved: false, pivot: mode === 'orbit' ? pivotAt(p) : new THREE.Vector3(), entity, id: `${Date.now()}`, since: e.timeStamp };
       if (mode === 'none' && e.button === 0 && live.current.props.onDragBody) {
         const { world: w } = live.current;
         const hit = hitFace(rig.ray(p.x, p.y).ray, w.models, w.cut);
@@ -494,6 +506,12 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         cursor.current = p;
         return;
       }
+      // The button came up where nobody noticed, for example while another window was in front.
+      if (e.pointerType === 'mouse' && !e.buttons) {
+        lost(e);
+        cursor.current = p;
+        return;
+      }
       if (!press.moved && Math.hypot(p.x - press.x, p.y - press.y) < 4) return;
       const first = !press.moved;
       press.moved = true;
@@ -510,7 +528,11 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
           sketch.trimAlong(p.x, p.y);
           return;
         }
-        if (first && draws(sketch.tool)) sketch.click(press.x, press.y);
+        // Held for a moment the button draws from where it went down to where it comes up. A quick click with the mouse still moving is one click.
+        if (!press.begun && draws(sketch.tool) && e.timeStamp - press.since > QUICK) {
+          press.begun = true;
+          sketch.click(press.x, press.y);
+        }
         cursor.current = p;
       } else if (press.mode === 'drag' && press.entity && dragFrom && !dragging) {
         const to = sketch.basis?.hit(rig.ray(p.x, p.y).ray);
@@ -559,8 +581,9 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         sketch.trimEnd();
         return;
       }
-      if (was.mode === 'draw') {
-        sketch.click(p.x, p.y);
+      if (was.mode === 'draw' || (e.pointerType === 'touch' && !was.moved && drawing())) {
+        const to = was.moved && !was.begun && draws(sketch.tool) ? was : p;
+        sketch.click(to.x, to.y);
         cursor.current = p;
         return;
       }
@@ -580,6 +603,14 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       const item = pick(p.x, p.y);
       if (item) live.current.props.onPick(item);
       else live.current.props.onEmpty();
+    };
+    /** The press ended without the button coming up here: nothing is drawn. */
+    const lost = (e: PointerEvent) => {
+      if (press?.mode !== 'draw') return up(e);
+      touches.delete(e.pointerId);
+      press = null;
+      sketch.trail = [];
+      sketch.emit();
     };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -618,7 +649,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', up);
+    el.addEventListener('pointercancel', lost);
     el.addEventListener('pointerleave', leave);
     wrap.addEventListener('wheel', wheel, { passive: false });
     el.addEventListener('dblclick', dbl);
@@ -628,7 +659,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       el.removeEventListener('pointerdown', down);
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
-      el.removeEventListener('pointercancel', up);
+      el.removeEventListener('pointercancel', lost);
       el.removeEventListener('pointerleave', leave);
       wrap.removeEventListener('wheel', wheel);
       el.removeEventListener('dblclick', dbl);

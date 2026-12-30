@@ -1,5 +1,5 @@
 /** The experimental features: they show in the menus once they are switched on in the settings. */
-import type { SelectionItem, Vec3 } from '../types';
+import type { FaceInfo, SelectionItem, Vec3 } from '../types';
 import { corners, eachPoint } from '../mesh';
 import { ownerFeature } from '../viewer/bodyModel';
 import { Basis, sketchFrame, sketchRegions } from '../viewer/sketchGeom';
@@ -7,6 +7,7 @@ import { toCad } from '../viewer/rig';
 import { approx, bodyNames, count, detailOf, direction, patternFields, seedBox, seeds, type Ctx, type FeatureDef, type Field, type Option, type Sels, type Values } from './common';
 import { BELT } from './beltDialog';
 import { autoLayout } from './layout';
+import { byParts, grower, pickedFaces, type FaceGroup } from './faceCopies';
 import { fillGrid, hull, type Line, type P } from './fill';
 import { ISO, UNIFIED, inch, major } from './more';
 import { add, bodyOf, cross, dot, size, sub, unit, wallOf } from './shape';
@@ -15,7 +16,7 @@ import { SPUR_GEAR } from './spurGear';
 /* ---------------------------------------------------------------- fill pattern */
 
 /** The target's border in its own plane, and the plane. */
-function targetOf(c: Ctx, s: SelectionItem): { border: Line[]; flat: (p: Vec3) => P; normal: Vec3 } | null {
+function targetOf(c: Ctx, s: SelectionItem): { border: Line[]; flat: (p: Vec3) => P; normal: Vec3; axes: [Vec3, Vec3]; face?: { body: string; index: number } } | null {
   if (s.kind === 'region') {
     const detail = detailOf(c, s.sketch);
     const frame = sketchFrame(detail);
@@ -24,7 +25,7 @@ function targetOf(c: Ctx, s: SelectionItem): { border: Line[]; flat: (p: Vec3) =
     const b = new Basis(frame);
     const [o, x, y] = [toCad(b.to3([0, 0])), sub(toCad(b.to3([1, 0])), toCad(b.to3([0, 0]))), sub(toCad(b.to3([0, 1])), toCad(b.to3([0, 0])))];
     const round = (l: P[]): Line[] => l.map((p, i) => [p, l[(i + 1) % l.length]]);
-    return { border: [r.outer, ...r.holes].flatMap((l) => round(l as P[])), flat: (p) => [dot(sub(p, o), x), dot(sub(p, o), y)], normal: cross(x, y) };
+    return { border: [r.outer, ...r.holes].flatMap((l) => round(l as P[])), flat: (p) => [dot(sub(p, o), x), dot(sub(p, o), y)], normal: cross(x, y), axes: [x, y] };
   }
   const b = bodyOf(c, s.body);
   const f = b?.faces.find((k) => k.name === s.ref) ?? b?.faces.find((k) => k.index === s.index);
@@ -38,12 +39,52 @@ function targetOf(c: Ctx, s: SelectionItem): { border: Line[]; flat: (p: Vec3) =
   const at = (i: number): Vec3 => [m.points[i * 3], m.points[i * 3 + 1], m.points[i * 3 + 2]];
   const border: Line[] = [];
   for (let i = 0; i < m.sides.length; i += 4) if ((m.sides[i + 2] === f.index) !== (m.sides[i + 3] === f.index)) border.push([flat(at(m.sides[i])), flat(at(m.sides[i + 1]))]);
-  return { border, flat, normal };
+  return { border, flat, normal, axes: [x, y], face: { body: b.name, index: f.index } };
 }
-/** The features picked faces belong to. */
-const ownersOf = (list: SelectionItem[] = []) => [...new Set(list.map((f) => ownerFeature(f.ref)))].filter((n): n is number => n != null);
+type Target = NonNullable<ReturnType<typeof targetOf>>;
+/** Along the longest straight piece of the border. */
+function longest({ border, axes: [x, y] }: Target): Vec3 {
+  let [u, v, most] = [1, 0, 0];
+  for (const [p, q] of border) {
+    const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (d > most * 1.001) [u, v, most] = [q[0] - p[0], q[1] - p[1], d];
+  }
+  // The same line can run either way round the border.
+  if (u < -1e-9 || (Math.abs(u) <= 1e-9 && v < 0)) [u, v] = [-u, -v];
+  return unit(add(add([0, 0, 0], x, u), y, v));
+}
+/**
+ * What picked faces stand for: the hole, pocket or boss around each of them, as far as one feature made it. A hole
+ * drawn along with its plate is one with the whole plate, so there only the picked faces count.
+ */
+function shapesOf(list: SelectionItem[], c: Ctx, t: Target): FaceGroup[] {
+  const out: FaceGroup[] = [];
+  const wide = (pts: P[]) => [0, 1].map((k) => pts.reduce((m, p) => Math.max(m, p[k]), -Infinity) - pts.reduce((m, p) => Math.min(m, p[k]), Infinity));
+  const whole = wide(t.border.flat());
+  for (const { b, picked } of pickedFaces(list, c)) {
+    const grow = grower(b);
+    const done = new Set<FaceInfo>();
+    for (const f of picked) {
+      if (done.has(f)) continue;
+      const maker = ownerFeature(f.name);
+      let faces = maker == null ? [] : grow(f, (x) => ownerFeature(x.name) === maker && !(t.face?.body === b.name && t.face.index === x.index));
+      const size = wide(faces.flatMap((x) => corners(b, x.index).flat().map(t.flat)));
+      if (!faces.length || size.some((d, k) => d > whole[k] - 1e-3)) faces = grow(f, (x) => picked.includes(x));
+      faces.forEach((x) => done.add(x));
+      out.push({ body: b.name, faces });
+    }
+  }
+  return out;
+}
+/** The features that made these faces and nothing else, by name; null where one of them made more. */
+function makersOf(list: FaceGroup[], c: Ctx): string[] | null {
+  const mine = list.flatMap((x) => x.faces);
+  const ids = new Set(mine.map((f) => ownerFeature(f.name)));
+  if (ids.has(null) || c.bodies.some((b) => b.faces.some((f) => ids.has(ownerFeature(f.name)) && !mine.includes(f)))) return null;
+  return c.state.timeline.filter((x) => ids.has(x.id)).map((x) => x.name);
+}
 /** The outlines of what is copied, as seen on the target. */
-function outlines(v: Values, s: Sels, c: Ctx, flat: (p: Vec3) => P): P[][] {
+function outlines(v: Values, s: Sels, c: Ctx, flat: (p: Vec3) => P, picked: FaceGroup[]): P[][] {
   if (v.type === 'part')
     return bodyNames(s.seeds).flatMap((name) => {
       const pts: P[] = [];
@@ -52,7 +93,8 @@ function outlines(v: Values, s: Sels, c: Ctx, flat: (p: Vec3) => P): P[][] {
       return pts.length ? [hull(pts)] : [];
     });
   // A feature's hidden steps make faces of their own.
-  const steps = v.type === 'face' ? ownersOf(s.faces).map((id) => [id]) : (s.features || []).map((f) => c.state.timeline.filter((t) => t.id === f.feature || t.partOf === f.feature).map((t) => t.id));
+  if (v.type === 'face') return picked.map(({ body, faces }) => hull(faces.flatMap((f) => corners(bodyOf(c, body)!, f.index).flat().map(flat))));
+  const steps = (s.features || []).map((f) => c.state.timeline.filter((t) => t.id === f.feature || t.partOf === f.feature).map((t) => t.id));
   return steps.flatMap((ids) => {
     const pts = c.bodies.flatMap((b) => b.faces.filter((f) => ids.includes(ownerFeature(f.name) as number)).flatMap((f) => corners(b, f.index).flat().map(flat)));
     return pts.length ? [hull(pts)] : [];
@@ -119,7 +161,10 @@ const pitchOf = (std: Standard, id: string, p: number) => (std === STANDARDS.npt
 function threadFit(v: Values, s: Sels, c: Ctx, touched: Set<string>): Values {
   const std = STANDARDS[v.standard] ?? STANDARDS.iso;
   const w = s.faces?.[0] && wallOf(c, s.faces[0]);
-  if (!std.sizes) return w && !touched.has('diameter') ? { diameter: `${Number((2 * w.r + (w.inside ? 1.0825 * approx(v.customPitch, c, 1.5) : 0)).toFixed(3))} mm` } : {};
+  if (!std.sizes) {
+    const wide = w && 2 * w.r + (w.inside ? 1.0825 * approx(v.customPitch, c, 1.5) : 0);
+    return wide && !touched.has('diameter') ? { diameter: c.state.doc.units === 'in' ? `${Number((wide / 25.4).toFixed(4))} in` : `${Number(wide.toFixed(3))} mm` } : {};
+  }
   const out: Values = {};
   const ids = Object.keys(std.sizes);
   if (w && (!touched.has('size') || !ids.includes(v.size))) {
@@ -146,19 +191,21 @@ export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: F
       ...patternFields('pattern'),
       ...seedBox(v, 'pattern'),
       { t: 'box', key: 'target', label: 'Face or sketch region to fill', accept: { kinds: ['face', 'region'], planar: true }, max: 1 },
-      { t: 'box', key: 'dir', label: 'Direction', accept: { kinds: ['edge', 'sketchCurve', 'face', 'plane'], straight: true }, max: 1 },
+      { t: 'box', key: 'dir', label: 'Direction', accept: { kinds: ['edge', 'sketchCurve', 'face', 'plane'], straight: true }, max: 1, optional: true },
       { t: 'select', key: 'shape', label: 'Pattern', right: true, options: [{ id: 'hex', label: 'Hexagonal' }, { id: 'square', label: 'Square' }] },
       { t: 'num', key: 'dist', label: 'Distance', unit: 'mm' },
       { t: 'num', key: 'gap', label: 'Border', unit: 'mm' },
     ],
     build: (v, s, c) => {
       const face = v.type === 'face';
-      const owners = face ? c.state.timeline.filter((x) => ownersOf(s.faces).includes(x.id)).map((x) => x.name) : [];
-      const seed = face ? (owners.length ? { features: owners } : null) : seeds(v, s);
       const t = s.target?.[0] && targetOf(c, s.target[0]);
-      const d = s.dir?.[0] && direction(s.dir[0], c);
-      if (face && s.faces?.some((f) => ownerFeature(f.ref) == null)) return 'These faces do not come from a feature. Use a part pattern.';
-      if (!seed || !t || !d) return null;
+      if (!t) return null;
+      const picked = face && s.faces?.length ? shapesOf(s.faces, c, t) : [];
+      if (picked.some((x) => x.body !== picked[0].body)) return 'Pick faces of one part.';
+      const makers = makersOf(picked, c);
+      const seed = !face ? seeds(v, s) : !picked.length ? null : makers?.length ? { features: makers } : { faces: true };
+      const d = s.dir?.[0] ? direction(s.dir[0], c) : longest(t);
+      if (!seed || !d) return null;
       const lie = sub(d, add([0, 0, 0], t.normal, dot(d, t.normal)));
       if (size(lie) < 1e-3) return 'Pick a direction that runs along the face to fill.';
       const one = unit(lie);
@@ -166,7 +213,9 @@ export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: F
       const two = v.shape === 'hex' ? add(add([0, 0, 0], one, 0.5), side, Math.sqrt(3) / 2) : side;
       const step = approx(v.dist, c);
       if (!(step > 0)) return 'Distance must be more than 0.';
-      const shapes = outlines(v, s, c, t.flat);
+      // Picked by mistake instead of the wall of a hole in it.
+      if (t.face && picked.some((x) => x.body === t.face!.body && x.faces.some((f) => f.index === t.face!.index))) return 'Faces to pattern: pick the walls of the hole or boss, not the face to fill.';
+      const shapes = outlines(v, s, c, t.flat, picked);
       if (!shapes.length) return 'What to pattern leaves no faces to go by.';
       const zero = t.flat([0, 0, 0]);
       const way = (x: Vec3): P => {
@@ -175,15 +224,17 @@ export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: F
       };
       const grid = fillGrid(t.border, shapes, way(one), way(two), approx(v.gap, c));
       if (typeof grid === 'string') return grid;
-      return {
-        command: 'solid.pattern.rectangular',
-        params: {
-          ...seed, dir1: one, spacing1: v.dist, count1: grid.counts[0], alignment: 'center', dir2: two, spacing2: v.dist, count2: grid.counts[1], alignment2: 'center',
-          ...(grid.skip.length ? { skip: grid.skip } : {}),
-        },
-        op: v.type === 'part' ? 'new' : 'modify',
-        consumes: [],
-      };
+      const turned = (d: Vec3, way?: 1 | -1): Vec3 => (way === -1 ? [-d[0], -d[1], -d[2]] : d);
+      const layouts = grid.grids.map(({ counts, way, skip }) => ({
+        dir1: turned(one, way?.[0]), spacing1: v.dist, count1: counts[0], dir2: turned(two, way?.[1]), spacing2: v.dist, count2: counts[1],
+        ...(way ? {} : { alignment: 'center', alignment2: 'center' }),
+        ...(skip.length ? { skip } : {}),
+      }));
+      const copies = grid.total * Math.max(1, picked.length);
+      if ('faces' in seed) return { ...byParts(picked, c, 'solid.pattern.rectangular', ...layouts), copies };
+      const steps = layouts.map((l) => ({ command: 'solid.pattern.rectangular', params: { ...seed, ...l } }));
+      const last = steps.pop()!;
+      return { ...last, ...(steps.length ? { before: steps } : {}), op: v.type === 'part' ? 'new' : 'modify', consumes: [], copies };
     },
   },
 
@@ -256,7 +307,7 @@ export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: F
             designation: std.sizes ? std.name(v.size, Number(v.pitch), w!.inside) : custom,
             modeled,
             ...(v.end === 'blind' ? { extent: 'length', length: v.length } : { extent: 'full' }),
-            ...(std.taper ? {} : { starts: count(v.starts), hand: v.right ? 'right' : 'left' }),
+            ...(std.taper ? {} : { starts: count(v.starts, c), hand: v.right ? 'right' : 'left' }),
             ...(v.chamfer ? { tip: v.chEnds, chamfer_angle: v.chAngle, chamfer_depth: v.chWidth } : {}),
             ...(modeled && v.fade ? { ease_out: 'standard' } : {}),
             ...(modeled && v.offsets && !std.taper && approx(clear, c) ? { clearance: clear } : {}),

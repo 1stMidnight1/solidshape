@@ -1,4 +1,5 @@
 /** The feature dialogs, filled in by an AI. */
+import { isCurve, isSketch } from '../app/rows';
 import { FEATURES, allFields, tidy, type Field, type Values } from '../features/defs';
 import { accepts, begin, boxFields, buildOf, commit, contextOf, fieldsOf, missingIn, reopen, reopenComposite, reopenJoint, settle, withValue, type BoxField, type Session } from '../features/dialog';
 import { LAB } from '../features/lab';
@@ -47,7 +48,7 @@ function fieldLines(fields: Field[], s: Session, state: AppState, deep = 0): str
       case 'check':
         return [`${pad}${f.key}: ${f.label}, true or false — ${Boolean(v[f.key])}`, ...(f.kids && v[f.key] ? fieldLines(f.kids, s, state, deep + 1) : [])];
       case 'facing':
-        return [`${pad}${f.key}: true or false — turns it over — ${Boolean(v[f.key])}`, `${pad}${f.quarter}: quarter turns, 0 to 3 — ${Number(v[f.quarter]) || 0}`];
+        return [`${pad}${f.key}: true or false — turns it over — ${Boolean(v[f.key])}`, `${pad}${f.quarter}: quarter turns, 0 to 3 — ${Number(v[f.quarter]) / 90 || 0}`];
       case 'text':
         return [`${pad}${f.key}: ${f.label}, text${f.hint ? ` such as ${f.hint}` : ''} — ${shown(v[f.key])}`];
       case 'file':
@@ -87,7 +88,7 @@ function setterOf(key: string, fields: Field[]): ((v: unknown) => unknown) | und
   };
   for (const f of fields) {
     if ('flip' in f && f.flip === key) return bool;
-    if (f.t === 'facing' && f.quarter === key) return (v) => String((((Number(v) || 0) % 4) + 4) % 4);
+    if (f.t === 'facing' && f.quarter === key) return (v) => String((((Number(v) || 0) % 4) + 4) % 4 * 90);
     if (!('key' in f) || f.key !== key) continue;
     if (f.t === 'check' || f.t === 'facing') return bool;
     if (f.t === 'tabs' || f.t === 'select')
@@ -198,7 +199,9 @@ async function opened(name: string, state: AppState): Promise<Session> {
   if (joint) return reopenJoint(joint, state);
   const group = state.composites.find((c) => c.name === own);
   if (group) return reopenComposite(group, state);
-  return reopen(featureNamed(state, own), state);
+  const item = featureNamed(state, own);
+  if (isSketch(item) && !isCurve(item)) throw new Error(`${item.name} is a sketch. Use get_sketch and edit_sketch for it.`);
+  return reopen(item, state);
 }
 export async function edit(feature: string, name: string | undefined, options: Values = {}, selections: Selections = {}): Promise<string> {
   const state = await exact();

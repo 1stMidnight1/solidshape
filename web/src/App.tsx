@@ -3,7 +3,7 @@ import { docId, downloadDoc, go } from './library';
 import { useElsewhere } from './account/Presence';
 import { names, persons, type Present } from './present';
 import { useSession } from './session';
-import { api, connectWebSocket, joinSketch, onServer, sayOpen, shapeOfImage } from './api';
+import { api, connectWebSocket, joinSketch, onServer, sayOpen, shapeOfImage, stopWaiting } from './api';
 import { TopBar } from './components/TopBar';
 import { LeftRail } from './components/LeftRail';
 import { VariableStudio } from './components/VariableStudio';
@@ -19,6 +19,7 @@ import { isPlane, isSketch, rowItem } from './app/rows';
 import { BottomBar } from './components/BottomBar';
 import { followAll } from './features/follow';
 import { UtilityPanel } from './components/UtilityPanels';
+import { Modal } from './components/Modal';
 import { NO_SECTION, type Section } from './components/Analysis';
 import type { SettingsTab } from './components/Settings';
 import { SelectOther } from './components/Popups';
@@ -51,6 +52,7 @@ import { banners } from './app/banners';
 import { useCommands } from './app/useCommands';
 import { usePicking } from './app/usePicking';
 import { useShown } from './app/useShown';
+import { pictureOf } from './picture';
 
 export const App: React.FC = () => {
   const [state, setRawState] = useState<AppState>(EMPTY);
@@ -75,6 +77,8 @@ export const App: React.FC = () => {
   const [host, setHost] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [utility, setUtility] = useState<DialogKind | null>(null);
+  /** Something takes very long: where, for whether to go on with it. */
+  const [late, setLate] = useState<number | null>(null);
   const [waiting, setWaiting] = useState<string | null>(null);
   /** An existing sketch that let go of its plane and waits for another one. */
   const [moving, setMoving] = useState(false);
@@ -142,11 +146,13 @@ export const App: React.FC = () => {
   useEffect(() => setNotice((n) => (n?.at && n.at !== version ? null : n)), [version]);
 
   const run = useCallback(
-    async (command: string, params: Record<string, unknown> = {}) => {
-      const at = command === 'sketch.finish' ? (latest.current.timeline.find((t) => t.id === latest.current.activeSketch)?.pos ?? Infinity) : /^timeline\.(delete|suppress|move_many)$/.test(command) ? 0 : Infinity;
-      const r = await api.execute(command, params);
+    async (command: string, params: Record<string, unknown> = {}, gesture?: string) => {
+      const at = command === 'sketch.finish' ? (latest.current.timeline.find((t) => t.id === latest.current.activeSketch)?.pos ?? Infinity) : /^(timeline\.(delete|suppress|move_many)|config\.activate)$/.test(command) ? 0 : Infinity;
+      // What follows a change is undone along with it.
+      if (Number.isFinite(at)) gesture ??= `${command}-${Date.now()}`;
+      const r = await api.execute(command, params, undefined, gesture);
       setState(r.state);
-      return Number.isFinite(at) ? { ...r, state: await followAll(r.state, at, `follow-${Date.now()}`, setState, fail) } : r;
+      return Number.isFinite(at) ? { ...r, state: await followAll(r.state, at, gesture!, setState, fail) } : r;
     },
     [setState, fail]
   );
@@ -299,9 +305,10 @@ export const App: React.FC = () => {
       // Something about the document changed at another tab. If it was this one, its new state is on the way.
       if (m.type === 'doc') setRawState((s) => ({ ...s, doc: { ...s.doc, name: m.name!, path: m.path!, outside: m.outside }, tabs: m.tabs!.some((t) => t.id === s.activeTabId) ? m.tabs! : s.tabs }));
       if (m.type === 'failed') setClosed({ title: 'This document can’t be opened', text: readable(new Error(m.text)), retry: true });
+      if (m.type === 'late') setLate(m.desk ?? null);
       if (m.type === 'bye') setClosed({ title: 'This document was closed', text: m.text ?? '', retry: false });
     });
-    const close = connectWebSocket(setState, setOnline);
+    const close = connectWebSocket(setState, (on) => (setOnline(on), setLate(null)));
     // Quicker than the engine, so that there is something to see at once.
     api.lastView().then(({ name, state }) => setRawState((s) => (s === EMPTY ? state ?? { ...s, doc: { ...s.doc, name } } : s))).catch(() => {});
     return () => (off(), close());
@@ -346,7 +353,7 @@ export const App: React.FC = () => {
       const picture = view.current?.picture();
       if (!picture) return;
       pictured.current = state.bodies;
-      picture.toBlob((b) => b && void api.setPicture(b).catch(() => {}), 'image/webp', 0.85);
+      void pictureOf(picture, 0.85).then((b) => b && api.setPicture(b)).catch(() => {});
     }, 2500);
     return () => window.clearTimeout(t);
   }, [opening, viewing, state.bodies, state.activeSketch, section]);
@@ -396,6 +403,8 @@ export const App: React.FC = () => {
     setConstraint(null);
     setMoving(false);
     setSelection([]);
+    // Undo may have taken the sketch away meanwhile.
+    if (latest.current.activeSketch == null) return latest.current;
     return (await run('sketch.finish')).state;
   }, [run, sketch]);
 
@@ -474,10 +483,11 @@ export const App: React.FC = () => {
       }
       if (latest.current.doc.viewing) return notify(READ_ONLY, true);
       const selection = chosen ?? selected.current;
+      let from = state;
       setUtility(null);
       try {
         if (session) {
-          if (feature.build && !feature.error) await feature.accept();
+          if (feature.build && !feature.error) from = (await feature.accept()) ?? from;
           else feature.close();
         }
         if (kind === 'sketch') {
@@ -487,13 +497,12 @@ export const App: React.FC = () => {
           if (on) await createSketch(on);
           else {
             setSelection([]);
-            setWaiting(nextName(state.timeline, 'Sketch'));
+            setWaiting(nextName(from.timeline, 'Sketch'));
           }
           return;
         }
         setWaiting(null);
         let picked = session ? [] : selection;
-        let from = state;
         if (inSketch) {
           const id = state.activeSketch!;
           const name = sketchItem?.name ?? 'Sketch';
@@ -651,8 +660,8 @@ export const App: React.FC = () => {
   const history = {
     canUndo: state.doc.canUndo,
     canRedo: state.doc.canRedo,
-    onUndo: () => void run('edit.undo').catch(fail),
-    onRedo: () => void run('edit.redo').catch(fail),
+    onUndo: () => void sketch.idle().then(() => run('edit.undo')).catch(fail),
+    onRedo: () => void sketch.idle().then(() => run('edit.redo')).catch(fail),
     onOpenMenu: openMenu,
     onSearch: () => setSearching(true),
     onCustomize: () => openSettings('toolbars'),
@@ -702,6 +711,11 @@ export const App: React.FC = () => {
 
   return (
     <div className={`ss-app ${opening ? 'opening' : ''}`}>
+      {late != null ? (
+        <Modal title="This is taking longer than expected" action="Keep waiting" cancel="Stop" onAction={() => setLate(null)} onStop={() => (stopWaiting(late), setLate(null))} onClose={() => setLate(null)}>
+          <p>You can keep waiting, or stop it. If you stop it, your last change is discarded.</p>
+        </Modal>
+      ) : null}
       <TopBar
         docName={state.doc.name}
         units={state.doc.units}
@@ -1003,15 +1017,19 @@ export const App: React.FC = () => {
                       setWaiting(null);
                       return;
                     }
+                    // What is half drawn goes with the sketch.
+                    sketch.reset();
                     setTool('select');
                     setMoving(false);
                     setSelection([]);
                     const name = sketchItem?.name ?? 'Sketch';
                     const id = state.activeSketch;
                     const drawn = (state.activeSketchDetail?.curves || []).some(isDrawn);
-                    run('sketch.cancel')
+                    sketch
+                      .idle()
+                      .then(() => run('sketch.cancel'))
                       .then((r) => {
-                        if (!drawn) return;
+                        if (!drawn || r.result.unchanged) return;
                         window.clearTimeout(timer.current);
                         setNotice({
                           text: `${name} has been canceled.`,

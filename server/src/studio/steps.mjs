@@ -5,8 +5,9 @@ import { nextId, renumber } from '../cache.mjs';
 import { apart, at, desk, desks, later, thisDesk, withDocument } from '../desks.mjs';
 import { nameOf, stampOf } from '../files.mjs';
 import { Links } from '../links.mjs';
-import { gist, readZip } from '../scfile.mjs';
-import { TAB_CACHE_DIR, WARM_DIR, activeTab, history, isDrawing, makeTab, metaState, packTabMeta, useLinks } from './base.mjs';
+import { gist, readOwn, readZip } from '../scfile.mjs';
+import { UNDO_CAP } from '../solidcraft-bridge.mjs';
+import { TAB_CACHE_DIR, WARM_DIR, activeTab, history, isDrawing, makeTab, metaState, packTabMeta, tm, unpackTabMeta, useLinks } from './base.mjs';
 import { ask, report } from './front.mjs';
 import { writeAhead } from './previews.mjs';
 import { factsOf, isDirty, isSlow, isTab, listOfTabs, loadTab, noteRev, openDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, tabsFor, working } from './saving.mjs';
@@ -207,16 +208,23 @@ export async function keepNow() {
   await (write ? history.then(write) : history.queue);
   void bringOthers();
 }
-/** Everything is in the file and in the history afterwards, with `whole` the solved shapes too. It needs the document. */
+/** Everything is in the file and in the history afterwards, with `whole` the solved shapes too. It needs the document. Tells why the file could not be written. */
 export async function settle(whole = false) {
   clearTimeout(fileTimer);
   if (whole) for (const t of metaState.tabs) t.unsaved ||= Boolean(t.bare);
-  await at(lead(), () => autoSave(false, whole)).catch((e) => console.warn('[Autosave]', e.message));
+  let failed = null;
+  for (let tries = 1; tries <= 3; tries++) {
+    failed = await at(lead(), () => autoSave(false, whole)).then(() => null, (e) => e);
+    if (!failed) break;
+    console.warn('[Autosave]', failed.message);
+    await new Promise((r) => setTimeout(r, 200 * tries));
+  }
   for (const d of working()) {
     const write = await at(d, noteState);
     if (write) await history.then(write).catch(() => {});
   }
   await history.queue;
+  return failed;
 }
 
 let fileTimer = null;
@@ -396,25 +404,25 @@ export async function follow(main) {
   tellPeople();
 }
 
-/** The engine takes back no more steps than this, and its own count stops there. */
-const UNDO_CAP = 200;
 /** How many steps lead to the present state since the studio was loaded, those the engine has forgotten included. */
 export function depthOf(design) {
   const tab = activeTab();
   const undo = design?.undo ?? 0;
   const revision = design?.revision ?? 0;
-  if (tab.steps?.load !== tab.load || revision < tab.steps.revision) tab.steps = { load: tab.load, undo, revision, lost: 0 };
+  const { taken } = desk.bridge;
+  if (tab.steps?.load !== tab.load || revision < tab.steps.revision) tab.steps = { load: tab.load, undo, revision, taken, lost: 0 };
   const was = tab.steps;
-  // Every step moves the revision on by one, also when the count stays where it is.
-  if (undo === UNDO_CAP) was.lost += Math.max(0, revision - was.revision - (undo - was.undo));
-  Object.assign(was, { undo, revision });
+  if (undo === UNDO_CAP) was.lost += Math.max(0, taken - was.taken - (undo - was.undo));
+  Object.assign(was, { undo, revision, taken });
   return undo + was.lost;
 }
 
 /** Whether there are states before the present one. Right after an undo the history does not have the present one yet. */
 const hasPast = (tab) => (tab.past?.load === tab.load ? tab.past.more : history.trail(tab).length > 1);
+/** One click can take more steps than the engine keeps, like a layout of many parts. */
+export const tooLong = (design) => tm().gestures.some(([from, to]) => to === tm().undoDepth && to - from > design?.undo);
 /** Whether undo or redo can go on through the history where the engine knows no further. */
-export const canTravel = (way, design) => !desk.old && desk.sketch == null && !(way < 0 ? design?.undo : design?.undo || design?.redo) && (way < 0 ? hasPast(activeTab()) : Boolean(activeTab().ahead?.length));
+export const canTravel = (way, design) => !desk.old && desk.sketch == null && !(way < 0 ? design?.undo && !tooLong(design) : design?.undo || design?.redo) && (way < 0 ? hasPast(activeTab()) : Boolean(activeTab().ahead?.length));
 /** What of the studio's own data belongs to the model rather than to how it is looked at. */
 const looksOf = ({ props, composites, bodyColors, bodyOpacity }) => JSON.stringify([props, composites, bodyColors, bodyOpacity]);
 /** Undo and redo by means of the history: the open studio goes to the state before or after, with the others as they are. */
@@ -425,6 +433,8 @@ export async function travel(way) {
   const ahead = tab.ahead || [];
   // The present state is the last of the trail.
   const list = way < 0 ? trail.slice(0, -1).reverse() : ahead.map((id) => history.entries.find((e) => e.id === id)).filter(Boolean);
+  // With another state loaded the engine forgets what it can redo.
+  let left = false;
   const design = await desk.bridge.inspect();
   const undone = history.undone(tab.load, depthOf(design), design?.redo ?? 0).map((e) => e.id);
   await saveActiveTabSnapshot();
@@ -437,6 +447,9 @@ export async function travel(way) {
       const s = history.studioIn(entry, tab);
       const file = s?.mark && history.file(s.mark);
       if (!file || !fs.existsSync(file)) continue;
+      const { ui } = readOwn(file) ?? {};
+      if (ui && [await gist(file), looksOf(unpackTabMeta(ui))].join() === before) continue;
+      left = true;
       const { name, type, key, ...facts } = { ...factsOf(s) };
       fs.copyFileSync(file, tabSnapshotPath(tab.id));
       Object.assign(tab, facts, { filePath: tabSnapshotPath(tab.id), metaPending: true, mark: s.mark });
@@ -458,10 +471,16 @@ export async function travel(way) {
       return true;
     }
     // There was no other state to go to.
+    if (!left) {
+      if (way > 0) tab.ahead = null;
+      else tab.past = { load: tab.load, more: false };
+      return false;
+    }
     fs.copyFileSync(back, was.file);
     Object.assign(tab, was.facts, { filePath: was.file, meta: was.meta, metaPending: false, mark: null });
     await loadTab(tab);
-    if (way > 0) tab.ahead = null;
+    tab.ahead = way > 0 ? null : [...undone, ...ahead];
+    if (way < 0) tab.past = { load: tab.load, more: false };
     return false;
   } finally {
     fs.rmSync(back, { force: true });
@@ -519,6 +538,8 @@ export async function begin({ doc, path: file, units, shape, called }) {
 
 /** The engine of this desk went down with its tab. The tab is loaded again as it was noted last, or as it was before if that keeps failing. */
 export async function revive() {
+  const { stopped } = desk.bridge;
+  desk.bridge.stopped = false;
   await desk.bridge.start();
   desk.twin.forget();
   desk.sketch = desk.reopen = null;
@@ -536,5 +557,5 @@ export async function revive() {
   await loadTab(tab);
   await readPendingMeta(tab);
   broadcast({ type: 'state', state: await collectFullState() });
-  tell({ type: 'notice', text: 'The CAD engine stopped and was started again. Your document is back; only the very last change may be missing.' }, present(thisDesk()));
+  tell({ type: 'notice', text: `${stopped ? 'Stopped.' : 'The CAD engine stopped and was started again.'} Your document is back; only the very last change may be missing.` }, present(thisDesk()));
 }

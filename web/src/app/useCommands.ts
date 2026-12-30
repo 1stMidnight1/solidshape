@@ -142,7 +142,7 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
       case 'undo':
       case 'redo':
         // While a dialog is open there is nothing of its own to take back yet.
-        if (!session) run(`edit.${id}`).catch(fail);
+        if (!session) sketch.idle().then(() => run(`edit.${id}`)).catch((e) => /^Nothing to (un|re)do/.test(e?.message) || fail(e));
         return true;
       case 'search':
         setSearching((v) => !v);
@@ -436,8 +436,9 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
       // A picture goes with its rectangle.
       const pictures = (state.images || []).filter((p) => p.sketch === state.activeSketch && p.frame.some((f) => ends.includes(f)));
       void (async () => {
-        for (const p of pictures) await run('canvas.delete', { canvas: p.id });
-        if (refs.length) await sketch.remove(refs);
+        const gesture = `remove-${Date.now()}`;
+        for (const p of pictures) await run('canvas.delete', { canvas: p.id }, gesture);
+        if (refs.length) await sketch.remove(refs, gesture);
       })().catch(fail);
     },
     toFolder: (ids) => {
@@ -445,12 +446,13 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
       const at = rows.flatMap((t, i) => (ids.includes(t.id) ? [i] : []));
       const name = `Folder ${state.folders.reduce((n, f) => Math.max(n, Number(f.name.match(/^Folder (\d+)$/)?.[1] ?? 0)), 0) + 1}`;
       void (async () => {
+        const gesture = `folder-${Date.now()}`;
         // A folder holds features that follow each other, so scattered ones gather at the last of them.
         if (at[at.length - 1] - at[0] >= at.length) {
           const features = at.slice(0, -1).map((i) => rows[i].id);
-          await run('timeline.move_many', { features, after: rows[at[at.length - 1] - 1].id, allow_errors: true });
+          await run('timeline.move_many', { features, before: rows[at[at.length - 1]].id, allow_errors: true }, gesture);
         }
-        const r = await run('timeline.group', { name, features: ids, parent: null });
+        const r = await run('timeline.group', { name, features: ids, parent: null }, gesture);
         setSelection([]);
         const made = r.state.folders.find((f) => f.name === name);
         if (made) setRenaming(`g${made.id}`);

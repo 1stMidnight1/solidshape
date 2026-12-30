@@ -38,6 +38,19 @@ test('two documents are open at once', async () => {
   assert.deepEqual([(await find(a)).name, (await find(b)).name], ['One', 'One (2)']);
 });
 
+test('a window on a computer that fell asleep does not count for long', async () => {
+  const id = await s.create('Asleep');
+  const { ws } = await look(id);
+  const awake = await look(id);
+  assert.equal((await find(id)).windows, 2);
+  // Hears and says nothing any more, but never hangs up.
+  ws._socket.pause();
+  await until(async () => (await find(id)).windows === 1, 90000);
+  assert.equal(awake.ws.readyState, 1);
+  awake.ws.close();
+  ws.terminate();
+});
+
 test('names, folders, stars and copies', async () => {
   const id = await s.create('Lid');
   await box();

@@ -108,6 +108,95 @@ test('builds a part from variables, a sketch and features', async () => {
   assert.deepEqual([...new Set(await by())], ['owner (Assistant)']);
 });
 
+test('fills a face with a hole that was drawn along with the plate', async () => {
+  await use('create_document', { name: 'Sieve' });
+  await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', center: 'origin', width: 100, height: 60 }, { op: 'circle', center: 'origin', diameter: 8 }] });
+  await use('add_feature', { type: 'extrude', name: 'Plate', options: { depth: 10 }, selections: { profiles: 'region:Base@20,0' } });
+  const holes = async () => (60000 - Number(/volume ([\d.]+)/.exec(await use('mass_properties'))[1])) / (Math.PI * 160);
+  const near = (n, want) => assert.ok(Math.abs(n - want) < 0.01, `${n} holes, not ${want}`);
+  await use('add_feature', { type: 'fillPattern', name: 'Sieve', options: { dist: 10 }, selections: { faces: { part: 'Part 1', shape: 'cylinder' }, target: { part: 'Part 1', direction: '+z' } } });
+  near(await holes(), 43);
+  for (const [dist, want] of [[15, 17], [9, 67]]) {
+    await use('edit_feature', { feature: 'Sieve', options: { dist } });
+    near(await holes(), want);
+  }
+  await use('undo', { steps: 2 });
+  near(await holes(), 43);
+});
+
+test('patterns of faces leave copies out', async () => {
+  await use('create_document', { name: 'Holes' });
+  await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', center: 'origin', width: 100, height: 100 }, { op: 'circle', center: [-30, 0], diameter: 8 }] });
+  await use('add_feature', { type: 'extrude', name: 'Plate', options: { depth: 10 }, selections: { profiles: 'region:Base@20,20' } });
+  await use('create_sketch', { on: 'Top', name: 'Way', steps: [{ op: 'line', from: [-30, 0], to: [30, 0] }, { op: 'circle', center: [0, 0], diameter: 2 }] });
+  const holes = async () => Math.round((100000 - Number(/volume ([\d.]+)/.exec(await use('mass_properties'))[1])) / (Math.PI * 16)) / 10;
+  const faces = { part: 'Part 1', shape: 'cylinder' };
+  const rows = [
+    ['linearPattern', { type: 'face', dist: 15, n: 5, flip: true, skip: true, skipped: '2, 4' }, { dir: { kind: 'edge', part: 'Part 1', near: [0, 50, 10] } }, 3],
+    ['circularPattern', { type: 'face', n: 8, skip: true, skipped: '3 7' }, { axis: { kind: 'curve', sketch: 'Way', shape: 'circle' } }, 6],
+    ['curvePattern', { type: 'face', n: 5 }, { path: { kind: 'curve', sketch: 'Way', shape: 'line' } }, 5],
+    ['curvePattern', { type: 'face', n: 5, skip: true, skipped: '3' }, { path: { kind: 'curve', sketch: 'Way', shape: 'line' } }, 4],
+  ];
+  for (const [type, options, selections, want] of rows) {
+    await use('add_feature', { type, name: 'Copies', options, selections: { faces, ...selections } });
+    assert.equal(await holes(), want, type);
+    if (options.skip) {
+      await use('edit_feature', { feature: 'Copies', options: { skipped: '2' } });
+      assert.equal(await holes(), options.n - 1, type);
+      await use('undo');
+      assert.equal(await holes(), want, type);
+    }
+    await use('undo');
+    assert.equal(await holes(), 1, type);
+  }
+});
+
+test('undo takes back whole clicks after more steps than the engine remembers', async () => {
+  await use('create_document', { name: 'Long' });
+  await use('create_sketch', { on: 'Top', name: 'Two', steps: [0, 20].map((x) => ({ op: 'rectangle', corner: [x, 0], width: 10, height: 10 })) });
+  for (let i = 1; i <= 200; i++) await use('variables', { set: [{ name: 'v', value: i }] });
+  await use('add_feature', { type: 'extrude', name: 'Blocks', options: { depth: 5 }, selections: { profiles: 'region:Two' } });
+  await use('add_feature', { type: 'autoLayout', name: 'Sheets', options: { quantity: 3 } });
+  const features = async () => /in order:\n([^]*?)\n\n/.exec(await use('get_overview'))[1].split('\n').map((l) => l.trim().split(' ')[0]);
+  assert.deepEqual(await features(), ['Two', 'Blocks', 'Sheets']);
+  await use('undo');
+  assert.deepEqual(await features(), ['Two', 'Blocks']);
+  await use('undo');
+  assert.deepEqual(await features(), ['Two']);
+  await use('undo', { redo: true, steps: 2 });
+  assert.deepEqual(await features(), ['Two', 'Blocks', 'Sheets']);
+});
+
+test('what was measured follows variables, configurations and sketches, and is undone with them', async () => {
+  await use('create_document', { name: 'Follows' });
+  await use('variables', { set: [{ name: 'width', value: 60 }, { name: 'off', value: 5 }] });
+  await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', center: 'origin', width: '#width', height: 40 }] });
+  await use('add_feature', { type: 'extrude', name: 'Plate', options: { depth: 10 }, selections: { profiles: 'region:Base@0,0' } });
+  // As far as the plate is wide.
+  await use('add_feature', { type: 'transform', name: 'Move', options: { type: 'line' }, selections: { seeds: 'Part 1', line: { kind: 'edge', part: 'Part 1', near: [0, 20, 10] } } });
+  const at = async () => Math.abs(Math.round(Number(/center of mass[^\d-]*(-?[\d.]+)/i.exec(await use('mass_properties', { parts: ['Part 1'] }))[1])));
+  assert.equal(await at(), 60);
+  await use('variables', { set: [{ name: 'width', value: 80 }] });
+  assert.equal(await at(), 80);
+  await use('undo');
+  assert.equal(await at(), 60);
+  await use('configurations', { configure: ['width'], rows: [{ name: 'Wide', values: { width: 100 } }] });
+  await use('configurations', { show: 'Wide' });
+  assert.equal(await at(), 100);
+  await use('undo');
+  assert.equal(await at(), 60);
+
+  await use('create_sketch', { on: 'Top', name: 'Ring', steps: [{ op: 'circle', center: [5, 0], diameter: 10, id: 'c' }, { op: 'constrain', type: 'horizontal', items: ['origin', 'c.center'] }, { op: 'dimension', items: ['origin', 'c.center'], value: '#off' }] });
+  await use('create_sketch', { on: 'Front', name: 'Profile', steps: [{ op: 'rectangle', corner: [130, 0], width: 5, height: 5 }] });
+  await use('add_feature', { type: 'revolve', name: 'Hoop', selections: { profiles: 'region:Profile@132,2', axis: { kind: 'curve', sketch: 'Ring', shape: 'circle' } } });
+  const hoop = async () => Number(/volume ([\d.]+)/.exec(await use('mass_properties', { parts: ['Part 2'] }))[1]) / (2 * Math.PI * 25);
+  assert.ok(Math.abs((await hoop()) - 127.5) < 0.01);
+  await use('variables', { set: [{ name: 'off', value: 25 }] });
+  assert.ok(Math.abs((await hoop()) - 107.5) < 0.01);
+  await use('undo');
+  assert.ok(Math.abs((await hoop()) - 127.5) < 0.01);
+});
+
 test('takes in files and gives them out', async () => {
   const link = String(await use('export', { format: 'step', name: 'Plate' })).match(/http\S+/)[0];
   const step = Buffer.from(await (await fetch(link)).arrayBuffer());
@@ -158,6 +247,21 @@ test('finishes the constraints of a sketch', async () => {
 test('rounds off a slot along an arc', async () => {
   const text = String(await use('create_sketch', { on: 'Top', name: 'Bent', steps: [{ op: 'arc', start: [0, 20], end: [40, 20], through: [20, 30], id: 'm' }, { op: 'slot', along: ['m'], width: 6 }] }));
   assert.equal(text.match(/arc .* radius 3 /g)?.length, 2);
+});
+
+test('counts can be worked out and follow variables', async () => {
+  await use('create_document', { name: 'Counts' });
+  await use('variables', { set: [{ name: 'n', value: 3 }, { name: 'turn', value: '20 deg' }] });
+  await use('create_sketch', { on: 'Top', name: 'Dot', steps: [{ op: 'circle', center: [40, 0], radius: 2 }] });
+  await use('add_feature', { type: 'extrude', name: 'Pin', options: { depth: 10 }, selections: { profiles: 'region:Dot@40,0' } });
+  const parts = async () => String(await use('get_overview')).match(/part:Part/g).length;
+  await use('add_feature', { type: 'linearPattern', name: 'Row', options: { n: '2*2', dist: '10' }, selections: { seeds: 'Part 1', dir: 'Front' } });
+  assert.equal(await parts(), 4);
+  await use('undo');
+  await use('add_feature', { type: 'circularPattern', name: 'Ring', options: { n: '#n+1', equal: false, angle: '#turn' }, selections: { seeds: 'Part 1', axis: { kind: 'curve', sketch: 'Dot', shape: 'circle' } } });
+  assert.equal(await parts(), 4);
+  await use('variables', { set: [{ name: 'n', value: 5 }] });
+  assert.equal(await parts(), 6);
 });
 
 test('ends with the connection', async () => {

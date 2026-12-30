@@ -1,4 +1,4 @@
-const CACHE = 'solidshape-v2';
+const CACHE = 'solidshape-v3';
 const ASSETS = ['/', '/index.html', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

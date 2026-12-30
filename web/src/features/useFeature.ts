@@ -17,9 +17,12 @@ const lastSizes: Partial<Record<DialogKind, Values>> = (() => {
   }
 })();
 
-/** Sizes typed in another unit stay behind. */
+/** A pattern with more instances than this is only built once the user says so. */
+const LOTS = 1000;
+
+/** Sizes in another unit stay behind, and those with variables, which another document does not have. */
 const carried = (kind: DialogKind, unit: string): Values =>
-  Object.fromEntries(Object.entries(lastSizes[kind] ?? {}).filter(([, v]) => !/^[-\d.]+ (mm|in)$/.test(String(v)) || String(v).endsWith(unit)));
+  Object.fromEntries(Object.entries(lastSizes[kind] ?? {}).filter(([, v]) => !/[a-z"]/i.test(String(v).replace(new RegExp(`^([-\\d./ ]+) (${unit}|deg)$`), '$1'))));
 
 export function useFeature(state: AppState, onState: (s: AppState) => void, onError: (m: string) => void) {
   const [session, setSession] = useState<Session | null>(null);
@@ -27,14 +30,18 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const [opacity, setOpacity] = useState(0.7);
   const [final, setFinal] = useState(false);
   const [busy, setBusy] = useState(false);
-  /** The same at once, so that a double click does not build the feature twice. */
-  const sending = useRef(false);
+  /** How many instances the user has agreed to in this dialog. */
+  const [agreed, setAgreed] = useState(LOTS);
+  /** The same at once, so that a double click does not build the feature twice; who asks again gets the same answer. */
+  const sending = useRef<Promise<AppState | undefined> | null>(null);
   const seq = useRef(0);
   /** The preview that is asked for next, whether one is on its way, and which dialog they are for. */
   const waiting = useRef<(() => Promise<void>) | null>(null);
   const running = useRef(false);
   const era = useRef(0);
   const quiet = useRef(0);
+  /** Counts the dialogs that were opened: a late answer closes only the one it is for. */
+  const dialogs = useRef(0);
 
   const ctx = useMemo<Ctx>(
     () => contextOf(state, session),
@@ -45,7 +52,18 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const fields = useMemo(() => (session && def ? def.fields(session.values, session.sels, ctx) : []), [session, def, ctx]);
   const missing = useMemo(() => (session ? missingIn(session, fields).map((f) => f.key) : []), [fields, session]);
   const built = useMemo<Build | string | null>(() => (session && !missing.length ? buildOf(session, ctx) : null), [session, missing, ctx]);
-  const build = built && typeof built !== 'string' ? built : null;
+  const whole = built && typeof built !== 'string' ? built : null;
+  const copies = whole?.copies ?? 0;
+  // One that is there already was agreed to when it was made.
+  const reopened = useRef(false);
+  useEffect(() => {
+    if (!whole || !reopened.current) return;
+    reopened.current = false;
+    if (copies > LOTS) setAgreed(copies);
+  }, [whole, copies]);
+  /** Waits for an answer. */
+  const lots = copies > agreed ? copies : null;
+  const build = lots ? null : whole;
 
   const stopPreview = useCallback(() => {
     seq.current++;
@@ -141,8 +159,11 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
 
   const show = useCallback((s: Session | null) => {
     if (!s) return;
+    dialogs.current++;
     setPreview(null);
     setFinal(false);
+    setAgreed(LOTS);
+    reopened.current = Boolean(s.editing);
     setSession(s);
   }, []);
   const open = useCallback(
@@ -187,7 +208,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         if (!box || !accepts(box, item)) return s;
         const list = s.sels[box.key] || [];
         const have = list.some((x) => x.kind === item.kind && x.id === item.id);
-        const next = have ? list.filter((x) => !(x.kind === item.kind && x.id === item.id)) : box.max === 1 ? [item] : [...list, item];
+        const next = have ? list.filter((x) => !(x.kind === item.kind && x.id === item.id)) : [...(box.max ? list.slice(0, box.max - 1) : list), item];
         const sels = { ...s.sels, [box.key]: next };
         const touched = box.key === 'scope' ? new Set(s.touched).add('scope') : s.touched;
         // A box for a single entity is done after one click: the next empty one takes over.
@@ -210,9 +231,9 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   );
 
   /** Gives the model as it is then, or nothing when it did not work. */
-  const accept = useCallback(async (): Promise<AppState | undefined> => {
-    if (!session || !build || sending.current) return;
-    sending.current = true;
+  const send = async (): Promise<AppState | undefined> => {
+    if (!session || !build) return;
+    const mine = dialogs.current;
     setBusy(true);
     waiting.current = null;
     window.clearTimeout(quiet.current);
@@ -226,17 +247,22 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         if (!CARRY.includes(session.kind)) delete lastSizes[session.kind];
         localStorage.setItem(SIZES_KEY, JSON.stringify(lastSizes));
       }
-      return (await commit(session, build, onState, onError, close)).state;
+      return (await commit(session, build, onState, onError, () => mine === dialogs.current && close())).state;
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
-      setPreview((p) => ({ ...(p || {}), ok: false, error: m }));
+      if (mine === dialogs.current) setPreview((p) => ({ ...(p || {}), ok: false, error: m }));
       onError(m);
     } finally {
       // The dialog is gone once React has drawn.
-      setTimeout(() => (sending.current = false), 50);
+      setTimeout(() => (sending.current = null), 50);
       setBusy(false);
     }
-  }, [session, build, fields, onState, onError, close]);
+  };
+  const accept = useCallback(
+    () => (sending.current ??= session && build ? send() : null) ?? Promise.resolve(undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [session, build, fields, onState, onError, close]
+  );
 
   const error = typeof built === 'string' ? built : preview && preview.ok === false ? preview.error || 'This cannot be built.' : null;
   const invalid = Boolean(session) && (!build || Boolean(error));
@@ -247,7 +273,8 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   return {
     /** What a bare number stands for. */
     unit: state.doc.units,
-    session, hasLater, def, fields, missing, build, preview, error, invalid, busy, opacity, final,
+    session, hasLater, def, fields, missing, build, preview, error, invalid, busy, opacity, final, lots,
+    agree: () => setAgreed(copies),
     setOpacity, setFinal, open, edit, editComposite, editJoint, close, accept, setValue, pick, removePick, update,
   };
 }

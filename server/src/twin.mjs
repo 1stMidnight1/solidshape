@@ -37,9 +37,23 @@ export class Twin {
     this.forget();
     main.mirror = (steps) => this.follow(steps);
   }
+  /** How often the copy was told to load the document, the load it stands on now, and the last one that is no use any more. */
+  loads = 0;
+  now = 0;
+  spoiled = 0;
+  /** The load after which it was lent to something that leaves another design in it. */
+  lent = 0;
+  /** Whether what is asked of the copy from now on finds the document there. */
+  get ok() {
+    return this.loads > this.spoiled && this.loads > this.lent;
+  }
+
   /** The copy has to load the document before it is used again. */
   forget() {
-    this.ok = false;
+    this.spoiled = this.loads;
+    this.clear();
+  }
+  clear() {
     /** Undo steps between the copy and the document: { position, steps } of a dialog that rolled it back, and of the preview after that. */
     this.rolled = null;
     this.left = 0;
@@ -87,17 +101,19 @@ export class Twin {
   follow(steps) {
     const { main, copy } = this;
     if (this.rests()) {
-      this.ok = this.opened = false;
+      this.spoiled = this.loads;
+      this.opened = false;
       return null;
     }
     const opens = /^(doc\.open|file\.new)$/.test(steps[0][0]);
     this.opened = opens;
     if (opens) {
-      this.forget();
-      this.ok = true;
+      this.clear();
+      this.loads++;
       this.top = 0;
     }
     if (!this.ok) return null;
+    const mine = this.loads;
     const drawing = main.loaded?.open != null && /^(sketch|edit)\./.test(steps[0][0]);
     // The preview that is standing is the very change being made.
     const taken = this.standing && !this.busy && steps.length === 1 && this.rolled == null && this.standing.revision === main.revision && this.standing.steps === JSON.stringify(steps[0]) ? this.standing : null;
@@ -115,7 +131,8 @@ export class Twin {
     const answered = drawing || /^(edit|body|timeline\.rename)/.test(steps[0][0]) ? new Promise((r) => (go = r)) : null;
     const job = this.count(copy.runSerial(async () => {
       await answered;
-      if (!this.ok) return -1;
+      if (opens) this.now = mine;
+      if (this.spoiled >= mine) return -1;
       if (taken) {
         this.left = 0;
         return 1;
@@ -135,8 +152,8 @@ export class Twin {
       after: (done) => {
         if (go) setTimeout(go, 3);
         job.then(
-          (n) => n !== done && this.drop('it did something else'),
-          () => this.drop('it stopped')
+          (n) => n !== done && this.drop('it did something else', mine),
+          () => this.drop('it stopped', mine)
         );
       },
     };
@@ -157,9 +174,10 @@ export class Twin {
     this.left = steps ?? 0;
     return result;
   }
-  drop(why) {
-    if (this.ok && process.env.SOLIDSHAPE_DEBUG) console.warn('[Twin]', why);
-    this.ok = false;
+  /** What it holds since `load` is no use any more. A load that is still to come helps. */
+  drop(why, load = this.now) {
+    if (load > this.spoiled && process.env.SOLIDSHAPE_DEBUG) console.warn('[Twin]', why);
+    this.spoiled = Math.max(this.spoiled, load);
   }
 
   /** The answers of the copy as it is now, for when it is like this again. Shapes are remembered elsewhere. */
@@ -200,20 +218,26 @@ export class Twin {
   /**
    * Runs something on the copy as the document is now. Call it from a job of the main engine, which need not wait
    * for it: gives { done }, a promise. `first` is told of the design while that job goes on. With `keep` what a preview left stays, for the
-   * next preview to deal with; with `aside` it is taken back and put there again afterwards. `reads` says that nothing is changed.
+   * next preview to deal with; with `aside` it is taken back and put there again afterwards. `reads` says that nothing is changed,
+   * `lend` that something else is in the copy afterwards. Whoever comes next then loads the document again.
    */
-  async start(fn, { keep = false, reads = false, aside = false, first = null } = {}) {
+  async start(fn, { keep = false, reads = false, aside = false, lend = false, first = null } = {}) {
     const design = await this.main.inspect();
     first?.(design);
     this.seen(design);
     const load = !this.ok;
     if (load) {
       await this.save();
-      this.forget();
-      this.ok = true;
+      this.clear();
+      this.loads++;
     }
+    const mine = this.loads;
+    if (lend) this.lent = mine;
     const done = this.copy.runSerial(async () => {
       if (load) {
+        this.now = mine;
+        // What was still under way when this was asked for may have left something.
+        this.clear();
         await this.copy.execute('doc.open', { path: this.file });
         // A file does not tell that a sketch is open.
         if (design.active_sketch != null && (await this.copy.inspect()).active_sketch !== design.active_sketch) await this.copy.run([['sketch.edit', { sketch: design.active_sketch }]], { also: LOOK });
@@ -226,7 +250,7 @@ export class Twin {
       if (!keep || load || this.at !== design.revision) {
         if (!load) await this.back();
         const own = await this.copy.inspect();
-        if (!this.ok || signature(own) !== signature(design)) {
+        if (this.spoiled >= mine || signature(own) !== signature(design)) {
           this.top += 1000;
           this.drop('it differs');
           if (process.env.SOLIDSHAPE_DEBUG) {
@@ -237,14 +261,15 @@ export class Twin {
           throw OUT_OF_STEP;
         }
         this.at = design.revision;
-        const mine = marksOf(this.copy, own);
-        for (const [id, mark] of marksOf(this.main, design)) this.alias.set(mine.get(id), mark);
+        const marks = marksOf(this.copy, own);
+        for (const [id, mark] of marksOf(this.main, design)) this.alias.set(marks.get(id), mark);
         this.known = this.remember();
       }
       this.shift = steps ? performance.now() - t0 : 0;
       const result = await fn(design);
-      if (this.ok && !this.left && !this.rolled && !this.shut) this.known = this.remember();
-      if (steps && this.ok) {
+      const good = !lend && this.spoiled < mine;
+      if (good && !this.left && !this.rolled && !this.shut) this.known = this.remember();
+      if (steps && good) {
         await this.copy.run(Array(steps).fill(REDO));
         if (this.copy.done === steps) {
           Object.assign(this, { left, rolled, standing });

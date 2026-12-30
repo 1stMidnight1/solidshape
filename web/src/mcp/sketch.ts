@@ -168,7 +168,7 @@ class Sketcher {
   }
   /** A point goes to the engine by its name if it is there, so that both become one. */
   ref = (p: { at: Vec2; id?: string }) => (p.id && p.id !== 'origin' ? p.id : p.at);
-  length = (v: unknown) => approx(String(v), { state: this.state, bodies: [], editing: false }, NaN);
+  length = (v: unknown) => (v == null ? NaN : this.number(v, 'size'));
 }
 const escaped = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const need = (o: Op, ...keys: string[]) => {
@@ -202,7 +202,7 @@ const OPS: Record<string, (k: Sketcher, o: Op) => Promise<Made | void>> = {
   async rectangle(k, o) {
     const construction = o.construction || undefined;
     let result: Record<string, any>;
-    const [w, h] = [o.width, o.height].map((v) => (v == null ? null : k.length(v)));
+    const [w, h] = (['width', 'height'] as const).map((x) => (o[x] == null ? null : k.number(o[x], x)));
     if (o.points) {
       if (o.points.length !== 3) throw new Error('A turned rectangle needs three points: two corners of one side and one of the other side.');
       const [a, b, c] = (o.points as At[]).map((p) => k.at(p));

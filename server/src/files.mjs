@@ -53,8 +53,8 @@ export function renameFiles(from, name) {
 }
 
 export function copyFiles(from, to) {
-  fs.copyFileSync(from, to);
-  if (fs.existsSync(studiosFolder(from))) fs.cpSync(studiosFolder(from), studiosFolder(to), { recursive: true });
+  copyFile(from, to);
+  if (fs.existsSync(studiosFolder(from))) patiently(() => fs.cpSync(studiosFolder(from), studiosFolder(to), { recursive: true }));
 }
 
 export function deleteFiles(file) {

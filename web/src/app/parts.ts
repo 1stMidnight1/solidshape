@@ -81,7 +81,7 @@ export interface AppParts {
   setOthers: Setter<SelectionItem[] | null>;
   setWaiting: Setter<string | null>;
   sectionWas: React.RefObject<Section>;
-  run: (command: string, params?: Record<string, unknown>) => Promise<{ result: Record<string, any>; state: AppState }>;
+  run: (command: string, params?: Record<string, unknown>, gesture?: string) => Promise<{ result: Record<string, any>; state: AppState }>;
   chooseFile: (kind: 'drawing' | 'image') => void;
   setShowConstraints: Setter<boolean>;
   setShowExpressions: Setter<boolean>;

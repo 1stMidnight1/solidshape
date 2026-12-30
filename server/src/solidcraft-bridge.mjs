@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { loaded, noteWrite } from './cache.mjs';
+import { atFullSpeed } from './fast.mjs';
 import { Trail } from './trail.mjs';
 
 /** Only these are known now; everything before is out of date. */
@@ -151,6 +152,10 @@ export const WHOLE = ['document.inspect', { measure: false }];
 export const GONE = Object.assign(new Error('This tab was changed in the meantime. Try again.'), { status: 409 });
 
 /** Commands that change nothing. Their answers hold until the next one that does. */
+/** The engine takes back no more steps than this, and its own count stops there. */
+export const UNDO_CAP = 200;
+/** Changes that are no step to undo. */
+const NO_STEP = /^(sketch\.(edit|open|finish|cancel)|doc\.open|file\.)/;
 const READ = /^(document\.(inspect|revision)|parameters\.list|appearance\.(list|library)|timeline\.(inspect|dependents)|model\.(mesh|edges|faces|threads|body_features)|sketch\.inspect|material\.list|assembly\.mass_properties|inspect\.(measure|isocurve)|engine\.\w+|(sketch|sheet)\.export_dxf|file\.(export|export_face_dxf|save_mesh|save_as)|canvas\.list|config\.table|component\.(list|links)|joint\.list|assembly\.bom|inspect\.interference|drawing\.(inspect|list|check|template\.list|view\.inspect|dimension\.inspect|note\.inspect|view\.projection_for|export))$/;
 /** Of those, the ones that are not worth remembering or write a file. */
 const ONCE = /^(file|sketch\.export|sheet|drawing\.(export|view\.projection_for))|isocurve/;
@@ -160,6 +165,10 @@ const engines = new Set();
 process.on('exit', () => {
   for (const proc of engines) proc.kill('SIGKILL');
 });
+
+/** So long nobody is asked whether to go on, and so long the engine may take when nobody can be. */
+const PATIENCE = Number(process.env.SOLIDSHAPE_PATIENCE ?? 120000);
+const LIMIT = 30 * 60000;
 
 /**
  * Persistent stdio JSON-RPC bridge to `solidcraft-cli mcp --headless --structured`.
@@ -186,8 +195,15 @@ export class SolidCraftBridge {
     this.memo = new Map();
     this.writing = 0;
     this.trail = new Trail();
+    /** Undo steps taken. The engine's own count stays at 200, so from there on they are counted here. */
+    this.taken = 0;
     /** Features in the design, as of the last look at it. */
     this.size = 0;
+    /** Since when an answer is owed, and whether that is so long that somebody was asked about it. `onLate` asks, or takes the question back, and tells whether anybody is there. */
+    this.since = 0;
+    this.late = this.stopped = false;
+    this.clock = null;
+    this.onLate = null;
     /** Which design is in the engine, see `marksOf`. */
     this.loaded = null;
     /** The engine went away by itself; `onLost` brings its document back before anything else runs. */
@@ -213,6 +229,7 @@ export class SolidCraftBridge {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
+    atFullSpeed(this.proc.pid);
 
     const rl = readline.createInterface({ input: this.proc.stdout });
     rl.on('line', (line) => {
@@ -232,6 +249,7 @@ export class SolidCraftBridge {
         } else {
           entry.resolve(msg.result);
         }
+        this.#heard();
       }
     });
 
@@ -242,16 +260,27 @@ export class SolidCraftBridge {
 
     const proc = this.proc;
     engines.add(proc);
+    // One that just stopped takes nothing in anymore; its end is told below.
+    proc.stdin.on('error', () => {});
+    proc.on('error', (e) => {
+      if (proc.pid) return;
+      engines.delete(proc);
+      for (const entry of this.pending.values()) entry.reject(new Error(`The CAD engine could not be started: ${e.message}`));
+      this.pending.clear();
+      this.#heard();
+      this.proc = null;
+    });
     proc.on('exit', (code) => {
       engines.delete(proc);
       if (proc.closing) return;
       this.ready = false;
       console.warn(`[Engine] exited with code ${code}${this.lastError ? `: ${this.lastError}` : ''}`);
-      const err = new Error('The CAD engine stopped and is being started again. The last change may be missing.');
+      const err = new Error(this.stopped ? 'Stopped.' : 'The CAD engine stopped and is being started again. The last change may be missing.');
       this.lost = true;
       setImmediate(() => this.runSerial(() => {}).catch(() => {}));
       for (const entry of this.pending.values()) entry.reject(err);
       this.pending.clear();
+      this.#heard();
       this.proc = null;
     });
 
@@ -269,32 +298,42 @@ export class SolidCraftBridge {
     this.proc.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`);
   }
 
-  _rpc(method, params, timeoutMs = 120000) {
+  _rpc(method, params) {
     return new Promise((resolve, reject) => {
       if (!this.proc?.stdin.writable) {
         return reject(new Error('solidcraft-cli stdin not writable'));
       }
       const id = ++this.seq;
-      const timer = setTimeout(() => {
-        if (this.pending.has(id)) {
-          this.pending.delete(id);
-          reject(new Error(`The CAD engine did not answer within ${Math.round(timeoutMs / 1000)} seconds.`));
-          // It would hold up everything after this as well.
-          this.proc?.kill();
-        }
-      }, timeoutMs);
-      this.pending.set(id, {
-        resolve: (val) => {
-          clearTimeout(timer);
-          resolve(val);
-        },
-        reject: (err) => {
-          clearTimeout(timer);
-          reject(err);
-        },
-      });
+      this.pending.set(id, { resolve, reject });
+      if (this.pending.size === 1) this.#heard();
       this.proc.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
     });
+  }
+
+  /** The engine answered, or has something to do again. */
+  #heard() {
+    clearTimeout(this.clock);
+    const { late } = this;
+    this.late = false;
+    if (late) this.onLate?.(false);
+    this.since = Date.now();
+    if (this.pending.size) this.#wait(PATIENCE);
+  }
+  /** After two minutes, four, eight and so on. */
+  #wait(ms) {
+    this.clock = setTimeout(() => {
+      const took = Date.now() - this.since;
+      this.late = true;
+      if (!this.onLate?.(true) && took >= LIMIT) this.stop();
+      else this.#wait(took);
+    }, ms);
+    this.clock.unref();
+  }
+  /** Gives up what the engine is doing. Its document is brought back like after any other end of it. */
+  stop() {
+    if (!this.pending.size) return;
+    this.stopped = true;
+    this.proc?.kill();
   }
 
   /** Serialized execution to guarantee deterministic session state. */
@@ -317,9 +356,9 @@ export class SolidCraftBridge {
     }
   }
 
-  async callTool(name, args = {}, timeoutMs = 120000) {
+  async callTool(name, args = {}) {
     await this.ensureReady();
-    const res = await this._rpc('tools/call', { name, arguments: args }, timeoutMs);
+    const res = await this._rpc('tools/call', { name, arguments: args });
     if (res?.isError) {
       const msg =
         typeof res?.structuredContent?.result === 'string'
@@ -343,9 +382,9 @@ export class SolidCraftBridge {
    * Sends several commands in one message; each message costs the engine about 1.5 ms however little it asks.
    * Stops at the first that fails and gives { results, failed }. What ran stays.
    */
-  async batch(steps, timeoutMs = 120000, how = { rollback: false }) {
+  async batch(steps, how = { rollback: false }) {
     await this.ensureReady();
-    const res = await this._rpc('tools/call', { name: 'batch', arguments: { commands: steps.map(([command, params = {}]) => ({ command, params })), ...how } }, timeoutMs);
+    const res = await this._rpc('tools/call', { name: 'batch', arguments: { commands: steps.map(([command, params = {}]) => ({ command, params })), ...how } });
     // When a later feature fails because of the change, a sentence about that comes before the answer.
     for (const { text } of res?.content || []) {
       if (text?.[0] !== '{') continue;
@@ -388,29 +427,29 @@ export class SolidCraftBridge {
   }
 
   /** One command by itself. */
-  call(id, params = {}, timeoutMs) {
-    return this.callTool('call_command', { id, params }, timeoutMs);
+  call(id, params = {}) {
+    return this.callTool('call_command', { id, params });
   }
 
   /** Runs a command. `also` are questions about the design after it that are asked in the same message. */
-  async execute(id, params = {}, { timeout = 120000, also = [] } = {}) {
+  async execute(id, params = {}, { also = [] } = {}) {
     if (READ.test(id)) {
-      if (ONCE.test(id)) return this.call(id, params, timeout);
+      if (ONCE.test(id)) return this.call(id, params);
       const key = id + JSON.stringify(params);
       if (this.memo.has(key) && this.memo.get(key) !== null) return this.memo.get(key);
       const { revision, writing } = this;
-      const answer = await this.call(id, params, timeout);
+      const answer = await this.call(id, params);
       if (!writing && !this.writing && revision === this.revision) this.keep([id, params], answer);
       return answer;
     }
-    return this.run([[id, params]], { timeout, also });
+    return this.run([[id, params]], { also });
   }
 
   /**
    * Runs changes that belong together and gives the answer to the last. The first must work; one after it that
    * does not ends the row, and with `all` counts as an error. `also` are questions about the design after them, asked in the same message.
    */
-  async run(steps, { timeout = 120000, also = [], all = false } = {}) {
+  async run(steps, { also = [], all = false } = {}) {
     if (!steps.length) return null;
     this.writing++;
     const known = this.memo;
@@ -425,6 +464,8 @@ export class SolidCraftBridge {
       let result;
       const travels = steps.every(([id]) => /^edit\.(undo|redo)$/.test(id));
       const answers = new Map();
+      const full = !before || before.undo + steps.length >= UNDO_CAP;
+      let taken = steps.length > 1 || travels || NO_STEP.test(steps[0][0]) ? 0 : 1;
       if (steps.length + also.length > 1) {
         // What may be known already, or for the most part, is not asked before the design tells.
         const whole = also[0] === WHOLE;
@@ -433,19 +474,25 @@ export class SolidCraftBridge {
         const first = also.filter((q) => !later.includes(q));
         let looks;
         if (steps.length === 1 && this.single(1 + first.length)) {
-          const made = this.call(...steps[0], timeout);
-          looks = first.map(([c, p]) => this.call(c, p, timeout).catch(() => null));
+          const made = this.call(...steps[0]);
+          looks = first.map(([c, p]) => this.call(c, p).catch(() => null));
           result = await made;
         } else {
-          const r = await this.batch([...steps, ...first], timeout);
+          // With `delta` the engine marks what is an undo step, which takes it a little longer.
+          const r = await this.batch([...steps, ...first], { rollback: false, ...(full && steps.length > 1 && !travels ? { delta: true } : {}) });
           if (!r.results.length) throw new Error(r.failed?.error || 'The CAD engine refused this.');
           done = Math.min(steps.length, r.results.length);
           result = r.results[done - 1];
           if (done < steps.length) failed = r.failed;
+          if (steps.length > 1 && !travels) taken = full ? r.results.slice(0, done).filter((x) => x?.delta).length : done;
           looks = r.results.slice(steps.length);
         }
         const now = whole ? await looks[0] : null;
-        this.trail.move(before, now, travels);
+        if (now && !travels) {
+          if (now.undo < UNDO_CAP && before) taken = now.undo - before.undo;
+          else if (now.revision === before?.revision) taken = 0;
+        }
+        this.trail.move(before, now, travels, taken);
         const more = later.length && now && !failed ? this.rest(later, { known, before, now, travels, step: steps[0], result }) : [];
         const [firstly, lastly] = await Promise.all([Promise.all(looks), more]);
         for (const [i, a] of firstly.entries()) answers.set(first[i], a);
@@ -453,9 +500,10 @@ export class SolidCraftBridge {
         // Asked for everything but the parameters: they are the same as before.
         if (whole && also.some(([c]) => c === 'sketch.inspect') && !also.some(([c]) => c === 'parameters.list') && known.get(PARAMETERS)) answers.set(['parameters.list', {}], known.get(PARAMETERS));
       } else {
-        result = await this.call(...steps[0], timeout);
+        result = await this.call(...steps[0]);
         this.trail.forget();
       }
+      this.taken += taken;
       this.memo = new Map();
       if (this.writing === 1) for (const [q, a] of answers) this.keep(q, a);
       else this.trail.forget();
@@ -518,14 +566,14 @@ export class SolidCraftBridge {
    * The engine's own dry run draws every view anew, which takes seconds for a detailed model.
    */
   async glance(step) {
-    const { results, failed } = await this.batch([step, ['drawing.dimension.inspect', { dimension: '8y0ckay9n6228' }]], 120000, { rollback: true });
+    const { results, failed } = await this.batch([step, ['drawing.dimension.inspect', { dimension: '8y0ckay9n6228' }]], { rollback: true });
     if (!results.length) throw new Error(failed?.error || 'The CAD engine refused this.');
     return results[0];
   }
 
   /** Runs steps, gives { results, failed } and puts everything back as it was. Only feature numbers are used up. */
-  async rehearse(steps, timeoutMs = 120000) {
-    return this.batch(steps, timeoutMs, { dry_run: true });
+  async rehearse(steps) {
+    return this.batch(steps, { dry_run: true });
   }
   /** Makes the next feature get the number after this one. A number that was passed already changes nothing. */
   async renumber(id) {
@@ -548,6 +596,7 @@ export class SolidCraftBridge {
 
   async close() {
     this.closed = true;
+    clearTimeout(this.clock);
     for (const entry of this.pending.values()) entry.reject(GONE);
     this.pending.clear();
     if (this.proc) {

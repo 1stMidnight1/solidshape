@@ -1,5 +1,5 @@
 import type { SketchCurve, SketchDetail, Vec2 } from '../types';
-import { add2, arcSweep, curvePoints, dist2, dot2, insideRegion, isImprint, norm2, sketchRegions, sub2 } from './sketchGeom';
+import { LENGTH, add2, arcSweep, curvePoints, dist2, dot2, insideRegion, isImprint, norm2, sketchRegions, sub2 } from './sketchGeom';
 
 /** Geometry behind the tools that change existing curves: corners, offsets, extensions. */
 
@@ -174,8 +174,9 @@ export function startSize(corners: Corner[], curve: (ref: string) => SketchCurve
   }
   const most = 0.95 * Math.min(...[...need.values()].map((n) => n.room / n.rate));
   if (!(most < usual) || most <= 0) return usual;
-  const ten = 10 ** Math.floor(Math.log10(most));
-  return Number(((most >= 5 * ten ? 5 : most >= 2 * ten ? 2 : 1) * ten).toPrecision(1));
+  const own = most / LENGTH.mm;
+  const ten = 10 ** Math.floor(Math.log10(own));
+  return Number(((own >= 5 * ten ? 5 : own >= 2 * ten ? 2 : 1) * ten).toPrecision(1)) * LENGTH.mm;
 }
 
 /* ---------------------------------------------------------------- offset */
@@ -265,13 +266,14 @@ export function smooth(a: SketchCurve, b: SketchCurve): boolean {
 }
 
 /** Direction in which a curve leaves the sketch at one of its ends. */
-export function outward(detail: SketchDetail, at: Vec2): { dir: Vec2; ref: string } | null {
-  for (const c of detail.curves || []) {
+export function outward(detail: SketchDetail, at: Vec2): { dir: Vec2; ref: string; curve: string } | null {
+  // Of a drawn curve and a construction line that end here the drawn one counts.
+  for (const c of [...(detail.curves || [])].sort((a, b) => Number(Boolean(a.construction)) - Number(Boolean(b.construction)))) {
     if (c.helper || !c.start_at || !c.end_at) continue;
     for (const end of ['start', 'end'] as const) {
       if (dist2(c[`${end}_at`] as Vec2, at) > NEAR) continue;
       const u = inward(c, end === 'start');
-      return { dir: [-u[0], -u[1]], ref: String(c[end] ?? `${c.id}.${end}`) };
+      return { dir: [-u[0], -u[1]], ref: String(c[end] ?? `${c.id}.${end}`), curve: String(c.id) };
     }
   }
   return null;
@@ -294,6 +296,12 @@ export function middleOf(c: SketchCurve): { at: Vec2; left: Vec2 } {
     const { a0, sweep } = arcSweep(c);
     const u: Vec2 = [Math.cos(a0 + sweep / 2), Math.sin(a0 + sweep / 2)];
     return { at: add2(c.center_at!, u, c.radius!), left: [-u[0], -u[1]] };
+  }
+  if (c.type !== 'line') {
+    const p = curvePoints(c);
+    const i = p.length >> 1;
+    const u = norm2(sub2(p[i + 1] ?? p[i], p[i - 1]));
+    return { at: p.length > 2 ? p[i] : [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2], left: [-u[1], u[0]] };
   }
   const u = norm2(sub2(c.end_at!, c.start_at!));
   return { at: [(c.start_at![0] + c.end_at![0]) / 2, (c.start_at![1] + c.end_at![1]) / 2], left: [-u[1], u[0]] };
@@ -354,10 +362,12 @@ export function offsetPreview(chain: Run[], lead: SketchCurve, side: 1 | -1, siz
       const at = (p?: Vec2) => p && add2(c.center_at!, norm2(sub2(p, c.center_at!)), radius);
       return [{ r, k: { type: c.type, center_at: c.center_at, radius, start_at: at(c.start_at), end_at: at(c.end_at) } as SketchCurve }];
     }
-    if (c.type === 'spline') {
+    if (['spline', 'conic', 'ellipse'].includes(c.type ?? '')) {
       const p = curvePoints(c);
+      const n = p.length - 1;
+      const shut = dist2(p[0], p[n]) < NEAR;
       const points = p.map((q, i) => {
-        const u = norm2(sub2(p[Math.min(i + 1, p.length - 1)], p[Math.max(i - 1, 0)]));
+        const u = norm2(sub2(p[i + 1] ?? (shut ? p[1] : q), p[i - 1] ?? (shut ? p[n - 1] : q)));
         return add2(q, [-u[1], u[0]], left);
       });
       return [{ r, k: { type: 'path', points } as SketchCurve }];
@@ -380,7 +390,7 @@ export function offsetPreview(chain: Run[], lead: SketchCurve, side: 1 | -1, siz
     // Tangent neighbours still meet.
     if (!p || !q || dist2(p, q) > NEAR) join(moved[i], moved[i + 1]);
   }
-  if (moved.length > 2) join(moved[moved.length - 1], moved[0]);
+  if (moved.length > 1) join(moved[moved.length - 1], moved[0]);
   return moved.map((m) => m.k);
 }
 

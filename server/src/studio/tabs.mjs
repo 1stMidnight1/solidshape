@@ -16,14 +16,18 @@ import { isChanged, loadTab, noteRev, saveActiveTabSnapshot, tabSnapshotPath, to
 import { withHelpers } from './shapes.mjs';
 import { collectFullState } from './state.mjs';
 import { noteState, renew, revive } from './steps.mjs';
-import { broadcast, deskOf, lead, leadWith, present, refresh, tell, tellPeople } from './windows.mjs';
+import { askNoMore, askWhether, broadcast, deskOf, lead, leadWith, present, refresh, tell, tellPeople } from './windows.mjs';
 
 /** Sets up a desk with engines that hold nothing yet. */
 export async function openDesk(warm = false) {
   const d = new Desk(cliPath, TAB_CACHE_DIR, allowPaths);
   d.twin = new Twin(d.bridge, d.copy, d.syncFile, () => syncPreviewFile(d.bridge), () => isDrawing(d.tab));
   d.bridge.onLost = () => inside(d, revive);
-  d.copy.onLost = async () => d.twin.forget();
+  d.copy.onLost = async () => {
+    d.copy.stopped = false;
+    d.twin.forget();
+  };
+  d.bridge.onLate = d.copy.onLate = (late) => (late ? askWhether(d) : askNoMore(d));
   await Promise.all([d.bridge, d.copy].map((br) => (warm ? warmUp(br, d.folder) : br.start())));
   desks.push(d);
   return d;
@@ -269,7 +273,7 @@ export async function moving(req, res, work) {
 
 /** Brings the parts of a STEP or mesh file into the open studio, as one feature. */
 export async function insertShape(file, called = path.basename(file)) {
-  const r = await desk.bridge.execute(/\.st(e?)p$/i.test(file) ? 'file.insert_step' : 'file.insert_mesh', { path: file }, { timeout: 600000 }).catch((e) => {
+  const r = await desk.bridge.execute(/\.st(e?)p$/i.test(file) ? 'file.insert_step' : 'file.insert_mesh', { path: file }).catch((e) => {
     const why = String(e.message).replaceAll(file, '').replace(/^[\s:]*(invalid input[\s:]*)?/i, '');
     throw new Error(`${called} could not be read: ${why}`);
   });
@@ -355,13 +359,7 @@ async function cutPick(id, { key, parts, configuration }) {
 /** The same from a job of the main engine. */
 async function bringPick(id, pick) {
   if (links.has(tabOf(pick.key), id)) return links.file(pick.key, id);
-  return desk.twin.wait(async () => {
-    try {
-      return await cutPick(id, pick);
-    } finally {
-      desk.twin.drop('it held another studio');
-    }
-  });
+  return desk.twin.wait(() => cutPick(id, pick), { lend: true });
 }
 /** The file with what is wanted of a studio: { key, parts, configuration }. */
 export async function bringFor(tab, want) {
@@ -396,7 +394,7 @@ async function syncLinks(br, tab) {
     if (!l.found || path.resolve(l.file).toLowerCase() !== path.resolve(file).toLowerCase()) await br.execute('component.relink', { component: l.component, path: file });
     else again.push(l.component);
   }
-  if (again.length) await br.execute('component.update_links', { components: again, allow_failing_features: true }, { timeout: 600000 });
+  if (again.length) await br.execute('component.update_links', { components: again, allow_failing_features: true });
 }
 /** Brings a studio that `br` has open up to date with all it takes from others. */
 async function syncTab(br, tab) {
@@ -424,18 +422,17 @@ export async function freshen(tab, seen = new Set()) {
   for (const key of Object.keys(tab.from || {})) if (tabOf(key) && tabOf(key) !== activeTab()) await freshen(tabOf(key), seen);
   if (!isStale(tab) || !tab.filePath) return;
   await readPendingMeta(tab);
-  await desk.twin.wait(async () => {
-    try {
+  await desk.twin.wait(
+    async () => {
       const next = `${tabSnapshotPath(tab.id)}.next`;
       await desk.copy.execute('doc.open', { path: tab.filePath });
       await syncTab(desk.copy, tab);
       await desk.copy.execute('file.save_as', { path: desk.wiresFile, overwrite: true });
       await writeWithOwn(desk.wiresFile, next, { ui: packTabMeta(tab.meta) });
       fs.renameSync(next, tabSnapshotPath(tab.id));
-    } finally {
-      desk.twin.drop('it held another studio');
-    }
-  });
+    },
+    { lend: true }
+  );
   Object.assign(tab, { filePath: tabSnapshotPath(tab.id), mark: null, unsaved: true, rev: crypto.randomUUID().slice(0, 12) });
 }
 

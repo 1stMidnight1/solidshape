@@ -68,6 +68,8 @@ export class CameraRig {
   width = 1;
   height = 1;
   pose: Pose = { q: VIEWS.initial(), target: new THREE.Vector3(), ppm: 3.2448 };
+  /** How far from the origin there is something to see. */
+  private deep = 0;
   private anim: { from: Pose; to: Pose; t0: number; ms: number } | null = null;
   private listeners = new Set<() => void>();
   version = 0;
@@ -95,6 +97,13 @@ export class CameraRig {
     this.emit();
   }
 
+  /** Nothing up to this far from the origin is cut off, however close the view is. */
+  see(deep: number) {
+    if (deep === this.deep) return;
+    this.deep = deep;
+    this.emit();
+  }
+
   setPerspective(on: boolean) {
     this.perspective = on;
     this.emit();
@@ -106,7 +115,8 @@ export class CameraRig {
     const hw = this.width / 2 / ppm;
     const hh = this.height / 2 / ppm;
     Object.assign(this.ortho, { left: -hw, right: hw, top: hh, bottom: -hh });
-    const reach = Math.max(2000, Math.hypot(hw, hh) * 6);
+    const all = target.length() + this.deep;
+    const reach = Math.max(2000, Math.hypot(hw, hh) * 6, all);
     this.ortho.near = 1;
     this.ortho.far = reach * 2;
     this.ortho.position.copy(target).addScaledVector(back, reach);
@@ -117,7 +127,7 @@ export class CameraRig {
     const dist = hh / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
     this.persp.aspect = this.width / this.height;
     this.persp.near = Math.max(0.1, dist / 100);
-    this.persp.far = dist * 40 + 2000;
+    this.persp.far = dist + Math.max(dist * 39 + 2000, all);
     this.persp.position.copy(target).addScaledVector(back, dist);
     this.persp.quaternion.copy(q);
     this.persp.updateProjectionMatrix();

@@ -1,6 +1,6 @@
 /** Auto constrain: gives a sketch the constraints and dimensions it still needs. The engine does it, but for slots. */
 import type { SketchCurve, SketchDetail, Vec2 } from '../types';
-import { closestOnCurve, dist2, linePair, middleAt, slotCap } from './sketchGeom';
+import { LENGTH, closestOnCurve, dist2, linePair, middleAt, slotCap } from './sketchGeom';
 
 export interface AutoOptions {
   /** The point dimensions start from; the origin if none is given. */
@@ -60,7 +60,7 @@ export async function autoConstrain({ run, detail }: Host, { datum, dimensions =
       if (!dimensions) continue;
       const measure = async (entities: string[], value: number, more = {}) => {
         // The engine has no dimension of nothing.
-        if (value > 1e-6) await attempt('sketch.dimension', { entities, value: `${Number(value.toFixed(9))} mm`, ...more });
+        if (value > 1e-6) await attempt('sketch.dimension', { entities, value: `${Number((value / LENGTH.mm).toFixed(9))} ${LENGTH.name}`, ...more });
       };
       const c = now();
       const ends = linePair(c);

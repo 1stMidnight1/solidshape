@@ -1,5 +1,5 @@
 import type { SketchCurve, SketchDetail, SketchPattern, Vec2 } from '../types';
-import { add2, curvePoints, dist2, norm2, sub2 } from './sketchGeom';
+import { LENGTH, add2, curvePoints, dist2, norm2, sub2 } from './sketchGeom';
 
 /** Sketch patterns: where the copies go, and the labels that belong to a finished one. */
 
@@ -12,7 +12,7 @@ export interface PatternDraft {
   /** Clockwise to the last copy, in radians; null spreads them evenly over a full turn. */
   sweep: number | null;
 }
-export const newPattern = (): PatternDraft => ({ counts: [3, 1], steps: [25, 25], center: { at: [0, 0], ref: 'origin' }, sweep: null });
+export const newPattern = (step = LENGTH.name === 'in' ? 25.4 : 25): PatternDraft => ({ counts: [3, 1], steps: [step, step], center: { at: [0, 0], ref: 'origin' }, sweep: null });
 
 /** The middle of the box around some curves. */
 export function middleOfAll(curves: SketchCurve[]): Vec2 | null {

@@ -23,6 +23,7 @@ import { Accounts, SIGNED_IN } from './accounts.mjs';
 import { addressOf, devices, isAtHost, isHostUser, isNear, signOf } from './device.mjs';
 import { DESIGN, SHAPES, copyFiles, fileName, nameOf, studiosFolder, unusedFile, within } from './files.mjs';
 import { Activity } from './activity.mjs';
+import { watch } from './beat.mjs';
 import { Home, lanes } from './home.mjs';
 import { Hosts, RemoteStudio, SYNC } from './hosts.mjs';
 import { isAsBefore, packFor, receive, stateOf, unbundle } from './sync.mjs';
@@ -36,7 +37,7 @@ import { readOwn, readZip, writeWithOwn, zip } from './scfile.mjs';
 import { AGAIN, APP, folders, isKeptAwake, keepAwake, load, makeFolder, memoryOf, startAnew, startItself, startsItself } from './system.mjs';
 import { addressFor, remote, setRemote } from './tailscale.mjs';
 import { ENGINE } from './engine.mjs';
-import { builtScript, readBody, readJson, sendFile, sendJson, sendPage } from './web.mjs';
+import { builtScript, pictureType, readBody, readJson, sendFile, sendJson, sendPage } from './web.mjs';
 
 const PORT = Number(process.env.PORT || 4040);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -165,8 +166,10 @@ function passOn(req, res, studio, to, headers) {
     sendJson(res, 502, { error: 'This document stopped answering. It is being opened again.' });
     if (process.env.SOLIDSHAPE_DEBUG) console.error(e);
   });
+  // Browsers give up on an answer of which nothing came for five minutes.
+  const still = setInterval(() => !res.headersSent && !res.destroyed && res.writeProcessing(), 60000);
   // A window that no longer waits for a preview cuts it off.
-  res.on('close', () => !res.writableFinished && out.destroy());
+  res.on('close', () => (clearInterval(still), !res.writableFinished && out.destroy()));
   req.pipe(out);
 }
 
@@ -339,7 +342,8 @@ let writingFiles = null;
 function writeFiles() {
   writingFiles ??= (async () => {
     await new Promise((r) => setTimeout(r, 5000));
-    for (const id of [...waitingFiles]) {
+    // Those that come in meanwhile are done as well.
+    for (const id of waitingFiles) {
       if (pool.get(id)) continue;
       waitingFiles.delete(id);
       if (library.docs.has(id) && !library.get(id).trashed) await lane(id, () => settleOnce(id)).catch((e) => console.warn('[Sync]', e.message));
@@ -1092,7 +1096,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === '/api/account/picture' && req.method === 'POST') {
       const data = await readBody(req, 1 << 18);
-      if (data.toString('latin1', 8, 12) !== 'WEBP') return sendJson(res, 400, { error: 'This is no picture.' });
+      if (!pictureType(data)) return sendJson(res, 400, { error: 'This is no picture.' });
       if (host.home) {
         if (!home.online) throw home.off();
         await home.ask(pathname, data);
@@ -1107,8 +1111,9 @@ const server = http.createServer(async (req, res) => {
     if (/^\/api\/account\/picture\/[\w-]+$/.test(pathname)) {
       const file = accounts.pictureFile(pathname.slice(21));
       if (!fs.existsSync(file)) return void res.writeHead(404).end();
-      res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'private, max-age=31536000, immutable' });
-      return void fs.createReadStream(file).pipe(res);
+      const data = fs.readFileSync(file);
+      res.writeHead(200, { 'Content-Type': pictureType(data) ?? 'image/webp', 'Cache-Control': 'private, max-age=31536000, immutable' });
+      return void res.end(data);
     }
     if (pathname === '/api/people') return sendJson(res, 200, { people: [...accounts.users.keys()].map((id) => accounts.card(id)) });
     if (host.home && /^\/api\/users(\/|$)/.test(pathname)) return sendJson(res, 403, { error: `Accounts are managed on ${home.name}.` });
@@ -1219,11 +1224,11 @@ const server = http.createServer(async (req, res) => {
         res.setHeader('X-Name', encodeURIComponent(name));
         if (trashed || pool.get(doc)?.isOpen || !fs.existsSync(file)) return void res.writeHead(204).end();
         res.writeHead(200, { 'Content-Type': FRAME, 'Content-Encoding': 'gzip', 'Cache-Control': 'no-store' });
-        return void fs.createReadStream(file).pipe(res);
+        return void fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
       }
       if (call === '/api/picture' && req.method === 'POST') {
         const data = await readBody(req, 1 << 20);
-        if (data.toString('latin1', 8, 12) !== 'WEBP') return sendJson(res, 400, { error: 'This is no picture.' });
+        if (!pictureType(data)) return sendJson(res, 400, { error: 'This is no picture.' });
         fs.mkdirSync(path.join(DATA, doc), { recursive: true });
         fs.writeFileSync(path.join(DATA, doc, 'picture.webp'), data);
         library.set(doc, { pic: Date.now() });
@@ -1325,6 +1330,7 @@ server.on('upgrade', async (req, socket, head) => {
   if (!doc)
     return wss.handleUpgrade(req, socket, head, (ws) => {
       ws.who = who;
+      watch(ws);
       ws.send(JSON.stringify({ type: 'build', text: builtScript() }));
     });
   try {

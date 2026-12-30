@@ -81,16 +81,22 @@ let timer = 0;
 /** Sends what changed here, once nothing changes any more. */
 function push() {
   window.clearTimeout(timer);
-  timer = window.setTimeout(() => {
-    timer = 0;
-    if (!now.me) return;
-    pushing++;
-    void call('/api/prefs', { settings: carried() })
-      .catch(() => {})
-      .finally(() => pushing--);
-  }, 500);
+  timer = window.setTimeout(() => send(), 500);
+}
+function send(leaving = false) {
+  timer = 0;
+  if (!now.me) return;
+  pushing++;
+  void call('/api/prefs', { settings: carried() }, { keepalive: leaving })
+    .catch(() => {})
+    .finally(() => pushing--);
 }
 onCarried(push);
+window.addEventListener('pagehide', () => {
+  if (!timer) return;
+  window.clearTimeout(timer);
+  send(true);
+});
 
 const named = <T extends { name: string }>(theirs: T[] = [], mine: T[]) => [...theirs, ...mine.filter((m) => !theirs.some((t) => t.name === m.name))];
 function take(a: Answer) {

@@ -54,6 +54,7 @@ export const DrawingSpace: React.FC<DrawingSpaceProps> = (p) => {
   const [tool, setTool] = useState<SheetTool | null>(null);
   const [selection, setSelection] = useState<string[]>([]);
   const [dialog, setDialog] = useState<Dialog>(null);
+  const sending = useRef(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [fresh, setFresh] = useState<NewView>({ view: 'front', scale: '', visual_style: 'visible' });
@@ -237,7 +238,15 @@ export const DrawingSpace: React.FC<DrawingSpaceProps> = (p) => {
 
   /** The one thing that is selected, if something is the matter with it. */
   const wrong = selection.length === 1 ? d.objects.find((o) => o.id === selection[0] && o.why) : undefined;
-  const shared = { run, fail, onClose: () => setDialog(null) };
+  const send = (job: () => Promise<unknown>, onFail = fail) => {
+    // Enter pressed twice, or held, is one.
+    if (sending.current) return;
+    sending.current = true;
+    void job()
+      .then(() => setDialog((now) => (now === dialog ? null : now)), onFail)
+      .finally(() => (sending.current = false));
+  };
+  const shared = { run, fail, send, onClose: () => setDialog(null) };
   const turn = (id: string) => setClosed((o) => new Set(o.has(id) ? [...o].filter((x) => x !== id) : [...o, id]));
   return (
     <>

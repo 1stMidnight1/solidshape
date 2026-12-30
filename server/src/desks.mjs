@@ -53,6 +53,8 @@ export class Desk {
     /** Whether that happened since the sketch was opened, and the sketch if it is a new one. */
     this.interrupted = false;
     this.fresh = null;
+    /** How far the engine was when a finished sketch was opened again. */
+    this.entered = null;
     /** The last person to draw in it who went away. */
     this.drewLast = null;
     this.slots = new Slots();

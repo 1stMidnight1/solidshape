@@ -1,11 +1,38 @@
+/** What the engine says at length, and what is said instead. */
+const SHORT: [RegExp, string][] = [
+  [/invalid value: dimension value -/, 'Enter a value above 0.'],
+  [/it names one edge twice/, 'Click on two different edges.'],
+  [/isn't a circle/, 'Click on a circle or an arc.'],
+  [/isn't straight/, 'Click on a straight edge.'],
+  [/isn't a whole cylinder in this view/, 'This view does not show the whole cylinder. Use another view.'],
+  [/a view projected from a pictorial view/, 'This is not possible in an isometric view.'],
+  [/a view made from a detail view/, 'This is not possible in a detail view.'],
+  [/^No profile of .* is bounded by exactly the curves/i, 'A picked region is no longer there. Pick it again.'],
+  [/\bno plane .*\(a plane is /, 'A plane this uses is missing. Pick it again.'],
+  [/drafted cone or cylinder's axis is not along the pull/, 'A round face can only be drafted along its axis.'],
+  [/the chamfer meets a corner of this kind/, 'The chamfer cannot be made at this corner. Try another distance or fewer edges.'],
+  [/a drafted plane is square to the pull/, 'Pick faces that are not square to the pull direction.'],
+  [/is where earlier rounds meet/, 'Pick the edge that runs into this corner, not the edge between the fillets.'],
+  [/fillet executive failed|variable fillet: operation/, 'The fillet cannot be made here. Try a smaller radius or fewer edges.'],
+  [/the intersection of .* projects to nothing/, 'These do not meet.'],
+  [/face can't be moved by this amount/, 'The face cannot be moved this far. Try another distance.'],
+];
+
 /** What the engine says, without its own names for things. */
 export function readable(e: unknown): string {
-  const text = (e instanceof Error ? e.message : String(e))
+  const said = e instanceof Error ? e.message : String(e);
+  const short = SHORT.find(([like]) => like.test(said));
+  if (short) return short[1];
+  const text = said
     .replace(/\s*\(conflicts with [^)]*\)/, '')
     .replace(/^\s*invalid (input|parameters)( for `[^`]*`)?:\s*/i, '')
     .replace(/^not supported yet:\s*/i, 'Not possible yet: ')
     // Points are given in full, which tells nobody anything.
-    .replace(/\s*\((-?\d+\.\d+, ){2}-?\d+\.\d+\)/g, '')
+    .replace(/(,?\s+at)?\s*\((-?\d+(\.\d+)?, ){2}-?\d+(\.\d+)?\)/g, '')
+    .replace(/\s*\(`?find_commands .*\)/, '')
+    // The engine's own names of curves, which nobody sees.
+    .replace(/^\s*`?[a-z]\d+`? is the wrong kind of entity for this:\s*/i, '')
+    .replace(/shrink `?[a-z]\d+`? to a point: its constraints.*/i, 'shrink a curve to a point')
     .replace(/`([^`]*)`/g, '$1')
     .trim();
   const full = text.charAt(0).toUpperCase() + text.slice(1);

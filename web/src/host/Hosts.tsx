@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Avatar } from '../account/Avatar';
 import { Join } from '../account/Gate';
 import { LinkBox } from '../account/LinkBox';
 import { when } from '../account/when';
 import { Line } from '../components/Line';
 import { Modal } from '../components/Modal';
+import { useOnTop } from '../components/onTop';
 import { onHost } from '../library';
 import { people, useSession, type Person } from '../session';
 import { hostApi, hostsApi, useHosts, type LinkedHost } from './host';
@@ -94,19 +95,23 @@ export const HostList: React.FC<{ onError: (e: unknown) => void }> = ({ onError 
   );
 };
 
-const Connect: React.FC<{ onClose: () => void }> = ({ onClose }) => (
-  <div className="ss-modal-backdrop" onMouseDown={onClose}>
-    <div className="ss-modal ss-join" role="dialog" aria-label="Connect to an existing host" onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => (e.stopPropagation(), e.key === 'Escape' && onClose())}>
-      <h2>Connect to an existing host</h2>
-      <p>Sign in with your account on the other host. Your account there replaces the one on this computer.</p>
-      <Join onDone={(v) => hostApi.join(v).then(() => window.location.assign('/'))}>
-        <button type="button" className="ss-secondary-btn" onClick={onClose}>
-          Cancel
-        </button>
-      </Join>
+const Connect: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const box = useRef<HTMLDivElement>(null);
+  useOnTop(box, onClose);
+  return (
+    <div className="ss-modal-backdrop" onMouseDown={onClose}>
+      <div ref={box} className="ss-modal ss-join" role="dialog" aria-label="Connect to an existing host" onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => (e.stopPropagation(), e.key === 'Escape' && onClose())}>
+        <h2>Connect to an existing host</h2>
+        <p>Sign in with your account on the other host. Your account there replaces the one on this computer.</p>
+        <Join onDone={(v) => hostApi.join(v).then(() => window.location.assign('/'))}>
+          <button type="button" className="ss-secondary-btn" onClick={onClose}>
+            Cancel
+          </button>
+        </Join>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 const Rename: React.FC<{ name: string; onDone: (name: string) => void; onClose: () => void }> = ({ name: was, onDone, onClose }) => {
   const [name, setName] = useState(was);

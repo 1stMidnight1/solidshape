@@ -1,3 +1,4 @@
+import { beat } from './beat';
 import { docId, gate } from './library';
 import { readMesh } from './mesh';
 import { rowsFrom } from './rows';
@@ -199,6 +200,8 @@ export const api = {
     expression?: string;
     new_name?: string;
     comment?: string;
+    /** Changes with the same mark are undone together. */
+    gesture?: string;
   }) =>
     requestJson<{ result: unknown; state: AppState }>('/api/parameters', {
       method: 'POST',
@@ -307,6 +310,8 @@ interface ServerMessage {
   name?: string;
   path?: string | null;
   outside?: AppState['doc']['outside'];
+  /** `late`: where the engine takes very long, null when that is over. */
+  desk?: number | null;
   /** `present` */
   people?: Array<{ window: string; id: string; name: string; picture: number | null; tab: string | null; open: Open | null }>;
 }
@@ -325,6 +330,8 @@ export function sayOpen(open: Open | null) {
   opened = open;
   say({ type: 'open', open });
 }
+/** Gives up what the engine takes so long for. */
+export const stopWaiting = (desk: number) => say({ type: 'stop', desk });
 /** Draws along in the sketch somebody else has open. */
 export const joinSketch = () => say({ type: 'join' });
 
@@ -342,6 +349,7 @@ export function connectWebSocket(
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${proto}//${window.location.host}${at('/ws')}?browser=${BROWSER}&tab=${encodeURIComponent(lastTab())}`);
     line = ws;
+    beat(ws);
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
       onStatus(true);

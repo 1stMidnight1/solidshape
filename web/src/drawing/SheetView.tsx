@@ -106,7 +106,8 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
   const paper = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLDivElement>(null);
   const hit = useRef<HTMLDivElement>(null);
-  const cam = useRef({ x: 0, y: 0, k: 2, set: false });
+  /** `own`: moved or zoomed by hand, and no longer what fits. */
+  const cam = useRef({ x: 0, y: 0, k: 2, own: false });
   const live = useRef(p);
   live.current = p;
 
@@ -205,28 +206,31 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
   const fit = () => {
     const r = box.current!.getBoundingClientRect();
     const k = Math.min((r.width - 48) / W, (r.height - 48) / H);
-    cam.current = { k, x: (r.width - W * k) / 2, y: (r.height - H * k) / 2, set: true };
+    cam.current = { k, x: (r.width - W * k) / 2, y: (r.height - H * k) / 2, own: false };
+    show();
+  };
+  const moveBy = (x: number, y: number) => {
+    const c = cam.current;
+    cam.current = { ...c, own: true, x: c.x + x, y: c.y + y };
     show();
   };
   const zoomAt = (x: number, y: number, by: number) => {
     const c = cam.current;
     const k = Math.max(0.2, Math.min(80, c.k * by));
-    cam.current = { ...c, k, x: x - ((x - c.x) * k) / c.k, y: y - ((y - c.y) * k) / c.k };
+    cam.current = { k, own: true, x: x - ((x - c.x) * k) / c.k, y: y - ((y - c.y) * k) / c.k };
     show();
   };
   useLayoutEffect(fit, [d.id, d.sheet, W, H]);
   useEffect(() => {
     const el = box.current!;
-    const sees = new ResizeObserver(() => box.current && fit());
+    const sees = new ResizeObserver(() => box.current && !cam.current.own && fit());
     sees.observe(el);
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       const r = el.getBoundingClientRect();
       const { pan, zoom } = wheelOf(e);
       if (pan || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-        cam.current.x += pan ? pan[0] : -e.deltaX * (e.deltaMode === 1 ? 30 : 1);
-        cam.current.y += pan ? pan[1] : 0;
-        return show();
+        return moveBy(pan ? pan[0] : -e.deltaX * (e.deltaMode === 1 ? 30 : 1), pan ? pan[1] : 0);
       }
       zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(zoom / (e.ctrlKey ? 100 : 500)));
     };
@@ -375,14 +379,17 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
     }
   };
 
-  const step = async (e: React.PointerEvent, q: P2) => {
+  const step = async (e: { target: EventTarget | null }, q: P2) => {
     const n = clicks.length;
     const aimed = LINE_TOOLS.has(tool!) ? aim(e, q) : null;
     const on = aimed && ('corner' in aimed ? aimed.corner : aimed.near);
     switch (tool) {
-      case 'insertView':
-        await p.run('drawing.view.base', { sheet: d.sheet, position_mm: q, ...p.insert });
+      case 'insertView': {
+        const view = { sheet: d.sheet, position_mm: q, ...p.insert };
+        // The engine finds no scale for a view close to the border.
+        await p.run('drawing.view.base', view).catch((e) => (/no preset scale/.test(String(e)) ? p.run('drawing.view.base', { ...view, scale: '1:1' }) : Promise.reject(e)));
         return p.onTool(null);
+      }
       case 'projectedView': {
         if (!n) {
           const view = viewAt(q);
@@ -525,6 +532,20 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
     }
   };
 
+  const latest = useRef(step);
+  latest.current = step;
+  const steps = useRef(Promise.resolve());
+  /** Quick clicks wait for each other, and what comes after the tool is done no longer counts. */
+  const after = (t: SheetTool, x: number, y: number, q: P2) => {
+    steps.current = steps.current
+      .then(async () => {
+        // The click before this one has to be on the screen.
+        await new Promise((r) => window.setTimeout(r));
+        if (live.current.tool === t && box.current) await latest.current({ target: document.elementFromPoint(x, y) }, q);
+      })
+      .catch(p.fail);
+  };
+
   /* -------------------------------------------------------------- the pointer */
 
   /** What moves with a view: what is on it, and the views in line with it. */
@@ -550,9 +571,9 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
       for (const g of list) s ? g.setAttribute('transform', `translate(${s[0]} ${-s[1]})`) : g.removeAttribute('transform');
     }
   };
-  const drag = useRef<{ from: P2; x: number; y: number; kind: 'pan' | 'click' | 'move' | 'dimension'; ids: string[]; started: boolean; button: number; gesture: string } | null>(null);
+  const drag = useRef<{ from: P2; x: number; y: number; kind: 'pan' | 'click' | 'move' | 'dimension'; ids: string[]; started: boolean; button: number; gesture: string; at: P2 } | null>(null);
   const mover = useRef(newest()).current;
-  const [slid, setSlid] = useState<P2 | null>(null);
+  const [slid, setSlid] = useState<{ ids: string[]; by: P2 } | null>(null);
 
   const down = (e: React.PointerEvent) => {
     const q = paperAt(e);
@@ -560,7 +581,7 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
     const o = tool || pan ? null : objectAt(e, q);
     const movable = o && o.kind !== 'title_block' && !p.readOnly;
     const ids = o ? (p.selection.includes(o.id) ? p.selection : [o.id]) : [];
-    drag.current = { from: q, x: e.clientX, y: e.clientY, button: e.button, started: false, ids, gesture: `drag-${Date.now()}`, kind: pan ? 'pan' : movable ? (o.kind === 'dimension' && ids.length === 1 ? 'dimension' : 'move') : 'click' };
+    drag.current = { from: q, x: e.clientX, y: e.clientY, at: [e.clientX, e.clientY], button: e.button, started: false, ids, gesture: `drag-${Date.now()}`, kind: pan ? 'pan' : movable ? (o.kind === 'dimension' && ids.length === 1 ? 'dimension' : 'move') : 'click' };
     box.current!.setPointerCapture(e.pointerId);
   };
   const moveTo = (e: React.PointerEvent) => {
@@ -569,13 +590,12 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
     if (g && !g.started && Math.hypot(e.clientX - g.x, e.clientY - g.y) > 3) g.started = true;
     if (g?.started) {
       if (g.kind === 'pan') {
-        cam.current.x += e.movementX;
-        cam.current.y += e.movementY;
-        show();
+        moveBy(e.clientX - g.at[0], e.clientY - g.at[1]);
+        g.at = [e.clientX, e.clientY];
       } else if (g.kind === 'move') {
         const by: P2 = [q[0] - g.from[0], q[1] - g.from[1]];
         slide(g.ids, by);
-        setSlid(by);
+        setSlid({ ids: g.ids, by });
       } else if (g.kind === 'dimension') mover(() => p.run('drawing.dimension.edit', { dimension: g.ids[0], set: { text_to_mm: q } }, g.gesture));
       return;
     }
@@ -620,7 +640,7 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
     const o = objectAt(at, q);
     if (g.button === 2) return p.onMenu(o, e.clientX, e.clientY);
     if (g.button !== 0) return;
-    if (tool) return void (p.readOnly ? null : step({ ...e, ...at } as React.PointerEvent, q).catch(p.fail));
+    if (tool) return p.readOnly ? undefined : after(tool, e.clientX, e.clientY, q);
     if (!o || o.kind === 'title_block') return p.onSelect([]);
     if (e.ctrlKey || e.metaKey) p.onSelect(p.selection.includes(o.id) ? p.selection.filter((x) => x !== o.id) : [...p.selection, o.id]);
     else p.onSelect([o.id]);
@@ -637,7 +657,7 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
     const at = (s: number, t: number) => `${tip[0] - x * s - y * t},${Y(tip[1] - y * s + x * t)}`;
     return <polygon key={key} className="tip" points={`${at(0, 0)} ${at(3.5, 0.6)} ${at(3.5, -0.6)}`} />;
   };
-  const moved = slid && drag.current ? shifts(drag.current.ids, slid) : null;
+  const moved = slid && shifts(slid.ids, slid.by);
   const boxed = d.objects.filter((o) => (VIEWS.has(o.kind) || TABLES.has(o.kind)) && p.selection.includes(o.id));
   const hovered = tool === 'projectedView' && !clicks.length && pointer ? viewAt(pointer) : !tool && over && (VIEWS.has(over.kind) || TABLES.has(over.kind)) ? over : null;
   const first = d.objects.find((o) => VIEWS.has(o.kind));
@@ -653,6 +673,7 @@ export const SheetView: React.FC<SheetViewProps> = (p) => {
       onPointerDown={down}
       onPointerMove={moveTo}
       onPointerUp={up}
+      onPointerCancel={() => ((drag.current = null), slide([], null), setSlid(null))}
       onPointerLeave={() => (setOver(null), setPointer(null))}
       onContextMenu={(e) => e.preventDefault()}
       onDoubleClick={(e) => {

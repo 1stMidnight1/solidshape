@@ -114,7 +114,7 @@ interface Variable {
 }
 export async function variables(a: { set?: Variable[]; insert?: string; remove?: string }): Promise<string> {
   const before = await exact();
-  const call = (p: Parameters<typeof api.manageParameter>[0]) => api.manageParameter(p).then((r) => take(r.state));
+  const call = (p: Parameters<typeof api.manageParameter>[0]) => api.manageParameter({ ...p, gesture: mark() }).then((r) => take(r.state));
   for (const v of a.set ?? []) {
     const name = String(v.name ?? '').replace(/^#/, '');
     need(name, 'the name of the variable');
@@ -173,6 +173,7 @@ export async function configurations(a: { configure?: string[]; unconfigure?: st
     if (Object.keys(values).length || r.rename) await run('config.row', { name: r.name, ...(Object.keys(values).length ? { values } : {}), ...(r.rename ? { rename: r.rename } : {}) });
   }
   if (a.show) await run('config.activate', { row: a.show });
+  if (a.show || a.rows) await followAll(await exact(), 0, mark(), take, say);
   const now = await exact();
   const { columns, rows, active } = now.configs;
   const table = rows.map((r) => `${r.name}${r.name === active ? ' (shown)' : ''} — ${columns.map((c) => `${c.param ? `#${c.param}` : c.label}: ${c.param ? r.values[c.key] ?? '–' : r.values[c.key] === 'true' ? 'left out' : 'there'}`).join(', ')}`);
@@ -234,7 +235,7 @@ export async function changeFeatures(a: { action: string; features?: string[]; n
       const places = rows.flatMap((t, i) => (ids.includes(t.id) ? [i] : []));
       const last = places[places.length - 1];
       // A folder holds features that follow each other, so scattered ones gather at the last of them.
-      if (last - places[0] >= places.length) await run('timeline.move_many', { features: places.slice(0, -1).map((i) => rows[i].id), after: rows[last - 1].id, allow_errors: true });
+      if (last - places[0] >= places.length) await run('timeline.move_many', { features: places.slice(0, -1).map((i) => rows[i].id), before: rows[last].id, allow_errors: true });
       await run('timeline.group', { name: a.name, features: ids, parent: null });
       break;
     }

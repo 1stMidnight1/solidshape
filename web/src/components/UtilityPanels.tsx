@@ -5,7 +5,7 @@ import { followAll } from '../features/follow';
 import { DialogFrame } from '../features/FeatureDialog';
 import type { AppState, DialogKind, SelectionItem } from '../types';
 import { Configurations } from './Configurations';
-import { ownVariables, resultOf } from './VariableStudio';
+import { Cell, ownVariables, resultOf } from './VariableStudio';
 
 const PART_SWATCHES = ['#8cb8d4', '#7fa898', '#c4a47a', '#b97f7f', '#9a8fc0', '#a8a8a8', '#d4c46a', '#6fb07a', '#5a7fa8', '#e0e0e0'];
 
@@ -24,7 +24,7 @@ export const UtilityPanel: React.FC<UtilityPanelProps> = (props) => {
     case 'variables':
       return <Variables {...props} />;
     case 'configurations':
-      return <Configurations state={props.state} run={(command, params) => api.execute(command, params).catch((e) => (props.onNotice(e instanceof Error ? e.message : String(e), true), Promise.reject(e)))} onClose={props.onClose} />;
+      return <Configurations state={props.state} run={(command, params) => configure(props, command, params)} onClose={props.onClose} />;
     case 'appearances':
       return <Appearances {...props} />;
     case 'docDetails':
@@ -40,8 +40,10 @@ const useRun = (onNotice: UtilityPanelProps['onNotice']) => {
     setBusy(true);
     try {
       await job();
+      return true;
     } catch (e) {
       onNotice(e instanceof Error ? e.message : String(e), true);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -49,14 +51,27 @@ const useRun = (onNotice: UtilityPanelProps['onNotice']) => {
   return { busy, run };
 };
 
+/** Another configuration has other sizes, which what was worked out from them follows. */
+async function configure({ onState, onNotice }: UtilityPanelProps, command: string, params: Record<string, unknown>) {
+  const gesture = `config-${Date.now()}`;
+  try {
+    const { state } = await api.execute(command, params, undefined, gesture);
+    if (/^config\.(activate|row)$/.test(command)) await followAll(state, 0, gesture, onState, (m) => onNotice(m, true));
+  } catch (e) {
+    onNotice(e instanceof Error ? e.message : String(e), true);
+    throw e;
+  }
+}
+
 const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onClose }) => {
   const [name, setName] = useState('');
   const [expr, setExpr] = useState('10 mm');
   const { run } = useRun(onNotice);
   const manage = (payload: Parameters<typeof api.manageParameter>[0]) => run(async () => {
-      const r = await api.manageParameter(payload);
+      const gesture = `variable-${Date.now()}`;
+      const r = await api.manageParameter({ ...payload, gesture });
       onState(r.state);
-      await followAll(r.state, 0, `follow-${Date.now()}`, onState, (m) => onNotice(m, true));
+      await followAll(r.state, 0, gesture, onState, (m) => onNotice(m, true));
     });
   const all = ownVariables(state.params);
   const brought = new Set(Object.values(state.uses).flat());
@@ -69,7 +84,7 @@ const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onCl
         className="ss-panel-row"
         onSubmit={(e) => {
           e.preventDefault();
-          if (name.trim()) void manage({ action: 'add', name: name.trim().replace(/^#/, ''), expression: expr.trim() }).then(() => setName(''));
+          if (name.trim()) void manage({ action: 'add', name: name.trim().replace(/^#/, ''), expression: expr.trim() }).then((ok) => ok && setName(''));
         }}
       >
         <input className="ss-input" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
@@ -81,16 +96,7 @@ const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onCl
       {own.map((p) => (
         <div key={p.name} className="ss-panel-row">
           <span className="grow mono">#{p.name}</span>
-          <input
-            key={p.expression}
-            className="ss-input mono"
-            defaultValue={p.expression}
-            onBlur={(e) => {
-              const next = e.target.value.trim();
-              if (next && next !== p.expression) void manage({ action: 'change', name: p.name, expression: next });
-            }}
-            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-          />
+          <Cell mono label={`Value of ${p.name}`} value={p.expression} onEnter={(v) => v && manage({ action: 'change', name: p.name, expression: v })} />
           <button type="button" className="ss-icon-btn small" title={`Delete #${p.name}`} onClick={() => void manage({ action: 'delete', name: p.name })}>
             <Icon name="x" size={12} />
           </button>
@@ -134,9 +140,10 @@ const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onCl
 };
 
 const Appearances: React.FC<UtilityPanelProps> = ({ state, selection, onState, onNotice, onClose }) => {
-  const [name, setName] = useState(selection.find((s) => s.body)?.body ?? state.bodies[0]?.name ?? '');
+  const [chosen, setName] = useState(selection.find((s) => s.body)?.body);
   const { run } = useRun(onNotice);
-  const body = state.bodies.find((b) => b.name === name);
+  const body = state.bodies.find((b) => b.name === chosen) ?? state.bodies[0];
+  const name = body?.name ?? '';
   const gesture = useMemo(() => `look-${name}-${Date.now()}`, [name]);
   // Dragging the slider asks faster than the parts can be drawn: only the latest counts.
   const jobs = useRef<{ busy: boolean; next: { color: string; opacity: number } | null | undefined }>({ busy: false, next: undefined }).current;

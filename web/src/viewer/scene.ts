@@ -375,7 +375,12 @@ const chain = (pts: THREE.Vector3[]) => {
   return out;
 };
 /** Curves in space of a sketch, each with its points. */
-export const wiresOf = (s: { detail: SketchDetail }) => (s.detail.wires || []).map((w) => ({ id: w.id, pts: (w.pts || [w.start, w.end]).map(toThree) }));
+const wires = new WeakMap<SketchDetail, Array<{ id: string; pts: THREE.Vector3[] }>>();
+export function wiresOf({ detail }: { detail: SketchDetail }) {
+  let all = wires.get(detail);
+  if (!all) wires.set(detail, (all = (detail.wires || []).map((w) => ({ id: w.id, pts: (w.pts || [w.start, w.end]).map(toThree) }))));
+  return all;
+}
 export const curve3 = (c: SketchCurve, basis: Basis, px?: number) => curvePoints(c, px).map((p) => basis.to3(p));
 const radiusOf = (s: SketchDraw) => (s.detail.curves || []).reduce((r, c) => Math.max(r, c.radius ?? (c.major_at && c.center_at ? dist2(c.major_at as Vec2, c.center_at) : 0)), 0);
 
@@ -497,6 +502,8 @@ export class StudioScene {
   constructor(canvas: HTMLCanvasElement, private rig: CameraRig) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.localClippingEnabled = true;
+    // The graphics card can take everything away, as after sleep or a new driver. three.js brings it back, but not onto the screen.
+    canvas.addEventListener('webglcontextrestored', () => (this.dirty = true));
     this.renderer.setPixelRatio(density());
     for (const name of ['bodies', 'images', 'ghosts', 'planes', 'sketches', 'wires', 'active', 'marks', 'hover', 'callout']) {
       this.layers[name] = new THREE.Group();

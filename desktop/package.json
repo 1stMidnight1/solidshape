@@ -60,7 +60,7 @@
     "artifactName": "SolidShape-${os}-${arch}.${ext}",
     "win": {
       "target": "nsis",
-      "icon": "icon.png"
+      "icon": "icon.ico"
     },
     "nsis": {
       "oneClick": true,
@@ -80,16 +80,6 @@
         "NSDesktopFolderUsageDescription": "To open and save documents there.",
         "NSDownloadsFolderUsageDescription": "To open and save documents there."
       }
-    },
-    "linux": {
-      "target": [
-        "deb",
-        "rpm"
-      ],
-      "icon": "icon.png",
-      "category": "Graphics",
-      "synopsis": "Parametric CAD",
-      "executableName": "solidshape"
     }
   }
 }

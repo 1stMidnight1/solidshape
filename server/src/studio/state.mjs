@@ -102,7 +102,6 @@ function markOffsets(detail) {
   }
 }
 
-/** Keeps which undo steps belong to one click or drag in the sketcher. */
 /**
  * A sketch on a face gets the outline of that face, which the engine lets go when the sketch moves to another plane.
  * What was tied to it is kept tied: the outline is first made an ordinary projection.
@@ -124,6 +123,7 @@ export async function keepOutline(sketch) {
   return steps;
 }
 
+/** Keeps which undo steps belong to one click, drag or change. */
 export function noteGesture(command, id, before, after) {
   const meta = tm();
   if (command === 'edit.undo' || command === 'edit.redo' || after <= before) return;

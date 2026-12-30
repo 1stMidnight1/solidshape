@@ -212,6 +212,19 @@ test('what is worked out from other features also follows changes in other tabs'
   await use('variables', { set: [{ name: 'width', value: 80 }] });
   await use('tabs', { action: 'open', tab: 'Part Studio 1' });
   assert.equal(await at(), 80);
+  // A drawing shows what the studio holds, which has to be opened for the rest to follow.
+  const drawing = 'Sheets';
+  await use('create_drawing', { of: 'Part Studio 1', name: drawing });
+  const change = async (value) => {
+    await use('tabs', { action: 'open', tab: 'Sizes' });
+    await use('variables', { set: [{ name: 'width', value }] });
+  };
+  await change(60);
+  assert.match(String(await use('tabs', { action: 'open', tab: drawing })), /Open Part Studio 1 to finish updating Sheets/);
+  await use('tabs', { action: 'open', tab: 'Part Studio 1' });
+  assert.equal(await at(), 60);
+  assert.doesNotMatch(String(await use('tabs', { action: 'open', tab: drawing })), /to finish updating/);
+  await use('open_document', { document: 'Follows' });
 });
 
 test('takes in files and gives them out', async () => {

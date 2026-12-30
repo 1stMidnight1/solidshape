@@ -331,8 +331,16 @@ async function syncVariables(br, tab) {
 export const tabOf = (key) => tabsHere().find((t) => t.key === key);
 /** The engine knows a studio by its file only. */
 export const withNamesOfTabs = (text) => metaState.tabs.reduce((t, { key, name }) => t.replaceAll(path.resolve(links.file(key)), name), String(text));
-/** Whether something this studio takes from others has changed there. */
-export const isStale = (tab) => Object.entries(tab.from || {}).some(([key, state]) => tabOf(key) && stateOf(tabOf(key)) !== state);
+const sources = (tab) => Object.keys(tab.from || {}).map((key) => tabOf(key)).filter(Boolean);
+const statesOf = (tab) => JSON.stringify(sources(tab).map(stateOf));
+/** Whether something this studio takes from others has changed there, or in what those take from others. One that somebody works on is brought up to date there. */
+export const isStale = (tab, seen = new Set([tab])) =>
+  sources(tab).some((t) => {
+    if (stateOf(t) !== tab.from[t.key]) return true;
+    const there = deskWith(t);
+    if (seen.has(t) || t.stuck === statesOf(t) || (there && present(there).length)) return false;
+    return isStale(t, seen.add(t));
+  });
 /** Whether a studio takes parts from another, directly or through others. */
 const dependsOn = (tab, key) => Object.keys(tab.from || {}).some((k) => k === key || (tabOf(k) && dependsOn(tabOf(k), key)));
 
@@ -408,8 +416,10 @@ async function syncTab(br, tab) {
     await syncVariables(br, tab);
     await syncLinks(br, tab);
   } catch (e) {
+    tab.stuck = statesOf(tab);
     return console.warn('[Links]', e.message);
   }
+  tab.stuck = null;
   for (const key of new Set([...Object.keys(tab.from || {}), ...Object.keys(tab.meta.uses)])) if (tabOf(key)) (tab.from ??= {})[key] = stateOf(tabOf(key));
 }
 
@@ -470,8 +480,8 @@ async function bringTab(tab) {
   desk.tab = tab;
   if (!desk.old) for (const key of Object.keys(tab.from || {})) if (tabOf(key)) await freshen(tabOf(key)).catch((e) => console.warn('[Links]', e.message));
   if (!desk.old)
-    for (const t of Object.keys(tab.from || {}).map(tabOf))
-      if (t?.meta?.late && Object.keys(t.meta.follows || {}).length) broadcast({ type: 'notice', text: `Open ${t.name} to finish updating ${tab.name}.` });
+    for (const t of sources(tab))
+      if (t.meta?.late && Object.keys(t.meta.follows || {}).length) broadcast({ type: 'notice', text: `Open ${t.name} to finish updating ${tab.name}.` });
   await readPendingMeta(tab);
   if (tab.meta.drawn) {
     if (!desk.old) await updateDrawing(tab).catch((e) => broadcast({ type: 'notice', text: `${tab.name} shows the model as it was: ${withNamesOfTabs(e.message)}` }));

@@ -19,7 +19,11 @@ const PROGRAM = `solidcraft-cli${WINDOWS ? '.exe' : ''}`;
 /** Where engines are: next to the program, or where the app keeps them. */
 const BIN = path.resolve(process.env.SOLIDSHAPE_BIN || path.join(import.meta.dirname, '../../bin'));
 
-export const findEngine = (bin = BIN) => [process.env.SOLIDCRAFT_CLI, path.join(bin, NAME, PROGRAM), path.join(bin, PROGRAM)].filter(Boolean).find((f) => fs.existsSync(f)) ?? null;
+/** One built from `engine/` is taken before the released one. */
+export const findEngine = (bin = BIN) => [process.env.SOLIDCRAFT_CLI, path.join(bin, `${NAME}+solidshape`, PROGRAM), path.join(bin, NAME, PROGRAM), path.join(bin, PROGRAM)].filter(Boolean).find((f) => fs.existsSync(f)) ?? null;
+
+/** One built from `engine/` runs here. It works out shapes anew that the released one saved. */
+export const ownEngine = () => /\+solidshape[\\/]/.test(findEngine() ?? '');
 
 /** Downloads the engine into `bin`. `told` hears how far it is, from 0 to 1. With `only` earlier versions there go. */
 export async function getEngine(bin = BIN, { told = () => {}, only = false } = {}) {
@@ -60,5 +64,5 @@ export async function getEngine(bin = BIN, { told = () => {}, only = false } = {
   } finally {
     for (const f of [pack, into]) fs.rmSync(f, { recursive: true, force: true });
   }
-  if (only) for (const f of fs.readdirSync(bin)) if (/^solidcraft-cli-\d/.test(f) && f !== NAME) fs.rmSync(path.join(bin, f), { recursive: true, force: true });
+  if (only) for (const f of fs.readdirSync(bin)) if (/^solidcraft-cli-\d/.test(f) && !f.startsWith(NAME)) fs.rmSync(path.join(bin, f), { recursive: true, force: true });
 }

@@ -37,6 +37,7 @@ export function usePicking(app: AppParts) {
         const detail = s.sketch === state.activeSketch ? state.activeSketchDetail : state.sketches.find((x) => Number(x.id) === s.sketch)?.detail;
         if (!detail) return state.timeline.some((t) => t.id === s.sketch) && !s.ref;
         // Dimensions and signs are selected by their own ids, so only what looks like a curve or point is checked.
+        if (s.kind === 'sketchCurve' && /^[lca]\d+$/.test(String(s.ref))) return (detail.curves || []).some((x) => String(x.id) === s.ref);
         return s.kind !== 'sketchPoint' || !/^p\d+$/.test(String(s.ref)) || (detail.points || []).some((x) => String(x.id) === s.ref);
       }
       return s.feature == null || state.timeline.some((t) => t.id === s.feature);

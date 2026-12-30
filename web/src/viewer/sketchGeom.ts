@@ -35,6 +35,8 @@ export class Basis {
     return [r.dot(this.x), r.dot(this.y)];
   }
   hit(ray: THREE.Ray): Vec2 | null {
+    // Seen from its edge the plane has no place under the cursor, only ones endlessly far away.
+    if (Math.abs(ray.direction.dot(this.n)) < 1e-3) return null;
     const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(this.n, this.o);
     const p = ray.intersectPlane(plane, new THREE.Vector3());
     return p ? this.to2(p) : null;

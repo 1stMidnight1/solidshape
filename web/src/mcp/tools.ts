@@ -181,7 +181,7 @@ export const TOOLS: Tool[] = [
 for (const t of TOOLS) (t.inputSchema.properties as Record<string, Schema>).document = text('Another document than the one opened last: name or id');
 
 export const INSTRUCTIONS = `SolidShape is a parametric CAD program with Part Studios, assemblies and drawings. People see what you do live in their own window, and can go on with it.
-Start: open_document (or create_document), then get_overview. All tools take and give millimetres and degrees; Z is up; Top, Front and Right are the planes through the origin.
+Start: open_document (or create_document), then get_overview. All tools take and give millimetres and degrees, but in a formula give each length its unit, such as "#width + 2 mm"; Z is up; Top, Front and Right are the planes through the origin.
 Build the way a careful designer does: variables for the sizes that matter, a sketch that is fully defined, then features (describe_features tells what each one takes), with names that say what they are for. Fillets and chamfers come last. Prefer one feature that does it, such as hole or a pattern, over several.
 What to pick is given by name (from get_overview or find_geometry) or described, such as {"kind": "edge", "part": "Part 1", "direction": "z"}.
 Check your work: every change answers with what changed; look with view_model, and compare with measure and mass_properties. If something went wrong, undo or edit_feature, rather than adding more on top.`;

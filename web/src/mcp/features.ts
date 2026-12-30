@@ -1,4 +1,5 @@
 /** The feature dialogs, filled in by an AI. */
+import { isCurve, isSketch } from '../app/rows';
 import { FEATURES, allFields, tidy, type Field, type Values } from '../features/defs';
 import { accepts, begin, boxFields, buildOf, commit, contextOf, fieldsOf, missingIn, reopen, reopenComposite, reopenJoint, settle, withValue, type BoxField, type Session } from '../features/dialog';
 import { LAB } from '../features/lab';
@@ -198,7 +199,9 @@ async function opened(name: string, state: AppState): Promise<Session> {
   if (joint) return reopenJoint(joint, state);
   const group = state.composites.find((c) => c.name === own);
   if (group) return reopenComposite(group, state);
-  return reopen(featureNamed(state, own), state);
+  const item = featureNamed(state, own);
+  if (isSketch(item) && !isCurve(item)) throw new Error(`${item.name} is a sketch. Use get_sketch and edit_sketch for it.`);
+  return reopen(item, state);
 }
 export async function edit(feature: string, name: string | undefined, options: Values = {}, selections: Selections = {}): Promise<string> {
   const state = await exact();

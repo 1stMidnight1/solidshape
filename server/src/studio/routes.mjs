@@ -16,6 +16,7 @@ import { writeWithDrawings } from '../scfile.mjs';
 import { EXPORT_DIR, TAB_NAMES, UPLOAD_DIR, activeTab, checkAsked, history, links, makeTab, metaState, packTabMeta, people, personOf, tabsHere, tm, took } from './base.mjs';
 import { bringMaterial, carryName, changeFeature, followInstances, forgetLook, isSimplified, makeWhole, nameParts, runFeature, syncRenames, takeBack } from './build.mjs';
 import { opened, report } from './front.mjs';
+import { asideStep, noteHeld, release, slowOnes, watch } from './held.mjs';
 import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan } from './previews.mjs';
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
 import { appearancesIn, countAndSize, lookAfter, placements, withHelpers } from './shapes.mjs';
@@ -133,6 +134,11 @@ export async function answer(req, res, url, pathname, person) {
     if (pathname === '/api/feature/inspect' && req.method === 'POST') {
       const body = await readJsonBody(req);
       checkTab(req);
+      if (tm().held) {
+        // It is worked out from what comes before it, so that has to be there.
+        watch();
+        await at(thisDesk(), async () => release((await desk.bridge.inspect()).timeline.findIndex((t) => t.id === body.feature)));
+      }
       const data = await desk.bridge.runSerial(async () => {
         const info = await desk.bridge.execute('timeline.inspect', { feature: body.feature });
         const d = await desk.bridge.inspect();
@@ -176,6 +182,9 @@ export async function answer(req, res, url, pathname, person) {
         // A sketch it was made from already stays as it is, shown or hidden.
         const used = body.editing != null && body.consumes?.length ? sketchesIn((await desk.bridge.execute('timeline.inspect', { feature: body.editing }).catch(() => null))?.definition) : [];
         if (body.editing != null) {
+          const slow = await slowOnes(body.gesture, before.timeline.findIndex((t) => t.id === body.editing));
+          noteHeld(body.gesture, slow);
+          if (slow.length) await desk.bridge.run(asideStep(slow)).catch(refuse);
           result = await changeFeature(body.editing, body).catch(refuse);
           id = body.editing;
           if (result?.canvas != null) {
@@ -220,12 +229,14 @@ export async function answer(req, res, url, pathname, person) {
         noteGesture('feature', body.gesture || `feature-${Date.now()}`, depth, state.doc.undo);
         await noteBar('feature');
         return { result: { ...result, feature: id }, state };
-      }, { whole: takesFrom(asked) });
+      }, { whole: takesFrom(asked), during: asked.gesture });
     }
 
     /** One window lets the features it works out follow what other tabs changed. */
     if (pathname === '/api/follow' && req.method === 'POST') {
-      const { done, again } = await readJsonBody(req);
+      const { done, again, through } = await readJsonBody(req);
+      // Slow features that were set aside for a change and have not come back with it are as they were.
+      if (through) return change(req, res, async () => (await release(), { state: await collectFullState() }), { during: through });
       if (again) {
         // It went to another tab before it was through.
         const tab = metaState.tabs.find((t) => t.id === again);
@@ -234,7 +245,7 @@ export async function answer(req, res, url, pathname, person) {
         tab.meta.late = true;
         const d = deskWith(tab);
         if (d) d.following = null;
-        if (d && present(d).length) await at(d, async () => broadcast({ type: 'state', state: await collectFullState() }));
+        if (d && (present(d).length || tab.meta.held)) await at(d, async () => (await release(), broadcast({ type: 'state', state: await collectFullState() })));
         return sendJson(res, 200, { due: false });
       }
       if (!done) {
@@ -278,6 +289,9 @@ export async function answer(req, res, url, pathname, person) {
         desk.told.add(studio ? `${body.action === 'insert' ? 'Insert' : 'Remove'} : ${studio}` : `Edit : Variable #${body.new_name || body.name}`);
         let result;
         const depth = depthOf(await desk.bridge.inspect());
+        const slow = body.action === 'change' && body.expression != null && desk.sketch == null ? await slowOnes(body.gesture, -1) : [];
+        noteHeld(body.gesture, slow);
+        if (slow.length) await desk.bridge.run(asideStep(slow));
         if (body.action === 'add') {
           result = await desk.bridge.execute('parameters.add', {
             name: body.name,
@@ -318,7 +332,7 @@ export async function answer(req, res, url, pathname, person) {
         noteGesture('parameters', body.gesture ?? `config-${Date.now()}`, depth, state.doc.undo);
         await noteBar('parameters');
         return { result, state };
-      });
+      }, { during: body.gesture });
     }
 
     if (pathname.startsWith('/api/image/') && req.method === 'GET') {
@@ -410,7 +424,9 @@ export async function answer(req, res, url, pathname, person) {
         if (first.length) body.gesture ||= `plane-${Date.now()}`;
         // Someone else changed the model meanwhile, so the engine only knows the sketch as it was then.
         const cut = command === 'sketch.cancel' && desk.interrupted ? { fresh: desk.fresh === desk.sketch, id: desk.sketch } : null;
-        const result = await desk.bridge.run([...first, ...Array(run ? run[1] - run[0] : 1).fill([command, params])], { also: lookAfter(command) });
+        const slow = command === 'sketch.finish' && !idle ? await slowOnes(body.gesture, (await desk.bridge.inspect()).timeline.findIndex((t) => t.id === desk.sketch)) : [];
+        noteHeld(body.gesture, slow);
+        const result = await desk.bridge.run([...first, ...asideStep(slow), ...Array(run ? run[1] - run[0] : 1).fill([command, params])], { also: lookAfter(command) });
         if (/^sketch\.create(3d)?$/.test(command)) desk.fresh = result?.sketch ?? null;
         else if (/^sketch\.(edit|open)$/.test(command)) {
           desk.fresh = null;
@@ -870,6 +886,7 @@ export async function answer(req, res, url, pathname, person) {
       const looks = Object.fromEntries(
         Object.keys({ ...meta.bodyColors, ...meta.bodyOpacity }).map((n) => [n, { color: meta.bodyColors[n] ?? '#8cb8d4', opacity: meta.bodyOpacity[n] ?? 1 }])
       );
+      await at(thisDesk(), () => release());
       let file = await onLoan(async () => {
         await makeWhole(desk.copy, meta);
         return exportModel(desk.copy, EXPORT_DIR, { ...body, looks });

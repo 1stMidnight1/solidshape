@@ -6,7 +6,7 @@ import type { usePicking } from './usePicking';
 /** What stands beside or over the model and over a drawing alike. */
 export function banners(app: AppParts, toTab: ReturnType<typeof usePicking>['toTab']) {
   const {
-    drawers, fail, isMe, join, notice, notify, openMenu, opening, past, setNotice, setPast, setState, setVersionForm, state, viewing, watched,
+    drawers, fail, isMe, join, notice, notify, openMenu, opening, past, setNotice, setPast, setState, setVersionForm, state, updating, viewing, watched,
     who,
   } = app;
 
@@ -95,6 +95,10 @@ export function banners(app: AppParts, toTab: ReturnType<typeof usePicking>['toT
       <button type="button" title="Dismiss" onClick={() => setNotice(null)}>
         ×
       </button>
+    </div>
+  ) : updating ? (
+    <div className="ss-bubble" role="status">
+      <b>i</b> Updating {updating}…
     </div>
   ) : null;
 

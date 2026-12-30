@@ -128,7 +128,8 @@ export class Twin {
     this.standing = null;
     // What takes no time is done after the answer is out, so that the two do not get in each other's way.
     let go;
-    const answered = drawing || /^(edit|body|timeline\.rename)/.test(steps[0][0]) ? new Promise((r) => (go = r)) : null;
+    // Closing a sketch works out everything after it, which both do side by side.
+    const answered = (drawing && steps[0][0] !== 'sketch.finish') || /^(edit|body|timeline\.rename)/.test(steps[0][0]) ? new Promise((r) => (go = r)) : null;
     const job = this.count(copy.runSerial(async () => {
       await answered;
       if (opens) this.now = mine;

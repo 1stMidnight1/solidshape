@@ -96,6 +96,8 @@ export interface TimelineItem {
   pos: number;
   /** A helper sketch the engine made for a face-based feature; not shown. */
   auto?: boolean;
+  /** Set aside for a moment: it takes long to build and is about to be worked out again. */
+  held?: boolean;
   /** The feature it is a hidden step of. */
   partOf?: number;
   parents?: string[];

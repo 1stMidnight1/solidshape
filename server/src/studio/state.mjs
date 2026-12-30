@@ -48,6 +48,12 @@ async function annotateTimeline(timeline) {
   const partOf = new Map([...desk.helpersOf].flatMap(([id, list]) => list.map((h) => [h, id])));
   const autoSketches = new Set(partOf.keys());
   const errorOf = new Map(timeline.map((t) => [t.id, t.error]));
+  // What is only set aside for a moment is not suppressed, and what comes after may miss it until then.
+  const aside = new Set(tm().held?.all);
+  const first = timeline.findIndex((t) => aside.has(t.id));
+  // The engine says 0 for what it still had from before.
+  for (const t of timeline) if (t.ms >= 50) tm().took[t.id] = Math.round(t.ms);
+  else if (t.ms && !t.error && !t.suppressed && !t.rolled_back) delete tm().took[t.id];
   return timeline.map((item, i) => {
     const f = defs.get(item.id);
     const d = f?.definition || {};
@@ -55,7 +61,8 @@ async function annotateTimeline(timeline) {
     return {
       ...item,
       // What goes wrong in a hidden step goes wrong in the feature it belongs to.
-      error: item.error ?? (item.suppressed || item.rolled_back ? null : desk.helpersOf.get(item.id)?.map((id) => errorOf.get(id)).find(Boolean) ?? null),
+      error: first >= 0 && i >= first ? null : item.error ?? (item.suppressed || item.rolled_back ? null : desk.helpersOf.get(item.id)?.map((id) => errorOf.get(id)).find(Boolean) ?? null),
+      ...(aside.has(item.id) ? { suppressed: false, held: true } : {}),
       ms: undefined,
       pos: i + 1,
       auto: autoSketches.has(item.id),
@@ -269,6 +276,8 @@ export async function collectFullState(exact = false) {
   desk.sketch = design.active_sketch ?? null;
   desk.sketchName = design.timeline?.find((t) => t.id === desk.sketch)?.name;
   if (desk.sketch == null) {
+    desk.makers = new Set((design.bodies || []).map((b) => b.feature));
+    desk.rolled = new Set((design.timeline || []).filter((t) => t.rolled_back).map((t) => t.id));
     desk.drawers.clear();
     desk.interrupted = false;
   } else if (desk.by && !sketchers().length) desk.drawers = new Set([desk.by.browser]);

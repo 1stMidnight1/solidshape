@@ -134,8 +134,22 @@ export async function changing<T>(work: () => Promise<T>): Promise<T> {
     window.removeEventListener('pagehide', closed);
   }
 }
+/** Tells which feature is being brought up to date, by its name. */
+let tellUpdating: (name: string | null) => void = () => {};
+export const onUpdating = (f: (name: string | null) => void) => {
+  tellUpdating = f;
+  return () => void (tellUpdating = () => {});
+};
+
 /** Works out again what comes after a change. `from` is the place in the timeline of what changed. */
-export async function followAll(start: AppState, from: number, gesture: string, onState: (s: AppState) => void, onError: (m: string) => void) {
+export async function followAll(...how: Parameters<typeof followEach>) {
+  try {
+    return await followEach(...how);
+  } finally {
+    tellUpdating(null);
+  }
+}
+async function followEach(start: AppState, from: number, gesture: string, onState: (s: AppState) => void, onError: (m: string) => void) {
   let state = start;
   // Ids mean other features in another tab. The rest is done when a window is back here.
   const was = stops;
@@ -146,6 +160,7 @@ export async function followAll(start: AppState, from: number, gesture: string, 
     if (left()) return leave();
     const t = state.timeline.find((x) => x.id === id);
     if (!t || !due(t)) continue;
+    tellUpdating(t.name);
     const r = await api.inspectFeature(id, lookedAt(t.ui!)).catch((e) => {
       if (!left() && !elsewhere(e)) throw e;
     });
@@ -175,6 +190,16 @@ export async function followAll(start: AppState, from: number, gesture: string, 
       onError(`${t.name} could not follow the change: ${readable(e)}`);
     }
   }
+  // Slow ones that nothing has changed about come back as they were.
+  const held = state.timeline.find((t) => t.held);
+  if (!held) return state;
+  if (left()) return leave();
+  tellUpdating(held.name);
+  const r = await api.follow({ through: gesture }).catch((e) => {
+    if (!left() && !elsewhere(e)) throw e;
+  });
+  if (!r?.state) return leave();
+  onState((state = r.state));
   return state;
 }
 

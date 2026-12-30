@@ -12,6 +12,7 @@ import { readOwn, writeWithDrawings, writeWithOwn } from '../scfile.mjs';
 import { Twin } from '../twin.mjs';
 import { TAB_CACHE_DIR, activeTab, allowPaths, cliPath, history, isDrawing, links, metaState, packTabMeta, recalled, tabsHere, tm, unpackTabMeta } from './base.mjs';
 import { isSimplified, makeWhole } from './build.mjs';
+import { release } from './held.mjs';
 import { syncPreviewFile } from './previews.mjs';
 import { sendJson } from './routes.mjs';
 import { isChanged, loadTab, noteRev, saveActiveTabSnapshot, tabSnapshotPath, touchDocument, working } from './saving.mjs';
@@ -244,7 +245,7 @@ export function checkTab(req) {
   if (seen && seen !== activeTab().id) throw refuse('This tab was changed in the meantime. Try again.');
 }
 /** Answers a request that changes the open tab: does it, shows it to everyone at the desk and gives the one who asked the new state. `whole`: it concerns other tabs too. */
-export async function change(req, res, work, { whole = false, command = '' } = {}) {
+export async function change(req, res, work, { whole = false, command = '', during = null } = {}) {
   const { seat } = req;
   const job = () =>
     at(thisDesk(), async () => {
@@ -253,8 +254,11 @@ export async function change(req, res, work, { whole = false, command = '' } = {
       try {
         checkSketch(seat, command);
         await stepIn(seat);
+        // Another change than the one that slow features were set aside for.
+        if (tm().held && tm().held.gesture !== during) await release();
         return await work();
       } catch (e) {
+        await release().catch(() => {});
         await stepOut().catch(() => {});
         throw e;
       } finally {

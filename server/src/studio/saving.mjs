@@ -9,6 +9,7 @@ import { copyFile, nameOf, renameFiles, stampOf, studiosFolder } from '../files.
 import { readZip, solvedBy, writeWithOwn } from '../scfile.mjs';
 import { ENGINE, SOLVER } from '../engine.mjs';
 import { TAB_CACHE_DIR, WARM_DIR, activeTab, isDrawing, links, makeTab, metaState, ownData, packTabMeta, tm, unpackTabMeta } from './base.mjs';
+import { release } from './held.mjs';
 import { syncPreviewFile, writeAhead, written } from './previews.mjs';
 import { known, restLater } from './steps.mjs';
 import { deskWith, dropSnapshots } from './tabs.mjs';
@@ -30,6 +31,7 @@ export function noteRev(tab, design) {
 
 /** Writes the tab at this desk as it is now, for whoever needs it as a file. With `older` as it was written ahead. Gives the revision that is in the file. */
 export async function saveActiveTabSnapshot(older = false, whole = true) {
+  await release();
   const tab = activeTab();
   const { bare } = tab;
   const snap = tabSnapshotPath(tab.id);
@@ -96,6 +98,7 @@ export const isDirty = () => metaState.tabs.some((t) => t.unsaved) || working().
 
 /** Loads a studio into the engine. Its revision then counts as unchanged. */
 export async function loadTab(tab) {
+  tab.meta.held = null;
   if (tab.filePath && fs.existsSync(tab.filePath)) {
     await openWarm(tab, tab.filePath);
     if (isDrawing(tab)) await openDrawing(desk.bridge);

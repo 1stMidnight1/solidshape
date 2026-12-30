@@ -1,5 +1,6 @@
 /** What the engine says at length, and what is said instead. */
 const SHORT: [RegExp, string][] = [
+  [/invalid value: dimension value -/, 'Enter a value above 0.'],
   [/it names one edge twice/, 'Click on two different edges.'],
   [/isn't a circle/, 'Click on a circle or an arc.'],
   [/isn't straight/, 'Click on a straight edge.'],
@@ -13,6 +14,7 @@ const SHORT: [RegExp, string][] = [
   [/a drafted plane is square to the pull/, 'Pick faces that are not square to the pull direction.'],
   [/is where earlier rounds meet/, 'Pick the edge that runs into this corner, not the edge between the fillets.'],
   [/fillet executive failed|variable fillet: operation/, 'The fillet cannot be made here. Try a smaller radius or fewer edges.'],
+  [/the intersection of .* projects to nothing/, 'These do not meet.'],
   [/face can't be moved by this amount/, 'The face cannot be moved this far. Try another distance.'],
 ];
 

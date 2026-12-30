@@ -2241,6 +2241,11 @@ export class SketchTools {
         if (thin.length) detail = (await this.run('sketch.construction', { curves: thin, value: true })).detail;
       }
       const made: string[] = result.created?.dimensions || [];
+      // The engine takes the distances of a chamfer in mm only.
+      if (tool === 'sketchChamfer' && LENGTH.mm !== 1) {
+        const names = (detail?.constraints || []).filter((k) => made.includes(String(k.id)) && k.param).map((k) => String(k.param));
+        for (const name of new Set(names)) detail = (await this.run('parameters.change', { name, expression: len(size) })).detail;
+      }
       const free = tool === 'offset' ? { source: picks.map((p) => p.ref), made: result.created?.curves || [] } : undefined;
       if (free && this.tool !== tool && made[0]) await this.freeOffset(made[0], free);
       if (!made[0] || !detail || this.tool !== tool) return;
@@ -2658,7 +2663,10 @@ export class SketchTools {
         };
         await this.setSize(size);
       } else if (withUnit(value, unit) !== box.value) {
-        await this.run('parameters.change', { name: box.param, expression: box.wrap === 'turn' ? rest(withUnit(value, 'deg')) : box.wrap ? halved(withUnit(value)) : withUnit(value, unit) });
+        // A size keeps the unit it was made with, and a sum without one would count in that.
+        const other = LENGTH.name === 'in' || / in\b/.test(box.value);
+        const sized = other && unit !== 'deg' && /^[\d\s.+\-*/()]*[\s+\-*/()][\d\s.+\-*/()]*$/.test(value.trim()) ? `(${value.trim()}) ${unit}` : withUnit(value, unit);
+        await this.run('parameters.change', { name: box.param, expression: box.wrap === 'turn' ? rest(withUnit(value, 'deg')) : box.wrap ? halved(sized) : sized });
       }
       if (box.mode === 'edit' && box.free) await this.freeOffset(box.id, box.free);
       if (box.mode === 'edit' && box.then) this.ask(box.then);

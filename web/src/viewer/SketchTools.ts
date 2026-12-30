@@ -315,6 +315,7 @@ export class SketchTools {
     if (this.tool === 'mirror') this.host.hint(null);
     this.endSpline();
     if (this.tool === 'slot') this.make();
+    this.release();
     this.tool = tool;
     this.reset();
     if (tool === 'mirror') this.host.hint('Select a mirror line.');
@@ -926,6 +927,7 @@ export class SketchTools {
   settle() {
     this.endSpline();
     if (this.tool === 'slot') this.make();
+    this.release();
     return this.queue;
   }
 
@@ -2665,6 +2667,10 @@ export class SketchTools {
     this.picks = [];
     if (this.tool === 'offset') this.host.setTool('select');
     this.emit();
+  }
+  /** A new offset whose size box is still open keeps its size and can move. */
+  private release() {
+    if (this.box?.mode === 'edit' && this.box.free) this.closeBox();
   }
   closeBox() {
     const { box } = this;

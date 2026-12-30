@@ -1,6 +1,7 @@
 /** Simplified patterns: the engine keeps the first instance, and the copies are only drawn until something needs them. */
 import type { AppState, BodySnapshot, Copies, Layout, SelectionItem, TimelineItem, Vec3 } from '../types';
-import { bodyModel, ownerFeature } from '../viewer/bodyModel';
+import { bodyModel, isSeed } from '../viewer/bodyModel';
+import { endings } from '../viewer/copies';
 import { approx, type Build, type Ctx, type Field, type Sels, type Values } from './common';
 import { pickedFaces } from './faceCopies';
 import { unit } from './shape';
@@ -30,7 +31,7 @@ export function ring(v: Values, s: SelectionItem, c: Ctx, n: number, skip: numbe
 export const seedsOf = (v: Values, s: Sels, c: Ctx): Omit<Copies, 'layouts'> =>
   v.type === 'feature'
     ? { features: (s.features ?? []).map((f) => f.feature!) }
-    : { body: s.faces?.[0]?.body, faces: pickedFaces(s.faces ?? [], c).flatMap((x) => x.picked.map((f) => f.name)) };
+    : { faces: pickedFaces(s.faces ?? [], c).flatMap((x) => x.picked.map((f) => f.name)) };
 
 /** Turns a pattern into one that is only drawn. */
 export function simplified(build: Build | string | null, seeds: Omit<Copies, 'layouts'>, layouts: Layout[], c: Ctx): Build | string | null {
@@ -39,6 +40,9 @@ export function simplified(build: Build | string | null, seeds: Omit<Copies, 'la
   const part = c.bodies.find((b) => has(b, copies));
   if (!part) return 'A simplified pattern needs a hole, pocket or boss on a flat face. Turn off Simplified for this pattern.';
   if (layouts.some((l) => ('rows' in l ? l.rows.reduce((n, r) => n * r.n, 1) : l.n) > 10000)) return 'A pattern can have at most 10,000 instances.';
+  copies.at = landmarks(part, copies);
+  const there = c.bodies.flatMap((b) => endings(copies, b.faces, isSeed)).filter(Boolean);
+  if (there.length) copies.without = [...new Set(there)];
   const { command, params, before, or, op, consumes } = build;
   const full = { command, params, ...(before?.length ? { before } : {}), ...(or ? { or } : {}), copies };
   let n = 7;
@@ -47,8 +51,13 @@ export function simplified(build: Build | string | null, seeds: Omit<Copies, 'la
   return { command: 'solid.move', params: { bodies: [part.name], translate: [`0*${n + 1}`, 0, 0] }, op, consumes, copies: build.copies, full };
 }
 
-const has = (b: BodySnapshot, c: Copies) =>
-  c.features ? b.faces.some((f) => c.features!.includes(ownerFeature(f.name) as number)) : b.name === c.body && b.faces.some((f) => c.faces?.includes(f.name));
+/** The largest faces of a part and two of those that are copied. */
+function landmarks(b: BodySnapshot, c: Copies): Copies['at'] {
+  const mine = b.faces.filter((f) => isSeed(c, f.name)).slice(0, 2);
+  const large = b.faces.filter((f) => !mine.includes(f)).sort((p, q) => (q.area ?? 0) - (p.area ?? 0));
+  return [...large.slice(0, 10), ...mine].flatMap((f) => (f.centroid && f.area ? [{ name: f.name, area: f.area, centroid: f.centroid, ...(f.plane_normal ? { normal: f.plane_normal } : {}) }] : []));
+}
+const has = (b: BodySnapshot, c: Copies) => endings(c, b.faces, isSeed).length > 0;
 
 const dressed = new WeakMap<BodySnapshot, { key: string; snap: BodySnapshot }>();
 /** Parts with the copies that are drawn on them. */
@@ -77,10 +86,22 @@ export function drawnSize(state: AppState, name: string): { volume: number; area
 }
 /** Why a pattern cannot be drawn, if so. */
 export function undrawn(copies: Copies, c: Ctx, editing: { id: number; featurePos: number } | null): string | null {
-  const all = [...copiesIn(c.state.timeline, { upTo: editing?.featurePos, without: editing?.id }), copies];
+  return notDrawn(c.bodies, [...copiesIn(c.state.timeline, { upTo: editing?.featurePos, without: editing?.id }), copies], copies);
+}
+/** What became of patterns that could be drawn when they were made: a later change may have left some without a place. */
+export function outOfPlace(state: AppState): Map<number, string> {
+  const all = copiesIn(state.timeline);
+  // Without their faces it cannot be told yet.
+  if (!all.length || state.bodies.some((b) => b.rough)) return new Map();
+  return new Map(state.timeline.flatMap((t) => {
+    const why = t.copies && all.includes(t.copies) ? notDrawn(state.bodies, all, t.copies) : null;
+    return why ? [[t.id, why]] : [];
+  }));
+}
+function notDrawn(bodies: BodySnapshot[], all: Copies[], copies: Copies): string | null {
   let missed = 0;
   let n = 0;
-  for (const b of dress(c.bodies, all)) {
+  for (const b of dress(bodies, all)) {
     const at = b.copies?.indexOf(copies) ?? -1;
     if (at < 0) continue;
     const m = bodyModel(b);

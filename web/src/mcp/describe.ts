@@ -1,6 +1,7 @@
 /** The document in words. */
 import { isCurve, isPlane, isSketch } from '../app/rows';
 import { FEATURES } from '../features/defs';
+import { outOfPlace } from '../features/simple';
 import type { AppState, BodySnapshot, JointItem, TabItem, TimelineItem } from '../types';
 import { bodyModel } from '../viewer/bodyModel';
 import { definedCurves } from '../viewer/defined';
@@ -10,7 +11,7 @@ import { at, drawnSketch, refOf, round } from './refs';
 
 export const TYPES: Record<TabItem['type'], string> = { 'part-studio': 'Part Studio', assembly: 'assembly', 'variable-studio': 'Variable Studio', drawing: 'drawing' };
 export const kindOf = (t: TimelineItem) => (t.ui && FEATURES[t.ui.kind] ? t.ui.kind : isPlane(t) ? 'plane' : isCurve(t) ? 'curve' : isSketch(t) ? 'sketch' : /^Import /.test(t.name) ? 'import' : String(t.command || t.kind || 'feature'));
-const errorOf = (t: TimelineItem) => (t.error || t.failed ? readable(t.error || 'It cannot be built.') : null);
+const errorOf = (t: TimelineItem, s: AppState) => (t.error || t.failed ? readable(t.error || 'It cannot be built.') : outOfPlace(s).get(t.id));
 /** What was put into an assembly is told as its instances. */
 export const rowsOf = (s: AppState) => (s.assembly ? [] : s.timeline).filter((t) => !t.auto && t.partOf == null);
 
@@ -53,7 +54,7 @@ export function featureLine(t: TimelineItem, s: AppState): string {
     t.suppressed ? 'suppressed' : '',
     t.rolled_back ? 'rolled back' : '',
     t.hidden && (k || kind === 'plane') ? 'hidden' : '',
-    errorOf(t) ? `ERROR: ${errorOf(t)}` : '',
+    errorOf(t, s) ? `ERROR: ${errorOf(t, s)}` : '',
   ];
   return `${t.name}${twins ? ` (#${t.id})` : ''} — ${bits.filter(Boolean).join(', ')}`;
 }

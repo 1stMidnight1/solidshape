@@ -34,6 +34,8 @@ interface LeftPanelProps {
   /** Parts that only exist in the preview so far. */
   coming: Set<string>;
   underdefined: Set<number>;
+  /** Simplified patterns with instances that cannot be shown any more, and why. */
+  lost: Map<number, string>;
   /** Later rows show as rolled back while a feature is edited. */
   rollPos: number | null;
   /** The row whose name is being typed: "f3", "bPart 1" or "g2". */
@@ -336,6 +338,7 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
 
   const rowItems = rows.map(rowItem);
   const showBar = !(p.active && p.active.id == null);
+  const wrong = (t: TimelineItem) => Boolean(t.error || t.failed || p.lost.has(t.id));
   const featureRow = (t: TimelineItem, folder: FolderItem | undefined) => {
     const item = rowItem(t);
     const active = p.active?.id === t.id;
@@ -348,9 +351,9 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
       t.hidden ? 'hidden' : '',
       t.suppressed ? 'suppressed' : '',
       back ? 'back' : '',
-      t.error || t.failed || (active && p.active!.invalid) ? 'error' : '',
+      wrong(t) || (active && p.active!.invalid) ? 'error' : '',
     ].join(' ');
-    const tip = (t.error && readable(t.error)) || (loose ? `${t.name} is not fully defined` : `${t.name}${t.kind === 'hole' ? ' [Hole]' : ''}${t.parents?.length ? ` <- ${t.parents.join(', ')}` : ''}`);
+    const tip = (t.error && readable(t.error)) || p.lost.get(t.id) || (loose ? `${t.name} is not fully defined` : `${t.name}${t.kind === 'hole' ? ' [Hole]' : ''}${t.parents?.length ? ` <- ${t.parents.join(', ')}` : ''}`);
     return (
       <React.Fragment key={t.id}>
         <div
@@ -391,7 +394,7 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
     list.push(
       <React.Fragment key={`${key}-${first}`}>
         <div
-          className={`row folder ${inside.every((t) => t.suppressed) ? 'suppressed' : ''} ${closed && inside.some((t) => t.error || t.failed) ? 'error' : ''} ${inside.every((t) => t.rolled_back) ? 'back' : ''}`}
+          className={`row folder ${inside.every((t) => t.suppressed) ? 'suppressed' : ''} ${closed && inside.some(wrong) ? 'error' : ''} ${inside.every((t) => t.rolled_back) ? 'back' : ''}`}
           data-pos={closed ? end : undefined}
           data-drop={key}
           data-folder={folder.id}

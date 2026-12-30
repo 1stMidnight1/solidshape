@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { api } from '../api';
 import { isEmpty } from '../mesh';
 import { approx, planeFrame } from '../features/common';
-import { copiesIn, drawnSize, dress } from '../features/simple';
+import { copiesIn, drawnSize, dress, outOfPlace } from '../features/simple';
 import { tracesOfDetail } from '../features/trace';
 import { looseEnds } from '../features/SketchInspect';
 import type { BodySnapshot } from '../types';
@@ -130,6 +130,8 @@ export function useShown(app: AppParts) {
     [state.sketches]
   );
 
+  const lost = useMemo(() => outOfPlace(state), [state.timeline, state.bodies]);
+
   const readout = useMemo(() => {
     let area = 0;
     let length = 0;
@@ -200,5 +202,5 @@ export function useShown(app: AppParts) {
     if (done) dragFrom.current = null;
   };
 
-  return { ends, partRows, related, shown, underdefined, bodiesDrawn, drawn, bodiesPicked, planes, pictures, drawnSketches, cut, marks, sectionArrow, onArrowDrag, readout };
+  return { ends, partRows, related, shown, underdefined, lost, bodiesDrawn, drawn, bodiesPicked, planes, pictures, drawnSketches, cut, marks, sectionArrow, onArrowDrag, readout };
 }

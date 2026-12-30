@@ -110,8 +110,8 @@ const size = (pts: number[][]) => Math.max(...pts.slice(1).map((p, i) => Math.hy
 /** These look at no other parts than those with something picked on them. */
 const LOOK_AT_PICKS: DialogKind[] = ['transform', 'moveFace', 'deleteFace', 'replaceFace', 'faceBlend', 'draft', 'bodyDraft', 'plane', 'linearPattern', 'circularPattern', 'curvePattern'];
 /** The parts whose faces and edges a feature is worked out from, or nothing when it can be any. */
-const lookedAt = ({ kind, sels }: FeatureUi) =>
-  !LOOK_AT_PICKS.includes(kind) ? undefined : [...new Set(Object.values(sels).flat().filter((s) => s.body && !(kind === 'transform' && s.kind === 'body')).map((s) => s.body!))];
+const lookedAt = ({ kind, sels, values }: FeatureUi) =>
+  !LOOK_AT_PICKS.includes(kind) || values?.simple ? undefined : [...new Set(Object.values(sels).flat().filter((s) => s.body && !(kind === 'transform' && s.kind === 'body')).map((s) => s.body!))];
 
 /** The place of the last feature that is not rolled back. */
 export const barAt = (timeline: TimelineItem[]) => Math.max(0, ...timeline.filter((t) => !t.rolled_back).map((t) => t.pos));

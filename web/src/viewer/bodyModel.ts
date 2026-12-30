@@ -228,14 +228,15 @@ export function bodyModel(snap: BodySnapshot): BodyModel {
   return m;
 }
 
+/** Whether a face belongs to what a simplified pattern copies. */
+export const isSeed = (c: Copies, face: string) => (c.features ? c.features.includes(ownerFeature(face) as number) : Boolean(c.faces?.includes(face)));
 const copied = new WeakMap<BodyModel, { key: string; m: BodyModel }>();
 /** The same part with the copies of its simplified patterns. */
 function withCopies(m: BodyModel, copies: Copies[]): BodyModel {
   const key = JSON.stringify(copies);
   const hit = copied.get(m);
   if (hit?.key === key) return hit.m;
-  const { name } = m.snap;
-  const d = drawCopies(m, copies, (c, f) => (c.features ? c.features.includes(ownerFeature(f.name) as number) : c.body === name && Boolean(c.faces?.includes(f.name))));
+  const d = drawCopies(m, copies, isSeed);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(d.pos, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(d.nor, 3));

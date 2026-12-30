@@ -4,6 +4,7 @@ import type { AppState, CompositePart, DialogKind, JointItem, PreviewResponse, S
 import { bodyModel, ownerFeature } from '../viewer/bodyModel';
 import { accepts, begin, boxFields, buildOf, commit, contextOf, isAsWas, missingIn, reopen, reopenComposite, reopenJoint, settle, withValue, type Session } from './dialog';
 import { asNow, stopFollowing } from './follow';
+import { copiesIn } from './simple';
 import { FEATURES, allFields, type Build, type Ctx, type Values } from './defs';
 
 /** Sizes that carry over to the next feature of the same kind; an extrude always starts afresh. */
@@ -126,6 +127,8 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
             editing: editing && { id: editing.id, position: editing.position },
             finalPreview: final,
             iso: build.iso,
+            // Drawn copies find their place by the names of faces.
+            exact: copiesIn(ctx.state.timeline).length > 0 || undefined,
             ghost: tool ? { command: build.command, params: { ...rest, operation: 'new_body' } } : null,
           });
         // While something is dragged, one that is a step behind still shows where it is going.

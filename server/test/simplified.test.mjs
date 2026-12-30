@@ -81,6 +81,32 @@ test('holes, pockets and bosses in rows', async () => {
   assert.equal(dxf.split(/\r?\nCIRCLE\r?\n/).length - 1, 28);
 });
 
+test('copies of the part have them too', async () => {
+  const mirror = (plane, op) => ({ type: 'mirror', options: { type: 'part', ...(op && { op }) }, selections: { seeds: 'part:Part 1', plane } });
+  const ways = [
+    { type: 'transform', options: { type: 'xyz', x: 150, copy: true }, selections: { seeds: 'part:Part 1' } },
+    { type: 'linear pattern', options: { type: 'part', dist: 200, n: 3 }, selections: { seeds: 'part:Part 1', dir: 'Right' } },
+    mirror('Right'),
+    // Across one of its own sides the halves share most of their faces.
+    mirror({ kind: 'face', part: 'Part 1', direction: '-x', most: '-x' }, 'add'),
+  ];
+  await use('create_document', { name: 'Copies' });
+  await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', from: [10, 5], to: [130, 85] }, { op: 'circle', center: [20, 15], diameter: 6 }] });
+  await use('add_feature', { type: 'extrude', name: 'Plate', options: { depth: 8 }, selections: { profiles: ['region:Base@60,20', 'region:Base@20,15'] } });
+  await use('add_feature', { type: 'extrude', name: 'Hole', options: { depth: 3, op: 'remove', flip: false }, selections: { profiles: 'region:Base@20,15' } });
+  // One that was there before gets none.
+  await use('add_feature', { ...ways[0], name: 'Before', options: { ...ways[0].options, x: 0, y: 300 } });
+  const hole = Math.PI * 9 * 3;
+  await use('add_feature', { type: 'linear pattern', name: 'Rows', options: { type: 'feature', dist: 10, n: 6, second: true, dist2: 12, n2: 5, flip2: true, simple: true, skip: true, skipped: '7, 12' }, selections: { features: 'feature:Hole', dir: 'Right', dir2: 'Front' } });
+  await agrees('Rows', hole, 27);
+  for (const [i, way] of ways.entries()) {
+    await use('add_feature', { ...way, name: 'Again' });
+    await agrees('Rows', hole, 27 * (i === 1 ? 3 : 2));
+    assert.doesNotMatch(await use('get_overview'), /ERROR/);
+    await use('change_features', { action: 'delete', features: ['Again'] });
+  }
+});
+
 test('to both sides, and faces that were picked', async () => {
   await use('create_document', { name: 'Both' });
   await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', from: 'origin', to: [120, 80] }] });
@@ -110,6 +136,25 @@ test('round an axis, on one face and on several', async () => {
   await agrees('Ring', one, 3);
   await use('edit_feature', { feature: 'Ring', options: { flip: false, centered: true, equal: false, angle: 40 } });
   await agrees('Ring', one, 3);
+
+  // Moved and turned later on, the part takes them along.
+  const lines = (await use('find_geometry', { kind: 'edge', part: 'Part 1', shape: 'line' })).split('\n').map((l) => l.split(' — ')[0]);
+  const [topEdge, sideEdge] = [lines.find((l) => /:side:[^|]*[|].*:top/.test(l)), lines.find((l) => /:side:.*[|].*:side:/.test(l))];
+  const spin = (name, axis, angle) => use('add_feature', { type: 'transform', name, options: { type: 'rotate', angle }, selections: { seeds: 'part:Part 1', axis } });
+  await use('add_feature', { type: 'transform', name: 'Aside', options: { type: 'xyz', x: 9, y: -4, z: 2.5 }, selections: { seeds: 'part:Part 1' } });
+  await agrees('Ring', one, 3);
+  await spin('Turned', sideEdge, 90);
+  await agrees('Ring', one, 3);
+  await spin('Tilted', topEdge, 37);
+  await agrees('Ring', one, 3);
+  await use('add_feature', { type: 'linear pattern', name: 'Row', options: { type: 'feature', dist: 0.5, n: 2, simple: true }, selections: { features: 'feature:Pin', dir: 'Right' } }).then(() => assert.fail('overlaps'), (e) => assert.match(e.message, /overlap|whole hole/));
+  // Where a later change leaves no place for them, the pattern says so.
+  assert.doesNotMatch(await use('get_overview'), /ERROR/);
+  const rim = (await use('find_geometry', { kind: 'edge', part: 'Part 1' })).split('\n').find((l) => /by Pin/.test(l)).split(' — ')[0];
+  await use('add_feature', { type: 'fillet', name: 'Soft', options: { radius: 0.5 }, selections: { edges: rim } });
+  assert.match(await use('get_overview'), /Ring — .*ERROR: .*Turn off Simplified/);
+  await use('undo');
+  assert.doesNotMatch(await use('get_overview'), /ERROR/);
 });
 
 test('through a face on every side of a part', async () => {

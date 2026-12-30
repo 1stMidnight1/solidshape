@@ -46,9 +46,12 @@ export type Layout = { skip: number[] } & ({ rows: { step: Vec3; n: number; both
 /** A simplified pattern: what is copied, by feature or by the names of faces, and where to. */
 export interface Copies {
   features?: number[];
-  body?: string;
   faces?: string[];
   layouts: Layout[];
+  /** Some faces of the part as they lay then, to tell whether it was moved or turned since. */
+  at?: { name: string; area: number; centroid: Vec3; normal?: Vec3 }[];
+  /** Copies of the part that were there before the pattern, by what their faces are named after. They have none of it. */
+  without?: string[];
 }
 
 export interface BodySnapshot {
@@ -666,6 +669,8 @@ export interface PreviewRequest {
   finalPreview?: boolean;
   /** Isoparametric curves wanted on the faces it makes. */
   iso?: number;
+  /** Real faces and edges right away, instead of triangles first. */
+  exact?: boolean;
   /** Same shape as its own body: the translucent tool volume of Add, Remove and Intersect. */
   ghost?: { command: string; params: Record<string, unknown> } | null;
 }

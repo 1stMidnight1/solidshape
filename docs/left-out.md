@@ -32,6 +32,7 @@ Tools and options of Onshape that are not in SolidShape. They do not show in the
 | Draft, Move face: Reapply fillet | Draft leaves rounds as they are | Delete the round, draft, and round again by itself; can fail on tight parts |
 | Part patterns, Mirror: Remove, Intersect | Copies are new parts or join the part | Use Boolean on the copies |
 | Make joint: Bend | Butt joints and overlaps only | Make the corner with a flange |
+| Patterns: Simplified (not in Onshape) | Instances are drawn, and built for exports, drawings, assemblies and derived parts. They cannot be picked, and the first one has to be a whole hole, pocket or boss on a flat face | Turn Simplified off to use them in later features |
 | Cut list: editing cells | Worked out from the frames | – |
 | Curve pattern: Normal to face | Turns with the curve or keeps its direction | Place each copy with its own transform; loses the live link to the curve |
 | Features measured from other geometry (such as Transform along an edge, Helix, Belt), after a change of a Variable Studio in another tab | They follow with the next change in their own studio | Work them out on the server when the tab is opened |

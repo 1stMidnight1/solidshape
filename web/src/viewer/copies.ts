@@ -37,6 +37,63 @@ export function placesOf(l: Layout): THREE.Matrix4[] {
   return out;
 }
 
+const vec = (p: Vec3) => new THREE.Vector3(...p);
+/**
+ * What the names of faces end with in the part a pattern was made on ('') and in later copies of that part.
+ * A copy of the hole alone has none of the other faces with that ending.
+ */
+export function endings(c: Copies, faces: FaceInfo[], isSeed: IsSeed): string[] {
+  const marks = new Set(c.at?.filter((a) => !isSeed(c, a.name)).map((a) => a.name));
+  const found = new Map<string, number>();
+  const seeds = new Set<string>();
+  for (const { name } of faces) {
+    if (isSeed(c, name)) seeds.add('');
+    for (let i = name.indexOf('@'); i > 0; i = name.indexOf('@', i + 1)) {
+      const [own, end] = [name.slice(0, i), name.slice(i)];
+      if (marks.has(own)) found.set(end, (found.get(end) ?? 0) + 1);
+      else if (isSeed(c, own)) seeds.add(end);
+    }
+  }
+  return [...seeds].filter((end) => !end || (found.has(end) && !c.without?.includes(end)));
+}
+export type IsSeed = (c: Copies, face: string) => boolean;
+
+/** How a part, or its copy with that ending, was moved, turned or mirrored since `at` was noted. Null when its faces do not agree. */
+export function motionOf(at: Copies['at'], faces: Iterable<FaceInfo>, end = ''): THREE.Matrix4 | null {
+  if (!at?.length) return null;
+  const now = new Map([...faces].map((f) => [f.name, f]));
+  // Only a face of the same size is sure to be the same one, elsewhere.
+  const pairs = at.flatMap((a) => {
+    const f = now.get(a.name + end);
+    return f?.centroid && f.area != null && Math.abs(f.area - a.area) <= 1e-6 * a.area + 1e-9 ? [{ a, f, p: vec(a.centroid), q: vec(f.centroid) }] : [];
+  });
+  const still = ({ a, f, p, q }: (typeof pairs)[number]) => p.distanceTo(q) < 1e-5 && (!a.normal || !f.plane_normal || vec(a.normal).distanceTo(vec(f.plane_normal)) < 1e-7);
+  if (!pairs.length) return null;
+  if (pairs.every(still)) return new THREE.Matrix4();
+  const [{ p: p0, q: q0 }] = pairs;
+  const ways = pairs.flatMap(({ a, f, p, q }): [THREE.Vector3, THREE.Vector3][] => [
+    ...(a.normal && f.plane_normal ? [[vec(a.normal).normalize(), vec(f.plane_normal).normalize()] as [THREE.Vector3, THREE.Vector3]] : []),
+    ...(p.distanceTo(p0) > 1e-2 ? [[p.clone().sub(p0).normalize(), q.clone().sub(q0).normalize()] as [THREE.Vector3, THREE.Vector3]] : []),
+  ]);
+  if (!ways.length) return null;
+  const [d, e] = ways[0];
+  const across = ways.reduce((best, w) => (w[0].clone().cross(d).lengthSq() > best[0].clone().cross(d).lengthSq() ? w : best));
+  const turns: THREE.Matrix4[] = [];
+  if (across[0].clone().cross(d).length() > 1e-2 && across[1].clone().cross(e).length() > 1e-2) {
+    const frame = (x: THREE.Vector3, y: THREE.Vector3, side = 1) => {
+      const z = x.clone().cross(y).normalize();
+      return new THREE.Matrix4().makeBasis(x, z.clone().cross(x), z.multiplyScalar(side));
+    };
+    const back = frame(d, across[0]).transpose();
+    for (const side of [1, -1]) turns.push(frame(e, across[1], side).multiply(back));
+  } else turns.push(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(d, e)));
+  return (
+    turns
+      .map((turn) => new THREE.Matrix4().makeTranslation(q0).multiply(turn).multiply(new THREE.Matrix4().makeTranslation(-p0.x, -p0.y, -p0.z)))
+      .find((m) => pairs.every(({ p, q }) => p.clone().applyMatrix4(m).distanceTo(q) < 1e-3) && ways.every(([a, b]) => a.clone().transformDirection(m).distanceTo(b) < 1e-4)) ?? null
+  );
+}
+
 /** Whether two stretches meet, touching counted. */
 function meet([a, b]: [P, P], [c, d]: [P, P]): boolean {
   const side = (p: P, q: P, r: P) => {
@@ -190,8 +247,8 @@ export interface Drawn {
 /** The face a triangle of a copy goes by; the others go by their own. */
 export const seedOf = (face: number) => (face < -1 ? -2 - face : face);
 
-/** A body with the copies of its holes, pockets and bosses. `seedsOf` tells what faces of it are copied. */
-export function drawCopies(m: BodyModel, all: Copies[], seedsOf: (c: Copies, f: FaceInfo) => boolean): Drawn {
+/** A body with the copies of its holes, pockets and bosses. `isSeed` tells what faces are copied. */
+export function drawCopies(m: BodyModel, all: Copies[], isSeed: IsSeed): Drawn {
   const { mesh } = m.snap;
   const { points: X, sides } = mesh;
   const pointAt = (k: number) => new THREE.Vector3(X[k * 3], X[k * 3 + 1], X[k * 3 + 2]);
@@ -247,10 +304,17 @@ export function drawCopies(m: BodyModel, all: Copies[], seedsOf: (c: Copies, f: 
 
   const copied: { area: number; list: number[]; lines: number[]; places: THREE.Matrix4[] }[] = [];
   const [fine, missed]: number[][] = [all.map(() => 0), all.map(() => 0)];
-  for (const [which, c] of all.entries()) {
-    const seeds = new Set([...m.faces.values()].filter((f) => seedsOf(c, f)).map((f) => f.index));
-    if (!seeds.size) continue;
-    const places = c.layouts.flatMap(placesOf);
+  const infos = [...m.faces.values()];
+  for (const [which, c, end] of all.flatMap((c, i) => endings(c, infos, isSeed).map((end) => [i, c, end] as const))) {
+    const seeds = new Set(infos.filter((f) => f.name.endsWith(end) && isSeed(c, end ? f.name.slice(0, -end.length) : f.name)).map((f) => f.index));
+    const moved = motionOf(c.at, infos, end);
+    const back = moved?.clone().invert();
+    const places = c.layouts.flatMap(placesOf).map((p) => (moved ? moved.clone().multiply(p).multiply(back!) : p));
+    // A copy of the part whose place is not known.
+    if (end && !moved) {
+      missed[which] += places.length;
+      continue;
+    }
     const rims = new Map<number, [THREE.Vector3, THREE.Vector3][]>();
     const lines: number[] = [];
     for (let i = 0; i < sides.length / 4; i++) {
@@ -275,7 +339,7 @@ export function drawCopies(m: BodyModel, all: Copies[], seedsOf: (c: Copies, f: 
       for (const at of closed) loops.push({ from, at });
     }
     if (!fits) {
-      missed[which] = places.length;
+      missed[which] += places.length;
       continue;
     }
     const good: THREE.Matrix4[] = [];

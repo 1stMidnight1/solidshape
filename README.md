@@ -48,7 +48,7 @@ This downloads everything it needs (about 250 MB) into `solidshape` in your home
 
 ## What it can do
 
-- **Part Studios:** sketches with constraints, dimensions, patterns, text and imported DXF, SVG and images; solid, surface, sheet metal and frame features; curves; variables and configurations; derived parts; composite parts. The feature list, dialogs, live preview, rollback bar and shortcuts work as in Onshape.
+- **Part Studios:** sketches with constraints, dimensions, patterns, text and imported DXF, SVG and images; solid, surface, sheet metal and frame features; curves; variables and configurations; derived parts; composite parts. Patterns with thousands of instances stay fast with Simplified. The feature list, dialogs, live preview, rollback bar and shortcuts work as in Onshape.
 - **Assemblies** with joints, relations, rigid groups, a bill of materials and interference detection.
 - **Drawings** with views, dimensions, tolerances, balloons and parts lists, as PDF, DXF, SVG and PNG.
 - **Files:** STEP, IGES, Rhino, STL, 3MF, OBJ, GLB and USD out; STEP and meshes in.

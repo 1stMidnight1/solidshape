@@ -636,7 +636,7 @@ export const App: React.FC = () => {
   /* ------------------------------------------------------------ what is shown */
 
   const {
-    ends, partRows, related, shown, underdefined, bodiesDrawn, drawn, bodiesPicked, planes, pictures, drawnSketches, cut, marks, sectionArrow,
+    ends, partRows, related, shown, underdefined, lost, bodiesDrawn, drawn, bodiesPicked, planes, pictures, drawnSketches, cut, marks, sectionArrow,
     onArrowDrag, readout,
   } = useShown(app);
 
@@ -908,6 +908,7 @@ export const App: React.FC = () => {
               active={activeRow}
               related={related}
               underdefined={underdefined}
+              lost={lost}
               rollPos={session?.editing && !feature.final ? session.editing.featurePos : null}
               onSelect={onRow}
               onHover={setListHover}

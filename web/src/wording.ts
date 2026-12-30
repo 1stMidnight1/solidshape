@@ -33,11 +33,21 @@ const SHORT: [RegExp, string][] = [
   [/already (intersected|projected) into this sketch/, 'This is already in the sketch.'],
   [/choose two distinct lines/, 'Pick two different lines.'],
   [/deviation magnitude must be at most/, 'Enter a smaller tolerance.'],
+  [/the gap left by face|healing this selection requires/, 'The faces around this one cannot close the gap it leaves. Select those beside it too, or change the feature that made it.'],
+  [/offset's loops cross in a way/, 'The offset faces cross each other. Try a smaller distance.'],
+  [/meeting at a vertex of (four|\d+) edges are not supported/, 'The fillet cannot be made at this corner. Try fewer edges.'],
+  [/The rib curves do not face a body/, 'The rib does not meet a part. Turn it around or give it a depth.'],
+  [/a closed or zero-length rib curve/i, 'Pick an open curve for the rib.'],
+  [/with tangent propagation on/, 'Turn on Tangent propagation. A selected edge continues smoothly into the next one.'],
+  [/expression: division by zero/, 'This divides by zero.'],
+  [/^(?!.*(fits is|builds at)).*(fillet|chamfer) is larger than the faces beside its edges allow/, 'This is too large for the faces beside these edges. Try a smaller size.'],
+  [/size must be positive and finite|distance must be positive/, 'Enter a value above 0.'],
+  [/^No face at \[/i, 'A picked face is no longer there. Pick it again.'],
+  [/^unknown body/i, 'A part this uses is no longer there.'],
   [/the edge has no blend edge use/, 'This does not work with these edges. Try fewer edges.'],
   [/wall may be too thick/, 'The wall is too thick for this part. Try a thinner one.'],
   [/unknown (sketch )?(curve|point|entity) `/, 'A picked item is no longer there. Pick it again.'],
   [/valid parameter name|reserved parameter path/, 'A name starts with a letter and has only letters, digits and _.'],
-  [/closed or zero-length rib curve/, 'Pick an open curve for the rib.'],
   [/dimension line cannot be placed between the measu/, 'The dimension cannot be placed there.'],
   [/^(?!.*that fits is).*the blend failed \(status/, 'This does not fit here. Try a smaller size or fewer edges.'],
   [/^(?!.*that fits is).*\bfailed \(status \d+\)/, 'This cannot be built. Try other sizes or selections.'],
@@ -59,6 +69,8 @@ export function readable(e: unknown): string {
     .replace(/\s*\([\w]+(::\w+)+\)/g, '')
     .replace(/\bSMLib\b/g, 'the engine')
     .replace(/^not supported yet:\s*/i, 'Not possible yet: ')
+    .replace(/\s*\(failing edge: [^)]*\)/, '')
+    .replace(/ \(New Body makes it a body of its own\)/, '')
     .replace(/\s*\(tangent propagation blended [^)]*\)/, '')
     .replace(/ times the (\w+) given\b/, ' times the $1 entered')
     // Points are given in full, which tells nobody anything.

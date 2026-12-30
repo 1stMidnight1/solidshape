@@ -13,6 +13,7 @@ import type { BarId } from '../toolbars';
 import { SCHEMES, gesturesOf } from '../viewer/navigation';
 import { guess } from './Devices';
 import { Line, Switch } from './Line';
+import { useOnTop } from './onTop';
 import { ShortcutList } from './ShortcutList';
 import { ToolbarSettings } from './ToolbarSettings';
 
@@ -49,6 +50,7 @@ export const Settings: React.FC<SettingsProps> = ({ tab: first, bar, onError, on
   const [tab, setTab] = useState<SettingsTab>(first ?? lastTab);
   lastTab = tab;
   const box = useRef<HTMLDivElement>(null);
+  useOnTop(box, onClose);
   useEffect(() => {
     box.current?.focus();
     // Colors that were not saved go back to those of the theme.

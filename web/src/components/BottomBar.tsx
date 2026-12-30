@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { steady } from '../steady';
 import { Icon } from '../icons';
 import { AtTab } from '../account/Presence';
@@ -43,6 +43,8 @@ const BottomBarView: React.FC<BottomBarProps> = ({
   const [draft, setDraft] = useState('');
   /** Escape takes the box away, and the blur that comes with it must keep nothing. */
   const dropped = useRef(false);
+  const bar = useRef<HTMLElement>(null);
+  useEffect(() => bar.current?.querySelector('.ss-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), [activeTabId]);
 
   const openPlus = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -59,7 +61,7 @@ const BottomBarView: React.FC<BottomBarProps> = ({
   };
 
   return (
-    <footer className="ss-tabbar">
+    <footer ref={bar} className="ss-tabbar" onWheel={(e) => !e.deltaX && !e.ctrlKey && e.currentTarget.scrollBy({ left: e.deltaY })}>
       <button type="button" className="ss-tab-plus" title="Insert new tab" onClick={openPlus}>
         <Icon name="plus" size={15} />
       </button>

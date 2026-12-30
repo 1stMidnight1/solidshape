@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import { TAB_ICONS } from './BottomBar';
+import { useOnTop } from './onTop';
 import type { SelectionItem, TabItem } from '../types';
 
 /** Closes a popup on a click anywhere else. */
@@ -64,13 +65,16 @@ export const TabList: React.FC<{ tabs: TabItem[]; activeId: string; onOpen: (id:
   const [find, setFind] = useState('');
   const shown = tabs.filter((t) => t.name.toLowerCase().includes(find.trim().toLowerCase()));
   const [at, setAt] = useState(Math.max(0, tabs.findIndex((t) => t.id === activeId)));
+  const box = useRef<HTMLDivElement>(null);
+  useOnTop(box, onClose);
+  useEffect(() => box.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest' }), [at]);
   const go = (id: string) => {
     onClose();
     if (id !== activeId) onOpen(id);
   };
   return (
     <div className="ss-modal-backdrop" onMouseDown={onClose}>
-      <div className="ss-palette" role="dialog" aria-label="Tab manager" onMouseDown={(e) => e.stopPropagation()}>
+      <div ref={box} className="ss-palette" role="dialog" aria-label="Tab manager" onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
           placeholder="Search tabs…"
@@ -95,7 +99,7 @@ export const TabList: React.FC<{ tabs: TabItem[]; activeId: string; onOpen: (id:
               key={t.id}
               type="button"
               className={`ss-menu-item ${i === at ? 'on' : ''}`}
-              onPointerEnter={() => setAt(i)}
+              onPointerMove={() => setAt(i)}
               onClick={() => go(t.id)}
             >
               <span className="ss-menu-label">

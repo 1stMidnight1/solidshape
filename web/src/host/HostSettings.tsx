@@ -6,6 +6,7 @@ import { Avatar } from '../account/Avatar';
 import { LinkBox } from '../account/LinkBox';
 import { ago, when } from '../account/when';
 import { Line, Switch } from '../components/Line';
+import { useOnTop } from '../components/onTop';
 import { Icon } from '../icons';
 import { onHost } from '../library';
 import { useSession } from '../session';
@@ -50,6 +51,7 @@ export const HostSettings: React.FC<{ host: string; tab?: HostTab; onClose: () =
   const [error, setError] = useState('');
   const [host, setHost] = useState<Host | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  useOnTop(box, onClose);
   if (!member) lastTab = tab;
   const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
   const act = useCallback((job: Promise<Host>) => void job.then((h) => (setHost(h), setError('')), fail), [fail]);

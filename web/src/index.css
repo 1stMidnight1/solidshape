@@ -1207,13 +1207,18 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
   gap: 2px;
   z-index: 30;
   overflow-x: auto;
+  scrollbar-width: none;
 }
 .ss-tab-plus {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: none;
   width: 30px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: transparent;
+  background: var(--ss-bg-tabbar);
   border: none;
   color: var(--ss-text-secondary);
   cursor: pointer;

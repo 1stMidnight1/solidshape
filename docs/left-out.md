@@ -34,6 +34,7 @@ Tools and options of Onshape that are not in SolidShape. They do not show in the
 | Make joint: Bend | Butt joints and overlaps only | Make the corner with a flange |
 | Cut list: editing cells | Worked out from the frames | – |
 | Curve pattern: Normal to face | Turns with the curve or keeps its direction | Place each copy with its own transform; loses the live link to the curve |
+| Features measured from other geometry (such as Transform along an edge, Helix, Belt), after a change of a Variable Studio in another tab | They follow with the next change in their own studio | Work them out on the server when the tab is opened |
 | Wrap: Surface and Split | Raised or sunk only | Split by projecting the outline onto the face; exact on cylinders and cones |
 | Replace face: Flip alignment | Picks the side by itself | – |
 | Ruled surface: vertex overrides, cubic interpolation, lofted corner | One angle and distance for the whole surface | – |

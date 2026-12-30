@@ -5,7 +5,7 @@ import { followAll } from '../features/follow';
 import { DialogFrame } from '../features/FeatureDialog';
 import type { AppState, DialogKind, SelectionItem } from '../types';
 import { Configurations } from './Configurations';
-import { ownVariables, resultOf } from './VariableStudio';
+import { Cell, ownVariables, resultOf } from './VariableStudio';
 
 const PART_SWATCHES = ['#8cb8d4', '#7fa898', '#c4a47a', '#b97f7f', '#9a8fc0', '#a8a8a8', '#d4c46a', '#6fb07a', '#5a7fa8', '#e0e0e0'];
 
@@ -40,8 +40,10 @@ const useRun = (onNotice: UtilityPanelProps['onNotice']) => {
     setBusy(true);
     try {
       await job();
+      return true;
     } catch (e) {
       onNotice(e instanceof Error ? e.message : String(e), true);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -82,7 +84,7 @@ const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onCl
         className="ss-panel-row"
         onSubmit={(e) => {
           e.preventDefault();
-          if (name.trim()) void manage({ action: 'add', name: name.trim().replace(/^#/, ''), expression: expr.trim() }).then(() => setName(''));
+          if (name.trim()) void manage({ action: 'add', name: name.trim().replace(/^#/, ''), expression: expr.trim() }).then((ok) => ok && setName(''));
         }}
       >
         <input className="ss-input" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
@@ -94,16 +96,7 @@ const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onCl
       {own.map((p) => (
         <div key={p.name} className="ss-panel-row">
           <span className="grow mono">#{p.name}</span>
-          <input
-            key={p.expression}
-            className="ss-input mono"
-            defaultValue={p.expression}
-            onBlur={(e) => {
-              const next = e.target.value.trim();
-              if (next && next !== p.expression) void manage({ action: 'change', name: p.name, expression: next });
-            }}
-            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-          />
+          <Cell mono label={`Value of ${p.name}`} value={p.expression} onEnter={(v) => v && manage({ action: 'change', name: p.name, expression: v })} />
           <button type="button" className="ss-icon-btn small" title={`Delete #${p.name}`} onClick={() => void manage({ action: 'delete', name: p.name })}>
             <Icon name="x" size={12} />
           </button>
@@ -147,9 +140,10 @@ const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onCl
 };
 
 const Appearances: React.FC<UtilityPanelProps> = ({ state, selection, onState, onNotice, onClose }) => {
-  const [name, setName] = useState(selection.find((s) => s.body)?.body ?? state.bodies[0]?.name ?? '');
+  const [chosen, setName] = useState(selection.find((s) => s.body)?.body);
   const { run } = useRun(onNotice);
-  const body = state.bodies.find((b) => b.name === name);
+  const body = state.bodies.find((b) => b.name === chosen) ?? state.bodies[0];
+  const name = body?.name ?? '';
   const gesture = useMemo(() => `look-${name}-${Date.now()}`, [name]);
   // Dragging the slider asks faster than the parts can be drawn: only the latest counts.
   const jobs = useRef<{ busy: boolean; next: { color: string; opacity: number } | null | undefined }>({ busy: false, next: undefined }).current;

@@ -14,8 +14,8 @@ export function resultOf(p: ParameterItem): string {
   return v == null ? '' : `${Number(v.toFixed(4))}${p.unit ? ` ${p.unit}` : ''}`;
 }
 
-/** Keeps what is typed until it is entered. */
-export const Cell: React.FC<{ value: string; label: string; mono?: boolean; onEnter: (v: string) => void }> = ({ value, label, mono, onEnter }) => (
+/** Keeps what is typed until it is entered. What is refused, or nothing where something has to be, gives way to what was there. */
+export const Cell: React.FC<{ value: string; label: string; mono?: boolean; onEnter: (v: string) => unknown }> = ({ value, label, mono, onEnter }) => (
   <input
     key={value}
     className={`ss-input ${mono ? 'mono' : ''}`}
@@ -30,8 +30,10 @@ export const Cell: React.FC<{ value: string; label: string; mono?: boolean; onEn
       }
     }}
     onBlur={(e) => {
-      const next = e.target.value.trim();
-      if (next !== value) onEnter(next);
+      const box = e.target;
+      const next = box.value.trim();
+      const back = () => void (box.value = value);
+      if (next !== value) Promise.resolve(onEnter(next)).then((ok) => (ok === '' || ok === false) && back(), back);
     }}
   />
 );
@@ -80,14 +82,14 @@ const VariableStudioView: React.FC<{ params: ParameterItem[]; name: string; onCh
           {list.map((p) => (
             <tr key={p.name}>
               <td>
-                <Cell mono label={`Name of ${p.name}`} value={p.name} onEnter={(v) => v && void onChange({ action: 'change', name: p.name, new_name: v.replace(/^#/, '') }).catch(() => {})} />
+                <Cell mono label={`Name of ${p.name}`} value={p.name} onEnter={(v) => v && onChange({ action: 'change', name: p.name, new_name: v.replace(/^#/, '') })} />
               </td>
               <td>
-                <Cell mono label={`Value of ${p.name}`} value={p.expression} onEnter={(v) => v && void onChange({ action: 'change', name: p.name, expression: v }).catch(() => {})} />
+                <Cell mono label={`Value of ${p.name}`} value={p.expression} onEnter={(v) => v && onChange({ action: 'change', name: p.name, expression: v })} />
               </td>
               <td className={p.error ? 'error' : ''}>{resultOf(p)}</td>
               <td>
-                <Cell label={`Description of ${p.name}`} value={p.comment ?? ''} onEnter={(v) => void onChange({ action: 'change', name: p.name, comment: v }).catch(() => {})} />
+                <Cell label={`Description of ${p.name}`} value={p.comment ?? ''} onEnter={(v) => onChange({ action: 'change', name: p.name, comment: v })} />
               </td>
               <td>
                 <button type="button" className="ss-icon-btn small" title={`Delete #${p.name}`} onClick={() => void onChange({ action: 'delete', name: p.name }).catch(() => {})}>

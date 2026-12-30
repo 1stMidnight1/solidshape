@@ -73,7 +73,7 @@ Some Onshape options have no single SolidCraft command. The dialog's `build` the
 - `before`: steps that run first, such as a plane or a sketch drawn for the feature (`draw`). The server notes them in `parts`, leaves them out of the feature list and deletes, moves and edits them along with the feature. Sketches the engine itself makes for a picked face are hidden the same way (`faceSketches`).
 - `iso`: how many isocurves to show. The preview worker computes them and the viewport draws them over the preview only.
 
-A feature whose values were measured from other geometry (`follow.ts`, `isWorkedOut`) is built again when something above it changes.
+A feature whose values were measured from other geometry (`follow.ts`, `isWorkedOut`) is built again when something above it changes. The windows do this, also after a change of variables or configurations. When a Variable Studio or another Part Studio changed while the studio was closed, the server brings it up to date alone, and such features keep their old values until something in the studio changes.
 
 ## Studios that use each other
 

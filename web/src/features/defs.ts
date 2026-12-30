@@ -914,7 +914,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       }
       if (v.type === 'tapped') Object.assign(params, { thread: threadName(v), ...(v.threadClass && !isPipe(v) ? { thread_class: v.cls } : {}), ...(v.tapAll ? {} : { thread_depth: v.tapDepth }) });
       // The drill that belongs to an inch thread is the engine's own.
-      if (v.type === 'tapped' && v.standard === 'inch' && Math.abs(approx(v.dia, c, 0) - tapDrill(v)) < 1e-6) delete params.diameter;
+      if (v.type === 'tapped' && v.standard === 'inch' && Math.abs(approx(v.dia, c, 0) - tapDrill(v)) < 1e-3) delete params.diameter;
       if (v.end === 'blind') Object.assign(params, { depth: v.depth, type: v.style === 'simple' ? 'drilled' : v.style, tip_angle: v.tip });
       else if (v.style !== 'simple') params.type = v.style;
       if (v.style === 'counterbore') Object.assign(params, { cb_diameter: v.cbDia, cb_depth: v.cbDepth });
@@ -1632,27 +1632,23 @@ export function holeSize(v: Values, changed: string): Values {
     const fresh = { ...v, size: inch ? '1/4' : '5', bolt: inch ? '1/4' : 'M5', pitch: inch ? '20' : '0.8', fit: 'close', cls: inch ? '2B' : '6H', tap: 'straight' };
     return { size: fresh.size, bolt: fresh.bolt, pitch: fresh.pitch, fit: fresh.fit, cls: fresh.cls, tap: fresh.tap, ...holeSize(fresh, 'type') };
   }
-  if (v.type === 'drilled') return { dia: drillDiameter(String(v.size)) };
+  if (v.type === 'drilled') return { dia: v.standard === 'inch' ? `${round(fraction(String(v.size)), 5)} in` : `${v.size} mm` };
   if (v.standard === 'inch') {
     const list = v.type === 'clearance' ? CLEAR : tapsOf(v);
     const now: Values = { ...v, bolt: list[v.bolt] ? v.bolt : '1/4' };
     if (v.type === 'clearance') {
       const at = Math.max(0, fitsFor(now).findIndex((f) => f.id === v.fit));
-      return { bolt: now.bolt, fit: FITS[at].id, dia: `${round(CLEAR[now.bolt][at] * 25.4, 3)} mm` };
+      return { bolt: now.bolt, fit: FITS[at].id, dia: `${CLEAR[now.bolt][at]} in` };
     }
     const tpi = tapsOf(v)[now.bolt].tpi;
     now.pitch = String(tpi.includes(Number(v.pitch)) ? v.pitch : tpi[0]);
     const kinds = classesFor(now).map((k) => k.id);
-    return { bolt: now.bolt, pitch: now.pitch, cls: kinds.includes(v.cls) ? v.cls : '2B', dia: `${tapDrill(now)} mm` };
+    return { bolt: now.bolt, pitch: now.pitch, cls: kinds.includes(v.cls) ? v.cls : '2B', dia: `${round(tapDrill(now) / 25.4, 5)} in` };
   }
   const m = METRIC[v.bolt] ?? METRIC.M5;
   if (v.type === 'clearance') return { dia: `${m.hole[['close', 'normal', 'loose'].indexOf(v.fit)] ?? m.hole[0]} mm` };
   const pitch = m.pitch.includes(Number(v.pitch)) ? Number(v.pitch) : m.pitch[0];
   return { pitch: String(pitch), ...(classesFor(v).some((k) => k.id === v.cls) ? {} : { cls: '6H' }), dia: `${m.drill[m.pitch.indexOf(pitch)]} mm` };
-}
-/** A drill size as a diameter expression. */
-function drillDiameter(size: string): string {
-  return `${size.includes('/') || size === '1' ? round(fraction(size) * 25.4, 4) : size} mm`;
 }
 
 /** Boxes that must hold something before the feature means anything. */

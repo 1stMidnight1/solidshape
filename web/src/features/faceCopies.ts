@@ -1,7 +1,7 @@
 /** Patterns of faces that leave copies out. */
 import type { FaceInfo, SelectionItem, Vec3 } from '../types';
 import { corners } from '../mesh';
-import type { Build, Ctx, Sels, Step, Values } from './common';
+import { amount, type Build, type Ctx, type Sels, type Step, type Values } from './common';
 import { add, bodyOf, cross, dot, sub } from './shape';
 
 type Part = Ctx['bodies'][number];
@@ -70,9 +70,11 @@ export function byParts(groups: FaceGroup[], c: Ctx, command: string, layout: Re
 
 /** A pattern as it is asked for, in the way that works when it is one of faces and copies are skipped, or `always`. */
 export function skipping(v: Values, s: Sels, c: Ctx, build: Build, always = false): Build | string {
-  if (v.type !== 'face' || !(build.params.skip || always)) return build;
+  if ([v.n, v.second && v.n2].some((n) => n && amount(n, c, 1) < 1)) return 'The instance count must be 1 or more.';
+  if (v.type !== 'face') return build;
   const parts = pickedFaces(s.faces, c);
   if (parts.length !== 1) return 'Pick faces of one part.';
+  if (!build.params.skip && !always) return build;
   const [{ b, picked }] = parts;
   const grow = grower(b);
   const groups: FaceGroup[] = [];

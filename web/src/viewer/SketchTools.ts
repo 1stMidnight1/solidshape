@@ -2623,7 +2623,8 @@ export class SketchTools {
     void this.enqueue(async () => {
       if (box.mode === 'rho') return this.setRho(box.curve, value);
       const angle = box.mode === 'new' && box.plan.shape.kind === 'angle';
-      const unit = /deg\)?$/.test(box.value) ? 'deg' : LENGTH.name;
+      const size = box.mode === 'edit' && this.detail?.constraints?.find((k) => String(k.id) === box.id);
+      const unit = size && dimShape(this.detail!, size)?.kind === 'angle' ? 'deg' : LENGTH.name;
       if (box.mode === 'new') {
         const entities = [...box.plan.entities];
         for (const p of picks) {

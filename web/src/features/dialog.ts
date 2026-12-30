@@ -5,6 +5,7 @@ import { bodyItem, bodyModel } from '../viewer/bodyModel';
 import { turned } from '../viewer/pick';
 import { startIn } from './common';
 import { FEATURES, allFields, holeSize, hostBody, requiredBoxes, type Build, type Ctx, type Field, type Sels, type Values } from './defs';
+import { undrawn } from './simple';
 import { asNow, changing, followAll, isWorkedOut, signature } from './follow';
 import { jointValues } from './joints';
 
@@ -174,8 +175,12 @@ export function withValue(s: Session, key: string, value: unknown, c: Ctx): Sess
 export const fieldsOf = (s: Session, c: Ctx) => FEATURES[s.kind]!.fields(s.values, s.sels, c);
 /** Boxes that still need a pick. */
 export const missingIn = (s: Session, fields: Field[]) => requiredBoxes(fields, s.values).filter((f) => !s.sels[f.key]?.length);
-export const buildOf = (s: Session, c: Ctx): Build | string | null =>
-  FEATURES[s.kind]!.build(s.values, s.kind === 'joint' ? asNow(s.sels, c.bodies.map(bodyModel), c.state) : s.sels, c);
+export function buildOf(s: Session, c: Ctx): Build | string | null {
+  const drawn = (s.sels.features ?? []).map((x) => c.state.timeline.find((t) => t.id === x.feature)).find((t) => t?.copies);
+  if (drawn) return `${drawn.name} is simplified and cannot be copied. Turn off Simplified in ${drawn.name} first.`;
+  const build = FEATURES[s.kind]!.build(s.values, s.kind === 'joint' ? asNow(s.sels, c.bodies.map(bodyModel), c.state) : s.sels, c);
+  return (build && typeof build !== 'string' && build.full && undrawn(build.full.copies, c, s.editing)) || build;
+}
 
 /** Makes the feature, or changes it, and works out again what follows from it. Gives the model as it is then. */
 export async function commit(s: Session, build: Build, onState: (s: AppState) => void, onError: (m: string) => void, onMade: () => void = () => {}): Promise<{ state: AppState; result: Record<string, any> }> {
@@ -197,6 +202,7 @@ async function make(s: Session, build: Build, onState: (s: AppState) => void, on
     consumes: build.consumes,
     before: build.before,
     or: build.or,
+    full: build.full,
     steps: build.steps,
     setup: build.setup,
     editing: s.editing?.id ?? null,

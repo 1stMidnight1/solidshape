@@ -40,7 +40,7 @@ export const isWorkedOut = (kind: DialogKind, v: Values, s: Sels = {}) =>
 export function signature(b: Build): string {
   const { body_name, ...params } = b.params;
   void body_name;
-  const text = JSON.stringify([b.command, params, b.before, b.steps], (_k, v) => (typeof v === 'number' ? Math.round(v * 1e5) / 1e5 || 0 : v));
+  const text = JSON.stringify([b.command, params, b.before, b.steps, ...(b.full ? [b.full] : [])], (_k, v) => (typeof v === 'number' ? Math.round(v * 1e5) / 1e5 || 0 : v));
   let [a, c] = [5381, 52711];
   for (let i = 0; i < text.length; i++) {
     a = (a * 33) ^ text.charCodeAt(i);
@@ -166,7 +166,7 @@ export async function followAll(start: AppState, from: number, gesture: string, 
       state = (
         await api.commitFeature({
           command: built.command, params: built.params, name: t.name, ui: { kind: r.ui.kind, values, sels }, consumes: [],
-          before: built.before, or: built.or, steps: built.steps, setup: built.setup, editing: id, gesture, sig, follows: true,
+          before: built.before, or: built.or, full: built.full, steps: built.steps, setup: built.setup, editing: id, gesture, sig, follows: true,
         })
       ).state;
       onState(state);

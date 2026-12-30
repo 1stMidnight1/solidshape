@@ -46,7 +46,7 @@ export async function exportFile(a: Export): Promise<Made> {
     const [i] = a.what === 'sketch' ? [{ kind: 'sketch' as const, feature: featureNamed(s, a.of.replace(/^sketch:/, '')).id, label: a.of }] : resolveAll(a.of, s);
     if (i.kind === 'sketch') return { text: { name: `${a.name ?? i.label}.dxf`, body: text(await api.ask('sketch.export_dxf', { sketch: i.feature, units: s.doc.units })) } };
     if (i.kind !== 'face' || !('point' in i)) throw new Error('Give a sketch or a flat face.');
-    return { text: { name: `${a.name ?? `Face of ${i.body}`}.dxf`, body: text(await api.ask('file.export_face_dxf', { body: i.body, point: i.point })) } };
+    return { text: { name: `${a.name ?? `Face of ${i.body}`}.dxf`, body: text(await api.ask('file.export_face_dxf', { body: i.body, point: i.point }, { face: i.ref })) } };
   }
   if (!MODELS.includes(format)) throw new Error(`format is one of: ${MODELS.join(', ')}, dxf.`);
   if (!s.bodies.length) throw new Error('There are no parts to export.');

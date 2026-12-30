@@ -14,7 +14,7 @@ import { modelDimensions } from '../model-dimensions.mjs';
 import { FRAME } from '../pack.mjs';
 import { writeWithDrawings } from '../scfile.mjs';
 import { EXPORT_DIR, TAB_NAMES, UPLOAD_DIR, activeTab, checkAsked, history, links, makeTab, metaState, packTabMeta, people, personOf, tabsHere, tm, took } from './base.mjs';
-import { bringMaterial, carryName, changeFeature, followInstances, forgetLook, nameParts, runFeature, syncRenames, takeBack } from './build.mjs';
+import { bringMaterial, carryName, changeFeature, followInstances, forgetLook, isSimplified, makeWhole, nameParts, runFeature, syncRenames, takeBack } from './build.mjs';
 import { opened, report } from './front.mjs';
 import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan } from './previews.mjs';
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
@@ -195,7 +195,7 @@ export async function answer(req, res, url, pathname, person) {
             tm().partKinds[id] = JSON.stringify(body.before.map((s) => [s.command, Boolean(s.draw)]));
           }
         }
-        if (id != null) tm().built[id] = body.steps ? { steps: body.steps } : { command: body.command, params: result?.filled ?? (body.params || {}), ...(result?.canvas != null ? { canvas: result.canvas } : {}), ...(result?.component != null ? { component: result.component } : {}) };
+        if (id != null) tm().built[id] = body.steps ? { steps: body.steps } : { command: body.command, params: result?.filled ?? (body.params || {}), ...(result?.canvas != null ? { canvas: result.canvas } : {}), ...(result?.component != null ? { component: result.component } : {}), ...(body.full ? { full: body.full } : {}) };
         if (body.source) (activeTab().from ??= {})[body.source] = stateOf(tabOf(body.source));
         if (body.command === 'canvas.decal') {
           tm().pictures = true;
@@ -870,7 +870,10 @@ export async function answer(req, res, url, pathname, person) {
       const looks = Object.fromEntries(
         Object.keys({ ...meta.bodyColors, ...meta.bodyOpacity }).map((n) => [n, { color: meta.bodyColors[n] ?? '#8cb8d4', opacity: meta.bodyOpacity[n] ?? 1 }])
       );
-      let file = await onLoan(() => exportModel(desk.copy, EXPORT_DIR, { ...body, looks }));
+      let file = await onLoan(async () => {
+        await makeWhole(desk.copy, meta);
+        return exportModel(desk.copy, EXPORT_DIR, { ...body, looks });
+      });
       if (folder) {
         fs.mkdirSync(folder, { recursive: true });
         const target = path.join(folder, path.basename(file));
@@ -954,8 +957,18 @@ export async function answer(req, res, url, pathname, person) {
 
     // Questions about the model. They change nothing, so nobody needs the model again.
     if (pathname === '/api/ask' && req.method === 'POST') {
-      const { command, params } = await readJsonBody(req);
+      const { command, params, face, whole } = await readJsonBody(req);
       if (!READS.test(command || '')) return sendJson(res, 400, { error: `Not a question: ${command}` });
+      // Copies that are only drawn have to be there for it.
+      if ((whole || /^(file\.export_face_dxf|sheet\.export_dxf)$/.test(command)) && isSimplified(tm())) {
+        const result = await onLoan(async () => {
+          await makeWhole(desk.copy, tm());
+          // The place it was picked at may be in a hole now.
+          const at = face && (await desk.copy.execute('model.faces', { body: params.body })).faces.find((f) => f.name === face)?.point;
+          return desk.copy.execute(command, { ...params, ...(at ? { point: at } : {}) });
+        });
+        return sendJson(res, 200, { result });
+      }
       return sendJson(res, 200, { result: await desk.bridge.runSerial(() => desk.bridge.execute(command, params || {})) });
     }
 

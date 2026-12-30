@@ -61,7 +61,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const missing = useMemo(() => (session ? missingIn(session, fields).map((f) => f.key) : []), [fields, session]);
   const built = useMemo<Build | string | null>(() => (session && !missing.length ? buildOf(session, ctx) : null), [session, missing, ctx]);
   const whole = built && typeof built !== 'string' ? built : null;
-  const copies = whole?.copies ?? 0;
+  const copies = whole?.full ? 0 : whole?.copies ?? 0;
   // One that is there already was agreed to when it was made.
   const reopened = useRef(false);
   useEffect(() => {
@@ -84,10 +84,16 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   // Live preview, rerun whenever what would be sent changes.
   const editing = session?.editing ?? null;
   const naming = session?.name;
-  const key = build ? JSON.stringify([build.command, build.params, build.before, build.steps, build.setup, build.iso, editing, final]) : '';
+  const key = build ? JSON.stringify([build.command, build.params, build.before, build.steps, build.setup, build.iso, build.full, editing, final]) : '';
   useEffect(() => {
     if (!build || build.keep) {
       stopPreview();
+      return;
+    }
+    // Nothing to ask the engine: the copies are only drawn.
+    if (build.full && !final) {
+      stopPreview();
+      setPreview({ ok: true, op: build.op, bodies: ctx.bodies, created: [] });
       return;
     }
     const mine = ++seq.current;

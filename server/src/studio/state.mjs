@@ -66,6 +66,7 @@ async function annotateTimeline(timeline) {
       inputs: f?.inputs || [],
       hidden: tm().hiddenSketches.has(Number(item.id)) || tm().hiddenPlanes.has(String(item.name)),
       ui: tm().featureUi[item.id] || null,
+      copies: tm().built[item.id]?.full?.copies,
     };
   });
 }

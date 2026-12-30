@@ -4,13 +4,14 @@ import { corners, eachPoint } from '../mesh';
 import { ownerFeature } from '../viewer/bodyModel';
 import { Basis, sketchFrame, sketchRegions } from '../viewer/sketchGeom';
 import { toCad } from '../viewer/rig';
-import { approx, bodyNames, count, detailOf, direction, patternFields, seedBox, seeds, type Ctx, type FeatureDef, type Field, type Option, type Sels, type Values } from './common';
+import { approx, bodyNames, count, detailOf, direction, patternFields, seedBox, seeds, type Build, type Ctx, type FeatureDef, type Field, type Option, type Sels, type Values } from './common';
 import { BELT } from './beltDialog';
 import { autoLayout } from './layout';
 import { byParts, grower, pickedFaces, type FaceGroup } from './faceCopies';
 import { fillGrid, hull, type Line, type P } from './fill';
 import { ISO, UNIFIED, inch, major } from './more';
 import { add, bodyOf, cross, dot, size, sub, unit, wallOf } from './shape';
+import { isSimple, row, simpleField, simplified } from './simple';
 import { SPUR_GEAR } from './spurGear';
 
 /* ---------------------------------------------------------------- fill pattern */
@@ -195,6 +196,7 @@ export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: F
       { t: 'select', key: 'shape', label: 'Pattern', right: true, options: [{ id: 'hex', label: 'Hexagonal' }, { id: 'square', label: 'Square' }] },
       { t: 'num', key: 'dist', label: 'Distance', unit: 'mm' },
       { t: 'num', key: 'gap', label: 'Border', unit: 'mm' },
+      ...simpleField(v),
     ],
     build: (v, s, c) => {
       const face = v.type === 'face';
@@ -231,10 +233,16 @@ export const LAB: { fillPattern: FeatureDef; advancedThread: FeatureDef; belt: F
         ...(skip.length ? { skip } : {}),
       }));
       const copies = grid.total * Math.max(1, picked.length);
-      if ('faces' in seed) return { ...byParts(picked, c, 'solid.pattern.rectangular', ...layouts), copies };
+      const seen = (build: Build) => {
+        if (!isSimple(v)) return build;
+        const names = 'faces' in seed ? null : (seed.features as string[]);
+        const what = names ? { features: c.state.timeline.filter((x) => names.includes(x.name)).map((x) => x.id) } : { body: picked[0].body, faces: picked.flatMap((x) => x.faces.map((f) => f.name)) };
+        return simplified(build, what, layouts.map((l) => ({ rows: [row(l.dir1, step, l.count1, false, 'alignment' in l), row(l.dir2, step, l.count2, false, 'alignment2' in l)], skip: l.skip ?? [] })), c);
+      };
+      if ('faces' in seed) return seen({ ...byParts(picked, c, 'solid.pattern.rectangular', ...layouts), copies });
       const steps = layouts.map((l) => ({ command: 'solid.pattern.rectangular', params: { ...seed, ...l } }));
       const last = steps.pop()!;
-      return { ...last, ...(steps.length ? { before: steps } : {}), op: v.type === 'part' ? 'new' : 'modify', consumes: [], copies };
+      return seen({ ...last, ...(steps.length ? { before: steps } : {}), op: v.type === 'part' ? 'new' : 'modify', consumes: [], copies });
     },
   },
 

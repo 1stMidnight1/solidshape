@@ -145,7 +145,7 @@ export const MassPanel: React.FC<PanelProps & { onMaterial: (names: string[]) =>
           setData(m);
           // The engine gives the moments of the whole studio only.
           if (m.rough || list.length !== state.bodies.length) return;
-          const a = await api.ask<Record<string, any>>('assembly.mass_properties', {}).catch(() => null);
+          const a = await api.ask<Record<string, any>>('assembly.mass_properties', {}, { whole: exact === key }).catch(() => null);
           if (on) setData({ ...m, inertia: a?.groups?.[0]?.mass?.inertia_world_kg_mm2 ?? null });
         })
         .catch(() => on && setData(null))
@@ -205,7 +205,7 @@ export const MassPanel: React.FC<PanelProps & { onMaterial: (names: string[]) =>
               ) : null}
               {data.rough ? (
                 <>
-                  <p className="ss-panel-note">These values are approximate, because a part has more than {MANY_FACES} faces.</p>
+                  <p className="ss-panel-note">These values are approximate, because {data.rough === 'simplified' ? 'a pattern is simplified' : `a part has more than ${MANY_FACES} faces`}.</p>
                   <button type="button" className="ss-secondary-btn" disabled={exact === key} onClick={() => setExact(key)}>
                     {exact === key ? 'Calculating…' : 'Calculate exact values'}
                   </button>

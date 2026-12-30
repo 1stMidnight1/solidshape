@@ -6,6 +6,7 @@ import { bodyModel, findEdge, findFace } from './bodyModel';
 import { toThree } from './rig';
 import { Basis, curvePoints, fmt, frameNormal, sketchFrame } from './sketchGeom';
 import { planeFrame } from '../features/common';
+import { drawnSize } from '../features/simple';
 
 export interface Reading {
   label: string;
@@ -121,13 +122,14 @@ export async function readings(items: SelectionItem[], state: AppState): Promise
       if (alone && d) out.push({ label: 'Diameter', value: d, power: 1 }, { label: 'Radius', value: d / 2, power: 1 });
       const c = one.center_mm ?? one.center;
       if (alone && c && s.kind === 'edge') out.push({ label: 'Center', value: 0, power: 1, xyz: c });
-      area += one.area_mm2 ?? 0;
+      area += (one.area_mm2 ?? 0) + (s.kind === 'face' ? drawnSize(state, s.body!)?.of(ref.index) ?? 0 : 0);
       if (s.kind === 'edge') length += one.length_mm ?? 0;
       if (alone && one.perimeter_mm) out.push({ label: 'Perimeter', value: one.perimeter_mm, power: 1 });
     } else if (s.kind === 'body') {
       const b = state.bodies.find((x) => x.name === s.body);
-      volume += b?.volumeMm3 ?? 0;
-      area += b?.areaMm2 ?? 0;
+      const more = b && drawnSize(state, b.name);
+      volume += (b?.volumeMm3 ?? 0) + (more?.volume ?? 0);
+      area += (b?.areaMm2 ?? 0) + (more?.area ?? 0);
     } else if (s.kind === 'sketchCurve') {
       const detail = state.activeSketch === s.sketch ? state.activeSketchDetail : state.sketches.find((x) => Number(x.id) === s.sketch)?.detail;
       const c = detail?.curves?.find((x) => String(x.id) === s.ref);

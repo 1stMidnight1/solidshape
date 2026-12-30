@@ -12,6 +12,7 @@ import type {
   SketchDetail,
   Vec2,
   Vec3,
+  Copies,
 } from '../types';
 import { splitTopLevel } from '../viewer/bodyModel';
 import { toCad } from '../viewer/rig';
@@ -64,6 +65,8 @@ export interface Build {
   before?: Step[];
   /** Tried when the engine refuses `command`. */
   or?: Step;
+  /** Of a simplified pattern: how the whole of it is built, for when that is needed, and what is drawn until then. */
+  full?: Step & { before?: Step[]; or?: Step; copies: Copies };
   /** Commands that prepare the engine and make no feature. */
   setup?: Step[];
   /** Drawn into a sketch in space instead of running `command`. */

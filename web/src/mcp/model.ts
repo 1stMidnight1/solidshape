@@ -90,13 +90,13 @@ export async function mass(a: { parts?: string[]; approximate?: boolean }): Prom
   const names = a.parts?.length ? [...new Set(resolveAll(a.parts, s).map((i) => i.body!))].filter(Boolean) : s.bodies.map((b) => b.name);
   const one = async (list: string[]) => {
     const m = await weigh(s, list, a.approximate === false);
-    return { m, text: [m.missing.length ? 'no material, so no mass' : `mass ${round(m.mass, 4)} g`, `volume ${round(m.volume, 3)} mm³`, `area ${round(m.area, 3)} mm²`, m.center ? `center of mass ${at(m.center)}` : '', m.rough ? 'approximate, since a part has more than 500 faces' : ''].filter(Boolean).join(', ') };
+    return { m, text: [m.missing.length ? 'no material, so no mass' : `mass ${round(m.mass, 4)} g`, `volume ${round(m.volume, 3)} mm³`, `area ${round(m.area, 3)} mm²`, m.center ? `center of mass ${at(m.center)}` : '', m.rough ? `approximate, since ${m.rough === 'simplified' ? 'a pattern is simplified' : 'a part has more than 500 faces'}` : ''].filter(Boolean).join(', ') };
   };
   const all = await one(names);
   const lines = [`${names.length > 1 ? `Together (${names.length} parts)` : names[0]}: ${all.text}`];
   if (names.length > 1 && names.length <= 60) for (const n of names) lines.push(`${n}: ${(await one([n])).text}`);
   if (names.length === s.bodies.length && !all.m.rough) {
-    const whole = await api.ask<Record<string, any>>('assembly.mass_properties', {}).catch(() => null);
+    const whole = await api.ask<Record<string, any>>('assembly.mass_properties', {}, { whole: true }).catch(() => null);
     const inertia = whole?.groups?.[0]?.mass?.inertia_world_kg_mm2 as number[][] | undefined;
     if (inertia) lines.push(`Moments of inertia about the origin’s axes (g mm²): ${inertia.map((r) => `[${r.map((x) => round(x * 1000, 1)).join(', ')}]`).join(' ')}`);
   }

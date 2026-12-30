@@ -11,6 +11,7 @@ import { stateOf } from '../links.mjs';
 import { readOwn, writeWithDrawings, writeWithOwn } from '../scfile.mjs';
 import { Twin } from '../twin.mjs';
 import { TAB_CACHE_DIR, activeTab, allowPaths, cliPath, history, isDrawing, links, metaState, packTabMeta, recalled, tabsHere, tm, unpackTabMeta } from './base.mjs';
+import { isSimplified, makeWhole } from './build.mjs';
 import { syncPreviewFile } from './previews.mjs';
 import { sendJson } from './routes.mjs';
 import { isChanged, loadTab, noteRev, saveActiveTabSnapshot, tabSnapshotPath, touchDocument, working } from './saving.mjs';
@@ -352,13 +353,29 @@ function pickFor(tab, { key, parts = null, configuration = null }) {
   if (!id) picks[(id = crypto.randomUUID().slice(0, 8))] = { key, parts, configuration };
   return id;
 }
+/** The file of a studio for others to take parts from, with all the copies of its simplified patterns. `inside` a job of the preview engine, that holds something else afterwards. */
+async function bringWhole(tab, inside = false) {
+  await readPendingMeta(tab);
+  if (!isSimplified(tab.meta) || !tab.filePath || links.isWhole(tab)) return links.bring(tab);
+  const make = async () => {
+    await desk.copy.execute('doc.open', { path: tab.filePath });
+    await makeWhole(desk.copy, tab.meta);
+    await desk.copy.execute('file.save_as', { path: desk.wiresFile, overwrite: true });
+    links.keepWhole(tab, desk.wiresFile);
+  };
+  await (inside ? make() : desk.twin.wait(make, { lend: true }));
+  return links.bring(tab);
+}
 /** Writes the file of a pick. The preview engine makes it, which afterwards holds something else. */
 async function cutPick(id, { key, parts, configuration }) {
   const source = tabOf(key);
   if (links.has(source, id)) return links.file(key, id);
   const br = desk.copy;
-  await br.execute('doc.open', { path: links.bring(source) });
+  await readPendingMeta(source);
+  const drawn = isSimplified(source.meta) && source.filePath;
+  await br.execute('doc.open', { path: drawn ? source.filePath : links.bring(source) });
   if (configuration != null) await br.execute('config.activate', { row: configuration });
+  if (drawn) await makeWhole(br, source.meta);
   if (parts) {
     const names = ((await br.inspect()).bodies || []).map((b) => b.name);
     const gone = parts.filter((n) => !names.includes(n));
@@ -376,7 +393,7 @@ async function bringPick(id, pick) {
 }
 /** The file with what is wanted of a studio: { key, parts, configuration }. */
 export async function bringFor(tab, want) {
-  if (!want.parts && want.configuration == null) return { file: links.bring(tabOf(want.key)), pick: null };
+  if (!want.parts && want.configuration == null) return { file: await bringWhole(tabOf(want.key)), pick: null };
   const pick = pickFor(tab, want);
   return { file: await bringPick(pick, tab.picks[pick]), pick };
 }
@@ -391,6 +408,19 @@ async function syncPicks(br, tab) {
   if (br !== desk.bridge && ids.length) await br.execute('doc.open', { path: tab.filePath });
 }
 
+/** Writes the files of studios with simplified patterns that a studio `br` has open takes parts from. */
+async function syncWhole(br, tab) {
+  let made = false;
+  for (const key of Object.keys(tab.from || {})) {
+    const source = tabOf(key);
+    if (!source || source.type === 'variable-studio' || stateOf(source) === tab.from[key]) continue;
+    await readPendingMeta(source);
+    if (!isSimplified(source.meta) || links.isWhole(source)) continue;
+    await bringWhole(source, br !== desk.bridge);
+    made = true;
+  }
+  if (made && br !== desk.bridge) await br.execute('doc.open', { path: tab.filePath });
+}
 /** Brings the parts of other studios up to date in a studio that `br` has open. */
 async function syncLinks(br, tab) {
   const stale = (key) => tabOf(key) && tabOf(key).type !== 'variable-studio' && stateOf(tabOf(key)) !== tab.from[key];
@@ -413,6 +443,7 @@ async function syncLinks(br, tab) {
 async function syncTab(br, tab) {
   try {
     await syncPicks(br, tab);
+    await syncWhole(br, tab);
     await syncVariables(br, tab);
     await syncLinks(br, tab);
   } catch (e) {
@@ -458,7 +489,7 @@ async function updateDrawing(tab) {
   const source = tabOf(key);
   if (!source || tab.from?.[key] === stateOf(source)) return;
   tab.from = { ...tab.from, [key]: stateOf(source) };
-  const file = pick ? await bringPick(pick, tab.picks[pick]) : links.bring(source);
+  const file = pick ? await bringPick(pick, tab.picks[pick]) : await bringWhole(source);
   const next = `${tabSnapshotPath(tab.id)}.next`;
   await writeWithDrawings(file, tab.filePath, next, { ui: packTabMeta(tab.meta) });
   fs.renameSync(next, tabSnapshotPath(tab.id));

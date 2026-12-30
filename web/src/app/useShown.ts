@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { api } from '../api';
 import { isEmpty } from '../mesh';
 import { approx, planeFrame } from '../features/common';
+import { copiesIn, drawnSize, dress } from '../features/simple';
 import { tracesOfDetail } from '../features/trace';
 import { looseEnds } from '../features/SketchInspect';
 import type { BodySnapshot } from '../types';
@@ -50,7 +51,7 @@ export function useShown(app: AppParts) {
     const vis = (list: BodySnapshot[]) => list.filter((b) => !hidden.has(b.name));
     const p = feature.preview;
     // Origins of a joint are picked on the parts where its preview puts them.
-    const base = vis(session?.kind === 'joint' && p?.ok && p.bodies ? p.bodies : session?.base ?? moved ?? state.bodies);
+    let base = vis(session?.kind === 'joint' && p?.ok && p.bodies ? p.bodies : session?.base ?? moved ?? state.bodies);
     let bodies = finished ? vis(finished) : base;
     let ghosts: GhostDraw[] = [];
     let names = session?.base ? base : state.bodies;
@@ -76,9 +77,15 @@ export function useShown(app: AppParts) {
         ghosts = (p.ghostBodies || []).map((snap) => ({ snap, color: theme.part, opacity: Math.min(1, 0.15 * set), cut: true }));
       }
     }
-    const before = new Set((session?.base ?? state.bodies).map((b) => b.name));
-    return { base, bodies, ghosts, names, coming: new Set(names.filter((b) => !before.has(b.name)).map((b) => b.name)) };
-  }, [state.bodies, session?.base, session?.kind, feature.preview, feature.final, feature.opacity, theme.part, finished, moved]);
+    const there = new Set((session?.base ?? state.bodies).map((b) => b.name));
+    // Copies of simplified patterns, up to the feature that is open.
+    const [pos, id] = [session?.editing?.featurePos, session?.editing?.id];
+    const own = feature.build?.full?.copies;
+    const copies = (all: boolean, last = false) => [...copiesIn(state.timeline, { upTo: all ? undefined : pos, without: id, rolled: last }), ...(own ? [own] : [])];
+    const before = copies(!session?.base);
+    [base, bodies] = [dress(base, before), dress(bodies, finished ? copies(true, true) : feature.final ? copies(true) : before)];
+    return { base, bodies, ghosts, names, coming: new Set(names.filter((b) => !there.has(b.name)).map((b) => b.name)) };
+  }, [state.bodies, state.timeline, session?.base, session?.kind, session?.editing, feature.build?.full, feature.preview, feature.final, feature.opacity, theme.part, finished, moved]);
 
   /** What the list of parts shows of them. */
   const partRows = useMemo(() => shown.names.map((b) => ({ name: b.name, visible: b.visible, volumeMm3: b.volumeMm3 == null ? null : 0 })), [shown.names]);
@@ -131,7 +138,7 @@ export function useShown(app: AppParts) {
       const b = shown.base.find((x) => x.name === s.body);
       if (s.kind === 'face') {
         const f = b?.faces.find((x) => x.name === s.ref || x.index === s.index);
-        area += f?.area ?? 0;
+        area += (f?.area ?? 0) + (f && b ? drawnSize(state, b.name)?.of(f.index) ?? 0 : 0);
         if (f?.cylinder) across = f.cylinder.radius * 2;
       }
       if (s.kind === 'edge') {
@@ -142,7 +149,7 @@ export function useShown(app: AppParts) {
     const unit = state.doc.units in LENGTHS ? state.doc.units : 'mm';
     if (across && marks.length === 1) return `Diameter: ${show({ value: across, power: 1 }, unit)}`;
     return area && !length ? `Area: ${show({ value: area, power: 2 }, unit)}` : length && !area ? `Length: ${show({ value: length, power: 1 }, unit)}` : null;
-  }, [marks, shown.base, state.doc.units]);
+  }, [marks, shown.base, state.bodies, state.timeline, state.doc.units]);
 
   /** The planes of the section view as they lie now, and what they cut away. */
   const cuts = useMemo(

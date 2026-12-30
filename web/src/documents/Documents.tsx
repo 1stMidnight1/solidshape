@@ -88,7 +88,10 @@ export const Documents: React.FC = () => {
   useEffect(() => void (document.title = 'Documents - SolidShape'), []);
   const [lib, setLib] = useState<Library | null>(null);
   const [online, setOnline] = useState(false);
-  const [{ section, folder }, setAt] = useState(place);
+  const [at, setAt] = useState(place);
+  const { section } = at;
+  // One that was deleted in another window is no longer shown.
+  const folder = at.folder && (!lib || lib.folders.some((f) => f.id === at.folder)) ? at.folder : null;
   const [{ grid, sort }, setShown] = useState(kept);
   const [find, setFind] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -167,13 +170,14 @@ export const Documents: React.FC = () => {
 
   const pick = (id: string, e: React.MouseEvent) => {
     const next = new Set(e.ctrlKey || e.metaKey ? picked : []);
-    if (e.shiftKey && last.current) {
-      const ids = docs.map((d) => d.id);
-      const [a, b] = [ids.indexOf(last.current), ids.indexOf(id)].sort((x, y) => x - y);
-      if (a >= 0) for (const x of ids.slice(a, b + 1)) next.add(x);
+    const ids = docs.map((d) => d.id);
+    const from = last.current ? ids.indexOf(last.current) : -1;
+    if (e.shiftKey && from >= 0) {
+      const [a, b] = [from, ids.indexOf(id)].sort((x, y) => x - y);
+      for (const x of ids.slice(a, b + 1)) next.add(x);
     } else if ((e.ctrlKey || e.metaKey) && next.has(id)) next.delete(id);
     else next.add(id);
-    if (!e.shiftKey) last.current = id;
+    if (!e.shiftKey || from < 0) last.current = id;
     setPicked(next);
   };
   const open = (id: string) => go(`/d/${id}`);

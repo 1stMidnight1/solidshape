@@ -396,6 +396,8 @@ export const App: React.FC = () => {
     setConstraint(null);
     setMoving(false);
     setSelection([]);
+    // Undo may have taken the sketch away meanwhile.
+    if (latest.current.activeSketch == null) return latest.current;
     return (await run('sketch.finish')).state;
   }, [run, sketch]);
 
@@ -1003,6 +1005,8 @@ export const App: React.FC = () => {
                       setWaiting(null);
                       return;
                     }
+                    // What is half drawn goes with the sketch.
+                    sketch.reset();
                     setTool('select');
                     setMoving(false);
                     setSelection([]);

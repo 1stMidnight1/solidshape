@@ -517,7 +517,9 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
           </g>
         );
       })}
-      {preview?.dims.map((d, i) => <Dimension key={i} shape={d.shape} text={d.text} px={px} basis={basis} rig={rig} cls="live" />)}
+      {sketch.tally?.id === 'width' ? null : preview?.dims.map((d, i) => (
+        <Dimension key={i} shape={d.shape} text={d.text} px={px} basis={basis} rig={rig} cls="live" {...(sketch.tool === 'slot' ? { onDown: (e: React.PointerEvent) => e.button === 0 && e.stopPropagation(), onDouble: () => sketch.askWidth(d.text) } : {})} />
+      ))}
       {preview?.label ? <CornerLabel {...preview.label} px={px} p2={p2} /> : null}
       {preview?.arrow ? (
         <DragArrow

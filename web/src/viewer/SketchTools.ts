@@ -307,6 +307,7 @@ export class SketchTools {
     if (tool === this.tool) return;
     if (this.tool === 'mirror') this.host.hint(null);
     this.endSpline();
+    if (this.tool === 'slot') this.make();
     this.tool = tool;
     this.reset();
     if (tool === 'mirror') this.host.hint('Select a mirror line.');
@@ -504,7 +505,8 @@ export class SketchTools {
       if (last) refs.delete(last.made ?? last.point ?? '');
       for (const ref of refs) {
         const p = this.pointAt(ref);
-        if (!p) continue;
+        // Lined up with its own first corner a rectangle would be flat.
+        if (!p || (from && this.boxy && (Math.abs(p[0] - from[0]) < reach || Math.abs(p[1] - from[1]) < reach))) continue;
         if (!snap.v && !snap.alignX && Math.abs(at[0] - p[0]) < reach) {
           at[0] = p[0];
           snap.alignX = ref;
@@ -545,6 +547,9 @@ export class SketchTools {
     this.emit();
   }
 
+  private get boxy() {
+    return this.tool === 'rectCorner' || this.tool === 'rectCenter';
+  }
   /** A polygon's size is set and the cursor now picks the number of sides. */
   get counting() {
     return (this.tool === 'polygon' || this.tool === 'polygonOuter') && this.points.length === 2;
@@ -638,6 +643,10 @@ export class SketchTools {
     }
     if (prev && !this.counting && dist2(this.where(prev), s.at) < this.px * 0.5) {
       this.points = [];
+      this.emit();
+      return;
+    }
+    if (prev && this.boxy && Math.min(Math.abs(s.at[0] - this.where(prev)[0]), Math.abs(s.at[1] - this.where(prev)[1])) < this.px * 0.5) {
       this.emit();
       return;
     }
@@ -901,6 +910,7 @@ export class SketchTools {
   /** Everything drawn is in the sketch. */
   settle() {
     this.endSpline();
+    if (this.tool === 'slot') this.make();
     return this.queue;
   }
 
@@ -1427,6 +1437,8 @@ export class SketchTools {
           if (c) this.pickOffset(c);
           this.emit();
         });
+      // A click beside everything takes the slot as it is.
+      else if (this.tool === 'slot') this.make();
       else this.picks = [];
       return;
     }
@@ -2121,6 +2133,21 @@ export class SketchTools {
     };
   }
 
+  /** Double click on the width of a slot that is not there yet. */
+  askWidth(at: Vec2) {
+    this.tally = {
+      id: 'width',
+      value: len(this.size),
+      at,
+      apply: (text) => {
+        const v = lengthOf(text);
+        if (!v || v <= 0) return this.host.error('Enter a length.');
+        this.size = v;
+      },
+    };
+    this.emit();
+  }
+
   /** The preview's arrow was dragged this far from where it was grabbed. */
   dragSize(delta: number, done: boolean) {
     this.grabbed ??= { size: this.size, side: this.side };
@@ -2149,13 +2176,14 @@ export class SketchTools {
     this.picks = [];
     this.hoverAt = null;
     this.hoverRef = null;
-    this.size = tool === 'slot' ? SLOT_SIZE : START_SIZE;
     this.sized = false;
+    // The next slot is as wide as this one.
     if (tool === 'slot') {
       void this.enqueue(() => this.makeSlot(curves, size));
       this.emit();
       return;
     }
+    this.size = START_SIZE;
     void this.enqueue(async () => {
       const corners: unknown[] = [];
       const now = new Map<string, string>();
@@ -2235,7 +2263,7 @@ export class SketchTools {
       await this.run('sketch.dimension', params);
     } catch (e) {
       // What the sketch settles already is only measured.
-      if (!/already determined/.test(String(e))) throw e;
+      if (!/already determined|only projected geometry/.test(String(e))) throw e;
       await this.run('sketch.dimension', { ...params, value: undefined, driven: true });
     }
   }
@@ -2665,7 +2693,7 @@ export class SketchTools {
       this.makeShift();
       return true;
     }
-    if (e.key === 'Enter' && modifies(this.tool) && this.picks.length) {
+    if (e.key === 'Enter' && modifies(this.tool) && this.picks.length && !this.tally) {
       this.make();
       return true;
     }

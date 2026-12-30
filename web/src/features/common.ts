@@ -311,6 +311,11 @@ export function pointRef(s: SelectionItem): Record<string, any> {
 export const lineRef = (s: SelectionItem): Record<string, any> => (s.kind === 'edge' ? { edge: s.point, body: s.body } : s.kind === 'sketchCurve' ? { sketch: s.sketch, curve: s.ref } : { face: s.point, body: s.body });
 
 export const facePoints = (list: SelectionItem[]) => list.map((f) => f.point);
+/** The engine works on the faces of one part at a time: a step for each part. */
+export function eachPart(faces: SelectionItem[], step: (own: SelectionItem[], body: string) => Step): Step & { before?: Step[] } {
+  const steps = [...new Set(faces.map((f) => f.body!))].map((body) => step(faces.filter((f) => f.body === body), body));
+  return { ...steps[steps.length - 1], ...(steps.length > 1 ? { before: steps.slice(0, -1) } : {}) };
+}
 /** Edges, with a face standing for all the edges around it. */
 export function edgeRefs(list: SelectionItem[] | undefined, c: Ctx): Array<{ body: string; index: number }> {
   const out: Array<{ body: string; index: number }> = [];

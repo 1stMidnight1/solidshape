@@ -10,6 +10,7 @@ import {
   countRef,
   detailOf,
   direction,
+  eachPart,
   edgeRefs,
   isoField,
   isoOf,
@@ -483,7 +484,7 @@ export const MORE: Partial<Record<DialogKind, FeatureDef>> = {
       if (!s.faces?.length || !p) return null;
       const k = approx(v.offset, c, 0) * (v.flip ? -1 : 1);
       const origin = p.origin.map((o, i) => o + p.normal[i] * k) as Vec3;
-      return { command: 'solid.replace_face', params: { faces: s.faces.map((f) => f.point), body: s.faces[0].body, target: { origin, normal: p.normal } }, op: 'modify', flip: 'flip', consumes: [] };
+      return { ...eachPart(s.faces, (own, body) => ({ command: 'solid.replace_face', params: { faces: own.map((f) => f.point), body, target: { origin, normal: p.normal } } })), op: 'modify', flip: 'flip', consumes: [] };
     },
   },
 

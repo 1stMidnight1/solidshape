@@ -5,7 +5,7 @@ import { throughAll } from '../viewer/pick';
 import { toCad } from '../viewer/rig';
 import { Basis, frameNormal, sketchFrame } from '../viewer/sketchGeom';
 import { skipping } from './faceCopies';
-import { type Values, type Option, type Field, type Ctx, type FeatureDef, approx, signed, count, countRef, amount, amountRef, detailOf, planeRef, planeFrame, bodyNames, type Profile, profile, centroidOf, along, operation, adaptOp, LOFT_ENDS, BODY_TABS, isoField, isoOf, OP_TABS, PROFILES, PLANAR, AXIS, scope, opOf, axisRef, patternFields, seedBox, seeds, facePoints, edgeRefs, edgeMid, inTurns, edgeArrow, direction, lineRef, pointRef, type Build, type Sels, type Step } from './common';
+import { type Values, type Option, type Field, type Ctx, type FeatureDef, approx, signed, eachPart, count, countRef, amount, amountRef, detailOf, planeRef, planeFrame, bodyNames, type Profile, profile, centroidOf, along, operation, adaptOp, LOFT_ENDS, BODY_TABS, isoField, isoOf, OP_TABS, PROFILES, PLANAR, AXIS, scope, opOf, axisRef, patternFields, seedBox, seeds, facePoints, edgeRefs, edgeMid, inTurns, edgeArrow, direction, lineRef, pointRef, type Build, type Sels, type Step } from './common';
 import { curvesOf, flat, MORE, nextSurface, pathOf, sketchesOf, skipField, skipped, surface, WAY } from './more';
 import { CURVE_FEATURES, connectorAt, shifted } from './curves';
 import { JOINT } from './joints';
@@ -769,13 +769,17 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     build: (v, s, c) => {
       if (!s.neutral?.length || !s.faces?.length) return null;
       const n = s.neutral[0];
-      const b = bodyOf(c, s.faces[0].body);
       return {
-        command: 'solid.draft',
-        params: {
-          faces: v.tangent && b ? tangentFaces(b, s.faces.map((f) => f.ref!)).map((f) => f.point ?? f.centroid) : facePoints(s.faces), body: s.faces[0].body, angle: signed(v.angle, v.flip),
-          neutral: n.kind === 'face' ? { origin: n.point, normal: n.normal } : planeRef(c, n),
-        },
+        ...eachPart(s.faces, (own, body) => {
+          const b = bodyOf(c, body);
+          return {
+            command: 'solid.draft',
+            params: {
+              faces: v.tangent && b ? tangentFaces(b, own.map((f) => f.ref!)).map((f) => f.point ?? f.centroid) : facePoints(own), body, angle: signed(v.angle, v.flip),
+              neutral: n.kind === 'face' ? { origin: n.point, normal: n.normal } : planeRef(c, n),
+            },
+          };
+        }),
         op: 'modify',
         flip: 'flip',
         consumes: [],
@@ -827,13 +831,12 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       const faces = s.faces || [];
       if (v.hollow ? !s.seeds?.length : !faces.length) return null;
       return {
-        command: 'solid.shell',
-        params: {
-          faces: v.hollow ? [] : facePoints(faces), body: v.hollow ? s.seeds[0].body : faces[0].body, thickness: v.thick,
-          ...(v.out ? { direction: 'outside' } : {}),
-        },
+        ...eachPart(v.hollow ? s.seeds : faces, (own, body) => ({
+          command: 'solid.shell',
+          params: { faces: v.hollow ? [] : facePoints(own), body, thickness: v.thick, ...(v.out ? { direction: 'outside' } : {}) },
+        })),
         op: 'modify',
-        arrow: !v.hollow && faces[0]?.point ? null : null,
+        arrow: null,
         flip: 'out',
         consumes: [],
       };
@@ -1311,8 +1314,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
       }
       if (v.type === 'offset') {
         return {
-          command: 'solid.offset_face',
-          params: { faces: facePoints(s.faces), body: f.body, distance: far ?? signed(v.dist, v.flip) },
+          ...eachPart(s.faces, (own, body) => ({ command: 'solid.offset_face', params: { faces: facePoints(own), body, distance: far ?? signed(v.dist, v.flip) } })),
           op: 'modify',
           arrow: far == null && f.point && f.normal ? { origin: f.point, dir: along([0, 0, 0], f.normal, k) } : null,
           drag: 'dist',
@@ -1346,8 +1348,9 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
     ],
     build: (v, s, c) => {
       if (!s.faces?.length) return null;
-      const remove = { command: 'face.delete', params: { faces: facePoints(s.faces), body: s.faces[0].body, heal: v.type === 'heal' } };
+      const remove = eachPart(s.faces, (own, body) => ({ command: 'face.delete', params: { faces: facePoints(own), body, heal: v.type === 'heal' } }));
       if (v.type !== 'cap') return { ...remove, op: 'modify', consumes: [] };
+      if (remove.before) return 'Pick faces of one part.';
       const b = bodyOf(c, s.faces[0].body);
       if (!b) return null;
       // Every loop left open gets a face of its own.

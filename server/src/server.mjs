@@ -23,6 +23,7 @@ import { Accounts, SIGNED_IN } from './accounts.mjs';
 import { addressOf, devices, isAtHost, isHostUser, isNear, signOf } from './device.mjs';
 import { DESIGN, SHAPES, copyFiles, fileName, nameOf, studiosFolder, unusedFile, within } from './files.mjs';
 import { Activity } from './activity.mjs';
+import { watch } from './beat.mjs';
 import { Home, lanes } from './home.mjs';
 import { Hosts, RemoteStudio, SYNC } from './hosts.mjs';
 import { isAsBefore, packFor, receive, stateOf, unbundle } from './sync.mjs';
@@ -339,7 +340,8 @@ let writingFiles = null;
 function writeFiles() {
   writingFiles ??= (async () => {
     await new Promise((r) => setTimeout(r, 5000));
-    for (const id of [...waitingFiles]) {
+    // Those that come in meanwhile are done as well.
+    for (const id of waitingFiles) {
       if (pool.get(id)) continue;
       waitingFiles.delete(id);
       if (library.docs.has(id) && !library.get(id).trashed) await lane(id, () => settleOnce(id)).catch((e) => console.warn('[Sync]', e.message));
@@ -1325,6 +1327,7 @@ server.on('upgrade', async (req, socket, head) => {
   if (!doc)
     return wss.handleUpgrade(req, socket, head, (ws) => {
       ws.who = who;
+      watch(ws);
       ws.send(JSON.stringify({ type: 'build', text: builtScript() }));
     });
   try {

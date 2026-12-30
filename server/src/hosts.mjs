@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { watch } from './beat.mjs';
 import { readFile } from './files.mjs';
 import { writeWhole } from './scfile.mjs';
 
@@ -16,20 +17,6 @@ import { writeWhole } from './scfile.mjs';
 export const SYNC = 1;
 const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const fail = (status, text) => Object.assign(new Error(text), { status });
-
-/** Both ends say something every ten seconds; one that was not heard for longer is gone. */
-export const BEAT = 10e3;
-export function watch(ws, onGone) {
-  let heard = Date.now();
-  const alive = () => (heard = Date.now());
-  for (const e of ['message', 'ping', 'pong']) ws.on(e, alive);
-  const timer = setInterval(() => {
-    if (Date.now() - heard > 2.5 * BEAT) return ws.terminate();
-    if (ws.readyState === 1) ws.ping();
-  }, BEAT);
-  ws.on('error', () => {});
-  ws.on('close', () => (clearInterval(timer), onGone()));
-}
 
 class Link {
   #n = 0;

@@ -1,3 +1,4 @@
+import { beat } from './beat';
 import { docId, gate } from './library';
 import { readMesh } from './mesh';
 import { rowsFrom } from './rows';
@@ -344,6 +345,7 @@ export function connectWebSocket(
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${proto}//${window.location.host}${at('/ws')}?browser=${BROWSER}&tab=${encodeURIComponent(lastTab())}`);
     line = ws;
+    beat(ws);
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
       onStatus(true);

@@ -1,4 +1,5 @@
 /** The documents of the host, and the messages it has for every window. */
+import { beat } from './beat';
 import type { Person } from './session';
 
 export interface Doc {
@@ -126,6 +127,7 @@ function renew(script: string | null) {
 function connect() {
   const ws = new WebSocket(`${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`);
   socket = ws;
+  beat(ws);
   const tell = (m: HostMessage) => {
     for (const fn of listeners) fn(m);
   };

@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
+import { watch } from './beat.mjs';
 import { forgetBrowser } from './cache.mjs';
 import { apart, at, desk, desks, later, withDocument } from './desks.mjs';
 import { TAB_CACHE_DIR, cliPath, metaState, people, personOf, took } from './studio/base.mjs';
@@ -52,6 +53,7 @@ wss.on('connection', async (ws, req) => {
   const person = personOf(req);
   if (person) seat.person = person;
   seat.sockets.add(ws);
+  watch(ws);
   ws.on('close', () => {
     forgetBrowser(ws.browser);
     seat.sockets.delete(ws);

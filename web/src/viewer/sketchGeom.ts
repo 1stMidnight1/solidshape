@@ -75,6 +75,29 @@ export const isPulled = (c: SketchCurve) => Boolean(c.control) && !c.link && !is
 /** A piece of an ellipse, which the engine keeps as a weighted spline. */
 export const isRound = (c: SketchCurve) => Boolean(c.weights?.some((w) => Math.abs(w - 1) > 1e-9));
 
+const sideCache = new WeakMap<SketchDetail, Set<string>>();
+
+/** Sides of an offset along a spline. The engine holds them in place and lays them anew when the spline changes. */
+export function heldSides(detail: SketchDetail): Set<string> {
+  const cached = sideCache.get(detail);
+  if (cached) return cached;
+  const held = (detail.curves || []).filter((c) => c.fixed && !c.link);
+  const from = new Set((detail.constraints || []).flatMap((k) => (k.type === 'offset_distance' ? [String(k.output)] : [])));
+  const sides = new Set<string>();
+  const ends = new Set<string>();
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const c of held) {
+      if (sides.has(String(c.id)) || !(from.has(String(c.id)) || [c.start, c.end].some((p) => p && ends.has(String(p))))) continue;
+      sides.add(String(c.id));
+      for (const p of [c.start, c.end]) if (p) ends.add(String(p));
+      grew = true;
+    }
+  }
+  sideCache.set(detail, sides);
+  return sides;
+}
+
 const hiddenCache = new WeakMap<SketchDetail, Set<string>>();
 
 /** Points that only belong to curves nobody sees, like the ends of the axes that hold an ellipse. */
@@ -90,8 +113,9 @@ export function hiddenPoints(detail: SketchDetail): Set<string> {
     if (id) shown.add(String(id));
   }
   const hidden = new Set(of(curves.filter((c) => c.helper)).filter((id) => !shown.has(id)));
-  // A spline taken from the model comes with control points nobody can pull.
-  for (const c of curves) if (c.control && (c.link || isRound(c))) for (const id of (c.points || []).slice(1, -1).map(String)) hidden.add(id);
+  // A spline taken from the model comes with control points nobody can pull, and so does the side of an offset.
+  const sides = heldSides(detail);
+  for (const c of curves) if ((c.control && (c.link || isRound(c))) || sides.has(String(c.id))) for (const id of (c.points || []).slice(1, -1).map(String)) hidden.add(id);
   for (const p of detail.points || []) if (p.helper) hidden.add(String(p.id));
   hiddenCache.set(detail, hidden);
   return hidden;

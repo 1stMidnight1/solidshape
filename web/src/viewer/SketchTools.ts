@@ -1906,22 +1906,34 @@ export class SketchTools {
   /** A slot is an offset to both sides with an arc round each end. */
   async makeSlot(curves: SketchCurve[], size: number, text = len(size)) {
     for (const chain of chainsOf(curves)) {
+      const caps = slotCaps(chain, size / 2);
+      // Ends that are held where the offset puts them would hold the curve in the middle as well once an arc
+      // goes round it: it could not be turned or dimensioned any more. So they are free, and tangent to the arc.
+      const free = caps.length > 0 && chain.every((r) => r.c.type === 'line' || r.c.type === 'arc');
       const { result } = await this.run('sketch.offset', {
         curves: chain.map((r) => r.c.id),
         distance: halved(text),
         chain: false,
         symmetric: true,
+        free_ends: free || undefined,
         construction: this.construction || undefined,
       });
-      const ends = ((result.created?.curves || []) as string[]).flatMap((id) => [this.curve(id)?.start, this.curve(id)?.end]).filter(Boolean).map(String);
-      for (const { curve, center } of slotCaps(chain, size / 2)) {
+      const sides = (result.created?.curves || []) as string[];
+      const ends = sides.flatMap((id) => [this.curve(id)?.start, this.curve(id)?.end]).filter(Boolean).map(String);
+      for (const { curve, center } of caps) {
         // How a spline leaves its end is only known roughly, but no other end of the sides is anywhere near.
         const near = (at: Vec2) => {
           const all = ends.map((id) => ({ id, d: dist2(this.pointAt(id) ?? [Infinity, 0], at) })).sort((a, b) => a.d - b.d);
           return all[0]?.d < size / 8 ? all[0].id : undefined;
         };
         const [start, end] = [near(curve.start_at!), near(curve.end_at!)];
-        if (start && end) await this.run('sketch.arc.center_point', { center, start, end, construction: this.construction || undefined });
+        if (!start || !end) continue;
+        const cap = (await this.run('sketch.arc.center_point', { center, start, end, construction: this.construction || undefined })).result.created?.curves?.[0];
+        if (!free || !cap) continue;
+        for (const p of [start, end]) {
+          const side = sides.find((id) => [this.curve(id)?.start, this.curve(id)?.end].map(String).includes(p));
+          if (side) await this.run('sketch.constraint.tangent', { a: side, b: String(cap) });
+        }
       }
     }
   }

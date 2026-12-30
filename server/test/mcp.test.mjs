@@ -237,7 +237,7 @@ test('finishes the constraints of a sketch', async () => {
   // The ends of a slot stay free to move with it: it gets a length and can take another.
   const slot = await draw('Slot', { op: 'slot', from: [0, 0], to: [40, 0], width: 10 });
   assert.match(slot, /length = 40 mm/);
-  assert.doesNotMatch(slot, /tangent/);
+  assert.equal(slot.match(/tangent/g).length, 4);
   const size = /(k\d+) length = 40 mm/.exec(slot)[1];
   assert.match(String(await use('edit_sketch', { sketch: 'Slot', steps: [{ op: 'set_dimension', dimension: size, value: 25 }] })), /l1 line .*\(0, 0\) to \(25, 0\)/);
   const open = String(await use('create_sketch', { on: 'Top', name: 'Loose', steps: [{ op: 'rectangle', corner: [5, 5], opposite: [20, 20] }, { op: 'auto_constrain', dimensions: false }] }));
@@ -247,6 +247,9 @@ test('finishes the constraints of a sketch', async () => {
 test('rounds off a slot along an arc', async () => {
   const text = String(await use('create_sketch', { on: 'Top', name: 'Bent', steps: [{ op: 'arc', start: [0, 20], end: [40, 20], through: [20, 30], id: 'm' }, { op: 'slot', along: ['m'], width: 6 }] }));
   assert.equal(text.match(/arc .* radius 3 /g)?.length, 2);
+  // Its round ends take nothing away: it has as many degrees of freedom as the arc and can be dimensioned.
+  assert.match(text, /5 degrees of freedom/);
+  assert.match(String(await use('edit_sketch', { sketch: 'Bent', steps: [{ op: 'dimension', items: ['a1.start', 'a1.end'], value: 45 }] })), /4 degrees of freedom/);
 });
 
 test('counts can be worked out and follow variables', async () => {

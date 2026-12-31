@@ -134,4 +134,7 @@ test('a joint in a loop takes the others with it, and says where it is held', as
   // One more joint and nothing can move any more.
   await turn('Lock', hole('Part 1', 0, 0, 5), hole('Part 2', 0, 20, 0), { type: 'rigid' });
   assert.match(String(await use('edit_assembly', { steps: [{ do: 'move_joint', joint: 'Drive', value: 30 }] })), /^Drive got to 0 deg and not to 30: the other joints/);
+  assert.match(String(await use('change_features', { action: 'delete', features: ['Lock', 'Guide'] })), /Gone: Lock[^]*Gone: Guide|Gone: Guide[^]*Gone: Lock/);
+  await use('undo');
+  assert.match(String(await use('get_overview')), /Lock — rigid/);
 });

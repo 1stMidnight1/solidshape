@@ -26,7 +26,8 @@ const TOOLS: Record<string, (a: any) => Promise<string | Content[]>> = {
   add_feature: (a) => add(a.type, a.name, a.options, a.selections),
   edit_feature: (a) => edit(a.feature, a.name, a.options, a.selections),
   get_feature: (a) => look(a.feature),
-  change_features: changeFeatures,
+  // Joints are what an assembly has for features.
+  change_features: async (a) => ((await state()).assembly && a.features?.length && /^(delete|(un)?suppress|rename)$/.test(a.action) ? editAssembly(a.features.map((joint: string) => ({ do: a.action, joint, name: a.name }))) : changeFeatures(a)),
   create_sketch: (a) => createSketch(a.on, a.name, a.steps ?? []),
   edit_sketch: (a) => editSketch(a.sketch, a.on, a.name, a.steps ?? []),
   get_sketch: async (a) => {

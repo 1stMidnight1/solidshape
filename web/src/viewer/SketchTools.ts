@@ -2187,7 +2187,7 @@ export class SketchTools {
         if (what === 'count') {
           const n = countOf(text);
           if (n == null) return this.host.error('Enter a whole number of copies.');
-          if (tooMany(n, this.tool === 'patternCircular' ? 1 : now.counts[way ? 0 : 1])) return this.host.error(TOO_MANY);
+          if (tooMany(n, this.tool === 'patternCircular' ? null : now.counts[way ? 0 : 1])) return this.host.error(TOO_MANY);
           this.pattern = { ...now, counts: way ? [now.counts[0], n] : [n, now.counts[1]] };
         } else {
           const v = lengthOf(text);
@@ -2208,7 +2208,7 @@ export class SketchTools {
       apply: (text) => {
         const n = countOf(text);
         if (n == null || n < 2) return this.host.error('Enter a whole number of copies, 2 or more.');
-        if (tooMany(n, circular ? 1 : this.detail?.patterns?.find((p) => p.id === id)?.counts[label.way ? 0 : 1] ?? 1)) return this.host.error(TOO_MANY);
+        if (tooMany(n, circular ? null : this.detail?.patterns?.find((p) => p.id === id)?.counts[label.way ? 0 : 1] ?? 1)) return this.host.error(TOO_MANY);
         if (n === label.count) return;
         void this.enqueue(async () => void (await this.run(circular ? 'sketch.pattern.circular' : 'sketch.pattern.rectangular', { pattern: id, [label.way ? 'count2' : 'count']: n })));
       },
@@ -2999,7 +2999,8 @@ export function countOf(text: string): number | null {
   return v != null && Number.isInteger(v) && v >= 1 ? v : null;
 }
 /** The engine does not take more in one direction, nor solve many more circles than this at once. */
-const tooMany = (n: number, other: number) => n > 500 || n * other > 1300;
+/** `other`: how many the pattern has in its other direction, null round a center. */
+const tooMany = (n: number, other: number | null) => (other == null ? n > 1300 : n > 500 || n * other > 1300);
 const TOO_MANY = 'A pattern in a sketch can have up to 500 copies in one direction and 1,300 in total. For more, pattern the feature instead.';
 /** In mm; a bare number is in the unit of the document. */
 const signedLength = (text: string) => lengthIn(text, LENGTH.mm);

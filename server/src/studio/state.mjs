@@ -208,7 +208,7 @@ export function notePattern(command, params, result, sketchId) {
   const old = params.pattern ? list[result.pattern] : null;
   list[result.pattern] = {
     kind: command.endsWith('circular') ? 'circular' : 'linear',
-    source: params.entities ? [params.entities].flat() : old?.source || [],
+    source: params.entities ? [params.entities].flat() : result.source ?? old?.source ?? [],
     way: old ? old.way : Object.fromEntries(WAYS.filter((k) => params[k] != null).map((k) => [k, params[k]])),
     // Undoing a change brings back constraints it took away.
     ids: [...new Set([...(old?.ids || []), ...mine])],
@@ -221,6 +221,12 @@ export function patternsIn(detail, sketchId) {
     const all = (detail.constraints || []).filter((k) => k.type === 'pattern_point' && p.ids.includes(k.id));
     const own = all.filter((k) => k.p === all[0].p);
     if (!own.length) return [];
+    // Of a large one some are copies of copies.
+    const reached = new Set([own[0].p]);
+    if (p.kind === 'circular') for (let n = 0; n !== reached.size; ) {
+      n = reached.size;
+      for (const k of all) if (reached.has(k.p)) reached.add(k.q);
+    }
     const round = (v) => Math.round(v * 1e6) / 1e6;
     const along = (axis) => [...new Set([0, ...own.map((k) => round(k.offset[axis]))])].sort((a, b) => Math.abs(a) - Math.abs(b));
     const [x, y] = [along(0), along(1)];
@@ -232,7 +238,7 @@ export function patternsIn(detail, sketchId) {
         ...(far && far.pattern !== id ? { rows: far.pattern } : {}),
         kind: p.kind,
         source: p.source,
-        counts: circular ? [own.length + 1, 1] : [x.length, y.length],
+        counts: circular ? [reached.size, 1] : [x.length, y.length],
         steps: circular ? [0, 0] : [x[1] ?? 0, y[1] ?? 0],
         center: circular ? detail.points?.[own[0].center]?.at ?? null : null,
       },

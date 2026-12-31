@@ -1,5 +1,5 @@
 /** A server of its own with nothing in it, and the tools of its MCP server. */
-import { startServer } from '../test/run.mjs';
+import { startServer } from './run.mjs';
 
 export async function open(env) {
   const s = await startServer({ env });

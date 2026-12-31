@@ -1,7 +1,7 @@
 /** What the tools for AI assistants promise, and what they tell of the model. */
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { open } from '../bench/mcp.mjs';
+import { open } from './mcp.mjs';
 
 let s;
 /** Works in the document that was made last, unless another one is given. */

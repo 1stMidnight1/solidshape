@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { connect } from '../bench/mcp.mjs';
+import { connect } from './mcp.mjs';
 import { startServer } from './run.mjs';
 import { closeWindows, openWindow, until, volume, wait } from './window.mjs';
 

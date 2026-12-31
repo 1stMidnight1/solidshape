@@ -87,7 +87,7 @@ A feature whose values were measured from other geometry (`follow.ts`, `isWorked
 
 **Large patterns in a sketch** (`server/src/studio/grid.mjs`). The engine takes 500 copies in one pattern. A linear one with more becomes a row and a pattern of that row, which windows and MCP see as one under the name of the row. A change to the row's count makes the second again, as the engine would let go of it. The solver takes about 1,300 connected circles.
 
-**Slow ones are set aside.** The engine needs about 5 ms for each hole of a pattern, and building it with its old values first would be for nothing. Features that take longer than 700 ms (`SOLIDSHAPE_HOLD`) and follow a change are therefore suppressed together with it, and come back with their new values in one build (`server/src/studio/held.mjs`). Windows and files never see them as suppressed: `held` marks them in the state, whatever saves the tab brings them back first, and if the window that works them out goes away the server does so after 20 seconds. All of it is one step to undo.
+**Slow ones are set aside.** A pattern with many holes takes the engine a while (the released one about 3 ms for each hole), and building it with its old values first would be for nothing. Features that take longer than 250 ms (`SOLIDSHAPE_HOLD`) and follow a change are therefore suppressed together with it, and come back with their new values in one build (`server/src/studio/held.mjs`). Windows and files never see them as suppressed: `held` marks them in the state, whatever saves the tab brings them back first, and if the window that works them out goes away the server does so after 20 seconds. All of it is one step to undo.
 
 ## Studios that use each other
 

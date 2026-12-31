@@ -71,6 +71,1226 @@ index 760e8840..c17f7bb9 100644
  fn main() -> std::process::ExitCode {
      solidcraft_cli::run()
  }
+diff --git a/crates/doc/src/eval.rs b/crates/doc/src/eval.rs
+index 4da95cb8..a6b1d566 100644
+--- a/crates/doc/src/eval.rs
++++ b/crates/doc/src/eval.rs
+@@ -848,7 +848,15 @@ impl ModelBody {
+             let (mid, length) = exact_mid_and_length(&self.body, e.index).unwrap_or((e.mid, e.length));
+             EdgeMeasure { index: e.index, mid, length, start: e.points.first().copied(), end: e.points.last().copied() }
+         };
+-        let found: kernel::Result<Arc<[EdgeMeasure]>> = self.body.edges(tol).map(|edges| edges.iter().map(measure).collect());
++        let found: kernel::Result<Arc<[EdgeMeasure]>> = self.body.edges(tol).map(|edges| {
++            if edges.len() < 2 * kernel::body::EDGES_AT_ONCE {
++                return edges.iter().map(measure).collect();
++            }
++            // Many are measured beside each other.
++            let groups: Vec<&[kernel::EdgeInfo]> = edges.chunks(kernel::body::EDGES_AT_ONCE).collect();
++            let measured = kernel::map_on_threads(&groups, kernel::body::EDGE_THREADS, |g| g.iter().map(measure).collect::<Vec<_>>());
++            groups.iter().zip(measured).flat_map(|(g, m)| m.unwrap_or_else(|| g.iter().map(measure).collect())).collect()
++        });
+         if let Ok(mut list) = self.edge_measures.lock() {
+             list.retain(|(k, body, _)| !same(k, body));
+             list.insert(0, (key, self.body.clone(), found.clone()));
+diff --git a/crates/kernel-solidcore/src/body.rs b/crates/kernel-solidcore/src/body.rs
+index 283b9647..7267d797 100644
+--- a/crates/kernel-solidcore/src/body.rs
++++ b/crates/kernel-solidcore/src/body.rs
+@@ -4658,6 +4658,28 @@ impl Body {
+ 
+     /// Edges with polylines (index = the record's edge index).
+     pub fn edges(&self, tol: f64) -> Result<Vec<EdgeInfo>> {
++        // Many edges are measured beside each other: a curved edge's length is integrated.
++        if self.mesh.is_none()
++            && !matches!(self.record, RecordCell::Held(_))
++            && self.record().edges.len() >= 2 * EDGES_AT_ONCE
++        {
++            let record = self.record();
++            let sampled = self.each_edge(tol, |_, _, points| points)?;
++            let edges: Vec<(usize, &brep::Edge, Vec<Vec3>)> = record.edges.iter().zip(sampled).enumerate().map(|(i, (e, p))| (i, e, p)).collect();
++            let groups: Vec<&[(usize, &brep::Edge, Vec<Vec3>)]> = edges.chunks(EDGES_AT_ONCE).collect();
++            let measured = crate::par::map_on_threads(&groups, EDGE_THREADS, |g| {
++                g.iter()
++                    .map(|(index, edge, points)| {
++                        let (mid, length) = edge_mid_length(edge, points);
++                        EdgeInfo { index: *index, points: points.clone(), mid, length }
++                    })
++                    .collect::<Vec<_>>()
++            });
++            // (a group that was lost is measured below, one edge after the other)
++            if let Some(all) = measured.into_iter().collect::<Option<Vec<_>>>() {
++                return Ok(all.into_iter().flatten().collect());
++            }
++        }
+         self.each_edge(tol, |index, edge, points| {
+             let (mid, length) = match edge {
+                 Some(edge) => edge_mid_length(edge, &points),
+@@ -7107,11 +7129,16 @@ fn edge_kind_of_record(e: &brep::Edge) -> EdgeCurveKind {
+     }
+ }
+ 
++/// How many edges one thread measures before it takes the next, and the most threads that do.
++pub const EDGES_AT_ONCE: usize = 64;
++/// See [`EDGES_AT_ONCE`].
++pub const EDGE_THREADS: usize = 16;
++
+ /// Exact midpoint (at half arc length) and arc length of a B-rep edge's curve via solidcore
+ /// ([`solidcore_ops::curve::samples_at_fractions`]), falling back to the sampled polyline only
+ /// when the curve is a straight line (already exact from its two endpoints) or cannot be measured
+ /// directly.
+-fn edge_mid_length(edge: &brep::Edge, points: &[Vec3]) -> (Vec3, f64) {
++pub(crate) fn edge_mid_length(edge: &brep::Edge, points: &[Vec3]) -> (Vec3, f64) {
+     let curve = edge.parameters();
+     if matches!(curve, Curve::Line { .. }) {
+         return polyline_mid(points);
+diff --git a/crates/kernel-solidcore/src/cylinder_clear.rs b/crates/kernel-solidcore/src/cylinder_clear.rs
+index 37aec76c..898fec95 100644
+--- a/crates/kernel-solidcore/src/cylinder_clear.rs
++++ b/crates/kernel-solidcore/src/cylinder_clear.rs
+@@ -9,24 +9,24 @@ use solidcraft_geom::Aabb3;
+ 
+ use crate::Body;
+ 
+-type V3 = [f64; 3];
++pub(crate) type V3 = [f64; 3];
+ 
+ /// How far an axis may stray from parallel (radians) and still be taken as parallel.
+ const PARALLEL: f64 = 1e-9;
+ 
+-fn sub(a: V3, b: V3) -> V3 {
++pub(crate) fn sub(a: V3, b: V3) -> V3 {
+     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+ }
+ 
+-fn dot(a: V3, b: V3) -> f64 {
++pub(crate) fn dot(a: V3, b: V3) -> f64 {
+     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+ }
+ 
+-fn cross(a: V3, b: V3) -> V3 {
++pub(crate) fn cross(a: V3, b: V3) -> V3 {
+     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+ }
+ 
+-fn len(a: V3) -> f64 {
++pub(crate) fn len(a: V3) -> f64 {
+     dot(a, a).sqrt()
+ }
+ 
+@@ -39,16 +39,16 @@ fn len2(a: f64, b: f64) -> f64 {
+     m * (x * x + y * y).sqrt()
+ }
+ 
+-fn unit(a: V3) -> Option<V3> {
++pub(crate) fn unit(a: V3) -> Option<V3> {
+     let l = len(a);
+     (l.is_finite() && l > 1e-12).then(|| [a[0] / l, a[1] / l, a[2] / l])
+ }
+ 
+-fn along(p: V3, d: V3, t: f64) -> V3 {
++pub(crate) fn along(p: V3, d: V3, t: f64) -> V3 {
+     [p[0] + d[0] * t, p[1] + d[1] * t, p[2] + d[2] * t]
+ }
+ 
+-fn finite(v: V3) -> bool {
++pub(crate) fn finite(v: V3) -> bool {
+     v.iter().all(|x| x.is_finite())
+ }
+ 
+@@ -301,7 +301,7 @@ fn aabb_clear_of_run_on(aabb: Aabb3, extra_bound: f64, record_tol: f64, col: &Ru
+ 
+ /// Extra deviation bound between a face's stored `nurbs` net and its procedural definition, or
+ /// `None` when the net's deviation is not directly stored on the record.
+-fn face_nurbs_extra_bound(surface: &Surface) -> Option<f64> {
++pub(crate) fn face_nurbs_extra_bound(surface: &Surface) -> Option<f64> {
+     match surface {
+         Surface::Blend { definition } => match definition.as_ref() {
+             BlendDefinition::ExactRound(_) => Some(0.0),
+@@ -360,7 +360,7 @@ fn nurbs_surface_aabb(surface: &Surface) -> Option<Aabb3> {
+ }
+ 
+ /// Certified AABB of a 3D record curve over `interval`.
+-fn curve_aabb(curve: &Curve, interval: [f64; 2], depth: usize) -> Option<Aabb3> {
++pub(crate) fn curve_aabb(curve: &Curve, interval: [f64; 2], depth: usize) -> Option<Aabb3> {
+     if depth > 4 {
+         return None;
+     }
+diff --git a/crates/kernel-solidcore/src/lib.rs b/crates/kernel-solidcore/src/lib.rs
+index eae5f379..14a3af0d 100644
+--- a/crates/kernel-solidcore/src/lib.rs
++++ b/crates/kernel-solidcore/src/lib.rs
+@@ -84,6 +84,9 @@ mod continuity;
+ mod continuity_order;
+ #[cfg(test)]
+ mod coplanar_tests;
++mod through_holes;
++#[cfg(test)]
++mod through_holes_tests;
+ mod corner_g2;
+ mod curvature_comb;
+ mod cylinder_clear;
+diff --git a/crates/kernel-solidcore/src/ops.rs b/crates/kernel-solidcore/src/ops.rs
+index 9b6466a9..0822943f 100644
+--- a/crates/kernel-solidcore/src/ops.rs
++++ b/crates/kernel-solidcore/src/ops.rs
+@@ -34,6 +34,12 @@ pub fn boolean(a: &Body, b: &Body, op: BoolOp) -> Result<Option<Body>> {
+                 _ => None,
+             });
+         }
++        // Many plain holes straight through go in without intersecting anything.
++        if op == BoolOp::Cut
++            && let Some(made) = guard("through holes", || Ok(crate::through_holes::cut(a, b)))?
++        {
++            return with_operand_roles(a, b, op, Ok(Some(made)));
++        }
+         let r = guard("SMLib boolean", || crate::smlib_boolean::smlib_boolean(a, b, op)).map(|made| made.map(|body| crease_flips_cut(body, a, b)));
+         with_operand_roles(a, b, op, r)
+     })
+diff --git a/crates/kernel-solidcore/src/through_holes.rs b/crates/kernel-solidcore/src/through_holes.rs
+new file mode 100644
+index 00000000..785559a1
+--- /dev/null
++++ b/crates/kernel-solidcore/src/through_holes.rs
+@@ -0,0 +1,775 @@
++//! A cut by many round tools that each go straight through between the same two sides of the
++//! part, made without intersecting anything: every hole is two circles in two flat faces and the
++//! tool's own round wall between them. A plate with thousands of holes takes the general boolean
++//! seconds, nearly all of it to find out that no hole touches anything else.
++//!
++//! [`cut`] answers only where all of that is proved from the exact surfaces and edges (never a
++//! mesh), and says `None` for any doubt, which leaves the cut to the general boolean:
++//! - every lump of the tool body is one whole cylinder: a round wall with a straight seam and two
++//!   flat ends square to one common axis direction, and no two are nearer than [`MARGIN`];
++//! - the part is one solid with one shell;
++//! - each tool's disc lies wholly inside the trims of exactly two flat faces of the part square to
++//!   the axis, with the material between them, and more than [`MARGIN`] from their
++//!   edges, and its ends are flush with those faces or more than [`MARGIN`] beyond them;
++//! - every other face of the part is more than [`MARGIN`] from the tool.
++
++use solidcore_record::brep::{Brep, Curve, Curve2, Edge, Face, Loop, Shell, Surface};
++use solidcraft_kernel_api::assembly::reverse;
++
++use crate::Result;
++use crate::assemble::{AEdge, AFace, AUse, Assembly, Finish};
++use crate::body::Body;
++use crate::cylinder_clear::{V3, along, cross, curve_aabb, dot, face_nurbs_extra_bound, finite, len, sub, unit};
++use crate::history::{Change, EdgeOrigin, FaceOrigin, FaceProv};
++
++/// The fewest tools worth it: fewer are the general boolean's, which takes milliseconds for them.
++const MANY: usize = 16;
++
++fn many() -> usize {
++    #[cfg(test)]
++    if let Some(n) = std::env::var("THROUGH_HOLES_FROM").ok().and_then(|n| n.parse().ok()) {
++        return n;
++    }
++    MANY
++}
++
++/// How far (mm) everything must be apart to count as clear. Far over any tolerance taken here.
++const MARGIN: f64 = 1e-3;
++
++/// How near (mm) a tool's end is to a face to be flush with it.
++const FLUSH: f64 = 1e-8;
++
++/// How far a direction may stray from parallel (radians).
++const PARALLEL: f64 = 1e-9;
++
++type V2 = [f64; 2];
++
++/// The common axis direction with two directions square to it: `up` heights, `x` and `y` places.
++struct Axes {
++    x: V3,
++    y: V3,
++    up: V3,
++}
++
++impl Axes {
++    /// About `up` (unit), the first of the other two square to a flat side of `part` that runs
++    /// along it (its extents hold a part closest that way), else along a world axis.
++    fn about(up: V3, part: &Brep) -> Option<Axes> {
++        let side = part.faces.iter().find_map(|f| match &f.surface {
++            Surface::Plane { u_axis, v_axis, .. } => unit(cross(*u_axis, *v_axis)).filter(|n| dot(*n, up).abs() <= PARALLEL),
++            _ => None,
++        });
++        let least = if let Some(n) = side {
++            n
++        } else if up[0].abs() <= up[1].abs() && up[0].abs() <= up[2].abs() {
++            [1.0, 0.0, 0.0]
++        } else if up[1].abs() <= up[2].abs() {
++            [0.0, 1.0, 0.0]
++        } else {
++            [0.0, 0.0, 1.0]
++        };
++        let x = unit(along(least, up, -dot(least, up)))?;
++        Some(Axes { x, y: cross(up, x), up })
++    }
++
++    fn place(&self, p: V3) -> V2 {
++        [dot(p, self.x), dot(p, self.y)]
++    }
++
++    fn height(&self, p: V3) -> f64 {
++        dot(p, self.up)
++    }
++
++    /// Whether `d` (unit) is along the axis, either way.
++    fn along(&self, d: V3) -> bool {
++        len(cross(d, self.up)) <= PARALLEL
++    }
++
++    /// `c` and whatever is within `reach(d)` of it along each axis `d`.
++    fn about_point(&self, c: V3, reach: impl Fn(V3) -> f64) -> Option<Extent> {
++        let on = |d: V3| {
++            let (c, h) = (dot(c, d), reach(d));
++            (c.is_finite() && h.is_finite()).then_some([c - h, c + h])
++        };
++        Some(Extent { x: on(self.x)?, y: on(self.y)?, up: on(self.up)? })
++    }
++
++    /// What holds the points, all of them finite.
++    fn holding(&self, points: impl IntoIterator<Item = V3>) -> Option<Extent> {
++        let mut all: Option<Extent> = None;
++        for p in points {
++            let e = self.about_point(p, |_| 0.0)?;
++            all = Some(all.map_or(e, |a| a.with(e)));
++        }
++        all
++    }
++
++    /// What holds the edge.
++    fn edge(&self, e: &Edge) -> Option<Extent> {
++        let form = e.nurbs.as_deref().and_then(|n| self.poles(n));
++        let round = |c: V3, x: V3, y: V3, [rx, ry]: V2| {
++            let all = self.about_point(c, |d| ((rx * dot(x, d)).powi(2) + (ry * dot(y, d)).powi(2)).sqrt())?;
++            Some(form.map_or(all, |n| all.common(n)))
++        };
++        match &e.curve {
++            Curve::Line { start, end } if e.nurbs.is_none() => self.holding(e.interval.map(|t| along(*start, sub(*end, *start), t))),
++            Curve::Circle { frame, radius } => round(frame.origin, frame.x_axis, frame.y_axis, [*radius; 2]),
++            Curve::Ellipse { frame, radii } => round(frame.origin, frame.x_axis, frame.y_axis, *radii),
++            curve => {
++                if form.is_some() {
++                    return form;
++                }
++                let b = curve_aabb(curve, e.interval, 0)?;
++                let mid = [(b.min.x + b.max.x) / 2.0, (b.min.y + b.max.y) / 2.0, (b.min.z + b.max.z) / 2.0];
++                let half = [(b.max.x - b.min.x) / 2.0, (b.max.y - b.min.y) / 2.0, (b.max.z - b.min.z) / 2.0];
++                self.about_point(mid, |d| half[0] * d[0].abs() + half[1] * d[1].abs() + half[2] * d[2].abs())
++            }
++        }
++    }
++
++    /// What holds a spline curve, by its poles.
++    fn poles(&self, curve: &Curve) -> Option<Extent> {
++        match curve {
++            Curve::Spline { points, .. } => self.holding(points.iter().copied()),
++            Curve::RationalSpline { homogeneous, .. } => self.weighted(homogeneous),
++            _ => None,
++        }
++    }
++
++    fn weighted<'a>(&self, poles: impl IntoIterator<Item = &'a [f64; 4]>) -> Option<Extent> {
++        // (a weight of nothing or less makes a point off the finite range)
++        self.holding(poles.into_iter().map(|&[x, y, z, w]| if w > 0.0 { [x / w, y / w, z / w] } else { [f64::NAN; 3] }))
++    }
++
++    /// What holds a spline surface, by its poles.
++    fn net(&self, surface: &Surface) -> Option<Extent> {
++        match surface {
++            Surface::Spline { points, .. } => self.holding(points.iter().flatten().copied()),
++            Surface::RationalSpline { homogeneous, .. } => self.weighted(homogeneous.iter().flatten()),
++            _ => None,
++        }
++    }
++}
++
++/// What holds a face: its extents along the three axes.
++#[derive(Clone, Copy)]
++struct Extent {
++    x: V2,
++    y: V2,
++    up: V2,
++}
++
++impl Extent {
++    fn each(self, o: Extent, f: impl Fn(V2, V2) -> V2) -> Extent {
++        Extent { x: f(self.x, o.x), y: f(self.y, o.y), up: f(self.up, o.up) }
++    }
++
++    /// What holds both.
++    fn with(self, o: Extent) -> Extent {
++        self.each(o, |a, b| [a[0].min(b[0]), a[1].max(b[1])])
++    }
++
++    /// What holds something that is held by both.
++    fn common(self, o: Extent) -> Extent {
++        self.each(o, |a, b| [a[0].max(b[0]), a[1].min(b[1])])
++    }
++
++    fn grown(self, by: f64) -> Extent {
++        self.each(self, |a, _| [a[0] - by, a[1] + by])
++    }
++}
++
++/// One tool: a whole cylinder, its record's items, and where it is in the axes.
++struct Tool {
++    wall: usize,
++    /// The wall's loop as its face stores it, and the seam.
++    seam: usize,
++    lower: End,
++    upper: End,
++    centre: V2,
++    radius: f64,
++}
++
++/// A tool's end: its circle, whether the flat end runs along it seen from outside the tool, the
++/// circle's one vertex, and the end's height.
++#[derive(Clone, Copy)]
++struct End {
++    circle: usize,
++    forward: bool,
++    vertex: u32,
++    height: f64,
++}
++
++/// A piece of a flat face's boundary, in place.
++enum Piece {
++    Line(V2, V2),
++    Circle(V2, f64),
++    /// Part of a circle: its centre and radius, its first angle and how far it turns, and the
++    /// points it is cut at, each at most a sixth of a turn from the next.
++    Arc(V2, f64, V2, Vec<V2>),
++}
++
++/// What a face of the part is to the tools.
++enum Side {
++    /// A flat face square to the axis.
++    Level { height: f64, faces_up: bool, shell: usize, trims: Vec<Piece> },
++    /// A flat face along the axis: its unit normal and offset in place.
++    Wall { normal: V2, offset: f64, within: Extent },
++    /// A round face about the axis direction.
++    Round { centre: V2, radius: f64, within: Option<Extent> },
++    /// Any other, by what holds it.
++    Held(Extent),
++}
++
++/// `a` less the cylinders `b`, or `None` where that is not proved to be plain through holes.
++/// The result carries its history over `[a, b]` as the general boolean's does.
++pub(crate) fn cut(a: &Body, b: &Body) -> Option<Body> {
++    if a.is_mesh() || b.is_mesh() || !(a.tolerance() <= MARGIN / 4.0 && b.tolerance() <= MARGIN / 4.0) {
++        return None;
++    }
++    let tools = b.record();
++    if tools.shells.len() < many() {
++        return None;
++    }
++    let part = a.record();
++    // One solid with nothing hollow in it: of several the general boolean orders the faces anew.
++    if part.shells.len() != 1 || part.regions.len() != 2 {
++        return None;
++    }
++    if !(part.tolerance <= MARGIN / 4.0 && tools.tolerance <= MARGIN / 4.0) {
++        return None;
++    }
++    let (axes, read) = read_tools(tools, part)?;
++    if !apart(&read) {
++        return None;
++    }
++    let sides = read_part(part, &axes)?;
++    let through = read.iter().map(|t| between(&sides, t)).collect::<Option<Vec<_>>>()?;
++    match build(a, b, &axes, &read, &through) {
++        Ok(body) => Some(body),
++        Err(e) => {
++            log::debug!("through holes: left to the general boolean: {e}");
++            None
++        }
++    }
++}
++
++/// The tools of `b`, every shell of it one whole cylinder, and the axes they share.
++fn read_tools(b: &Brep, part: &Brep) -> Option<(Axes, Vec<Tool>)> {
++    // One solid for each shell, and nothing hollow.
++    let solids = b.regions.get(1..)?;
++    if solids.len() != b.shells.len() || solids.iter().any(|r| r.void || r.shells.len() != 1) || b.faces.len() != 3 * b.shells.len() {
++        return None;
++    }
++    let first = b.faces.iter().find_map(|f| match &f.surface {
++        Surface::Cylinder { frame, .. } => unit(cross(frame.x_axis, frame.y_axis)),
++        _ => None,
++    })?;
++    let axes = Axes::about(first, part)?;
++    let tools = b.shells.iter().map(|s| read_tool(b, s, &axes)).collect::<Option<Vec<_>>>()?;
++    Some((axes, tools))
++}
++
++fn read_tool(b: &Brep, shell: &Shell, axes: &Axes) -> Option<Tool> {
++    let Shell::Faces { faces, wires } = shell else { return None };
++    if faces.len() != 3 || !wires.is_empty() {
++        return None;
++    }
++    let mut wall = None;
++    let mut caps = Vec::with_capacity(2);
++    for of in faces {
++        let i = of.face as usize;
++        let f = b.faces.get(i)?;
++        let [Loop::Edges { edges }] = f.loops.as_slice() else { return None };
++        match (&f.surface, edges.as_slice()) {
++            (Surface::Cylinder { frame, radius }, uses @ [_, _, _, _]) if wall.is_none() => wall = Some((i, frame, *radius, uses)),
++            (Surface::Plane { .. } | Surface::PlaneThrough { .. }, [one]) => caps.push((one.edge as usize, one.forward == of.forward)),
++            _ => return None,
++        }
++    }
++    let (wall, frame, radius, uses) = wall?;
++    let turn = unit(cross(frame.x_axis, frame.y_axis))?;
++    if !(finite(frame.origin) && radius.is_finite() && radius > 10.0 * MARGIN && axes.along(turn)) {
++        return None;
++    }
++    let centre = axes.place(frame.origin);
++    let ends = caps
++        .iter()
++        .map(|&(circle, forward)| {
++            let e = b.edges.get(circle)?;
++            let Curve::Circle { frame, radius: r } = &e.curve else { return None };
++            let turn = unit(cross(frame.x_axis, frame.y_axis))?;
++            let [v, w] = e.vertices;
++            let c = axes.place(frame.origin);
++            let on = (r - radius).abs() <= FLUSH && (c[0] - centre[0]).abs() <= FLUSH && (c[1] - centre[1]).abs() <= FLUSH;
++            let used = uses.iter().filter(|u| u.edge as usize == circle).count() == 1;
++            (v == w && used && on && axes.along(turn)).then_some(End { circle, forward, vertex: v, height: axes.height(frame.origin) })
++        })
++        .collect::<Option<Vec<_>>>()?;
++    let [p, q] = ends.as_slice() else { return None };
++    let (lower, upper) = if p.height < q.height { (*p, *q) } else { (*q, *p) };
++    // The wall's other two uses are its seam, a straight edge from one circle's vertex to the
++    // other's, once each way.
++    let seams: Vec<_> = uses.iter().filter(|u| u.edge as usize != lower.circle && u.edge as usize != upper.circle).collect();
++    let [s, t] = seams.as_slice() else { return None };
++    let seam = b.edges.get(s.edge as usize)?;
++    let joins = seam.vertices == [lower.vertex, upper.vertex] || seam.vertices == [upper.vertex, lower.vertex];
++    let straight = matches!(&seam.curve, Curve::Line { .. }) && seam.nurbs.is_none();
++    (s.edge == t.edge && s.forward != t.forward && joins && straight && upper.height - lower.height > 10.0 * MARGIN).then_some(Tool {
++        wall,
++        seam: s.edge as usize,
++        lower,
++        upper,
++        centre,
++        radius,
++    })
++}
++
++/// Whether no two tools are nearer than the margin to each other in place, whatever their heights.
++fn apart(tools: &[Tool]) -> bool {
++    let mut order: Vec<&Tool> = tools.iter().collect();
++    order.sort_by(|s, t| (s.centre[0] - s.radius).total_cmp(&(t.centre[0] - t.radius)));
++    order.iter().enumerate().all(|(i, s)| {
++        order.iter().skip(i + 1).take_while(|t| t.centre[0] - t.radius <= s.centre[0] + s.radius + MARGIN).all(|t| {
++            let near = s.radius + t.radius + MARGIN;
++            distance(s.centre, t.centre) > near
++        })
++    })
++}
++
++fn distance(p: V2, q: V2) -> f64 {
++    ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt()
++}
++
++/// Every face of the part as the tools meet it. `None` for a face that cannot be placed.
++fn read_part(part: &Brep, axes: &Axes) -> Option<Vec<Side>> {
++    let mut sides: Vec<Option<Side>> = part.faces.iter().map(|_| None).collect();
++    for (s, shell) in part.shells.iter().enumerate() {
++        let Shell::Faces { faces, wires } = shell else { return None };
++        if !wires.is_empty() {
++            return None;
++        }
++        for of in faces {
++            let side = read_side(part, part.faces.get(of.face as usize)?, of.forward, s, axes)?;
++            *sides.get_mut(of.face as usize)? = Some(side);
++        }
++    }
++    sides.into_iter().collect()
++}
++
++fn read_side(part: &Brep, face: &Face, forward: bool, shell: usize, axes: &Axes) -> Option<Side> {
++    // What holds the face's boundary, and so a flat face or the heights of a round one.
++    let bounds = || {
++        let mut all: Option<Extent> = None;
++        for l in &face.loops {
++            let Loop::Edges { edges } = l else { return None };
++            for u in edges {
++                let e = part.edges.get(u.edge as usize)?;
++                let ends = axes.holding([part.vertices.get(e.vertices[0] as usize)?.point, part.vertices.get(e.vertices[1] as usize)?.point])?;
++                let edge = axes.edge(e)?.with(ends).grown(part.tolerance.max(e.tolerance));
++                all = Some(all.map_or(edge, |a| a.with(edge)));
++            }
++        }
++        all
++    };
++    let plane = match &face.surface {
++        Surface::Plane { origin, u_axis, v_axis } => Some((*origin, *u_axis, *v_axis)),
++        Surface::PlaneThrough { origin, u_point, v_point } => Some((*origin, sub(*u_point, *origin), sub(*v_point, *origin))),
++        _ => None,
++    };
++    if let Some((origin, u, v)) = plane {
++        if !(finite(origin) && finite(u) && finite(v)) {
++            return None;
++        }
++        let n = unit(cross(u, v))?;
++        if axes.along(n) {
++            // (a face on a form of its own may have its natural side turned)
++            if face.nurbs.is_some() {
++                return None;
++            }
++            let faces_up = (dot(n, axes.up) > 0.0) == forward;
++            return Some(Side::Level { height: axes.height(origin), faces_up, shell, trims: trims(part, face, axes)? });
++        }
++        let within = bounds()?;
++        if dot(n, axes.up).abs() <= PARALLEL {
++            let normal = axes.place(n);
++            return Some(Side::Wall { normal, offset: dot(n, origin), within });
++        }
++        return Some(Side::Held(within));
++    }
++    if let Surface::Cylinder { frame, radius } = &face.surface
++        && finite(frame.origin)
++        && radius.is_finite()
++        && axes.along(unit(cross(frame.x_axis, frame.y_axis))?)
++    {
++        let centre = axes.place(frame.origin);
++        let round = Extent { x: [centre[0] - radius, centre[0] + radius], y: [centre[1] - radius, centre[1] + radius], up: [f64::MIN, f64::MAX] };
++        // (the form of part of a turn is held closer by its poles)
++        let form = face.nurbs.as_deref().and_then(|n| axes.net(n)).map_or(round, |n| round.common(n.grown(part.tolerance)));
++        let within = bounds().map(|b| Extent { up: b.up, ..form });
++        return Some(Side::Round { centre, radius: *radius, within });
++    }
++    let extra = face_nurbs_extra_bound(&face.surface)?;
++    let held = face.nurbs.as_deref().and_then(|n| axes.net(n)).or_else(|| axes.net(&face.surface));
++    let held = match (held, ball(&face.surface).and_then(|(c, r)| axes.about_point(c, |_| r))) {
++        (Some(a), Some(b)) => a.common(b),
++        (a, b) => a.or(b)?,
++    };
++    Some(Side::Held(held.grown(extra + part.tolerance)))
++}
++
++/// The ball a whole sphere or torus is in.
++fn ball(surface: &Surface) -> Option<(V3, f64)> {
++    let (c, r) = match surface {
++        Surface::Sphere { frame, radius } => (frame.origin, *radius),
++        Surface::BallPatch { center, radius } => (*center, *radius),
++        Surface::Torus { frame, major_radius, minor_radius, .. } => (frame.origin, major_radius.abs() + minor_radius.abs()),
++        _ => return None,
++    };
++    (finite(c) && r.is_finite() && r >= 0.0).then_some((c, r))
++}
++
++/// The boundary of a flat face square to the axis, in place: straight lines and circles only.
++fn trims(part: &Brep, face: &Face, axes: &Axes) -> Option<Vec<Piece>> {
++    let mut out = Vec::new();
++    for l in &face.loops {
++        let Loop::Edges { edges } = l else { return None };
++        for u in edges {
++            let e = part.edges.get(u.edge as usize)?;
++            let [p, q] = e.vertices.map(|v| part.vertices.get(v as usize).map(|v| axes.place(v.point)));
++            let (p, q) = (p?, q?);
++            match &e.curve {
++                Curve::Line { .. } => out.push(Piece::Line(p, q)),
++                Curve::Circle { frame, radius } => {
++                    if !axes.along(unit(cross(frame.x_axis, frame.y_axis))?) || !(radius.is_finite() && *radius > 0.0) {
++                        return None;
++                    }
++                    let centre = axes.place(frame.origin);
++                    let [t0, t1] = solidcore_ops::label::curve_interval(&e.curve, e.nurbs.as_deref(), e.interval)?;
++                    if (t1 - t0).abs() >= std::f64::consts::TAU - 1e-6 {
++                        out.push(Piece::Circle(centre, *radius));
++                        continue;
++                    }
++                    let at = |t: f64| {
++                        let (s, c) = t.sin_cos();
++                        axes.place(along(along(frame.origin, frame.x_axis, radius * c), frame.y_axis, radius * s))
++                    };
++                    if distance(at(t0), p) > MARGIN / 4.0 || distance(at(t1), q) > MARGIN / 4.0 {
++                        return None;
++                    }
++                    let steps = ((t1 - t0).abs() / std::f64::consts::FRAC_PI_3).ceil().max(1.0) as usize;
++                    let mut points = vec![p];
++                    points.extend((1..steps).map(|i| at(t0 + (t1 - t0) * i as f64 / steps as f64)));
++                    points.push(q);
++                    // Its angles counter-clockwise in place, from the one of its first point then.
++                    let angle = |p: V2| (p[1] - centre[1]).atan2(p[0] - centre[0]);
++                    let ccw = (dot(cross(frame.x_axis, frame.y_axis), axes.up) > 0.0) == (t1 > t0);
++                    let from = angle(if ccw { at(t0) } else { at(t1) });
++                    out.push(Piece::Arc(centre, *radius, [from, (t1 - t0).abs()], points));
++                }
++                _ => return None,
++            }
++        }
++    }
++    Some(out)
++}
++
++/// The two flat faces tool `t` goes through, the lower first; `None` unless it is clear of
++/// everything else.
++fn between(sides: &[Side], t: &Tool) -> Option<[(usize, f64); 2]> {
++    let (mut lower, mut upper) = (None, None);
++    let near = t.radius + MARGIN;
++    let (lo, hi) = (t.lower.height - MARGIN, t.upper.height + MARGIN);
++    let clear = |e: &Extent| {
++        let out = |r: V2, c: f64| (r[0] - c).max(c - r[1]).max(0.0);
++        let (dx, dy) = (out(e.x, t.centre[0]), out(e.y, t.centre[1]));
++        e.up[1] < lo || e.up[0] > hi || dx * dx + dy * dy > near * near
++    };
++    for (i, side) in sides.iter().enumerate() {
++        match side {
++            Side::Level { height, faces_up, shell, trims } => {
++                if *height < lo || *height > hi || !inside(trims, t.centre, near)? {
++                    continue;
++                }
++                let slot = if *faces_up { &mut upper } else { &mut lower };
++                if slot.replace((i, *height, *shell)).is_some() {
++                    return None;
++                }
++            }
++            Side::Wall { normal, offset, within } => {
++                let d = normal[0] * t.centre[0] + normal[1] * t.centre[1] - offset;
++                if !(d.abs() > near || clear(within)) {
++                    return None;
++                }
++            }
++            Side::Round { centre, radius, within } => {
++                let d = distance(*centre, t.centre);
++                if !(d - radius > near || radius - d > near || within.as_ref().is_some_and(clear)) {
++                    return None;
++                }
++            }
++            Side::Held(within) => {
++                if !clear(within) {
++                    return None;
++                }
++            }
++        }
++    }
++    let ((l, bottom, s), (u, top, r)) = (lower?, upper?);
++    let reaches = |beyond: f64| beyond.abs() <= FLUSH || beyond > MARGIN;
++    let fits = s == r && top - bottom > 10.0 * MARGIN && reaches(bottom - t.lower.height) && reaches(t.upper.height - top);
++    fits.then_some([(l, bottom), (u, top)])
++}
++
++/// Whether the disc of radius `near` about `c` is wholly inside the boundary (`Some(true)`) or
++/// wholly outside it; `None` where it is near the boundary, or it cannot be told.
++fn inside(trims: &[Piece], c: V2, near: f64) -> Option<bool> {
++    let mut odd = false;
++    let mut cross = |p: V2, q: V2| {
++        if (p[1] > c[1]) != (q[1] > c[1]) && p[0] + (c[1] - p[1]) / (q[1] - p[1]) * (q[0] - p[0]) > c[0] {
++            odd = !odd;
++        }
++    };
++    let mut within = false;
++    for piece in trims {
++        match piece {
++            Piece::Line(p, q) => {
++                let d = [q[0] - p[0], q[1] - p[1]];
++                let l = d[0] * d[0] + d[1] * d[1];
++                let s = if l > 0.0 { (((c[0] - p[0]) * d[0] + (c[1] - p[1]) * d[1]) / l).clamp(0.0, 1.0) } else { 0.0 };
++                if !(distance(c, [p[0] + d[0] * s, p[1] + d[1] * s]) > near) {
++                    return None;
++                }
++                cross(*p, *q);
++            }
++            Piece::Circle(o, r) => {
++                let d = distance(c, *o);
++                if !((d - r).abs() > near) {
++                    return None;
++                }
++                within ^= d < *r;
++            }
++            Piece::Arc(o, r, [from, turn], points) => {
++                let d = distance(c, *o);
++                if !((d - r).abs() > near) {
++                    // Near the circle: clear only where the arc does not run, and off its ends.
++                    let ahead = ((c[1] - o[1]).atan2(c[0] - o[0]) - from).rem_euclid(std::f64::consts::TAU);
++                    let (p, q) = (points.first()?, points.last()?);
++                    if ahead <= *turn || !(distance(c, *p) > near && distance(c, *q) > near) {
++                        return None;
++                    }
++                }
++                for (p, q) in points.iter().zip(points.iter().skip(1)) {
++                    cross(*p, *q);
++                    // Between the arc and its chord, the chord's crossing is the wrong one.
++                    if d < *r {
++                        let l = distance(*p, *q);
++                        let off = |x: V2| ((q[0] - p[0]) * (x[1] - p[1]) - (q[1] - p[1]) * (x[0] - p[0])) / l;
++                        let (at, middle) = (off(c), off(*o));
++                        if !(at.abs() > 1e-9 && middle.abs() > 1e-9) {
++                            return None;
++                        }
++                        within ^= (at > 0.0) != (middle > 0.0);
++                    }
++                }
++            }
++        }
++    }
++    Some(odd ^ within)
++}
++
++/// The part with every hole put in.
++fn build(a: &Body, b: &Body, axes: &Axes, tools: &[Tool], through: &[[(usize, f64); 2]]) -> Result<Body> {
++    let (part, made) = (a.record(), b.record());
++    let lost = || crate::KernelError::Internal("through holes: a reference".into());
++    let mut asm = Assembly::from_record(part)?;
++    // The tools' own loops, seen from outside them.
++    let own = Assembly::from_record(made)?;
++    let mut faces: Vec<FaceProv> =
++        (0..part.faces.len()).map(|face| FaceProv { origins: vec![FaceOrigin::Face { operand: 0, face }], change: Change::Kept }).collect();
++    // The edge of the tools each new edge is; nothing for one a face of the part cuts.
++    let mut of: Vec<Option<usize>> = Vec::with_capacity(3 * tools.len());
++    for (t, sides) in tools.iter().zip(through) {
++        let wall = own.faces.get(t.wall).and_then(Option::as_ref).ok_or_else(lost)?;
++        let [(_, bottom), (_, top)] = *sides;
++        let mut place = |end: &End, face: usize, height: f64| -> Result<(u32, u32, f64)> {
++            let mut vertex = own.vertices.get(end.vertex as usize).ok_or_else(lost)?.clone();
++            let mut edge = own.edges.get(end.circle).ok_or_else(lost)?.clone();
++            // How far the end moves to be in the face: nothing for one that is flush.
++            let by = if (height - end.height).abs() <= FLUSH { 0.0 } else { height - end.height };
++            if by != 0.0 {
++                vertex.point = along(vertex.point, axes.up, by);
++                edge.curve = moved(&edge.curve, axes.up, by).ok_or_else(lost)?;
++                edge.nurbs = match edge.nurbs.as_deref() {
++                    Some(n) => Some(moved(n, axes.up, by).ok_or_else(lost)?.into()),
++                    None => None,
++                };
++            }
++            unit_parameters(&mut edge);
++            let v = u32::try_from(asm.vertices.len()).map_err(|_| lost())?;
++            asm.vertices.push(vertex);
++            let e = u32::try_from(asm.edges.len()).map_err(|_| lost())?;
++            asm.edges.push(AEdge { vertices: [v, v], source: None, of: Vec::new(), ..edge });
++            of.push((by == 0.0).then_some(end.circle));
++            let f = asm.faces.get_mut(face).and_then(Option::as_mut).ok_or_else(lost)?;
++            // The tool's flat end faces the way the part's face does: the hole runs against it.
++            f.loops.push(vec![AUse { edge: e, forward: !end.forward, given: None }]);
++            faces.get_mut(face).ok_or_else(lost)?.change = Change::Modified;
++            Ok((v, e, by))
++        };
++        let [(l_face, _), (u_face, _)] = *sides;
++        let (v0, e0, by0) = place(&t.lower, l_face, bottom)?;
++        let (v1, e1, by1) = place(&t.upper, u_face, top)?;
++        let mut seam = own.edges.get(t.seam).ok_or_else(lost)?.clone();
++        let Curve::Line { start, end } = &seam.curve else { return Err(lost()) };
++        // Along the seam's line, one unit of its parameter goes this far up.
++        let climb = axes.height(sub(*end, *start));
++        let up = seam.vertices == [t.lower.vertex, t.upper.vertex];
++        let (first, last) = if up { (by0, by1) } else { (by1, by0) };
++        seam.interval = [seam.interval[0] + first / climb, seam.interval[1] + last / climb];
++        seam.vertices = if up { [v0, v1] } else { [v1, v0] };
++        let seam_on = seam.interval;
++        let s = u32::try_from(asm.edges.len()).map_err(|_| lost())?;
++        asm.edges.push(AEdge { source: None, of: Vec::new(), ..seam });
++        of.push(Some(t.seam));
++        // The tool's wall seen from its other side: whole with its own parameters, else what is
++        // left of it.
++        let whole = by0 == 0.0 && by1 == 0.0;
++        let height = t.upper.height - t.lower.height;
++        let kept = Kept::new(wall.domain.ok_or_else(lost)?, t, wall, [by0 / height, by1 / height]).ok_or_else(lost)?;
++        let mut loops = wall.loops.clone();
++        for l in &mut loops {
++            reverse(l);
++            for u in l.iter_mut() {
++                u.edge = match u.edge as usize {
++                    e if e == t.lower.circle => e0,
++                    e if e == t.upper.circle => e1,
++                    _ => s,
++                };
++                u.given = match u.given.as_deref() {
++                    // (whole, only a circle's parameters are new)
++                    Some(_) if whole && u.edge == s => u.given.take(),
++                    Some(on) => Some(kept.of(on, if u.edge == s { seam_on } else { [0.0, 1.0] }).ok_or_else(lost)?.into()),
++                    None => return Err(lost()),
++                };
++            }
++            // What is left of a wall starts at the circle that was cut last as the record stores
++            // it, which is the last seen from this side, as the general boolean leaves it: of two
++            // the later face's.
++            if !whole {
++                let first = if by1 == 0.0 || by0 != 0.0 && l_face > u_face { e0 } else { e1 };
++                l.reverse();
++                let n = l.iter().position(|u| u.edge == first).unwrap_or(0);
++                l.rotate_left(n);
++                l.reverse();
++            }
++        }
++        let shell = asm.faces.get(l_face).and_then(Option::as_ref).ok_or_else(lost)?.shell;
++        asm.face(AFace {
++            surface: wall.surface.clone(),
++            nurbs: wall.nurbs.clone(),
++            natural_out: !wall.natural_out,
++            loops,
++            shell,
++            domain: if whole { wall.domain } else { None },
++        });
++        faces.push(FaceProv {
++            origins: vec![FaceOrigin::Face { operand: 1, face: t.wall }],
++            change: if whole { Change::Kept } else { Change::Modified },
++        });
++    }
++    let kept = part.edges.len();
++    let finished = asm.finish()?;
++    let mut order: Vec<Option<FaceProv>> = vec![None; finished.record.faces.len()];
++    for (at, prov) in finished.faces.iter().zip(faces) {
++        *at.and_then(|k| order.get_mut(k)).ok_or_else(lost)? = Some(prov);
++    }
++    let edges: Vec<Vec<EdgeOrigin>> = finished
++        .edges
++        .iter()
++        .map(|&e| match e.checked_sub(kept) {
++            None => crate::record::pieces_of(0, [e]),
++            Some(new) => of.get(new).copied().flatten().map(|edge| crate::record::pieces_of(1, [edge])).unwrap_or_default(),
++        })
++        .collect();
++    let body = Body::from_record(finished.record)?.sharing_geometry_with(&[a, b]);
++    Ok(crate::record::attach(body, &crate::record::counts(&[a, b]), order.into_iter().collect(), &edges))
++}
++
++/// What is left of a tool's wall in its own parameters, whose v runs along the axis: where its
++/// lower and its upper circle were, and where they are now.
++struct Kept {
++    /// The wall's own ends in u.
++    turn: V2,
++    was: V2,
++    now: V2,
++}
++
++/// Whether two parameters are one, but for rounding.
++fn alike(a: f64, b: f64) -> bool {
++    (a - b).abs() <= 1e-9 * (1.0 + a.abs())
++}
++
++impl Kept {
++    /// `by`: how far each circle moved, in heights of the tool.
++    fn new(domain: [[f64; 2]; 2], t: &Tool, wall: &AFace, by: V2) -> Option<Kept> {
++        let level = |circle: usize| {
++            let on = wall.loops.iter().flatten().find(|u| u.edge as usize == circle)?;
++            let Curve2::Spline { points, .. } = on.given.as_deref()? else { return None };
++            points.first().map(|p| p[1])
++        };
++        let (lower, upper) = (level(t.lower.circle)?, level(t.upper.circle)?);
++        // The circles are the wall's two ends.
++        let [turn, [v0, v1]] = domain;
++        let (lower, upper) = match (alike(lower, v0) && alike(upper, v1), alike(lower, v1) && alike(upper, v0)) {
++            (true, _) => (v0, v1),
++            (_, true) => (v1, v0),
++            _ => return None,
++        };
++        Some(Kept { turn, was: [lower, upper], now: [lower + by[0] * (upper - lower), upper + by[1] * (upper - lower)] })
++    }
++
++    /// The straight curve `on` the wall with its ends where they are now, on the edge's `interval`.
++    fn of(&self, on: &Curve2, interval: V2) -> Option<Curve2> {
++        let Curve2::Spline { knots, points } = on else { return None };
++        let ([_, _, _, _], [p, q]) = (knots.as_slice(), points.as_slice()) else { return None };
++        let on = |x: f64, [a, b]: V2, [to_a, to_b]: V2| if alike(x, a) { Some(to_a) } else { alike(x, b).then_some(to_b) };
++        let at = |p: &V2| Some([on(p[0], self.turn, self.turn)?, on(p[1], self.was, self.now)?]);
++        let [a, b] = interval;
++        Some(Curve2::Spline { knots: vec![a, a, b, b], points: vec![at(p)?, at(q)?] })
++    }
++}
++
++/// The whole circle `edge` on parameters from 0 to 1, as the general boolean leaves its circles.
++fn unit_parameters(edge: &mut AEdge) {
++    let [from, to] = edge.interval;
++    if let Some(Curve::RationalSpline { knots, homogeneous }) = edge.nurbs.as_deref()
++        && to > from
++        && knots.first() == Some(&from)
++        && knots.last() == Some(&to)
++    {
++        // (the quarters of a circle end on quarters, not a last digit off them)
++        let quarter = |t: f64| if ((t * 4.0).round() - t * 4.0).abs() < 1e-12 { (t * 4.0).round() / 4.0 } else { t };
++        let knots = knots.iter().map(|k| quarter((k - from) / (to - from))).collect();
++        edge.nurbs = Some(Curve::RationalSpline { knots, homogeneous: homogeneous.clone() }.into());
++        edge.interval = [0.0, 1.0];
++    }
++}
++
++/// A circle, or its form, moved `by` along `d`.
++fn moved(curve: &Curve, d: V3, by: f64) -> Option<Curve> {
++    let mut curve = curve.clone();
++    match &mut curve {
++        Curve::Circle { frame, .. } => frame.origin = along(frame.origin, d, by),
++        Curve::RationalSpline { homogeneous, .. } => {
++            for h in homogeneous {
++                let w = h[3];
++                for (x, d) in h.iter_mut().zip(d) {
++                    *x += d * by * w;
++                }
++            }
++        }
++        _ => return None,
++    }
++    Some(curve)
++}
+diff --git a/crates/kernel-solidcore/src/through_holes_tests.rs b/crates/kernel-solidcore/src/through_holes_tests.rs
+new file mode 100644
+index 00000000..3682483e
+--- /dev/null
++++ b/crates/kernel-solidcore/src/through_holes_tests.rs
+@@ -0,0 +1,258 @@
++//! The direct cut of many through holes gives what the general boolean gives.
++#![allow(clippy::unwrap_used, clippy::panic, clippy::print_stdout, clippy::indexing_slicing)]
++use crate::*;
++use solidcraft_geom::prelude::*;
++use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
++use solidcore_record::brep::{Brep, Loop, Shell};
++
++/// 16 or more cylinders on a grid from `at`, as one body.
++fn tools(at: Vec3, n: [usize; 2], step: f64, r: f64, h: f64) -> Body {
++    let made: Vec<Body> = (0..n[0] * n[1])
++        .map(|i| cylinder(at + Vec3::new((i % n[0]) as f64 * step, (i / n[0]) as f64 * step, 0.0), Vec3::Z, r, h).unwrap())
++        .collect();
++    ops::union_all(&made.iter().collect::<Vec<_>>()).unwrap()
++}
++
++fn plate() -> Body {
++    box_solid(Vec3::ZERO, Vec3::new(60.0, 50.0, 5.0)).unwrap()
++}
++
++/// What `r` is, faces and edges in its own order.
++fn told(r: &Body) -> Vec<String> {
++    let b: &Brep = r.record();
++    let h = r.history().unwrap();
++    let mut out = vec![format!("{:?}", b.regions)];
++    for (i, f) in b.faces.iter().enumerate() {
++        let loops: Vec<Vec<(u32, bool)>> = f
++            .loops
++            .iter()
++            .map(|l| match l {
++                Loop::Edges { edges } => edges.iter().map(|u| (u.edge, u.forward)).collect(),
++                Loop::Vertex { vertex } => vec![(*vertex, false)],
++            })
++            .collect();
++        let forward = b.shells.iter().find_map(|s| match s {
++            Shell::Faces { faces, .. } => faces.iter().find(|o| o.face as usize == i).map(|o| o.forward),
++            _ => None,
++        });
++        let d = f.domain.map(|r| r.map(|x| (x * 1e6).round() / 1e6 + 0.0));
++        out.push(format!("face {i} {} {forward:?} {d:?} {loops:?} {:?}", f.nurbs.is_some(), h.faces[i]));
++    }
++    for (i, e) in b.edges.iter().enumerate() {
++        let iv = e.interval.map(|x| (x * 1e6).round() / 1e6 + 0.0);
++        let ends = e.vertices.map(|v| b.vertices[v as usize].point.map(|x| (x * 1e6).round() / 1e6 + 0.0));
++        out.push(format!("edge {i} {} {iv:?} {:?} {ends:?} {:?} {} {}", e.nurbs.is_some(), e.vertices, h.edges[i], e.tolerance, e.uses.len()));
++    }
++    out
++}
++
++fn same(a: &Body, b: &Body) {
++    let direct = through_holes::cut(a, b).expect("the direct cut takes it");
++    let general = smlib_boolean::smlib_boolean(a, b, BoolOp::Cut).unwrap().unwrap();
++    let (x, y) = (told(&direct), told(&general));
++    let mut n = 0;
++    for (x, y) in x.iter().zip(&y) {
++        if x != y {
++            n += 1;
++            if n < 12 {
++                println!("direct  {x}\ngeneral {y}\n");
++            }
++        }
++    }
++    let (v, w) = (direct.volume_at(0.01).unwrap(), general.volume_at(0.01).unwrap());
++    assert!((v - w).abs() < 1e-6, "{v} {w}");
++    assert_eq!((x.len(), n), (y.len(), 0));
++    let (p, q) = (direct.record(), general.record());
++    let mut bad = 0;
++    let all = p.faces.iter().zip(&q.faces).map(|(x, y)| (format!("{x:?}"), format!("{y:?}")))
++        .chain(p.edges.iter().zip(&q.edges).map(|(x, y)| (format!("{x:?}"), format!("{y:?}"))))
++        .chain(p.vertices.iter().zip(&q.vertices).map(|(x, y)| (format!("{x:?}"), format!("{y:?}"))));
++    for (x, y) in all {
++        if let Some(d) = differs(&x, &y) {
++            bad += 1;
++            if bad < 4 {
++                println!("{d}\n");
++            }
++        }
++    }
++    assert_eq!(bad, 0);
++}
++
++/// The first place where the two texts differ by more than the last digits of a number.
++fn differs(x: &str, y: &str) -> Option<String> {
++    let parts = |s: &str| s.split([' ', ',', '[', ']', '(', ')']).filter(|p| !p.is_empty()).map(str::to_owned).collect::<Vec<_>>();
++    let (p, q) = (parts(x), parts(y));
++    if p.len() != q.len() {
++        return Some(format!("{} and {} words", p.len(), q.len()));
++    }
++    p.iter().zip(&q).enumerate().find_map(|(i, (a, b))| {
++        let alike = a == b || matches!((a.parse::<f64>(), b.parse::<f64>()), (Ok(a), Ok(b)) if (a - b).abs() < 1e-9);
++        let from = i.saturating_sub(40);
++        (!alike).then(|| format!("{a} is not {b} in\n{}\n{}", p[from..(i + 12).min(p.len())].join(" "), q[from..(i + 12).min(q.len())].join(" ")))
++    })
++}
++
++#[test]
++fn flush() {
++    same(&plate(), &tools(Vec3::new(5.0, 5.0, 0.0), [5, 4], 10.0, 2.0, 5.0));
++}
++
++#[test]
++fn beyond() {
++    same(&plate(), &tools(Vec3::new(5.0, 5.0, -2.0), [5, 4], 10.0, 2.0, 9.0));
++}
++
++fn z(x: f64, y: f64, z: f64) -> Vec3 {
++    Vec3::new(x, y, z)
++}
++
++fn cut(a: &Body, b: &Body) -> Body {
++    smlib_boolean::smlib_boolean(a, b, BoolOp::Cut).unwrap().unwrap()
++}
++
++fn join(a: &Body, b: &Body) -> Body {
++    ops::boolean(a, b, BoolOp::Union).unwrap().unwrap()
++}
++
++/// Rounded corners, a chamfered rim, a boss with a ball on it, a big hole and a step: everything
++/// but the two flat faces out of the tools' way.
++fn dressed() -> Body {
++    let corners = [z(0.0, 0.0, 2.5), z(60.0, 0.0, 2.5), z(60.0, 50.0, 2.5), z(0.0, 50.0, 2.5)];
++    let mut b = fillet(&plate(), &corners, 3.0).unwrap();
++    b = join(&b, &box_solid(z(55.0, 10.0, -20.0), z(75.0, 40.0, 30.0)).unwrap());
++    b = join(&b, &cylinder(z(30.0, 45.5, 4.0), Vec3::Z, 2.0, 6.0).unwrap());
++    b = chamfer(&b, &[z(30.0, 0.0, 5.0)], 0.5).unwrap();
++    b = cut(&b, &cylinder(z(45.0, 25.0, -1.0), Vec3::Z, 6.0, 9.0).unwrap());
++    cut(&b, &sphere(z(30.0, 0.0, 5.0), 2.0).unwrap())
++}
++
++#[test]
++fn dressed_part() {
++    let (a, b) = (dressed(), tools(z(6.0, 6.0, -2.0), [5, 5], 7.0, 2.0, 9.0));
++    same(&a, &b);
++    // And a second lot between the holes of the first.
++    let first = ops::boolean(&a, &b, BoolOp::Cut).unwrap().unwrap();
++    same(&first, &tools(z(9.5, 9.5, 0.0), [4, 4], 7.0, 0.9, 5.0));
++}
++
++#[test]
++fn turned() {
++    let turn = |b: &Body| ops::transform(b, z(3.0, -7.0, 11.0), z(1.0, 2.0, 3.0), z(1.0, 2.0, -0.7), 0.83).unwrap();
++    same(&turn(&dressed()), &turn(&tools(z(6.0, 6.0, -2.0), [5, 5], 7.0, 2.0, 9.0)));
++}
++
++#[test]
++fn from_below() {
++    // The part's face the other way up, and the tools' axis against it.
++    let flip = |b: &Body| ops::transform(b, Vec3::ZERO, z(30.0, 25.0, 2.5), Vec3::X, std::f64::consts::PI).unwrap();
++    same(&flip(&dressed()), &tools(z(6.0, 14.0, -2.0), [5, 5], 7.0, 2.0, 9.0));
++    same(&dressed(), &flip(&tools(z(6.0, 14.0, -2.0), [5, 5], 7.0, 2.0, 9.0)));
++}
++
++#[test]
++fn one_wall_of_two() {
++    // Into a hollow box through its floor only, and through both its floor and its lid.
++    let hollow = cut(&box_solid(Vec3::ZERO, z(60.0, 50.0, 30.0)).unwrap(), &box_solid(z(3.0, 3.0, 3.0), z(57.0, 47.0, 26.0)).unwrap());
++    assert!(through_holes::cut(&hollow, &tools(z(6.0, 6.0, -2.0), [5, 5], 7.0, 2.0, 9.0)).is_none());
++    let tray = cut(&box_solid(Vec3::ZERO, z(60.0, 50.0, 30.0)).unwrap(), &box_solid(z(3.0, 3.0, 3.0), z(57.0, 47.0, 40.0)).unwrap());
++    same(&tray, &tools(z(6.0, 6.0, -2.0), [5, 5], 7.0, 2.0, 9.0));
++    same(&tray, &tools(z(6.0, 6.0, 0.0), [5, 5], 7.0, 2.0, 60.0));
++}
++
++#[test]
++fn left_to_the_general_boolean() {
++    let b = |at: Vec3, step, r, h| tools(at, [5, 4], step, r, h);
++    let none = |a: &Body, b: &Body| assert!(through_holes::cut(a, b).is_none());
++    let p = plate();
++    // Blind, short by less than the margin, over the edge, near the edge, beside the part.
++    none(&p, &b(z(5.0, 5.0, 1.0), 10.0, 2.0, 9.0));
++    none(&p, &b(z(5.0, 5.0, 1e-4), 10.0, 2.0, 9.0));
++    none(&p, &b(z(1.0, 5.0, -2.0), 10.0, 2.0, 9.0));
++    none(&p, &b(z(2.0005, 5.0, -2.0), 10.0, 2.0, 9.0));
++    none(&p, &b(z(-20.0, 5.0, -2.0), 10.0, 2.0, 9.0));
++    // Into a hole that is there, round one, across a boss's edge.
++    let holed = cut(&p, &cylinder(z(25.0, 25.0, -1.0), Vec3::Z, 3.0, 9.0).unwrap());
++    none(&holed, &b(z(5.0, 5.0, -2.0), 10.0, 2.0, 9.0));
++    none(&holed, &b(z(7.0, 5.0, -2.0), 10.0, 2.0, 9.0));
++    let boss = join(&p, &cylinder(z(25.0, 25.0, 4.0), Vec3::Z, 1.0, 9.0).unwrap());
++    none(&boss, &b(z(5.0, 5.0, -2.0), 10.0, 2.0, 9.0));
++    // Several solids.
++    let two = join(&p, &box_solid(z(0.0, 0.0, 20.0), z(9.0, 9.0, 30.0)).unwrap());
++    none(&two, &b(z(5.0, 5.0, -2.0), 10.0, 2.0, 9.0));
++    // Other shapes among the tools, and tools that touch.
++    let mixed = join(&b(z(5.0, 5.0, -2.0), 10.0, 2.0, 9.0), &box_solid(z(8.0, 8.0, -1.0), z(12.0, 12.0, 8.0)).unwrap());
++    none(&p, &mixed);
++    none(&p, &b(z(5.0, 5.0, -2.0), 4.0005, 2.0, 9.0));
++}
++
++#[test]
++fn many_edges_measure_as_each_does() {
++    let body = ops::boolean(&dressed(), &tools(z(6.0, 6.0, -2.0), [7, 7], 5.0, 1.0, 9.0), BoolOp::Cut);
++    let body = body.unwrap().unwrap();
++    let all = body.edges(0.1).unwrap();
++    assert!(all.len() == body.record().edges.len() && all.len() >= 2 * crate::body::EDGES_AT_ONCE, "{}", all.len());
++    for (i, e) in all.iter().enumerate() {
++        let one = crate::body::edge_mid_length(&body.record().edges[i], &e.points);
++        assert!(e.index == i && one == (e.mid, e.length));
++    }
++}
++
++#[test]
++fn one_hole_then_a_round() {
++    let a = box_solid(Vec3::ZERO, z(40.0, 20.0, 4.0)).unwrap();
++    let a = join(&a, &cylinder(z(12.0, 10.0, 0.0), Vec3::Z, 4.0, 10.0).unwrap());
++    let b = cylinder(z(30.0, 10.0, -1.0), Vec3::Z, 3.0, 6.0).unwrap();
++    same(&a, &b);
++    let direct = through_holes::cut(&a, &b).unwrap();
++    let general = cut(&a, &b);
++    let round = |x: &Body| fillet(x, &[z(33.0, 10.0, 4.0)], 1.0).unwrap();
++    let (x, y) = (round(&direct), round(&general));
++    for (e, f) in x.record().edges.iter().zip(&y.record().edges) {
++        assert_eq!(differs(&format!("{e:?}"), &format!("{f:?}")), None);
++    }
++}
++
++/// 20 round tools drawn in a sketch and extruded from `start` to `end`: the first made there and
++/// the rest copies of it.
++fn drawn(plane: &Plane, start: f64, end: f64) -> Body {
++    let circle = Region2 { outer: Loop2::circle(Vec2::new(5.0, 5.0), 2.0), holes: vec![] };
++    copies(&extrude(plane, &[circle], start, end).unwrap().pop().unwrap())
++}
++
++fn copies(one: &Body) -> Body {
++    let made: Vec<Body> = (0..20)
++        .map(|i| if i == 0 { one.clone() } else { ops::transform(one, z((i % 5) as f64 * 10.0, (i / 5) as f64 * 10.0, 0.0), Vec3::ZERO, Vec3::Z, 0.0).unwrap() })
++        .collect();
++    ops::union_all(&made.iter().collect::<Vec<_>>()).unwrap()
++}
++
++#[test]
++fn drawn_tools() {
++    let outline = Region2 { outer: Loop2::polygon(&[Vec2::new(0.0, 0.0), Vec2::new(60.0, 0.0), Vec2::new(60.0, 50.0), Vec2::new(0.0, 50.0)]), holes: vec![] };
++    let a = extrude(&Plane::XY, &[outline], 0.0, 5.0).unwrap().pop().unwrap();
++    for (start, end) in [(0.0, 5.0), (-3.0, 8.0), (0.0, 25.0), (-5.0, 5.0)] {
++        same(&a, &drawn(&Plane::XY, start, end));
++    }
++    let above = Plane { origin: z(0.0, 0.0, 5.0), ..Plane::XY };
++    for (start, end) in [(-5.0, 0.0), (-9.0, 0.0), (-9.0, 4.0)] {
++        same(&a, &drawn(&above, start, end));
++    }
++}
++
++/// What a hole through a part took out of it, as SolidShape's face pattern makes its tools.
++#[test]
++fn plugs() {
++    let outline = || Loop2::polygon(&[Vec2::new(0.0, 0.0), Vec2::new(60.0, 0.0), Vec2::new(60.0, 50.0), Vec2::new(0.0, 50.0)]);
++    let plate = |plane: &Plane, holes: Vec<Loop2>| extrude(plane, &[Region2 { outer: outline(), holes }], 0.0, 5.0).unwrap().pop().unwrap();
++    for plane in [Plane::XY, Plane::XZ] {
++        let with = |x: f64, y: f64| {
++            let holed = plate(&plane, vec![Loop2::circle(Vec2::new(x, y), 2.0)]);
++            let plug = cut(&plate(&plane, vec![]), &holed);
++            (holed, plug)
++        };
++        let (holed, plug) = with(5.0, 5.0);
++        let on = |i: usize| plane.to_world(Vec2::new((i % 5) as f64 * 10.0, (i / 5) as f64 * 10.0)) - plane.origin;
++        let made: Vec<Body> = (1..20).map(|i| ops::transform(&plug, on(i), Vec3::ZERO, Vec3::Z, 0.0).unwrap()).collect();
++        same(&holed, &ops::union_all(&made.iter().collect::<Vec<_>>()).unwrap());
++    }
++}
 diff --git a/solidcore/crates/solidcore-kernel/src/topology/brep/p9.rs b/solidcore/crates/solidcore-kernel/src/topology/brep/p9.rs
 index 5ef3f001..655bc84c 100644
 --- a/solidcore/crates/solidcore-kernel/src/topology/brep/p9.rs

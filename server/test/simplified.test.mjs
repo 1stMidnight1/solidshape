@@ -13,11 +13,14 @@ after(() => s.stop());
 
 let n = 0;
 let chat = {};
+let doc;
 const use = async (name, args = {}) => {
+  if (name !== 'create_document') args = { document: doc, ...args };
   const r = await fetch(`${s.base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}`, ...chat }, body: JSON.stringify({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name, arguments: args } }) });
   const { result } = await r.json();
   const text = result.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
   if (result.isError) throw new Error(text);
+  doc = /^Document id: ([\w-]+)/.exec(text)?.[1] ?? doc;
   return text;
 };
 /** Volume, area and centre of mass, as drawn or as built. */

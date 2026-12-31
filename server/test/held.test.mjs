@@ -17,10 +17,13 @@ w.run = (command, params = {}) => w.post('/api/execute', { command, params });
 let chat = {};
 let n = 0;
 const ask = (method, params) => fetch(`${s.base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}`, ...chat }, body: JSON.stringify({ jsonrpc: '2.0', id: ++n, method, params }) });
+let doc;
 const use = async (name, args = {}) => {
+  if (name !== 'create_document') args = { document: doc, ...args };
   const { result } = await (await ask('tools/call', { name, arguments: args })).json();
   const text = result.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
   if (result.isError) throw new Error(text);
+  doc = /^Document id: ([\w-]+)/.exec(text)?.[1] ?? doc;
   return text;
 };
 /** How large the plate is without its holes, and how many it has. Right after a change parts are only read as triangles, and holes have corners. */

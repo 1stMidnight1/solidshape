@@ -336,17 +336,6 @@ test('sizes of features that were made in another program', async () => {
   await is(50, 6);
 });
 
-test('ends with the connection', async () => {
-  const { devices } = await s.post('/api/account/devices');
-  const app = devices.find((d) => d.app);
-  assert.equal(app.device, 'Assistant');
-  // Signing out other devices leaves apps alone.
-  await s.post('/api/account/signoutdevice', {});
-  assert.ok((await ask('ping')).result);
-  await s.post('/api/account/signoutdevice', { id: app.id });
-  assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'ping' })).status, 401);
-});
-
 test('a pick on a face that falls into two goes on with the piece where it was', async () => {
   await use('create_document', { name: 'Split' });
   await use('variables', { set: [{ name: 'h', value: 40 }] });
@@ -361,4 +350,15 @@ test('a pick on a face that falls into two goes on with the piece where it was',
   await use('variables', { set: [{ name: 'h', value: 80 }] });
   const moved = await along();
   assert.ok(Math.abs(moved - 80) < 3, `${moved}`);
+});
+
+test('ends with the connection', async () => {
+  const { devices } = await s.post('/api/account/devices');
+  const app = devices.find((d) => d.app);
+  assert.equal(app.device, 'Assistant');
+  // Signing out other devices leaves apps alone.
+  await s.post('/api/account/signoutdevice', {});
+  assert.ok((await ask('ping')).result);
+  await s.post('/api/account/signoutdevice', { id: app.id });
+  assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'ping' })).status, 401);
 });

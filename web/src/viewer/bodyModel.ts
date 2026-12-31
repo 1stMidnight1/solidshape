@@ -564,20 +564,35 @@ export function vertexItem(m: BodyModel, v: THREE.Vector3): SelectionItem {
 
 export const bodyItem = (name: string): SelectionItem => ({ kind: 'body', id: name, label: name, body: name });
 
-/** A selected face or edge as it is now: indices move between rebuilds, names mostly do not. */
+/** Names without the numbers that tell several of one name apart, and then without the neighbours that are named for the same reason. */
+const LOOSER = [(name: string) => name, (name: string) => name.replace(/#\d+(?=\||$)/g, ''), (name: string) => name.replace(/#\[[^\]]*\]/g, '').replace(/#\d+(?=\||$)/g, '')];
+/**
+ * What a pick means now: indices move between rebuilds, names mostly do not. A face that falls into two gets a number
+ * for each, so the one nearest to the old pick is meant. The index only counts for something that lies where it was.
+ */
+function meant<T>(list: T[], s: SelectionItem, nameOf: (x: T) => string | undefined, at: (x: T) => Vec3 | null | undefined, indexOf: (x: T) => number): T | null {
+  const far = (x: T) => {
+    const p = at(x);
+    return s.point && p ? Math.hypot(...p.map((v, i) => v - s.point![i])) : null;
+  };
+  if (s.ref)
+    for (const looser of LOOSER) {
+      const ref = looser(s.ref);
+      const named = list.filter((x) => looser(nameOf(x) ?? '') === ref);
+      if (named.length) return named.length > 1 ? named.map((x) => ({ x, d: far(x) ?? 0 })).sort((a, b) => a.d - b.d)[0].x : named[0];
+    }
+  const same = s.index == null ? undefined : list.find((x) => indexOf(x) === s.index);
+  if (!same) return null;
+  return !s.ref || !nameOf(same) || (far(same) ?? 0) < 1e-2 ? same : null;
+}
 export function findFace(models: BodyModel[], s: SelectionItem): { m: BodyModel; face: number } | null {
   const m = models.find((x) => x.snap.name === s.body);
-  if (!m) return null;
-  for (const f of m.faces.values()) if (f.name === s.ref) return { m, face: f.index };
-  return s.index != null && m.faces.has(s.index) ? { m, face: s.index } : null;
+  const f = m && meant([...m.faces.values()], s, (x) => x.name, (x) => x.point ?? x.centroid, (x) => x.index);
+  return f ? { m, face: f.index } : null;
 }
 export function findEdge(models: BodyModel[], s: SelectionItem): { m: BodyModel; e: EdgeModel } | null {
   const m = models.find((x) => x.snap.name === s.body);
-  if (!m) return null;
-  const named = m.edges.filter((e) => e.info.name === s.ref);
-  // Two edges can share a name (both sides of a slot): the one nearest the old pick is meant.
-  const near = (e: EdgeModel) => (s.point && e.info.mid ? toThree(e.info.mid).distanceTo(toThree(s.point)) : 0);
-  named.sort((a, b) => near(a) - near(b));
-  const e = named[0] ?? m.edges.find((x) => x.info.index === s.index);
+  // Two edges can share a name, such as both sides of a slot.
+  const e = m && meant(m.edges, s, (x) => x.info.name, (x) => x.info.mid, (x) => x.info.index);
   return e ? { m, e } : null;
 }

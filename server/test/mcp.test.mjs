@@ -346,3 +346,19 @@ test('ends with the connection', async () => {
   await s.post('/api/account/signoutdevice', { id: app.id });
   assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'ping' })).status, 401);
 });
+
+test('a pick on a face that falls into two goes on with the piece where it was', async () => {
+  await use('create_document', { name: 'Split' });
+  await use('variables', { set: [{ name: 'h', value: 40 }] });
+  await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', from: [-50, -30], to: [50, 30] }] });
+  await use('add_feature', { type: 'extrude', name: 'Plate', options: { depth: 10 }, selections: { profiles: 'region:Base@0,0' } });
+  await use('create_sketch', { on: 'Top', name: 'Gap', steps: [{ op: 'rectangle', center: [35, 0], width: 10, height: '#h' }] });
+  await use('add_feature', { type: 'extrude', name: 'Slot', options: { op: 'remove', depth: 5, flip: false }, selections: { profiles: 'region:Gap@35,0' } });
+  await use('add_feature', { type: 'transform', name: 'Move', options: { type: 'line' }, selections: { seeds: 'Part 1', line: { kind: 'edge', part: 'Part 1', near: [0, 30, 0] } } });
+  const along = async () => Math.abs(Number(/center of mass[^\d-]*(-?[\d.]+)/i.exec(String(await use('mass_properties', { parts: ['Part 1'] })))[1]));
+  assert.ok(Math.abs((await along()) - 100) < 5, String(await along()));
+  // Now it cuts through the edge: 80 mm of it are where it was picked.
+  await use('variables', { set: [{ name: 'h', value: 80 }] });
+  const moved = await along();
+  assert.ok(Math.abs(moved - 80) < 3, `${moved}`);
+});

@@ -1,5 +1,5 @@
 /**
- * Features that take the engine seconds, such as a pattern with a great many copies, and that a window works out
+ * Features that take the engine long, such as a pattern with a great many copies, and that a window works out
  * again when something before them changes. Built with their old numbers first, the user would wait for nothing. So
  * they are set aside with the change and come back with their new numbers, or as they were when nothing about them
  * has changed. The windows and the files never see them as suppressed.
@@ -12,7 +12,7 @@ import { depthOf } from './steps.mjs';
 import { broadcast } from './windows.mjs';
 
 /** Milliseconds from which on it is worth it. */
-const SLOW = Number(process.env.SOLIDSHAPE_HOLD ?? 700);
+const SLOW = Number(process.env.SOLIDSHAPE_HOLD ?? 250);
 /** For when the window that works them out is gone. */
 const WAIT = Number(process.env.SOLIDSHAPE_HOLD_WAIT ?? 20000);
 

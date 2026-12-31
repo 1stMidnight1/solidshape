@@ -196,7 +196,7 @@ async function followEach(start: AppState, from: number, gesture: string, onStat
   }
   // Slow ones that nothing has changed about come back as they were, and the rest is built.
   const held = state.timeline.find((t) => t.held);
-  if (!held && !state.parked) return state;
+  if (!held && !state.parked) return pickAgain(state, from, gesture, onState, left);
   if (left()) return leave();
   if (held) tellUpdating(held.name);
   const r = await api.follow({ through: gesture }).catch((e) => {
@@ -204,6 +204,41 @@ async function followEach(start: AppState, from: number, gesture: string, onStat
   });
   if (!r?.state) return leave();
   onState((state = r.state));
+  return pickAgain(state, from, gesture, onState, left);
+}
+
+/** What the engine says of a feature whose edge or face fell into several pieces, or is called something else now. */
+const LOST = /no longer exists as it was picked/;
+/** Features that lost what they were made on get the pieces that are where it was. Those for which there are none keep their error. */
+async function pickAgain(state: AppState, from: number, gesture: string, onState: (s: AppState) => void, left: () => boolean) {
+  const tried = new Set<number>();
+  const next = () => state.timeline.find((t) => t.pos > from && !tried.has(t.id) && LOST.test(t.error ?? '') && t.ui?.values && FEATURES[t.ui.kind]);
+  for (let t = next(); t && !left(); t = next()) {
+    tried.add(t.id);
+    tellUpdating(t.name);
+    try {
+      const on = [...new Set(Object.values(t.ui!.sels).flat().filter((s) => s.body).map((s) => s.body!))];
+      const r = await api.inspectFeature(t.id, on);
+      if (left() || !r.ui) break;
+      const models = r.baseBodies.map(bodyModel);
+      const there = (s: SelectionItem) => (s.kind === 'face' ? findFace(models, s) : s.kind === 'edge' ? findEdge(models, s) : true);
+      if (!Object.values(r.ui.sels).flat().every(there)) continue;
+      const d = FEATURES[r.ui.kind]!;
+      const values = { ...d.defaults, ...r.ui.values } as Values;
+      const sels = asNow(r.ui.sels, models, state);
+      const built = d.build(values, sels, { state, bodies: r.baseBodies, editing: true });
+      if (!built || typeof built === 'string') continue;
+      state = (
+        await api.commitFeature({
+          command: built.command, params: built.params, name: t.name, ui: { kind: r.ui.kind, values, sels }, consumes: [],
+          before: built.before, or: built.or, full: built.full, steps: built.steps, setup: built.setup, editing: t.id, gesture, sig: signature(built), follows: isWorkedOut(r.ui.kind, values, sels),
+        })
+      ).state;
+      onState(state);
+    } catch {
+      // The feature says itself what is wrong with it.
+    }
+  }
   return state;
 }
 

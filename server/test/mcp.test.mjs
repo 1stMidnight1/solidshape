@@ -352,6 +352,26 @@ test('a pick on a face that falls into two goes on with the piece where it was',
   assert.ok(Math.abs(moved - 80) < 3, `${moved}`);
 });
 
+test('a fillet keeps its edge when a later size splits it, and one undo takes that back', async () => {
+  await use('create_document', { name: 'Keep' });
+  await use('variables', { set: [{ name: 'h', value: 40 }] });
+  await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', from: [-50, -30], to: [50, 30] }] });
+  await use('add_feature', { type: 'extrude', name: 'Plate', options: { depth: 10 }, selections: { profiles: 'region:Base@0,0' } });
+  await use('create_sketch', { on: 'Top', name: 'Gap', steps: [{ op: 'rectangle', center: [35, 0], width: 10, height: '#h' }] });
+  await use('add_feature', { type: 'extrude', name: 'Slot', options: { op: 'remove', depth: 5, flip: false }, selections: { profiles: 'region:Gap@35,0' } });
+  await use('add_feature', { type: 'fillet', name: 'Round', options: { radius: 2 }, selections: { edges: { kind: 'edge', part: 'Part 1', near: [0, 30, 0] } } });
+  const volume = async () => Number(/volume ([\d.]+)/.exec(String(await use('mass_properties', { parts: ['Part 1'] })))[1]);
+  // What a fillet of 2 mm takes away along 1 mm.
+  const cut = 4 - Math.PI;
+  assert.ok(Math.abs((await volume()) - (60000 - 10 * 40 * 5 - cut * 100)) < 1, String(await volume()));
+  const said = String(await use('variables', { set: [{ name: 'h', value: 80 }] }));
+  assert.ok(!/no longer exists|reselect/.test(said), said);
+  // The slot goes through the edge, and the longer piece is where it was picked.
+  assert.ok(Math.abs((await volume()) - (60000 - 10 * 60 * 5 - cut * 80)) < 1, String(await volume()));
+  await use('undo');
+  assert.ok(Math.abs((await volume()) - (60000 - 10 * 40 * 5 - cut * 100)) < 1, String(await volume()));
+});
+
 test('ends with the connection', async () => {
   const { devices } = await s.post('/api/account/devices');
   const app = devices.find((d) => d.app);

@@ -258,7 +258,7 @@ export async function change(req, res, work, { whole = false, command = '', duri
         if (tm().held && tm().held.gesture !== during) await release();
         return await work();
       } catch (e) {
-        await release().catch(() => {});
+        if (!(tm().held?.going && tm().held.gesture === during)) await release().catch(() => {});
         await stepOut().catch(() => {});
         throw e;
       } finally {

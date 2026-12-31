@@ -318,6 +318,8 @@ export interface AppState {
   activeSketchDetail: SketchDetail | null;
   /** Other tabs changed what this one takes from them, and features have yet to follow. */
   late?: boolean;
+  /** Not all parts are there: features after a change wait for those that follow it. */
+  parked?: boolean;
   timeline: TimelineItem[];
   sketches: SketchSummary[];
   bodies: BodySnapshot[];

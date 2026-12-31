@@ -2,7 +2,7 @@
 import { api } from '../api';
 import { isSketch, isUsed } from '../app/rows';
 import { approx, planeFrame, planeRef, tidy } from '../features/common';
-import { followAll } from '../features/follow';
+import { followAll, followers } from '../features/follow';
 import { nextName } from '../features/dialog';
 import type { AppState, FeatureUi, SelectionItem, SketchDetail, Vec2 } from '../types';
 import { sketchCurveItem, sketchPointItem } from '../viewer/pick';
@@ -570,7 +570,7 @@ async function draw(k: Sketcher, ops: Op[], before: AppState, name: string, pos:
     throw new Error(`Step ${i} (${ops[i - 1]?.op}) did not work, so nothing was changed: ${(e as Error).message}`);
   }
   const id = k.id;
-  const r = await api.execute('sketch.finish', {}, undefined, mark());
+  const r = await api.execute('sketch.finish', {}, undefined, mark(), followers(k.state.timeline));
   take(r.state);
   if (pos != null) await followAll(r.state, pos, mark(), take, say);
   const now = await exact();

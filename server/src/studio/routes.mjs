@@ -16,10 +16,10 @@ import { writeWithDrawings } from '../scfile.mjs';
 import { EXPORT_DIR, TAB_NAMES, UPLOAD_DIR, activeTab, checkAsked, history, links, makeTab, metaState, packTabMeta, people, personOf, tabsHere, tm, took } from './base.mjs';
 import { bringMaterial, carryName, changeFeature, followInstances, forgetLook, isSimplified, makeWhole, nameParts, runFeature, syncRenames, takeBack } from './build.mjs';
 import { opened, report } from './front.mjs';
-import { asideStep, noteHeld, release, slowOnes, watch } from './held.mjs';
+import { asideStep, comeTo, going, learn, noteHeld, park, release, slowOnes, watch } from './held.mjs';
 import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan } from './previews.mjs';
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
-import { appearancesIn, countAndSize, lookAfter, placements, withHelpers } from './shapes.mjs';
+import { appearancesIn, countAndSize, lookAfter, placements, readShapes, snapshotBodiesFrom, withHelpers } from './shapes.mjs';
 import { gridResult, gridSteps } from './grid.mjs';
 import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, matchConfig, noteBar, noteGesture, notePattern, setAside, sketchesIn } from './state.mjs';
 import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, noteState, saveNow, settle, tabsOf, tellOf, tooLong, travel } from './steps.mjs';
@@ -135,10 +135,12 @@ export async function answer(req, res, url, pathname, person) {
     if (pathname === '/api/feature/inspect' && req.method === 'POST') {
       const body = await readJsonBody(req);
       checkTab(req);
+      learn(body.due);
+      let there = null;
       if (tm().held) {
         // It is worked out from what comes before it, so that has to be there.
         watch();
-        await at(thisDesk(), async () => release((await desk.bridge.inspect()).timeline.findIndex((t) => t.id === body.feature)));
+        there = await at(thisDesk(), async () => (await comeTo(body.feature)) && { bodies: (await snapshotBodiesFrom(desk.bridge, true, readShapes, { only: body.only })).bodies, state: await collectFullState() });
       }
       const data = await desk.bridge.runSerial(async () => {
         const info = await desk.bridge.execute('timeline.inspect', { feature: body.feature });
@@ -156,7 +158,8 @@ export async function answer(req, res, url, pathname, person) {
       // A feature that starts from a face owns a helper sketch right before it: roll back past that too.
       if (data.position != null) data.position -= faceSketches(data.info?.definition).length;
       data.position -= tm().parts[data.info?.id]?.length || 0;
-      data.baseBodies = data.position != null ? await bodiesBefore(data.position, body.only) : [];
+      if (there) Object.assign(data, { baseBodies: there.bodies, state: there.state });
+      else data.baseBodies = data.position != null ? await bodiesBefore(data.position, body.only) : [];
       return sendJson(res, 200, data);
     }
 
@@ -174,7 +177,7 @@ export async function answer(req, res, url, pathname, person) {
           if (write) void history.then(write).catch(() => {});
         }
         if (body.editing != null) edited(body.editing);
-        const before = await desk.bridge.inspect();
+        let before = await desk.bridge.inspect();
         const depth = depthOf(before);
         const refuse = async (e) => {
           await takeBack(depth).catch(() => {});
@@ -186,6 +189,9 @@ export async function answer(req, res, url, pathname, person) {
           const slow = await slowOnes(body.gesture, before.timeline.findIndex((t) => t.id === body.editing));
           noteHeld(body.gesture, slow);
           if (slow.length) await desk.bridge.run(asideStep(slow)).catch(refuse);
+          if (tm().held?.parked) await comeTo(body.editing, true).catch(refuse);
+          else await park(body.gesture, before.timeline.findIndex((t) => t.id === body.editing), slow).catch(refuse);
+          before = await desk.bridge.inspect();
           result = await changeFeature(body.editing, body).catch(refuse);
           id = body.editing;
           if (result?.canvas != null) {
@@ -230,7 +236,7 @@ export async function answer(req, res, url, pathname, person) {
         if (body.editing == null) for (const { name } of (await desk.bridge.inspect())?.bodies || []) if (!had.includes(name)) forgetLook(name);
         const state = await collectFullState();
         noteGesture('feature', body.gesture || `feature-${Date.now()}`, depth, state.doc.undo);
-        await noteBar('feature');
+        if (!going()) await noteBar('feature');
         return { result: { ...result, feature: id }, state };
       }, { whole: takesFrom(asked), during: asked.gesture });
     }
@@ -292,9 +298,11 @@ export async function answer(req, res, url, pathname, person) {
         desk.told.add(studio ? `${body.action === 'insert' ? 'Insert' : 'Remove'} : ${studio}` : `Edit : Variable #${body.new_name || body.name}`);
         let result;
         const depth = depthOf(await desk.bridge.inspect());
+        learn(body.due);
         const slow = body.action === 'change' && body.expression != null && desk.sketch == null ? await slowOnes(body.gesture, -1) : [];
         noteHeld(body.gesture, slow);
         if (slow.length) await desk.bridge.run(asideStep(slow));
+        if (body.action === 'change' && body.expression != null && desk.sketch == null) await park(body.gesture, -1, slow);
         if (body.action === 'add') {
           result = await desk.bridge.execute('parameters.add', {
             name: body.name,
@@ -333,7 +341,7 @@ export async function answer(req, res, url, pathname, person) {
         if (body.expression != null) await matchConfig('parameters.change');
         const state = await collectFullState();
         noteGesture('parameters', body.gesture ?? `config-${Date.now()}`, depth, state.doc.undo);
-        await noteBar('parameters');
+        if (!going()) await noteBar('parameters');
         return { result, state };
       }, { during: body.gesture });
     }
@@ -427,7 +435,9 @@ export async function answer(req, res, url, pathname, person) {
         if (first.length) body.gesture ||= `plane-${Date.now()}`;
         // Someone else changed the model meanwhile, so the engine only knows the sketch as it was then.
         const cut = command === 'sketch.cancel' && desk.interrupted ? { fresh: desk.fresh === desk.sketch, id: desk.sketch } : null;
-        const slow = command === 'sketch.finish' && !idle ? await slowOnes(body.gesture, (await desk.bridge.inspect()).timeline.findIndex((t) => t.id === desk.sketch)) : [];
+        learn(body.due);
+        const drawn = command === 'sketch.finish' && !idle ? (await desk.bridge.inspect()).timeline.findIndex((t) => t.id === desk.sketch) : null;
+        const slow = drawn != null ? await slowOnes(body.gesture, drawn) : [];
         noteHeld(body.gesture, slow);
         const grid = await gridSteps(command, params);
         if (grid) body.gesture ||= `grid-${Date.now()}`;
@@ -486,9 +496,12 @@ export async function answer(req, res, url, pathname, person) {
           body.gesture ||= `config-${Date.now()}`;
           await matchConfig(command, params);
         }
+        const done = drawn != null ? depthOf(await desk.bridge.inspect()) : null;
+        if (drawn != null) await park(body.gesture, drawn, slow);
         const state = await collectFullState();
-        noteGesture(command, body.gesture, depth, state.doc.undo);
-        if (await noteBar(command)) result.behind = true;
+        noteGesture(command, body.gesture, depth, done ?? state.doc.undo);
+        if (done != null) noteGesture('release', body.gesture, done, state.doc.undo);
+        if (!going() && (await noteBar(command))) result.behind = true;
         if (command === 'sketch.rectangle.center' && state.activeSketchDetail) {
           const slanted = (c) => c.start_at && c.end_at && Math.abs(c.start_at[0] - c.end_at[0]) > 1e-9 && Math.abs(c.start_at[1] - c.end_at[1]) > 1e-9;
           const made = new Set(result?.created?.curves || []);

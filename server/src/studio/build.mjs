@@ -263,7 +263,8 @@ export function syncRenames(depth) {
  */
 export async function nameParts(id, had, remade = []) {
   const now = (await desk.bridge.inspect()).bodies || [];
-  const used = new Set(now.map((b) => b.name));
+  // Parts of features that wait keep their names.
+  const used = new Set([...now.map((b) => b.name), ...(tm().held?.names ?? [])]);
   if (!now.some((b) => remade.includes(b.name) || !had.includes(b.name))) return;
   const sizes = await countAndSize(desk.bridge, now.map((b) => b.name).filter((n) => remade.includes(n) || !had.includes(n)));
   const steps = [];

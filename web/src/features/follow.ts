@@ -149,13 +149,16 @@ export async function followAll(...how: Parameters<typeof followEach>) {
     tellUpdating(null);
   }
 }
+const follows = (t: TimelineItem) => Boolean(t.ui?.values && FEATURES[t.ui.kind] && isWorkedOut(t.ui.kind, t.ui.values as Values, t.ui.sels));
+/** The features that are worked out here, for the server to let what comes after them wait. Older files don't say. */
+export const followers = (timeline: TimelineItem[]) => timeline.filter(follows).map((t) => t.id);
 async function followEach(start: AppState, from: number, gesture: string, onState: (s: AppState) => void, onError: (m: string) => void) {
   let state = start;
   // Ids mean other features in another tab. The rest is done when a window is back here.
   const was = stops;
   const left = () => tabHere() !== start.activeTabId || was !== stops;
   const leave = () => api.follow({ again: start.activeTabId }).then(() => state, () => state);
-  const due = (t: TimelineItem) => Boolean(t.pos > from && t.ui && t.ui.values && !t.suppressed && !t.rolled_back && FEATURES[t.ui.kind] && isWorkedOut(t.ui.kind, t.ui.values as Values, t.ui.sels));
+  const due = (t: TimelineItem) => t.pos > from && !t.suppressed && !t.rolled_back && follows(t);
   for (const { id } of start.timeline.filter(due)) {
     if (left()) return leave();
     const t = state.timeline.find((x) => x.id === id);
@@ -165,6 +168,7 @@ async function followEach(start: AppState, from: number, gesture: string, onStat
       if (!left() && !elsewhere(e)) throw e;
     });
     if (!r || left()) return leave();
+    if (r.state) state = r.state;
     if (!r.ui || !r.sig) continue;
     const d = FEATURES[r.ui.kind]!;
     let values = { ...d.defaults, ...r.ui.values } as Values;
@@ -190,11 +194,11 @@ async function followEach(start: AppState, from: number, gesture: string, onStat
       onError(`${t.name} could not follow the change: ${readable(e)}`);
     }
   }
-  // Slow ones that nothing has changed about come back as they were.
+  // Slow ones that nothing has changed about come back as they were, and the rest is built.
   const held = state.timeline.find((t) => t.held);
-  if (!held) return state;
+  if (!held && !state.parked) return state;
   if (left()) return leave();
-  tellUpdating(held.name);
+  if (held) tellUpdating(held.name);
   const r = await api.follow({ through: gesture }).catch((e) => {
     if (!left() && !elsewhere(e)) throw e;
   });

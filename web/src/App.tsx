@@ -17,7 +17,7 @@ import { JOINT_TYPES, jointType } from './features/joints';
 import { LeftPanel } from './components/LeftPanel';
 import { isPlane, isSketch, isUsed, rowItem } from './app/rows';
 import { BottomBar } from './components/BottomBar';
-import { barAt, catchUp, changing, followAll, onUpdating } from './features/follow';
+import { barAt, catchUp, changing, followAll, followers, onUpdating } from './features/follow';
 import { UtilityPanel } from './components/UtilityPanels';
 import { Modal } from './components/Modal';
 import { NO_SECTION, type Section } from './components/Analysis';
@@ -173,7 +173,7 @@ export const App: React.FC = () => {
       // What follows a change is undone along with it.
       if (Number.isFinite(at)) gesture ??= `${command}-${Date.now()}`;
       const go = async () => {
-        const r = await api.execute(command, params, undefined, gesture);
+        const r = await api.execute(command, params, undefined, gesture, command === 'sketch.finish' ? followers(latest.current.timeline) : undefined);
         setState(r.state);
         const follows = Number.isFinite(at) && !r.result?.unchanged && (command !== 'timeline.roll_to' || r.result?.behind);
         return follows ? { ...r, state: await followAll(r.state, at, gesture!, setState, fail) } : r;

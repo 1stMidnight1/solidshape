@@ -7,7 +7,7 @@ import { startIn } from './common';
 import { FEATURES, allFields, holeSize, hostBody, requiredBoxes, type Build, type Ctx, type Field, type Sels, type Values } from './defs';
 import { undrawn } from './simple';
 import { SIZES, sizesOf } from './sizes';
-import { asNow, changing, followAll, isWorkedOut, signature } from './follow';
+import { asNow, changing, followAll, followers, isWorkedOut, signature } from './follow';
 import { jointValues } from './joints';
 
 export interface Session {
@@ -100,7 +100,7 @@ export function begin(kind: DialogKind, picked: SelectionItem[], from: AppState,
 
 /** The dialog of a feature as it was accepted, with what it was built on. */
 export async function reopen(item: TimelineItem, state: AppState): Promise<Session> {
-  const r = await api.inspectFeature(item.id);
+  const r = await api.inspectFeature(item.id, undefined, followers(state.timeline));
   const ui = r.ui;
   const kind = ui?.kind;
   const d = kind && FEATURES[kind];

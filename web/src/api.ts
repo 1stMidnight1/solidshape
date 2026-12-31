@@ -148,13 +148,14 @@ export const api = {
   },
   /** Sends the picture that stands for the document in lists. */
   setPicture: (picture: Blob) => fetch(at('/api/picture'), { method: 'POST', body: picture }),
-  execute: <R = Record<string, any>>(command: string, params: Record<string, unknown> = {}, ui?: FeatureUi, gesture?: string) =>
+  /** `due`: features that are worked out again after it, see `followers`. */
+  execute: <R = Record<string, any>>(command: string, params: Record<string, unknown> = {}, ui?: FeatureUi, gesture?: string, due?: number[]) =>
     requestJson<{ result: R; state: AppState }>('/api/execute', {
       method: 'POST',
-      body: JSON.stringify({ command, params, ui, gesture }),
+      body: JSON.stringify({ command, params, ui, gesture, due }),
     }),
   /** With `only`, the other bodies come without their shape. */
-  inspectFeature: (feature: number | string, only?: string[]) =>
+  inspectFeature: (feature: number | string, only?: string[], due?: number[]) =>
     requestJson<{
       info: Record<string, any>;
       position: number | null;
@@ -163,9 +164,11 @@ export const api = {
       /** What it was built from, in short. */
       sig: string | null;
       baseBodies: BodySnapshot[];
+      /** The model right before it, while the features after a change wait. */
+      state?: AppState;
     }>('/api/feature/inspect', {
       method: 'POST',
-      body: JSON.stringify({ feature, only }),
+      body: JSON.stringify({ feature, only, due }),
     }),
   commitFeature: (payload: {
     command: string;
@@ -211,6 +214,7 @@ export const api = {
     comment?: string;
     /** Changes with the same mark are undone together. */
     gesture?: string;
+    due?: number[];
   }) =>
     requestJson<{ result: unknown; state: AppState }>('/api/parameters', {
       method: 'POST',

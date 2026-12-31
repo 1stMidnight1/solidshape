@@ -1,7 +1,7 @@
 /** Changes to what is there: tabs, variables, configurations, features, parts, the past. */
 import { api } from '../api';
 import { isCurve, isPlane, isSketch } from '../app/rows';
-import { barAt, followAll } from '../features/follow';
+import { barAt, followAll, followers } from '../features/follow';
 import { allPlanes, allSketches } from '../menus';
 import type { AppState, HistoryList, PropertyValues, TabItem } from '../types';
 import { readings, show } from '../viewer/measure';
@@ -114,7 +114,7 @@ interface Variable {
 }
 export async function variables(a: { set?: Variable[]; insert?: string; remove?: string }): Promise<string> {
   const before = await exact();
-  const call = (p: Parameters<typeof api.manageParameter>[0]) => api.manageParameter({ ...p, gesture: mark() }).then((r) => take(r.state));
+  const call = (p: Parameters<typeof api.manageParameter>[0]) => api.manageParameter({ ...p, gesture: mark(), due: followers(before.timeline) }).then((r) => take(r.state));
   for (const v of a.set ?? []) {
     const name = String(v.name ?? '').replace(/^#/, '');
     need(name, 'the name of the variable');

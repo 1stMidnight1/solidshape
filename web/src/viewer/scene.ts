@@ -6,6 +6,7 @@ import { settings } from '../settings';
 import type { Callout, Frame, PictureItem, SelectionItem, SketchCurve, SketchDetail, Look, Vec2, Vec3 } from '../types';
 import { arrange, lineGeometry, TURN, turnGeometry, type Batch, type Part } from './batch';
 import { RUN, findEdge, findFace, ownerFeature, type BodyModel } from './bodyModel';
+import { patternOf } from './copies';
 import { definedCurves } from './defined';
 import { CameraRig, VIEWS, toThree } from './rig';
 import { Basis, COARSE, curvePoints, dist2, finer, hiddenPoints, isDrawn, isImprint, ownRegions, regionGeometry, sketchRegions } from './sketchGeom';
@@ -830,6 +831,20 @@ export class StudioScene {
     this.add(layer, drawLines(turnGeometry([m], test), color, { turn: true, width, order: 12, through: true, clip: cutsOf(this.cut, m) }));
   }
 
+  /** All that a simplified pattern draws. */
+  private addCopies(layer: string, m: BodyModel, which: number, style: MarkStyle) {
+    const clip = cutsOf(this.cut, m);
+    const g = style === 'select' ? faceGeometry(m, (f) => patternOf(f) === which) : null;
+    if (g) {
+      const mesh = new THREE.Mesh(g, shaded(COLORS.select, 0.86, clip, 'mark'));
+      mesh.renderOrder = 3;
+      this.add(layer, mesh);
+    }
+    const from = m.outline.length / 6 - m.by!.length;
+    const lines = m.outline.filter((_, i) => m.by![Math.floor(i / 6) - from] === which);
+    this.add(layer, fatLines(lines, style === 'hover' ? COLORS.hover : COLORS.select, { width: style === 'hover' ? 1.8 : 2.2, order: 12, through: true, clip }));
+  }
+
   private addMark(layer: string, item: SelectionItem, style: MarkStyle, models: BodyModel[], planes: PlaneDraw[], sketches: SketchDraw[], faint = false) {
     const hover = style === 'hover';
     const color = hover ? COLORS.hover : COLORS.select;
@@ -858,6 +873,8 @@ export class StudioScene {
       for (const m of models) {
         const mine = new Set([...m.faces.values()].filter((f) => ownerFeature(f.name) === item.feature).map((f) => f.index));
         if (mine.size) this.addFaces(layer, m, (f) => mine.has(f), style === 'dialog' ? 'outline' : style);
+        const copies = m.snap.copies?.findIndex((c) => c.feature === item.feature) ?? -1;
+        if (copies >= 0) this.addCopies(layer, m, copies, style);
       }
       for (const s of sketches) if (s.id === item.feature) this.addCurves(layer, s, null, color, hover);
     } else if (item.kind === 'plane') {

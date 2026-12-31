@@ -50,7 +50,8 @@ async function annotateTimeline(timeline) {
   const errorOf = new Map(timeline.map((t) => [t.id, t.error]));
   // What is only set aside for a moment is not suppressed, and what comes after may miss it until then.
   const aside = new Set(tm().held?.all);
-  const first = timeline.findIndex((t) => aside.has(t.id));
+  const waits = (t) => Boolean(tm().held?.parked && t.rolled_back);
+  const first = timeline.findIndex((t) => aside.has(t.id) || waits(t));
   // The engine says 0 for what it still had from before.
   for (const t of timeline) if (t.ms >= 50) tm().took[t.id] = Math.round(t.ms);
   else if (t.ms && !t.error && !t.suppressed && !t.rolled_back) delete tm().took[t.id];
@@ -63,6 +64,7 @@ async function annotateTimeline(timeline) {
       // What goes wrong in a hidden step goes wrong in the feature it belongs to.
       error: first >= 0 && i >= first ? null : item.error ?? (item.suppressed || item.rolled_back ? null : desk.helpersOf.get(item.id)?.map((id) => errorOf.get(id)).find(Boolean) ?? null),
       ...(aside.has(item.id) ? { suppressed: false, held: true } : {}),
+      ...(waits(item) ? { rolled_back: false, held: true } : {}),
       ms: undefined,
       pos: i + 1,
       auto: autoSketches.has(item.id),
@@ -73,7 +75,7 @@ async function annotateTimeline(timeline) {
       inputs: f?.inputs || [],
       hidden: tm().hiddenSketches.has(Number(item.id)) || tm().hiddenPlanes.has(String(item.name)),
       ui: tm().featureUi[item.id] || null,
-      copies: tm().built[item.id]?.full?.copies,
+      copies: tm().built[item.id]?.full?.copies && { ...tm().built[item.id].full.copies, feature: item.id },
     };
   });
 }
@@ -302,7 +304,7 @@ export async function collectFullState(exact = false) {
   // Of the model behind a drawing only the drawing is shown.
   const { bodies: bodySnapshots } = isDrawing() ? { bodies: [] } : await snapshotBodiesFrom(desk.bridge, false, readShapes, { soon: !exact });
   if (bodySnapshots.some((b) => b.rough)) void apart(thisDesk(), refine);
-  const planeItems = timeline.filter((t) => t.kind === 'construction_plane' && !t.rolled_back && !t.error);
+  const planeItems = timeline.filter((t) => t.kind === 'construction_plane' && !t.rolled_back && !t.error && !(t.held && desk.rolled.has(t.id)));
   const marks = desk.twin.marks(desk.bridge, design);
   const order = timeline.map((t) => t.id);
   const frames = await resolvePlaneFrames(
@@ -414,6 +416,8 @@ export async function collectFullState(exact = false) {
     tabs: listTabs(tabsHere()),
     activeTabId: activeTab().id,
     late: Boolean(tm().late) && !desk.old,
+    /** Features after a change wait for those that follow it, so not all parts are there. */
+    parked: Boolean(tm().held?.parked),
     activeSketch: design?.active_sketch ?? null,
     /** The windows that draw in it. */
     drawers: [...desk.drawers],

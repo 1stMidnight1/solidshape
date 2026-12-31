@@ -239,13 +239,19 @@ export interface Drawn {
   /** Added to the outline, and for each stretch the one it is a copy of. */
   outline: Float32Array;
   like: Int32Array;
+  /** The pattern each of these stretches belongs to. */
+  by: Int32Array;
   added: Added;
   /** For each pattern: the copies that are drawn, and those that have no place in a flat face of their own. */
   copied: number[];
   missed: number[];
 }
+/** The number of a triangle of a copy holds the face it is a copy of and, above that, which pattern made it. */
+const FACES = 1 << 20;
 /** The face a triangle of a copy goes by; the others go by their own. */
-export const seedOf = (face: number) => (face < -1 ? -2 - face : face);
+export const seedOf = (face: number) => (face < -1 ? (-2 - face) % FACES : face);
+/** The place of its pattern among those of the part; none for what is really there. */
+export const patternOf = (face: number) => (face < -1 ? Math.floor((-2 - face) / FACES) : -1);
 
 /** A body with the copies of its holes, pockets and bosses. `isSeed` tells what faces are copied. */
 export function drawCopies(m: BodyModel, all: Copies[], isSeed: IsSeed): Drawn {
@@ -302,7 +308,7 @@ export function drawCopies(m: BodyModel, all: Copies[], isSeed: IsSeed): Drawn {
     return list;
   };
 
-  const copied: { area: number; list: number[]; lines: number[]; places: THREE.Matrix4[] }[] = [];
+  const copied: { which: number; area: number; list: number[]; lines: number[]; places: THREE.Matrix4[] }[] = [];
   const [fine, missed]: number[][] = [all.map(() => 0), all.map(() => 0)];
   const infos = [...m.faces.values()];
   for (const [which, c, end] of all.flatMap((c, i) => endings(c, infos, isSeed).map((end) => [i, c, end] as const))) {
@@ -361,10 +367,10 @@ export function drawCopies(m: BodyModel, all: Copies[], isSeed: IsSeed): Drawn {
       good.push(place);
       fine[which]++;
     }
-    copied.push({ area: [...seeds].reduce((n, f) => n + (m.faces.get(f)?.area ?? 0), 0), list: [...seeds].flatMap((f) => trianglesOf.get(f) ?? []), lines, places: good });
+    copied.push({ which, area: [...seeds].reduce((n, f) => n + (m.faces.get(f)?.area ?? 0), 0), list: [...seeds].flatMap((f) => trianglesOf.get(f) ?? []), lines, places: good });
   }
   const changed = [...flats.values()].filter((f): f is Flat => Boolean(f?.added.length));
-  if (!changed.length) return { pos, nor, faceOf: m.faceOf, outline: new Float32Array(0), like: new Int32Array(0), added: { volume: 0, area: 0, faces: new Map() }, copied: fine, missed };
+  if (!changed.length) return { pos, nor, faceOf: m.faceOf, outline: new Float32Array(0), like: new Int32Array(0), by: new Int32Array(0), added: { volume: 0, area: 0, faces: new Map() }, copied: fine, missed };
 
   const anew = new Map(changed.map((f) => [f.face, f.triangles()]));
   const kept: number[] = [];
@@ -373,6 +379,7 @@ export function drawCopies(m: BodyModel, all: Copies[], isSeed: IsSeed): Drawn {
   const out: Drawn = {
     pos: new Float32Array(count * 9), nor: new Float32Array(count * 9), faceOf: new Int32Array(count),
     outline: new Float32Array(copied.reduce((n, c) => n + c.lines.length * c.places.length, 0) * 6), like: new Int32Array(copied.reduce((n, c) => n + c.lines.length * c.places.length, 0)),
+    by: new Int32Array(copied.reduce((n, c) => n + c.lines.length * c.places.length, 0)),
     added: { volume: 0, area: 0, faces: new Map(changed.map((f) => [f.face, -f.added.reduce((n, x) => n + Math.abs(areaOf(x.flat)), 0)])) }, copied: fine, missed,
   };
   let at = 0;
@@ -398,7 +405,7 @@ export function drawCopies(m: BodyModel, all: Copies[], isSeed: IsSeed): Drawn {
     at += t.length / 9;
   }
   let line = 0;
-  for (const { list, lines, places } of copied) {
+  for (const { which, list, lines, places } of copied) {
     for (const place of places) {
       const e = VIEW.clone().multiply(place).multiply(BACK).elements;
       const move = (src: Float32Array, i: number, dst: Float32Array, k: number, w: number) => {
@@ -412,11 +419,12 @@ export function drawCopies(m: BodyModel, all: Copies[], isSeed: IsSeed): Drawn {
           move(pos, t * 9 + k, out.pos, at * 9 + k, 1);
           move(nor, t * 9 + k, out.nor, at * 9 + k, 0);
         }
-        out.faceOf[at++] = -2 - m.faceOf[t];
+        out.faceOf[at++] = -2 - m.faceOf[t] - which * FACES;
       }
       for (const i of lines) {
         move(m.outline, i * 6, out.outline, line * 6, 1);
         move(m.outline, i * 6 + 3, out.outline, line * 6 + 3, 1);
+        out.by[line] = which;
         out.like[line++] = i;
       }
     }

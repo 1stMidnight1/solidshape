@@ -89,6 +89,8 @@ A feature whose values were measured from other geometry (`follow.ts`, `isWorked
 
 **Slow ones are set aside.** A pattern with many holes takes the engine a while (the released one about 3 ms for each hole), and building it with its old values first would be for nothing. Features that take longer than 250 ms (`SOLIDSHAPE_HOLD`) and follow a change are therefore suppressed together with it, and come back with their new values in one build (`server/src/studio/held.mjs`). Windows and files never see them as suppressed: `held` marks them in the state, whatever saves the tab brings them back first, and if the window that works them out goes away the server does so after 20 seconds. All of it is one step to undo.
 
+**What comes after them waits.** Where building everything after the first feature that follows a change takes more than a second (`SOLIDSHAPE_PARK`), the model is rolled back to right before that feature along with the change, moves on to the next one as each is worked out, and is built to the end once. The state says `parked` meanwhile, and windows keep showing the parts as they were. Undo, saving and a window that goes away are dealt with as above.
+
 ## Studios that use each other
 
 SolidCraft links a component to a file, so a studio that others take parts from gets a file of its own in

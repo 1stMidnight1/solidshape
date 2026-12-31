@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import { api } from '../api';
-import { changing, followAll } from '../features/follow';
+import { changing, followAll, followers } from '../features/follow';
 import { DialogFrame } from '../features/FeatureDialog';
 import { readable } from '../wording';
 import type { AppState, DialogKind, SelectionItem } from '../types';
@@ -72,7 +72,7 @@ const Variables: React.FC<UtilityPanelProps> = ({ state, onState, onNotice, onCl
   const { run } = useRun(onNotice);
   const manage = (payload: Parameters<typeof api.manageParameter>[0]) => run(() => changing(async () => {
       const gesture = `variable-${Date.now()}`;
-      const r = await api.manageParameter({ ...payload, gesture });
+      const r = await api.manageParameter({ ...payload, gesture, due: followers(state.timeline) });
       onState(r.state);
       await followAll(r.state, 0, gesture, onState, (m) => onNotice(m, true));
     }));

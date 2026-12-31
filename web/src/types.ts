@@ -50,6 +50,8 @@ export interface Copies {
   layouts: Layout[];
   /** Some faces of the part as they lay then, to tell whether it was moved or turned since. */
   at?: { name: string; area: number; centroid: Vec3; normal?: Vec3 }[];
+  /** The feature that makes them, once there is one. */
+  feature?: number;
   /** Copies of the part that were there before the pattern, by what their faces are named after. They have none of it. */
   without?: string[];
 }
@@ -316,6 +318,8 @@ export interface AppState {
   activeSketchDetail: SketchDetail | null;
   /** Other tabs changed what this one takes from them, and features have yet to follow. */
   late?: boolean;
+  /** Not all parts are there: features after a change wait for those that follow it. */
+  parked?: boolean;
   timeline: TimelineItem[];
   sketches: SketchSummary[];
   bodies: BodySnapshot[];
@@ -570,6 +574,8 @@ export type DialogKind =
   | 'cornerBreak'
   | 'makeJoint'
   | 'compositePart'
+  /** The sizes of a feature that was not made in SolidShape. */
+  | 'sizes'
   | 'derived'
   | 'joint'
   | 'insertParts'

@@ -68,6 +68,11 @@ export function mergeState(prev: AppState, next: AppState): AppState {
   if (next.seq < prev.seq) return prev;
   const equal = (a: unknown, b: unknown): boolean => a === b || (Array.isArray(a) && Array.isArray(b) ? a.length === b.length && a.every((x, i) => x === b[i] || JSON.stringify(x) === JSON.stringify(b[i])) : a !== undefined && JSON.stringify(a) === JSON.stringify(b));
   const keep = <T,>(a: T | undefined, b: T): T => (equal(a, b) ? (a as T) : b);
+  // What waits for features before it to be worked out stays in view as it was.
+  if (next.parked && next.activeTabId === prev.activeTabId) {
+    const now = <T extends { id?: number | string }>(was: T[], list: T[], there: (x: T) => unknown) => [...was.map((x) => list.find((y) => y.id === x.id && there(y)) ?? x), ...list.filter((y) => !was.some((x) => x.id === y.id))];
+    next = { ...next, bodies: prev.bodies, sketches: now(prev.sketches, next.sketches, (s) => s.detail), planes: now(prev.planes, next.planes, () => true), images: prev.images };
+  }
   const activeSketchDetail = keep(prev.activeSketchDetail, next.activeSketchDetail);
   const sketches = next.sketches.map((s) => (s.detail && s.detail === next.activeSketchDetail ? { ...s, detail: activeSketchDetail } : s));
   return {

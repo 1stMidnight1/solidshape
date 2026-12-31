@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Accept, SelectionItem, SelectionKind, TimelineItem, Vec3 } from '../types';
 import { bodyItem, edgeItem, faceItem, featureName, meets, nearRay, vertexItem, type BodyModel, type EdgeModel } from './bodyModel';
 import { boxed } from './box';
+import { patternOf } from './copies';
 import type { Box } from './SketchTools';
 import type { CameraRig } from './rig';
 import { toCad, toThree } from './rig';
@@ -178,6 +179,13 @@ export function sketchCurveItem(s: SketchDraw, id: string, at?: THREE.Vector3): 
   };
 }
 
+/** The simplified pattern a drawn copy belongs to. */
+function patternItem(m: BodyModel, face: number, timeline: PickWorld['timeline']): SelectionItem | null {
+  const id = m.snap.copies?.[patternOf(face)]?.feature;
+  const name = featureName(timeline, id ?? null);
+  return id != null && name ? { kind: 'feature', id: name, label: name, feature: id } : null;
+}
+
 /** The best entity under the cursor that `accept` allows. Points win over edges, edges over faces, planes come last. */
 export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null): SelectionItem | null {
   const { rig } = w;
@@ -284,13 +292,15 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
   let surface: { t: number; item: SelectionItem } | null = null;
   if (face && !face.inside) {
     const info = face.m.faces.get(face.face);
-    // The copies of a simplified pattern have no faces to pick.
+    // The copies of a simplified pattern have no faces to pick; they stand for the pattern.
+    const pattern = !kinds || kinds.has('feature') ? patternItem(face.m, face.face, w.timeline) : null;
+    if (pattern) surface = { t: face.t, item: pattern };
     if (want('face') && face.face >= 0) {
       const planar = info?.surface_type === 'plane';
       const ok = !(accept?.planar && !planar) && !(accept?.axial && !info?.cylinder) && !(accept?.round && !turned(info?.surface_type));
       if (ok) surface = { t: face.t, item: faceItem(face.m, face.face, w.timeline, face.at) };
     }
-    if (!surface && kinds?.has('feature')) {
+    if (!surface && face.face >= 0 && kinds?.has('feature')) {
       const f = faceItem(face.m, face.face, w.timeline);
       const name = featureName(w.timeline, f.feature ?? null);
       if (name) surface = { t: face.t, item: { kind: 'feature', id: name, label: name, feature: f.feature } };
@@ -418,7 +428,10 @@ export function pickAll(w: PickWorld, x: number, y: number): SelectionItem[] {
       const old = faces.get(m.faceOf[i]);
       if (!old || at(out) < at(old)) faces.set(m.faceOf[i], out.clone());
     });
-    for (const [f, p] of faces) if (f >= 0) found.push({ t: at(p), item: faceItem(m, f, w.timeline, p) });
+    for (const [f, p] of faces) {
+      const item = f >= 0 ? faceItem(m, f, w.timeline, p) : patternItem(m, f, w.timeline);
+      if (item && !found.some((x) => item.kind === 'feature' && x.item.id === item.id)) found.push({ t: at(p), item });
+    }
     if (faces.size) found.push({ t: Math.min(...[...faces.values()].map(at)) + 1e-3, item: bodyItem(m.snap.name) });
     for (const e of m.edges) {
       const p = reach(boxOf(e)) && along(e.segs, 2);

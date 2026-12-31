@@ -13,10 +13,11 @@ export type Selections = Record<string, Array<Ref | Picked> | Ref | Picked>;
 /** Some features keep something of their own with what was picked, such as how many or which way round. */
 type Picked = { ref: Ref; [more: string]: unknown };
 
+const KINDS = (Object.keys(FEATURES) as DialogKind[]).filter((k) => k !== 'sizes');
 const kindNamed = (type: string): DialogKind => {
   const t = String(type ?? '').trim();
-  const hit = (Object.keys(FEATURES) as DialogKind[]).find((k) => k === t) ?? (Object.keys(FEATURES) as DialogKind[]).find((k) => k.toLowerCase() === t.toLowerCase().replace(/[ _-]/g, '') || FEATURES[k]!.title.toLowerCase() === t.toLowerCase());
-  if (!hit) throw new Error(/^sketch$/i.test(t) ? 'A sketch is made with create_sketch.' : `There is no feature “${t}”. There are: ${Object.keys(FEATURES).join(', ')}.`);
+  const hit = KINDS.find((k) => k === t) ?? KINDS.find((k) => k.toLowerCase() === t.toLowerCase().replace(/[ _-]/g, '') || FEATURES[k]!.title.toLowerCase() === t.toLowerCase());
+  if (!hit) throw new Error(/^sketch$/i.test(t) ? 'A sketch is made with create_sketch.' : `There is no feature “${t}”. There are: ${KINDS.join(', ')}.`);
   return hit;
 };
 
@@ -69,7 +70,7 @@ export function describe(type: string | undefined, options: Values | undefined, 
       const boxes = boxFields(d.fields(d.defaults, {}, contextOf(state, null)), d.defaults).filter((b) => b.key !== 'scope');
       return `${k} — ${d.title}${k in LAB ? ' (experimental)' : ''}${k === 'joint' ? ' (in an assembly)' : ''}: ${boxes.map((b) => `${b.key} = ${b.label}`).join('; ') || 'options only'}`;
     };
-    return `${(Object.keys(FEATURES) as DialogKind[]).map(line).join('\n')}\n\nAsk again with a type for its options.`;
+    return `${KINDS.map(line).join('\n')}\n\nAsk again with a type for its options.`;
   }
   const kind = kindNamed(type);
   let s = begin(kind, [], state)!;

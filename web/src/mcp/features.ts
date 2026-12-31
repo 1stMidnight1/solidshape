@@ -7,7 +7,7 @@ import type { AppState, DialogKind, SelectionItem } from '../types';
 import { readable } from '../wording';
 import { changes } from './describe';
 import { featureNamed, refOf, resolve, type Ref } from './refs';
-import { exact, say, take } from './window';
+import { notices, exact, say, take } from './window';
 
 export type Selections = Record<string, Array<Ref | Picked> | Ref | Picked>;
 /** Some features keep something of their own with what was picked, such as how many or which way round. */
@@ -28,7 +28,7 @@ function takes(f: BoxField): string {
   const a = f.accept;
   const kinds = a.kinds.map((k) => NAMES[k] ?? `${k}s`);
   const only = [a.planar && 'flat faces only', a.straight && 'straight ones only', a.axial && 'only with an axis', a.round && 'round ones only'].filter(Boolean);
-  return `${kinds.join(', ')}${f.whole ? ', whole sketches' : ''}${only.length ? ` (${only.join(', ')})` : ''}${f.max ? `, at most ${f.max}` : ''}`;
+  return `${kinds.join(', ')}${f.whole ? (a.kinds.includes('region') ? ', whole sketches (an outline inside of another one is a hole)' : ', whole sketches') : ''}${only.length ? ` (${only.join(', ')})` : ''}${f.max ? `, at most ${f.max}` : ''}`;
 }
 const shown = (v: unknown) => (v && typeof v === 'object' ? ((v as { name?: string }).name ?? JSON.stringify(v)) : String(v ?? ''));
 function fieldLines(fields: Field[], s: Session, state: AppState, deep = 0): string[] {
@@ -63,6 +63,10 @@ function fieldLines(fields: Field[], s: Session, state: AppState, deep = 0): str
     }
   });
 }
+/** What the dialog shows by its picture only. */
+const ALSO: Partial<Record<DialogKind, string>> = {
+  joint: 'The two origins are brought together: the middle of a flat face, the center of a round edge or face, the middle of a straight edge, or a corner. A joint slides along, or turns about, the way its first origin faces: square to a flat face, along the axis of a round edge or face, and for a straight edge or a corner square to a face beside it. Several joints between the same two instances add up: two planar ones leave one straight way. Flat faces come to look at each other; flip turns that round. The instance that is fixed, or held already, stays and the other one comes to it. offset (away from the first face) and angle set where the joint has its 0. How far it has moved from there is a value of its own: limits refer to that value, and move_joint of edit_assembly sets it.',
+};
 export function describe(type: string | undefined, options: Values | undefined, state: AppState): string {
   if (!type) {
     const line = (k: DialogKind) => {
@@ -75,7 +79,7 @@ export function describe(type: string | undefined, options: Values | undefined, 
   const kind = kindNamed(type);
   let s = begin(kind, [], state)!;
   if (options) s = fill(s, options, {}, state);
-  return `${FEATURES[kind]!.title} (${kind}). Options, with what they are now; others may appear when one of these changes:\n${fieldLines(fieldsOf(s, contextOf(state, s)), s, state).join('\n')}`;
+  return `${FEATURES[kind]!.title} (${kind}). Options, with what they are now; others may appear when one of these changes:\n${fieldLines(fieldsOf(s, contextOf(state, s)), s, state).join('\n')}${ALSO[kind] ? `\n${ALSO[kind]}` : ''}`;
 }
 
 /* ------------------------------------------------------------------ filling it in */
@@ -114,25 +118,34 @@ function setterOf(key: string, fields: Field[]): ((v: unknown) => unknown) | und
 function wrongFor(f: BoxField, i: SelectionItem, state: AppState): string {
   return `${refOf(i, state)} cannot go into ${f.key} (${f.label}). It takes ${takes(f)}.`;
 }
-/** Values and picks go in one by one, since each can bring up others. */
+/** Values and picks go in one by one, since each can bring up others. It does not matter which of the two something was given as. */
 function fill(start: Session, options: Values, selections: Selections, state: AppState): Session {
   let s = start;
-  const values = new Map(Object.entries(options));
-  const boxes = new Map(Object.entries(selections));
   const c = () => contextOf(state, s);
   const model = { ...state, bodies: c().bodies };
+  const values = new Map<string, unknown>();
+  const boxes = new Map<string, unknown>();
+  const known = () => allFields(fieldsOf(s, c()), s.values);
+  const isBox = (key: string) => known().some((f) => f.t === 'box' && f.key === key);
+  for (const [key, v] of [...Object.entries(options), ...Object.entries(selections)]) (isBox(key) || (key in selections && !setterOf(key, known())) ? boxes : values).set(key, v);
   for (let moved = true; moved && (values.size || boxes.size); ) {
     moved = false;
-    for (const [key, v] of values) {
-      const set = setterOf(key, allFields(fieldsOf(s, c()), s.values));
-      if (!set) continue;
-      s = settle(withValue(s, key, set(v), c()), c());
-      values.delete(key);
+    // Choices come before sizes: some of them, such as the type of a hole, bring sizes of their own.
+    const fits = [...values].map(([key, v]) => ({ key, v })).filter((x) => setterOf(x.key, known()));
+    const next = fits.find((x) => !known().some((f) => f.t === 'num' && f.key === x.key)) ?? fits[0];
+    if (next) {
+      s = settle(withValue(s, next.key, setterOf(next.key, known())!(next.v), c()), c());
+      values.delete(next.key);
       moved = true;
-      break;
     }
     if (moved) continue;
-    for (const [key, refs] of boxes) {
+    for (const [key] of values)
+      if (isBox(key)) {
+        boxes.set(key, values.get(key));
+        values.delete(key);
+      }
+    for (const [key, given] of boxes) {
+      const refs = given as Selections[string];
       const f = boxFields(fieldsOf(s, c()), s.values).find((x) => x.key === key);
       if (!f) continue;
       const list = (refs == null ? [] : Array.isArray(refs) ? refs : [refs]).flatMap((r) => {
@@ -151,10 +164,7 @@ function fill(start: Session, options: Values, selections: Selections, state: Ap
   }
   const [bad] = [...values.keys(), ...boxes.keys()];
   if (bad) {
-    const fields = allFields(fieldsOf(s, c()), s.values);
-    if (boxes.has(bad) && setterOf(bad, fields)) throw new Error(`${bad} is an option, not a selection.`);
-    if (values.has(bad) && fields.some((f) => f.t === 'box' && f.key === bad)) throw new Error(`${bad} is a selection, not an option.`);
-    throw new Error(`${FEATURES[s.kind]!.title} has no ${boxes.has(bad) ? 'selection' : 'option'} “${bad}” with these options. There is:\n${fieldLines(fieldsOf(s, c()), s, model).join('\n')}`);
+    throw new Error(`${FEATURES[s.kind]!.title} has no “${bad}” with these options. There is:\n${fieldLines(fieldsOf(s, c()), s, model).join('\n')}`);
   }
   return s;
 }
@@ -190,7 +200,27 @@ export async function add(type: string, name: string | undefined, options: Value
   if ((kind === 'joint') !== Boolean(state.assembly)) throw new Error(kind === 'joint' ? 'Joints are made in an assembly. Open one, or add one with the tabs tool.' : 'An assembly has no features of its own but joints. Open a Part Studio for this.');
   let s = fill(begin(kind, [], state)!, options, selections, state);
   if (name) s = { ...s, name, renamed: true };
-  return build(s, state);
+  const told = await build(s, state);
+  if (s.values.op !== 'remove' || !('flip' in s.values)) return told;
+  // A cut that meets no part is no error for the engine, but never what was meant.
+  const idle = (now: AppState) => state.bodies.every((b) => Math.abs((now.bodies.find((x) => x.name === b.name)?.volumeMm3 ?? 0) - (b.volumeMm3 ?? 0)) < 1e-6);
+  const now = await exact();
+  const made = now.timeline.find((t) => !t.auto && t.partOf == null && t.ui && !state.timeline.some((x) => x.id === t.id));
+  if (!made || !idle(now)) return told;
+  // Tried in turn: the other direction, then the parts besides the one the sketch lies on.
+  const was = { flip: Boolean(s.values.flip), mergeAll: Boolean(s.values.mergeAll) };
+  const turn = 'flip' in options ? [] : [{ ...was, flip: !was.flip }];
+  const all = was.mergeAll || selections.scope || 'mergeAll' in options || state.bodies.length < 2 ? [] : [{ ...was, mergeAll: true }, ...turn.map((x) => ({ ...x, mergeAll: true }))];
+  for (const next of [...turn, ...all]) {
+    const other = await edit(`#${made.id}`, undefined, next).then(exact, () => null);
+    if (other && !idle(other)) {
+      // What was said about the first try no longer holds.
+      notices().filter((x) => !/removes no material/.test(x)).forEach(say);
+      return `${changes(state, other)}\nThere was nothing to cut the usual way, so it is set to ${[next.flip !== was.flip && `cut in the other direction (flip: ${next.flip})`, next.mergeAll && 'cut all parts (mergeAll: true)'].filter(Boolean).join(' and ')}.`;
+    }
+  }
+  if (turn.length + all.length) await edit(`#${made.id}`, undefined, was).catch(() => null);
+  return `${told}\nNOTHING WAS CUT: ${made.name} does not reach any part. Check where its sketch lies, its direction (flip) and its depth, with edit_feature.`;
 }
 
 /** The dialog of something that is there: a feature, a joint or a composite part. */

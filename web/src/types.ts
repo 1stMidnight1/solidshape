@@ -410,6 +410,20 @@ export interface JointItem {
   error: string | null;
   ui: FeatureUi | null;
 }
+/** What was found while a joint moved. */
+export interface Travel {
+  /** It cannot even get to where it starts. */
+  stuck?: { at: number; asked: number; loop: boolean };
+  from: number;
+  to: number;
+  /** How far it was looked at. */
+  reached: number;
+  steps: number;
+  stopped: { at: number; loop: boolean } | null;
+  overlaps: Array<{ a: string; b: string; volume: number; at: number; runs: Array<[number, number]> }>;
+  /** The other joints that moved with it. */
+  ways: Array<{ joint: string; name: string; unit: string; min: number; max: number }>;
+}
 /** Two joints of which one drives the other. */
 export interface LinkItem {
   index: number;

@@ -5,7 +5,7 @@ import { readMesh } from './mesh';
 import { rowsFrom } from './rows';
 import { setPresent, type Open, type Present } from './present';
 import type { Build } from './features/common';
-import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, TabItem, Vec2 } from './types';
+import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, TabItem, Travel, Vec2 } from './types';
 
 /** Names this window to the server, which then sends only what the window does not have yet. */
 export const BROWSER = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -245,9 +245,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ id }),
     }),
-  /** Puts a tab of the document, or another instance like `occurrence`, into the open assembly. */
-  insertInstance: (what: { studio: string; parts?: string[]; configuration?: number } | { occurrence: number }) =>
+  /** Puts a tab of the document, or another instance like `occurrence`, into the open assembly. `inPlace`: where it was modelled, even if something stands there. */
+  insertInstance: (what: ({ studio: string; parts?: string[]; configuration?: number } | { occurrence: number }) & { inPlace?: boolean; gesture?: string }) =>
     requestJson<{ result: Record<string, any>; state: AppState }>('/api/assembly/insert', { method: 'POST', body: JSON.stringify(what) }),
+  /** What happens while a joint moves from one value to another. */
+  travel: (what: { joint: number; unit: string; from: number | string; to: number | string }) => requestJson<{ result: Travel }>('/api/assembly/travel', { method: 'POST', body: JSON.stringify(what) }).then((r) => r.result),
   /** A new tab with a drawing of another one. */
   createDrawing: (what: { source: string; parts?: string[]; configuration?: number; template: string; projection: string; views: boolean; dimensions: boolean }) => requestJson<{ state: AppState }>('/api/drawing/create', { method: 'POST', body: JSON.stringify(what) }),
   /** Turns to a sheet. */
@@ -343,8 +345,8 @@ export function sayOpen(open: Open | null) {
   opened = open;
   say({ type: 'open', open });
 }
-/** Gives up what the engine takes so long for. */
-export const stopWaiting = (desk: number) => say({ type: 'stop', desk });
+/** Gives up what the engine takes so long for. `alone`: only if nobody else waits for it. */
+export const stopWaiting = (desk: number, alone = false) => say({ type: 'stop', desk, alone });
 /** Draws along in the sketch somebody else has open. */
 export const joinSketch = () => say({ type: 'join' });
 

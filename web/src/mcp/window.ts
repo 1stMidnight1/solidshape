@@ -1,5 +1,5 @@
 /** The document as a window has it, without a screen: the same connection, the same requests. */
-import { api, connectWebSocket, onServer } from '../api';
+import { api, connectWebSocket, onServer, stopWaiting } from '../api';
 import { mergeState } from '../app/state';
 import { catchUp } from '../features/follow';
 import type { AppState } from '../types';
@@ -41,8 +41,21 @@ async function until<T>(what: () => T | null | false | undefined, ms: number, la
   }
 }
 
+/** The desk where the engine takes very long, and whether whoever asked for it has left. */
+let late: number | null = null;
+let left = false;
+/** Nobody waits for what is being done any more. It is stopped once it takes very long. */
+export function leave(on: boolean) {
+  left = on;
+  if (left && late != null) stopWaiting(late, true);
+}
+
 export function start() {
   onServer((m) => {
+    if (m.type === 'late') {
+      late = m.desk ?? null;
+      leave(left);
+    }
     if (m.type === 'notice' && m.text) say(m.text);
     if (m.type === 'failed' || m.type === 'bye') gone = m.text || 'This document was closed.';
     for (const w of [...waiting]) w();

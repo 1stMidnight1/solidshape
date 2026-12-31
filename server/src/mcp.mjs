@@ -24,8 +24,8 @@ const META = 'io.modelcontextprotocol/';
 const HOUR = 3600e3;
 /** A document nobody asked for in this time is closed; asking again opens it as it was. */
 const IDLE = 10 * 60e3;
-/** So many documents are open for assistants at once. */
-const MOST = 8;
+/** So many documents are open for assistants at once: fewer than a host opens, so that people always find room. */
+const MOST = 4;
 const LARGEST = 1 << 30;
 
 const wrong = (code, message, status = 200, data) => Object.assign(new Error(message), { code, status, data });
@@ -97,13 +97,19 @@ class Window {
     this.worker.on('exit', () => over());
     this.worker.unref();
   }
-  ask(tool, args) {
+  /** `res`: where the answer goes. If that is closed before, nobody waits for it any more. */
+  ask(tool, args, res) {
     this.used = Date.now();
+    let quit;
     return new Promise((done, fail) => {
       const id = ++this.n;
       this.waiting.set(id, { done, fail });
       this.worker.postMessage({ id, tool, args });
-    }).finally(() => (this.used = Date.now()));
+      res.once('close', (quit = () => this.worker.postMessage({ quit: id })));
+    }).finally(() => {
+      this.used = Date.now();
+      res.off('close', quit);
+    });
   }
   end() {
     void this.worker.terminate();
@@ -113,7 +119,7 @@ class Window {
 export class Mcp {
   /** Connection and document -> its window. */
   #windows = new Map();
-  /** Chat -> { doc, tabs: document -> tab }. */
+  /** Chat -> { tabs: document -> tab }. */
   #chats = new Map();
   /** Code -> { name, file, t, session, way: 'in' | 'out', whole }. */
   #files = new Map();
@@ -156,7 +162,7 @@ export class Mcp {
       res.setHeader('WWW-Authenticate', 'Bearer');
       return sendJson(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Connect this app in SolidShape under Settings, Account, and use the token shown there.' } });
     }
-    const from = { req, session: session.id, token, address: isNear(req) ? null : addressOf(req), link: `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}` };
+    const from = { req, res, session: session.id, token, address: isNear(req) ? null : addressOf(req), link: `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}` };
     let asked;
     try {
       asked = JSON.parse((await readBody(req, 48 << 20)).toString('utf8'));
@@ -245,7 +251,7 @@ export class Mcp {
   }
   #chat({ req, session }) {
     const id = `${session}|${String(req.headers['mcp-session-id'] ?? '').slice(0, 100)}`;
-    const chat = this.#chats.get(id) ?? { doc: null, tabs: new Map() };
+    const chat = this.#chats.get(id) ?? { tabs: new Map() };
     this.#chats.delete(id);
     this.#chats.set(id, chat);
     if (this.#chats.size > 500) this.#chats.delete(this.#chats.keys().next().value);
@@ -276,11 +282,12 @@ export class Mcp {
       );
       this.#windows.set(key, w);
     }
-    return w.ask(name, args);
+    return w.ask(name, args, from.res);
   }
   async #inDocument(name, { document, ...args }, from, chat) {
-    const doc = document ? await new Library(this, from, chat).idOf(document) : chat.doc;
-    if (!doc) throw new Error('No document is open. Use open_document first, or create_document for a new one; list_documents shows what there is.');
+    // Clients need not tell their chats apart, so the document used last may be that of another chat.
+    if (!document) throw new Error('Give the document this is for, by its name or id. list_documents shows what there is; create_document makes a new one.');
+    const doc = await new Library(this, from, chat).idOf(document);
     const content = await this.inWindow(doc, name, await this.#withFiles(args, doc, from), from, chat);
     const out = [];
     for (const c of content) out.push(c.type === 'made' ? { type: 'text', text: await this.#made(c, doc, from) } : c);
@@ -388,7 +395,6 @@ class Library {
     return this.one((await this.list()).docs, name, 'document').id;
   }
   async open(id) {
-    this.chat.doc = id;
     const content = await this.mcp.inWindow(id, 'get_overview', {}, this.from, this.chat);
     return { content: [{ type: 'text', text: `Document id: ${id} — link for people: ${this.from.link}/d/${id}` }, ...content] };
   }

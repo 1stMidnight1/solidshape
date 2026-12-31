@@ -212,5 +212,55 @@ export async function finalBodies() {
   });
 }
 
+/**
+ * What happens while a joint goes from one value to another, tried on the copy: where parts overlap, how far
+ * the other joints go with it, and where it can go no further. The engine's own joint.sweep stops at the first
+ * contact and takes seconds for every position in which parts rest on each other.
+ */
+export const tryJoint = ({ joint, index = 0, unit, from, to, seconds = 20 }) =>
+  onLoan(async () => {
+    const br = desk.copy;
+    const ways = new Map();
+    const went = (key, way, value) => {
+      const w = ways.get(key) ?? { ...way, min: value, max: value };
+      ways.set(key, Object.assign(w, { min: Math.min(w.min, value), max: Math.max(w.max, value) }));
+    };
+    const go = async (value) => {
+      const r = await br.execute('joint.drive', { joint, index, value: typeof value === 'number' ? `${value} ${unit}` : value });
+      const [at, asked] = [r.values[index].value, r.requested[index].value];
+      return { at, asked, there: Math.abs(at - asked) < 1e-3, loop: Boolean(r.stopped_by_loop), followed: r.followed ?? [] };
+    };
+    const overlaps = async () => (await br.execute('inspect.interference', {})).interferences;
+    const first = await go(from);
+    if (!first.there) return { stuck: first };
+    const last = (await go(to)).asked;
+    await go(from);
+    const { joints } = await br.execute('joint.list', {});
+    for (const j of joints) if (j.id !== joint) for (const v of j.values) went(`${j.id} ${v.name}`, { joint: j.name, name: v.name, unit: v.unit }, v.value);
+    // As many positions as there is time for.
+    const began = Date.now();
+    await overlaps();
+    const steps = Math.min(120, Math.max(12, Math.floor((seconds * 1000) / (1.5 * (Date.now() - began + 10)))));
+    const value = (i) => first.at + ((last - first.at) * i) / steps;
+    const pairs = new Map();
+    let [stopped, reached] = [null, first.at];
+    for (let i = 0; i <= steps && !stopped && Date.now() - began < 2 * seconds * 1000; i++) {
+      const s = await go(value(i));
+      if (!s.there) stopped = s;
+      reached = s.at;
+      for (const f of s.followed) went(`${f.joint} ${f.name}`, { joint: f.joint_name, name: f.name, unit: f.unit }, f.to);
+      for (const { a, b, volume_mm3: volume = 0 } of await overlaps()) {
+        const key = JSON.stringify([a, b]);
+        const p = pairs.get(key) ?? { a, b, volume: -1, at: 0, runs: [], last: -2 };
+        if (volume > p.volume) Object.assign(p, { volume, at: s.at });
+        if (p.last === i - 1) p.runs.at(-1)[1] = s.at;
+        else p.runs.push([s.at, s.at]);
+        p.last = i;
+        pairs.set(key, p);
+      }
+    }
+    return { from: first.at, to: last, reached, steps, stopped, overlaps: [...pairs.values()].map(({ a, b, volume, at, runs }) => ({ a, b, volume, at, runs })), ways: [...ways.values()].filter((w) => w.max - w.min > 1e-3) };
+  });
+
 /** Commands that only read. */
 export const READS = /^(drawing\.(check|template\.list|(view|dimension|note|gdt\.frame|gdt\.datum)\.inspect|gdt\.choices|symbol\.placed\.inspect|view\.projection_for)|inspect\.(measure|interference)|assembly\.bom|model\.\w+|material\.list|appearance\.(list|library)|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;

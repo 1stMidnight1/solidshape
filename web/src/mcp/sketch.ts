@@ -96,6 +96,9 @@ class Sketcher {
     const t = ref.trim();
     const own = new RegExp(`^(?:curve|point):(?:${escaped(this.state.timeline.find((x) => x.id === this.id)?.name ?? '')}|${this.id})/(.+)$`).exec(t)?.[1] ?? t;
     if (this.names[own]) return this.names[own];
+    // The sides of a rectangle go by their number as well, like the pieces of anything else.
+    const side = /^(.+)\[([1-4])\](\..+)?$/.exec(own);
+    if (side && this.names[`${side[1]}.bottom`]) return this.known(`${side[1]}.${['bottom', 'right', 'top', 'left'][Number(side[2]) - 1]}${side[3] ?? ''}`);
     const dot = own.lastIndexOf('.');
     const base = dot > 0 ? this.names[own.slice(0, dot)] ?? own.slice(0, dot) : own;
     const end = dot > 0 ? own.slice(dot + 1) : '';
@@ -142,6 +145,8 @@ class Sketcher {
   }
   /** Where a point is, and which one if it is there already. */
   at(p: At, what = 'A point'): { at: Vec2; id?: string } {
+    // A pair written as text.
+    if (typeof p === 'string' && /^\s*\[.*\]\s*$/.test(p) && !this.known(p)) p = p.trim().slice(1, -1).split(',').map((x) => x.trim().replace(/^"|"$/g, '')) as At;
     if (typeof p === 'string') {
       const id = this.known(p);
       const at = id === 'origin' ? ([0, 0] as Vec2) : id && this.detail.points?.find((x) => String(x.id) === id)?.at;
@@ -167,7 +172,14 @@ class Sketcher {
     await this.run('sketch.constraint.coincident', { a: own, b: to.id }).catch(() => {});
   }
   async dimension(entities: string[], value: string, more: Record<string, unknown> = {}): Promise<string | undefined> {
-    const { result } = await this.run('sketch.dimension', { entities, value, ...more });
+    const done = await this.run('sketch.dimension', { entities, value, ...more }).catch((e) => {
+      // It follows from what is there, such as the outline of the face: no reason to give up the whole sketch.
+      if (!/already determined/.test(e.message)) throw e;
+      this.notes.push(`The dimension ${value} of ${entities.join(' and ')} was left out: that size already follows from other constraints.`);
+      return null;
+    });
+    if (!done) return undefined;
+    const { result } = done;
     return result.created?.dimensions?.[0] ?? result.dimension ?? result.id ?? result.constraint;
   }
   /** A point goes to the engine by its name if it is there, so that both become one. */
@@ -215,7 +227,7 @@ const OPS: Record<string, (k: Sketcher, o: Op) => Promise<Made | void>> = {
       const c = k.at(o.center, 'center');
       if (!o.corner && !(w && h)) throw new Error('A rectangle round its center needs width and height, or a corner.');
       const corner = o.corner ? k.at(o.corner, 'corner').at : ([c.at[0] + w! / 2, c.at[1] + h! / 2] as Vec2);
-      result = (await k.run('sketch.rectangle.center', { center: k.ref(c), corner, construction })).result;
+      result = (await k.run('sketch.rectangle.center', { center: c.at, corner, construction })).result;
       if (c.id) await k.tie(result.center_point ?? result.center ?? pointAt(k, c.at, c.id), c);
     } else {
       if (o.from != null) o = { ...o, corner: o.from, opposite: o.to };
@@ -223,7 +235,7 @@ const OPS: Record<string, (k: Sketcher, o: Op) => Promise<Made | void>> = {
       const a = k.at(o.corner, 'corner');
       if (!o.opposite && !(w && h)) throw new Error('A rectangle needs the opposite corner, or width and height.');
       const b = o.opposite ? k.at(o.opposite, 'opposite') : { at: [a.at[0] + w!, a.at[1] + h!] as Vec2 };
-      result = (await k.run('sketch.rectangle.two_point', { p0: k.ref(a), p1: k.ref(b), construction })).result;
+      result = (await k.run('sketch.rectangle.two_point', { p0: a.at, p1: b.at, construction })).result;
       for (const p of [a, b]) if (p.id) await k.tie(pointAt(k, p.at, p.id), p);
     }
     const { sides = {}, corners = {} } = result;
@@ -261,6 +273,8 @@ const OPS: Record<string, (k: Sketcher, o: Op) => Promise<Made | void>> = {
     let result: Record<string, any>;
     if (o.center != null) {
       const c = k.at(o.center, 'center');
+      const [r, far] = [dist2(a.at, c.at), dist2(b.at, c.at)];
+      if (Math.abs(r - far) > Math.max(0.01, r * 1e-3)) throw new Error(`start is ${round(r)} mm from the center and end ${round(far)} mm. On an arc both are equally far from it.`);
       result = (await k.run('sketch.arc.center_point', { center: k.ref(c), start: k.ref(a), end: k.ref(b), clockwise: Boolean(o.clockwise), construction })).result;
       if (c.id === 'origin') await k.tie(`${made(result)[0]}.center`, c);
     } else if (o.through != null) result = (await k.run('sketch.arc.three_point', { start: k.ref(a), end: k.ref(b), through: k.at(o.through, 'through').at, construction })).result;
@@ -471,7 +485,7 @@ const OPS: Record<string, (k: Sketcher, o: Op) => Promise<Made | void>> = {
     await k.run('sketch.drag', { entity: p.id, from: p.at, to: k.at(o.to, 'to').at });
   },
   async constrain(k, o) {
-    const type = String(o.type ?? '');
+    const type = o.type === 'collinear' ? 'coincident' : String(o.type ?? '');
     if (!CONSTRAINTS.includes(type)) throw new Error(`There is no constraint “${type}”. There are: ${CONSTRAINTS.filter((c) => c !== 'symmetry').join(', ')}.`);
     const items = ([o.items ?? []].flat() as Ref[]).flatMap((r) => k.pick(r));
     const before = new Set((k.detail.constraints || []).map((c) => String(c.id)));
@@ -484,7 +498,7 @@ const OPS: Record<string, (k: Sketcher, o: Op) => Promise<Made | void>> = {
   async auto_constrain(k, o) {
     const datum = o.point != null ? k.at(o.point, 'point') : null;
     if (datum && !datum.id) throw new Error('point is a point of the sketch, such as “line1.end”.');
-    k.notes.push(String(await k.byTool(() => k.tools.autoConstrain({ datum: datum?.id, dimensions: o.dimensions !== false }))));
+    k.notes.push('auto_constrain: ' + String(await k.byTool(() => k.tools.autoConstrain({ datum: datum?.id, dimensions: o.dimensions !== false }))));
   },
   async dimension(k, o) {
     const items = ([o.items ?? []].flat() as Ref[]).flatMap((r) => k.pick(r));
@@ -575,7 +589,7 @@ async function draw(k: Sketcher, ops: Op[], before: AppState, name: string, pos:
   if (pos != null) await followAll(r.state, pos, mark(), take, say);
   const now = await exact();
   const more = pos == null ? '' : changes(before, now);
-  return `${sketchText(now, id)}${k.notes.map((n) => `\n\nauto_constrain: ${n}`).join('')}${told.length ? `\n\nNames of what was made:\n${told.map((t) => `  ${t}`).join('\n')}` : ''}${more && !/^Nothing/.test(more) ? `\n\n${more}` : ''}`;
+  return `${sketchText(now, id)}${k.notes.map((n) => `\n\n${n}`).join('')}${told.length ? `\n\nNames of what was made:\n${told.map((t) => `  ${t}`).join('\n')}` : ''}${more && !/^Nothing/.test(more) ? `\n\n${more}` : ''}`;
 }
 
 const closed = (s: AppState) => {

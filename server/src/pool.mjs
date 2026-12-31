@@ -96,8 +96,8 @@ export class Pool {
     return this.open.get(doc) ?? null;
   }
 
-  /** Opens a document that is not open yet, with `what` for the process. */
-  take(doc, what) {
+  /** Closes what nobody looks at if there would be too many open, and says so when all of them are in use. */
+  makeRoom() {
     if (this.stopped) throw new Error('The host is shutting down.');
     const here = [...this.open.values()].filter((s) => !s.remote);
     if (here.length >= this.limit) {
@@ -106,6 +106,10 @@ export class Pool {
         throw Object.assign(new Error(`This host has ${this.limit} documents open, which is its limit. Close one of them first.`), { status: 503 });
       void this.close(idle.doc);
     }
+  }
+  /** Opens a document that is not open yet, with `what` for the process. */
+  take(doc, what) {
+    this.makeRoom();
     const s = this.spare && !this.spare.gone ? this.spare : new Studio(this.dir);
     this.spare = null;
     s.doc = doc;

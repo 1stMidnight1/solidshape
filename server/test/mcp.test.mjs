@@ -18,12 +18,17 @@ const post = (message, { headers = {}, as = token } = {}) =>
 let n = 0;
 let chat = {};
 const ask = async (method, params = {}, how = {}) => (await post({ jsonrpc: '2.0', id: ++n, method, params }, { ...how, headers: { ...chat, ...how.headers } })).json();
-/** The text a tool answers with. */
+/** The text a tool answers with. It works in the document that was opened last. */
+let open;
+let inside;
 const use = async (name, args = {}, how) => {
+  inside ??= new Set((await ask('tools/list')).result.tools.filter((t) => t.inputSchema.required?.includes('document') && t.name !== 'open_document').map((t) => t.name));
+  if (open && inside.has(name)) args = { document: open, ...args };
   const { result, error } = await ask('tools/call', { name, arguments: args }, how);
   assert.ok(result, JSON.stringify(error));
   const text = result.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
   if (result.isError) throw new Error(text);
+  open = /^Document id: ([\w-]+)/.exec(text)?.[1] ?? open;
   return Object.assign(new String(text), { content: result.content });
 };
 
@@ -33,7 +38,7 @@ test('says hello to clients of the earlier versions', async () => {
   const { result } = await r.json();
   assert.equal(result.protocolVersion, '2025-06-18');
   assert.equal(result.serverInfo.name, 'solidshape');
-  assert.match(result.instructions, /open_document/);
+  assert.match(result.instructions, /create_document/);
   assert.equal((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
   assert.deepEqual((await ask('ping')).result, {});
   assert.equal((await ask('initialize', { protocolVersion: '2020-01-01' })).result.protocolVersion, '2025-11-25');
@@ -82,7 +87,7 @@ test('lets nobody in without a token, and an app no further than documents', asy
 });
 
 test('builds a part from variables, a sketch and features', async () => {
-  await assert.rejects(use('get_overview'), /open_document/);
+  await assert.rejects(use('get_overview'), /Give the document/);
   assert.match(String(await use('create_document', { name: 'Bracket' })), /Document id: [\w-]+/);
   await use('variables', { set: [{ name: 'width', value: 60 }] });
   const sketch = await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', center: 'origin', width: '#width', height: 40, id: 'base' }, { op: 'circle', center: 'origin', diameter: 10 }] });
@@ -99,7 +104,7 @@ test('builds a part from variables, a sketch and features', async () => {
   await use('undo');
   assert.ok(Math.abs((await volume()) - (60 * 40 - (4 - Math.PI) * 25 - Math.PI * 25) * 8) < 0.5);
   await assert.rejects(use('add_feature', { type: 'fillet', options: { radius: 5 } }), /Still needed: edges/);
-  await assert.rejects(use('create_drawing', { parts: ['Part 1'] }), /There is no “parts”\. There are: of, part,/);
+  await assert.rejects(use('create_drawing', { parts: ['Part 1'] }), /There is no “parts”\. There are: document, of, part,/);
   await assert.rejects(use('create_sketch', { on: 'Top', steps: [{ op: 'circle', center: 'origin', size: 5 }] }), /There is no “size” in steps\[0\]/);
   // Others see who did it.
   s.turn(/\/d\/([\w-]+)/.exec(await use('open_document', { document: 'bracket' }))[1]);
@@ -298,7 +303,7 @@ test('counts can be worked out and follow variables', async () => {
   await use('variables', { set: [{ name: 'n', value: 3 }, { name: 'turn', value: '20 deg' }] });
   await use('create_sketch', { on: 'Top', name: 'Dot', steps: [{ op: 'circle', center: [40, 0], radius: 2 }] });
   await use('add_feature', { type: 'extrude', name: 'Pin', options: { depth: 10 }, selections: { profiles: 'region:Dot@40,0' } });
-  const parts = async () => String(await use('get_overview')).match(/part:Part/g).length;
+  const parts = async () => String(await use('get_overview')).match(/^ +part:Part/gm).length;
   await use('add_feature', { type: 'linearPattern', name: 'Row', options: { n: '2*2', dist: '10' }, selections: { seeds: 'Part 1', dir: 'Front' } });
   assert.equal(await parts(), 4);
   await use('undo');
@@ -370,6 +375,22 @@ test('a fillet keeps its edge when a later size splits it, and one undo takes th
   assert.ok(Math.abs((await volume()) - (60000 - 10 * 60 * 5 - cut * 80)) < 1, String(await volume()));
   await use('undo');
   assert.ok(Math.abs((await volume()) - (60000 - 10 * 40 * 5 - cut * 100)) < 1, String(await volume()));
+});
+
+test('a cut that misses its part tries the other ones', async () => {
+  await use('create_document', { name: 'Lid' });
+  const block = async (name, z, h) => {
+    if (z) await use('add_feature', { type: 'plane', name: 'Up', options: { dist: z }, selections: { base: 'Top' } });
+    await use('create_sketch', { on: z ? 'Up' : 'Top', name, steps: [{ op: 'rectangle', center: 'origin', width: 40, height: 40 }] });
+    await use('add_feature', { type: 'extrude', options: { depth: h }, selections: { profiles: `sketch:${name}` } });
+  };
+  await block('Low', 0, 20);
+  await use('add_feature', { type: 'shell', options: { thick: 2 }, selections: { faces: { direction: '+z', most: '+z' } } });
+  await block('High', 20, 3);
+  await use('create_sketch', { on: 'Up', name: 'Dot', steps: [{ op: 'circle', center: [10, 0], diameter: 4 }] });
+  const said = String(await use('add_feature', { type: 'extrude', options: { op: 'remove', depth: 3 }, selections: { profiles: 'sketch:Dot' } }));
+  assert.match(said, /mergeAll/);
+  assert.ok(!/NOTHING WAS CUT/.test(said), said);
 });
 
 test('ends with the connection', async () => {

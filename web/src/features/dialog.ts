@@ -8,7 +8,7 @@ import { FEATURES, allFields, holeSize, hostBody, requiredBoxes, type Build, typ
 import { undrawn } from './simple';
 import { SIZES, sizesOf } from './sizes';
 import { asNow, changing, followAll, followers, isWorkedOut, signature } from './follow';
-import { jointValues } from './joints';
+import { JOINT_TYPES, jointValues } from './joints';
 
 export interface Session {
   kind: DialogKind;
@@ -146,7 +146,8 @@ export const reopenJoint = (j: JointItem, state: AppState): Session => ({
   ...open,
   kind: 'joint',
   name: j.name,
-  renamed: false,
+  // A name that somebody gave stays when the type changes.
+  renamed: !JOINT_TYPES.some((t) => new RegExp(`^${t.label} \\d+$`).test(j.name)),
   values: jointValues(j, state),
   sels: j.ui ? asNow(j.ui.sels, state.bodies.map(bodyModel), state) : {},
   focus: 'a',

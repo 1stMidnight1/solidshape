@@ -110,10 +110,19 @@ export interface Found {
   length?: number;
   area?: number;
   middle: Vec3;
+  /** Of something round: its center, or for a cylinder or cone a point its axis goes through. */
+  center?: Vec3;
   owner?: string | null;
   distance: (p: Vec3) => number;
   /** How far it reaches, for the one furthest out. */
   reach: (v: Vec3) => number;
+}
+
+/** The place on an axis beside a point. */
+function onAxis(origin: Vec3, dir: Vec3, p: Vec3 | undefined): Vec3 {
+  const n = Math.hypot(...dir) || 1;
+  const t = p ? dot(p.map((x, k) => x - origin[k]) as Vec3, dir) / (n * n) : 0;
+  return origin.map((x, k) => x + dir[k] * t) as Vec3;
 }
 
 const [A, B, C, Q] = [0, 1, 2, 3].map(() => new THREE.Vector3());
@@ -131,6 +140,7 @@ function faces(m: BodyModel, s: AppState): Found[] {
       radius: size,
       area: f.area,
       middle: f.centroid ?? f.point ?? [0, 0, 0],
+      center: f.sphere?.center ?? f.torus?.center ?? f.cone?.apex ?? (f.cylinder && onAxis(f.cylinder.origin, f.cylinder.axis, f.centroid ?? f.point)),
       owner: featureName(s.timeline, ownerFeature(f.name)),
       distance: (p) => {
         const at = toThree(p);
@@ -161,6 +171,7 @@ function edges(m: BodyModel, s: AppState): Found[] {
       radius: radiusOf(e.axis, toCad(segs[0])),
       length: e.info.length,
       middle: e.info.mid ?? toCad(segs[0]),
+      center: e.axis?.origin,
       owner: featureName(s.timeline, ownerFeature(e.info.name)),
       distance: (p) => {
         const at = toThree(p);
@@ -196,6 +207,7 @@ function curves(k: Drawn): Found[] {
         dir: item.dir ?? item.axis?.dir,
         radius: c.radius,
         middle: item.point ?? toCad(pts[pts.length >> 1]),
+        center: c.center_at ? toCad(k.basis.to3(c.center_at)) : undefined,
         owner: k.name,
         ...polyline(pts),
       };
@@ -319,6 +331,10 @@ export function resolve(ref: Ref, s: AppState): SelectionItem[] {
     if (t) return [rowItem(t)];
     const group = s.composites.find((c) => c.name === text);
     if (group) return group.bodies.map(bodyItem);
+    // A name from inside of a sketch says nothing without the sketch.
+    const own = text.split('.')[0];
+    const inside = s.timeline.filter((x) => !x.auto).flatMap((x) => drawnSketch(s, x.id) ?? []).flatMap((k) => (k.detail.curves?.some((c) => String(c.id) === own) ? [`${text.includes('.') ? 'point' : 'curve'}:${k.name}/${text}`] : k.detail.points?.some((p) => String(p.id) === text) ? [`point:${k.name}/${text}`] : []));
+    if (inside.length) throw new Error(`“${text}” is a name inside of a sketch. Here the sketch belongs to it: ${inside.slice(0, 8).join(' or ')}.`);
     throw new Error(`“${text}” is not known here. Give a name from get_overview or find_geometry, such as “Top”, “Part 1”, “Sketch 1” or “face:Part 1/F1:+z”, or describe it: {"kind": "face", "part": "Part 1", "direction": "+z"}.`);
   }
   const [, kind, rest] = m;
@@ -388,7 +404,7 @@ export function resolve(ref: Ref, s: AppState): SelectionItem[] {
     const e = model.edges.find((x) => edgeName(model, x) === name) ?? model.edges.find((x) => x.info.name === name.replace(/#\d+$/, ''));
     if (e) return [edgeItem(model, e, s.timeline)];
   }
-  throw new Error(`${b.name} has no ${kind} “${name}” any more. The model has changed since; use find_geometry again.`);
+  throw new Error(`${b.name} has no ${kind} “${name}” in this tab. Names of faces, edges and corners hold for one tab and can change with the model; use find_geometry again.`);
 }
 export const resolveAll = (refs: Ref | Ref[] | null | undefined, s: AppState): SelectionItem[] => {
   const seen = new Set<string>();
@@ -397,6 +413,6 @@ export const resolveAll = (refs: Ref | Ref[] | null | undefined, s: AppState): S
 
 /** One line about something that was found. */
 export function tell(f: Found, s: AppState): string {
-  const bits = [f.shape === 'point' ? '' : f.shape, f.radius != null ? `radius ${round(f.radius)}` : '', f.dir ? `${f.shape === 'plane' || f.shape === 'region' ? 'facing' : f.shape === 'line' ? 'along' : 'axis'} ${at(f.dir)}` : '', f.length != null ? `length ${round(f.length)}` : '', f.area != null ? `area ${round(f.area)}` : '', `${f.shape === 'point' ? 'at' : 'middle'} ${at(f.middle)}`, !s.assembly && f.owner && f.item.kind !== 'region' && f.item.kind !== 'sketchCurve' ? `by ${f.owner}` : ''];
+  const bits = [f.shape === 'point' ? '' : f.shape, f.radius != null ? `radius ${round(f.radius)}` : '', f.dir ? `${f.shape === 'plane' || f.shape === 'region' ? 'facing' : f.shape === 'line' ? 'along' : 'axis'} ${at(f.dir)}` : '', f.length != null ? `length ${round(f.length)}` : '', f.area != null ? (f.item.kind === 'region' ? `area about ${Number(f.area.toPrecision(4))}` : `area ${round(f.area)}`) : '', f.center ? `${f.shape === 'cylinder' ? 'axis goes through' : f.shape === 'cone' ? 'tip' : 'center'} ${at(f.center)}` : '', `${f.shape === 'point' ? 'at' : f.shape === 'circle' ? 'a point on it' : 'middle'} ${at(f.middle)}`, !s.assembly && f.owner && f.item.kind !== 'region' && f.item.kind !== 'sketchCurve' ? `by ${f.owner}` : ''];
   return `${refOf(f.item, s)} — ${bits.filter(Boolean).join(', ')}`;
 }

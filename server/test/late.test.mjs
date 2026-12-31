@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { connect } from './mcp.mjs';
 import { startServer } from './run.mjs';
 import { closeWindows, openWindow, until, volume, wait } from './window.mjs';
 
@@ -41,4 +42,26 @@ test('without an answer it goes on, and the question is taken back', async () =>
   await made;
   await until(() => w.late == null);
   assert.ok(volume(await state()) < was - 3000);
+});
+
+test('what an assistant asked for ends when it has left, unless somebody else waits', async () => {
+  const { token } = (s.as('owner'), await s.post('/api/account/connect', { name: 'Bench' }));
+  const { use } = await connect(s.base, token);
+  await use('create_document', { name: 'Left' });
+  await use('run_command', { command: 'solid.box', params: { length: 200, width: 200, height: 2, corner: [0, 0, 0], operation: 'new' } });
+  await use('run_command', { command: 'solid.cylinder', params: { diameter: 2, height: 2, base: [5, 5, 0], operation: 'cut', name: 'Hole' } });
+  const many = (n) => ({ command: 'solid.pattern.rectangular', params: { features: ['Hole'], dir1: [1, 0, 0], count1: n, spacing1: 4, dir2: [0, 1, 0], count2: n, spacing2: 4 } });
+  await wait(2500);
+  // It waits for as long as somebody else does.
+  await use('run_command', many(25));
+  await use('undo');
+  const was = await use('get_overview');
+  await wait(2500);
+  const gone = new AbortController();
+  const asked = use('run_command', many(45), gone.signal).catch((e) => e);
+  setTimeout(() => gone.abort(), 300);
+  assert.match(String(await asked), /abort/i);
+  const t0 = Date.now();
+  assert.equal(await use('get_overview'), was);
+  assert.ok(Date.now() - t0 < 15000);
 });

@@ -233,6 +233,13 @@ export function carryName({ kind, id, from, to }, back) {
   } else if (meta.hiddenPlanes.delete(from)) meta.hiddenPlanes.add(to);
 }
 
+/** Something was renamed just now: what goes by its name follows, and undo takes that back as well. */
+export async function noteRename(what) {
+  tm().renames = tm().renames.filter((r) => r.on);
+  tm().renames.push({ ...what, depth: depthOf(await desk.bridge.inspect()), on: true });
+  carryName(what);
+}
+
 /** Parts of an assembly are named after their instances, so their names change along with those. `was`: where everything stood before. */
 export async function followInstances(was) {
   const tell = (list) => {

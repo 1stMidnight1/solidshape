@@ -190,7 +190,19 @@ export async function add(type: string, name: string | undefined, options: Value
   if ((kind === 'joint') !== Boolean(state.assembly)) throw new Error(kind === 'joint' ? 'Joints are made in an assembly. Open one, or add one with the tabs tool.' : 'An assembly has no features of its own but joints. Open a Part Studio for this.');
   let s = fill(begin(kind, [], state)!, options, selections, state);
   if (name) s = { ...s, name, renamed: true };
-  return build(s, state);
+  const told = await build(s, state);
+  if (s.values.op !== 'remove' || !('flip' in s.values)) return told;
+  // A cut that meets no part is no error for the engine, but never what was meant.
+  const idle = (now: AppState) => state.bodies.every((b) => Math.abs((now.bodies.find((x) => x.name === b.name)?.volumeMm3 ?? 0) - (b.volumeMm3 ?? 0)) < 1e-6);
+  const now = await exact();
+  const made = now.timeline.find((t) => !t.auto && t.partOf == null && t.ui && !state.timeline.some((x) => x.id === t.id));
+  if (!made || !idle(now)) return told;
+  if (!('flip' in options)) {
+    const other = await edit(`#${made.id}`, undefined, { flip: !s.values.flip }).then(exact, () => null);
+    if (other && !idle(other)) return `${changes(state, other)}\nThere was nothing to cut in the usual direction, so it cuts the other way (flip: ${!s.values.flip}).`;
+    if (other) await edit(`#${made.id}`, undefined, { flip: Boolean(s.values.flip) });
+  }
+  return `${told}\nNOTHING WAS CUT: ${made.name} does not reach any part. Check where its sketch lies, its direction (flip) and its depth, with edit_feature.`;
 }
 
 /** The dialog of something that is there: a feature, a joint or a composite part. */

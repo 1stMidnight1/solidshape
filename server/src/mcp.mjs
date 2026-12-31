@@ -24,8 +24,8 @@ const META = 'io.modelcontextprotocol/';
 const HOUR = 3600e3;
 /** A document nobody asked for in this time is closed; asking again opens it as it was. */
 const IDLE = 10 * 60e3;
-/** So many documents are open for assistants at once. */
-const MOST = 8;
+/** So many documents are open for assistants at once: fewer than a host opens, so that people always find room. */
+const MOST = 4;
 const LARGEST = 1 << 30;
 
 const wrong = (code, message, status = 200, data) => Object.assign(new Error(message), { code, status, data });

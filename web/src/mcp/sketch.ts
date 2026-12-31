@@ -167,7 +167,14 @@ class Sketcher {
     await this.run('sketch.constraint.coincident', { a: own, b: to.id }).catch(() => {});
   }
   async dimension(entities: string[], value: string, more: Record<string, unknown> = {}): Promise<string | undefined> {
-    const { result } = await this.run('sketch.dimension', { entities, value, ...more });
+    const done = await this.run('sketch.dimension', { entities, value, ...more }).catch((e) => {
+      // It follows from what is there, such as the outline of the face: no reason to give up the whole sketch.
+      if (!/already determined/.test(e.message)) throw e;
+      this.notes.push(`The dimension ${value} of ${entities.join(' and ')} was left out: that size already follows from other constraints.`);
+      return null;
+    });
+    if (!done) return undefined;
+    const { result } = done;
     return result.created?.dimensions?.[0] ?? result.dimension ?? result.id ?? result.constraint;
   }
   /** A point goes to the engine by its name if it is there, so that both become one. */
@@ -215,7 +222,7 @@ const OPS: Record<string, (k: Sketcher, o: Op) => Promise<Made | void>> = {
       const c = k.at(o.center, 'center');
       if (!o.corner && !(w && h)) throw new Error('A rectangle round its center needs width and height, or a corner.');
       const corner = o.corner ? k.at(o.corner, 'corner').at : ([c.at[0] + w! / 2, c.at[1] + h! / 2] as Vec2);
-      result = (await k.run('sketch.rectangle.center', { center: k.ref(c), corner, construction })).result;
+      result = (await k.run('sketch.rectangle.center', { center: c.at, corner, construction })).result;
       if (c.id) await k.tie(result.center_point ?? result.center ?? pointAt(k, c.at, c.id), c);
     } else {
       if (o.from != null) o = { ...o, corner: o.from, opposite: o.to };
@@ -223,7 +230,7 @@ const OPS: Record<string, (k: Sketcher, o: Op) => Promise<Made | void>> = {
       const a = k.at(o.corner, 'corner');
       if (!o.opposite && !(w && h)) throw new Error('A rectangle needs the opposite corner, or width and height.');
       const b = o.opposite ? k.at(o.opposite, 'opposite') : { at: [a.at[0] + w!, a.at[1] + h!] as Vec2 };
-      result = (await k.run('sketch.rectangle.two_point', { p0: k.ref(a), p1: k.ref(b), construction })).result;
+      result = (await k.run('sketch.rectangle.two_point', { p0: a.at, p1: b.at, construction })).result;
       for (const p of [a, b]) if (p.id) await k.tie(pointAt(k, p.at, p.id), p);
     }
     const { sides = {}, corners = {} } = result;
@@ -484,7 +491,7 @@ const OPS: Record<string, (k: Sketcher, o: Op) => Promise<Made | void>> = {
   async auto_constrain(k, o) {
     const datum = o.point != null ? k.at(o.point, 'point') : null;
     if (datum && !datum.id) throw new Error('point is a point of the sketch, such as “line1.end”.');
-    k.notes.push(String(await k.byTool(() => k.tools.autoConstrain({ datum: datum?.id, dimensions: o.dimensions !== false }))));
+    k.notes.push('auto_constrain: ' + String(await k.byTool(() => k.tools.autoConstrain({ datum: datum?.id, dimensions: o.dimensions !== false }))));
   },
   async dimension(k, o) {
     const items = ([o.items ?? []].flat() as Ref[]).flatMap((r) => k.pick(r));
@@ -575,7 +582,7 @@ async function draw(k: Sketcher, ops: Op[], before: AppState, name: string, pos:
   if (pos != null) await followAll(r.state, pos, mark(), take, say);
   const now = await exact();
   const more = pos == null ? '' : changes(before, now);
-  return `${sketchText(now, id)}${k.notes.map((n) => `\n\nauto_constrain: ${n}`).join('')}${told.length ? `\n\nNames of what was made:\n${told.map((t) => `  ${t}`).join('\n')}` : ''}${more && !/^Nothing/.test(more) ? `\n\n${more}` : ''}`;
+  return `${sketchText(now, id)}${k.notes.map((n) => `\n\n${n}`).join('')}${told.length ? `\n\nNames of what was made:\n${told.map((t) => `  ${t}`).join('\n')}` : ''}${more && !/^Nothing/.test(more) ? `\n\n${more}` : ''}`;
 }
 
 const closed = (s: AppState) => {

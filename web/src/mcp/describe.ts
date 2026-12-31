@@ -5,7 +5,7 @@ import { outOfPlace } from '../features/simple';
 import type { AppState, BodySnapshot, JointItem, TabItem, TimelineItem } from '../types';
 import { bodyModel } from '../viewer/bodyModel';
 import { definedCurves } from '../viewer/defined';
-import { isDrawn, ownRegions, sketchFrame, slotCap } from '../viewer/sketchGeom';
+import { drawnRegions, isDrawn, ownRegions, sketchFrame, slotCap } from '../viewer/sketchGeom';
 import { readable } from '../wording';
 import { at, drawnSketch, refOf, round } from './refs';
 
@@ -178,7 +178,10 @@ export function sketchText(s: AppState, id: number, most = 80): string {
   });
   const settled = definedCurves(d);
   const free = freedom(s, id) === 'fully defined' ? [] : (d.curves || []).filter((c) => isDrawn(c) && !letter.has(String(c.link)) && !settled.has(String(c.id))).map((c) => c.id);
-  const regions = ownRegions(d).map((r) => `region:${k.name}@${r.point.map((x) => round(x)).join(',')} — area ${round(r.area)}`);
+  const own = ownRegions(d);
+  const region = (r: (typeof own)[number]) => `region:${k.name}@${r.point.map((x) => round(x)).join(',')} — area ${round(r.area)}`;
+  // Such as the opening of a box when its lid is drawn on the rim.
+  const inner = drawnRegions(d).filter((r) => !own.some((o) => o.key === r.key));
   return [
     `${k.name} — ${freedom(s, id) || 'open'}${f ? `, origin ${at(f.origin)}, x along ${at(f.x_dir)}, y along ${at(f.y_dir)}` : ''}`,
     section('Curves', some(curves)),
@@ -187,7 +190,8 @@ export function sketchText(s: AppState, id: number, most = 80): string {
     section('Points of their own', some(loose)),
     section('Constraints and dimensions', some(rules)),
     free.length ? `\nNot fully defined yet: ${free.slice(0, 60).join(', ')}` : '',
-    section('Closed regions', some(regions)),
+    section('Closed regions', some(own.map(region))),
+    section('Also closed, by the outline of the face. The sketch as a whole leaves these out, so pick them as well where they are meant', some(inner.map(region))),
     d.failing?.length ? `\nNot satisfied: ${JSON.stringify(d.failing)}` : '',
   ]
     .filter(Boolean)

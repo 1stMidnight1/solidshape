@@ -613,6 +613,8 @@ async function addFile(file, more) {
 const LIBRARY = {
   async new({ name, folder = null, units = 'mm' }, me) {
     if (folder) library.folderOf(folder, me);
+    // Before it is in the list: a document that cannot be opened has no file either.
+    if (!host.home) pool.makeRoom();
     const id = crypto.randomUUID();
     library.add(id, { owner: me, path: unusedFile(homeOf(me), String(name || '').trim() || 'Untitled document'), folder, units, there: true });
     // The window that opens it need not wait for the list.

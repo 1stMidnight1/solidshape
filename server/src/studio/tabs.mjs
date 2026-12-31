@@ -541,6 +541,8 @@ export async function withStudio(job) {
     const { limits, ...params } = job.params;
     return { ...job, again: { command: 'joint.edit', params: { ...params, joint: job.editing.id ?? job.editing } }, always: true, limits };
   }
+  // Only the sizes of a feature that was not made with a dialog.
+  if (job?.command === 'timeline.edit') return { ...job, again: { command: job.command, params: job.params }, always: true };
   const key = /^@studio:(.+)$/.exec(job?.params?.path ?? '')?.[1];
   if (!key) return job;
   const source = tabOf(key);

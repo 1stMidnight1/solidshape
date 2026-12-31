@@ -6,6 +6,7 @@ import { turned } from '../viewer/pick';
 import { startIn } from './common';
 import { FEATURES, allFields, holeSize, hostBody, requiredBoxes, type Build, type Ctx, type Field, type Sels, type Values } from './defs';
 import { undrawn } from './simple';
+import { SIZES, sizesOf } from './sizes';
 import { asNow, changing, followAll, isWorkedOut, signature } from './follow';
 import { jointValues } from './joints';
 
@@ -104,7 +105,21 @@ export async function reopen(item: TimelineItem, state: AppState): Promise<Sessi
   const kind = ui?.kind;
   const d = kind && FEATURES[kind];
   if (/^Import /.test(item.name) && !ui) throw new Error(`${item.name} holds an imported shape. There is nothing to edit in it, but other features can change it.`);
-  if (!ui || !kind || !d) throw new Error(`${item.name} was not made in SolidShape, so its dialog cannot be reopened.`);
+  if (!ui || !kind || !d) {
+    const values = sizesOf(item, r.info.definition);
+    if (!values) throw new Error(`${item.name} was not made in SolidShape and has no dimensions to edit.`);
+    const s: Session = {
+      ...open,
+      kind: 'sizes',
+      name: item.name,
+      renamed: true,
+      values,
+      sels: {},
+      editing: { id: item.id, position: r.position ?? item.pos, featurePos: r.featurePos ?? item.pos },
+      base: r.baseBodies,
+    };
+    return item.error ? s : { ...s, was: { sig: signature(SIZES.build(values, {}, contextOf(state, s)) as Build), said: said(s) } };
+  }
   const sels = asNow(ui.sels, r.baseBodies.map(bodyModel), state);
   const values = { ...d.defaults, ...ui.values };
   const c: Ctx = { state, bodies: r.baseBodies, editing: true };

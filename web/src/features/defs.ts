@@ -13,6 +13,7 @@ import { METAL_FEATURES } from './metal';
 import { LAB } from './lab';
 import { isSimple, ring, row, seedsOf, simpleField, simplified } from './simple';
 import { bodyOf, dot, facesBeside, edgesOf, isSurface, normalAt, rayHit, tangentFaces, size, sub, unit } from './shape';
+import { SIZES } from './sizes';
 import { mmIn } from './sums';
 import { at, inOrder, tracesOf } from './trace';
 
@@ -1394,6 +1395,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   ...CURVE_FEATURES,
   ...METAL_FEATURES,
   ...LAB,
+  sizes: SIZES,
 
   plane: {
     title: 'Plane',

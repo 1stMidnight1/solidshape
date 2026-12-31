@@ -119,7 +119,7 @@ export async function answer(req, res, url, pathname, person) {
       const body = await readJsonBody(req);
       if (!body?.command) return sendJson(res, 400, { error: 'Missing preview command' });
       try {
-        const preview = await computePreview(takesFrom(body) ? await withDocument(() => at(thisDesk(), () => withStudio(body))) : body.command === 'joint.create' ? await withStudio(body) : body, seat);
+        const preview = await computePreview(takesFrom(body) ? await withDocument(() => at(thisDesk(), () => withStudio(body))) : ['joint.create', 'timeline.edit'].includes(body.command) ? await withStudio(body) : body, seat);
         return sendJson(res, 200, preview);
       } catch (err) {
         return sendJson(res, 200, { ok: false, error: withNamesOfTabs(err?.message || String(err)), bodies: null });
@@ -205,14 +205,16 @@ export async function answer(req, res, url, pathname, person) {
             tm().partKinds[id] = JSON.stringify(body.before.map((s) => [s.command, Boolean(s.draw)]));
           }
         }
-        if (id != null) tm().built[id] = body.steps ? { steps: body.steps } : { command: body.command, params: result?.filled ?? (body.params || {}), ...(result?.canvas != null ? { canvas: result.canvas } : {}), ...(result?.component != null ? { component: result.component } : {}), ...(body.full ? { full: body.full } : {}) };
+        // It stays a feature without a dialog of its own.
+        const plain = body.command === 'timeline.edit';
+        if (id != null && !plain) tm().built[id] = body.steps ? { steps: body.steps } : { command: body.command, params: result?.filled ?? (body.params || {}), ...(result?.canvas != null ? { canvas: result.canvas } : {}), ...(result?.component != null ? { component: result.component } : {}), ...(body.full ? { full: body.full } : {}) };
         if (body.source) (activeTab().from ??= {})[body.source] = stateOf(tabOf(body.source));
         if (body.command === 'canvas.decal') {
           tm().pictures = true;
           fs.mkdirSync(UPLOAD_DIR, { recursive: true });
         }
-        if (id != null && body.ui) tm().featureUi[id] = body.ui;
-        if (id != null && body.sig) tm().sig[id] = body.sig;
+        if (id != null && body.ui && !plain) tm().featureUi[id] = body.ui;
+        if (id != null && body.sig && !plain) tm().sig[id] = body.sig;
         if (id != null) {
           if (body.follows) tm().follows[id] = true;
           else delete tm().follows[id];
@@ -223,7 +225,7 @@ export async function answer(req, res, url, pathname, person) {
           if (id != null) (tm().hid[id] ??= []).push(sid);
         }
         const had = (before?.bodies || []).map((b) => b.name);
-        if (id != null && !body.source && activeTab().type !== 'assembly') await nameParts(id, had, result?.remade);
+        if (id != null && !plain && !body.source && activeTab().type !== 'assembly') await nameParts(id, had, result?.remade);
         // A new part may get the name of one that was hidden or coloured and is gone.
         if (body.editing == null) for (const { name } of (await desk.bridge.inspect())?.bodies || []) if (!had.includes(name)) forgetLook(name);
         const state = await collectFullState();

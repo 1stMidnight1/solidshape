@@ -245,8 +245,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ id }),
     }),
-  /** Puts a tab of the document, or another instance like `occurrence`, into the open assembly. */
-  insertInstance: (what: { studio: string; parts?: string[]; configuration?: number } | { occurrence: number }) =>
+  /** Puts a tab of the document, or another instance like `occurrence`, into the open assembly. `inPlace`: where it was modelled, even if something stands there. */
+  insertInstance: (what: ({ studio: string; parts?: string[]; configuration?: number } | { occurrence: number }) & { inPlace?: boolean; gesture?: string }) =>
     requestJson<{ result: Record<string, any>; state: AppState }>('/api/assembly/insert', { method: 'POST', body: JSON.stringify(what) }),
   /** A new tab with a drawing of another one. */
   createDrawing: (what: { source: string; parts?: string[]; configuration?: number; template: string; projection: string; views: boolean; dimensions: boolean }) => requestJson<{ state: AppState }>('/api/drawing/create', { method: 'POST', body: JSON.stringify(what) }),

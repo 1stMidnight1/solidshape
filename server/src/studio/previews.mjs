@@ -213,4 +213,4 @@ export async function finalBodies() {
 }
 
 /** Commands that only read. */
-export const READS = /^(drawing\.(check|template\.list|(view|dimension|note|gdt\.frame|gdt\.datum)\.inspect|gdt\.choices|symbol\.placed\.inspect|view\.projection_for)|inspect\.(measure|interference)|assembly\.bom|model\.\w+|material\.list|appearance\.(list|library)|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;
+export const READS = /^(drawing\.(check|template\.list|(view|dimension|note|gdt\.frame|gdt\.datum)\.inspect|gdt\.choices|symbol\.placed\.inspect|view\.projection_for)|inspect\.(measure|interference)|assembly\.bom|model\.\w+|joint\.sweep|material\.list|appearance\.(list|library)|assembly\.mass_properties|sketch\.export_dxf|sheet\.export_dxf|file\.export_face_dxf)$/;

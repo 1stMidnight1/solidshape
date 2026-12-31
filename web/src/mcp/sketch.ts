@@ -96,6 +96,9 @@ class Sketcher {
     const t = ref.trim();
     const own = new RegExp(`^(?:curve|point):(?:${escaped(this.state.timeline.find((x) => x.id === this.id)?.name ?? '')}|${this.id})/(.+)$`).exec(t)?.[1] ?? t;
     if (this.names[own]) return this.names[own];
+    // The sides of a rectangle go by their number as well, like the pieces of anything else.
+    const side = /^(.+)\[([1-4])\](\..+)?$/.exec(own);
+    if (side && this.names[`${side[1]}.bottom`]) return this.known(`${side[1]}.${['bottom', 'right', 'top', 'left'][Number(side[2]) - 1]}${side[3] ?? ''}`);
     const dot = own.lastIndexOf('.');
     const base = dot > 0 ? this.names[own.slice(0, dot)] ?? own.slice(0, dot) : own;
     const end = dot > 0 ? own.slice(dot + 1) : '';
@@ -268,6 +271,8 @@ const OPS: Record<string, (k: Sketcher, o: Op) => Promise<Made | void>> = {
     let result: Record<string, any>;
     if (o.center != null) {
       const c = k.at(o.center, 'center');
+      const [r, far] = [dist2(a.at, c.at), dist2(b.at, c.at)];
+      if (Math.abs(r - far) > Math.max(0.01, r * 1e-3)) throw new Error(`start is ${round(r)} mm from the center and end ${round(far)} mm. On an arc both are equally far from it.`);
       result = (await k.run('sketch.arc.center_point', { center: k.ref(c), start: k.ref(a), end: k.ref(b), clockwise: Boolean(o.clockwise), construction })).result;
       if (c.id === 'origin') await k.tie(`${made(result)[0]}.center`, c);
     } else if (o.through != null) result = (await k.run('sketch.arc.three_point', { start: k.ref(a), end: k.ref(b), through: k.at(o.through, 'through').at, construction })).result;

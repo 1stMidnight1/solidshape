@@ -360,7 +360,7 @@ async function shapeApart(part) {
   return new Shape({ faces: part.faces, edges: part.edges, threads: part.threads }, mesh);
 }
 function partOf({ name, key, home, mesh, faces, size }, shape, now = true) {
-  const body = { name, volumeMm3: size.volume_mm3 ?? null, areaMm2: size.area_mm2 ?? null, bounds: home && mesh ? boundsOf(mesh.positions) : size.bbox ?? null, shape };
+  const body = { name, volumeMm3: size.volume_mm3 ?? null, areaMm2: size.area_mm2 ?? null, bounds: home ? (size.bbox && isSquare(home) ? boundsOf([size.bbox.min, size.bbox.max].map((p) => unplace(home, p))) : mesh && boundsOf(mesh.positions)) ?? null : size.bbox ?? null, shape };
   if (key && mesh) keepShape(key, body);
   if (key) desk.largeMeshes.delete(key);
   if (now) {
@@ -370,6 +370,8 @@ function partOf({ name, key, home, mesh, faces, size }, shape, now = true) {
   return body;
 }
 
+/** Turned by quarters only, so that a box stays one. */
+const isSquare = (m) => [0, 1, 2, 4, 5, 6, 8, 9, 10].every((k) => Math.min(Math.abs(m[k]), Math.abs(Math.abs(m[k]) - 1)) < 1e-9);
 export const boundsOf = (points) => ({ min: [0, 1, 2].map((k) => points.reduce((m, p) => Math.min(m, p[k]), Infinity)), max: [0, 1, 2].map((k) => points.reduce((m, p) => Math.max(m, p[k]), -Infinity)) });
 
 /** How a part looks by its triangles. */

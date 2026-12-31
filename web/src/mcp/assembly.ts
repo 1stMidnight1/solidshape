@@ -5,7 +5,7 @@ import { show } from '../viewer/measure';
 import { changes } from './describe';
 import { partsIn, sized, tabNamed } from './model';
 import { round } from './refs';
-import { exact, run, state, take } from './window';
+import { exact, mark, run, state, take } from './window';
 
 const instanceNamed = (s: AppState, name: string | number): InstanceItem => {
   const all = s.assembly!.instances;
@@ -33,6 +33,7 @@ export interface Change {
   from?: string;
   parts?: string[];
   configuration?: string;
+  separate?: boolean;
   instance?: string | number;
   instances?: Array<string | number>;
   joint?: string | number;
@@ -66,12 +67,17 @@ async function step(o: Change): Promise<void> {
       const t = tabNamed(s, o.from, ['part-studio', 'assembly']);
       const config = o.configuration && t.configs.find((c) => c.name === o.configuration);
       if (o.configuration && !config) throw new Error(`${t.name} has no configuration “${o.configuration}”. There are: ${t.configs.map((c) => c.name).join(', ') || 'none'}.`);
-      const parts = t.type === 'part-studio' ? await partsIn(t, o.parts) : [];
-      take((await api.insertInstance({ studio: t.key, ...(parts.length ? { parts } : {}), ...(config ? { configuration: config.id } : {}) })).state);
+      const parts = t.type === 'part-studio' ? await partsIn(t, o.parts ?? []) : [];
+      const how = { studio: t.key, ...(config ? { configuration: config.id } : {}), gesture: mark() };
+      if (o.separate) {
+        if (t.type !== 'part-studio') throw new Error('separate is for the parts of a Part Studio. An assembly comes in as it is.');
+        // Where they were modelled, so that they stand to each other as they do there.
+        for (const p of parts.length ? parts : await partsIn(t)) take((await api.insertInstance({ ...how, parts: [p], inPlace: true })).state);
+      } else take((await api.insertInstance({ ...how, ...(parts.length ? { parts } : {}) })).state);
       return;
     }
     case 'duplicate':
-      for (const i of several()) take((await api.insertInstance({ occurrence: i.id })).state);
+      for (const i of several()) take((await api.insertInstance({ occurrence: i.id, gesture: mark() })).state);
       return;
     case 'delete':
       if (o.relation != null) {
@@ -151,8 +157,35 @@ export async function billOfMaterials(): Promise<string> {
   if (!rows.length) return 'There is nothing in this assembly yet.';
   return ['Item | Name | Quantity | Material | Mass each (g) | Mass (g)', ...rows.map((r) => [r.item, r.definition, r.count, r.material === 'Default' ? '' : r.material, r.mass_g == null ? '' : round(r.mass_g, 2), r.mass_g == null ? '' : round(r.mass_g * r.count, 2)].join(' | '))].join('\n');
 }
-export async function interference(): Promise<string> {
-  await exact();
-  const { interferences } = await api.ask<{ interferences: Array<{ a: string; b: string; volume_mm3?: number }> }>('inspect.interference', {});
-  return interferences.map((x) => `${x.a} and ${x.b} overlap${x.volume_mm3 != null ? ` by ${show({ value: x.volume_mm3, power: 3 }, 'mm')}` : ''}`).join('\n') || 'No two parts overlap.';
+interface Sweep {
+  stopped_at: number | null;
+  stopped_by: { a: string; b: string; at?: number[] } | null;
+  /** Pairs of instances. */
+  touching_at_start: Array<[string, string]>;
+  budget_exceeded?: boolean;
 }
+/** Whether parts meet while a joint moves. The assembly itself stays as it is. */
+async function along(s: AppState, a: { joint?: string | number; from?: number | string; to?: number | string }): Promise<string> {
+  if (!s.assembly) throw new Error('Joints move in an assembly. Open one first.');
+  const j = jointNamed(s, a.joint!);
+  const v = j.values[0];
+  if (!v) throw new Error(`${j.name} does not move.`);
+  const [low, high] = v.limits ?? [null, null];
+  const [from, to] = [a.from ?? low, a.to ?? high];
+  if (from == null || to == null) throw new Error(`Give from and to for ${v.name}, in ${v.unit}: ${j.name} has no limits.`);
+  const value = (x: number | string) => (typeof x === 'number' ? `${x} ${v.unit}` : x);
+  const r = await api.ask<Sweep>('joint.sweep', { joint: j.id, from: value(from), to: value(to), budget_s: 60 });
+  const way = `${j.name}, ${v.name} from ${value(from)} to ${value(to)}`;
+  const start = r.touching_at_start.map(([x, y]) => `${x} and ${y}`).join('; ');
+  return [
+    r.stopped_at == null ? `${way}: nothing runs into anything${r.budget_exceeded ? ' as far as it was looked at; it took too long to finish, so ask for a shorter way' : ''}.` : `${way}: at ${round(r.stopped_at, 2)} ${v.unit} ${r.stopped_by ? `${r.stopped_by.a} meets ${r.stopped_by.b}${r.stopped_by.at ? ` at (${r.stopped_by.at.map((x) => round(x, 2)).join(', ')})` : ''}` : 'parts meet'}. What comes after that was not looked at.`,
+    start && `Touching or overlapping already at the start: ${start}. Without joint you get by how much parts overlap as they stand now.`,
+  ].filter(Boolean).join('\n');
+}
+export async function interference(a: { joint?: string | number; from?: number | string; to?: number | string } = {}): Promise<string> {
+  const s = await exact();
+  if (a.joint != null) return along(s, a);
+  const { interferences } = await api.ask<{ interferences: Array<{ a: string; b: string; volume_mm3?: number }> }>('inspect.interference', {});
+  return overlaps(interferences);
+}
+const overlaps = (list: Array<{ a: string; b: string; volume_mm3?: number }>) => list.map((x) => `${x.a} and ${x.b} overlap${x.volume_mm3 != null ? ` by ${show({ value: x.volume_mm3, power: 3 }, 'mm')}` : ''}`).join('\n') || 'No two parts overlap.';

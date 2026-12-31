@@ -28,7 +28,7 @@ function takes(f: BoxField): string {
   const a = f.accept;
   const kinds = a.kinds.map((k) => NAMES[k] ?? `${k}s`);
   const only = [a.planar && 'flat faces only', a.straight && 'straight ones only', a.axial && 'only with an axis', a.round && 'round ones only'].filter(Boolean);
-  return `${kinds.join(', ')}${f.whole ? ', whole sketches' : ''}${only.length ? ` (${only.join(', ')})` : ''}${f.max ? `, at most ${f.max}` : ''}`;
+  return `${kinds.join(', ')}${f.whole ? (a.kinds.includes('region') ? ', whole sketches (an outline inside of another one is a hole)' : ', whole sketches') : ''}${only.length ? ` (${only.join(', ')})` : ''}${f.max ? `, at most ${f.max}` : ''}`;
 }
 const shown = (v: unknown) => (v && typeof v === 'object' ? ((v as { name?: string }).name ?? JSON.stringify(v)) : String(v ?? ''));
 function fieldLines(fields: Field[], s: Session, state: AppState, deep = 0): string[] {
@@ -63,6 +63,10 @@ function fieldLines(fields: Field[], s: Session, state: AppState, deep = 0): str
     }
   });
 }
+/** What the dialog shows by its picture only. */
+const ALSO: Partial<Record<DialogKind, string>> = {
+  joint: 'The two origins are brought together: the middle of a flat face, the center of a round edge or face, the middle of a straight edge, or a corner. Flat faces come to look at each other; flip turns that round. The instance that is fixed, or held already, stays and the other one comes to it. offset (away from the first face) and angle set where the joint has its 0. How far it has moved from there is a value of its own: limits refer to that value, and move_joint of edit_assembly sets it.',
+};
 export function describe(type: string | undefined, options: Values | undefined, state: AppState): string {
   if (!type) {
     const line = (k: DialogKind) => {
@@ -75,7 +79,7 @@ export function describe(type: string | undefined, options: Values | undefined, 
   const kind = kindNamed(type);
   let s = begin(kind, [], state)!;
   if (options) s = fill(s, options, {}, state);
-  return `${FEATURES[kind]!.title} (${kind}). Options, with what they are now; others may appear when one of these changes:\n${fieldLines(fieldsOf(s, contextOf(state, s)), s, state).join('\n')}`;
+  return `${FEATURES[kind]!.title} (${kind}). Options, with what they are now; others may appear when one of these changes:\n${fieldLines(fieldsOf(s, contextOf(state, s)), s, state).join('\n')}${ALSO[kind] ? `\n${ALSO[kind]}` : ''}`;
 }
 
 /* ------------------------------------------------------------------ filling it in */

@@ -14,8 +14,8 @@ const list = <T>(x: T | T[] | null | undefined): T[] => (x == null ? [] : Array.
 const need = (x: unknown, what: string) => {
   if (x == null || x === '' || (Array.isArray(x) && !x.length)) throw new Error(`Give ${what}.`);
 };
-/** A number without a unit means millimetres in every document. */
-export const sized = (x: unknown) => (typeof x === 'number' || /^\s*-?\d*\.?\d+\s*$/.test(String(x)) ? `${x} mm` : String(x));
+/** A number without a unit means millimetres in every document. Variables may be written #name, as people do. */
+export const sized = (x: unknown) => (typeof x === 'number' || /^\s*-?\d*\.?\d+\s*$/.test(String(x)) ? `${x} mm` : String(x).replace(/#(?=[\p{L}_])/gu, ''));
 
 /* ------------------------------------------------------------------ tabs */
 
@@ -25,12 +25,13 @@ export function tabNamed(s: AppState, name: string, types?: TabItem['type'][]): 
   if (!hit) throw new Error(`There is no ${types ? types.map((t) => TYPES[t]).join(' or ') : 'tab'} “${name}”. There are: ${all.map((t) => t.name).join(', ') || 'none'}.`);
   return hit;
 }
-/** Parts of a tab by the names they have there; all of them must exist. */
-export async function partsIn(t: TabItem, names: string[] = []): Promise<string[]> {
+/** Parts of a tab by the names they have there, or all of them. Those that are named must exist. */
+export async function partsIn(t: TabItem, names?: string[]): Promise<string[]> {
   let s = await state();
   if (t.id !== s.activeTabId && t.parts === null) s = take((await api.tabParts(t.key)).state);
   const there = t.id === s.activeTabId ? s.bodies.map((b) => b.name) : s.tabs.find((x) => x.key === t.key)?.parts ?? [];
   if (!there.length) throw new Error(`There are no parts in ${t.name} yet.`);
+  if (!names) return there;
   return names.map((n) => {
     const own = n.replace(/^part:/, '');
     if (!there.includes(own)) throw new Error(`${t.name} has no part “${own}”. There are: ${there.join(', ')}.`);
@@ -167,7 +168,7 @@ export async function configurations(a: { configure?: string[]; unconfigure?: st
     // What a configuration says about a feature is whether it is left out; here it is whether it is there.
     const values = Object.fromEntries(Object.entries(r.values ?? {}).map(([k, v]) => {
       const c = column(s, k);
-      return [c.key, c.param ? sized(v).replace(/#/g, '') : String(!(v === true || v === 'true'))];
+      return [c.key, c.param ? sized(v) : String(!(v === true || v === 'true'))];
     }));
     if (!there) await run('config.row', { name: r.name });
     if (Object.keys(values).length || r.rename) await run('config.row', { name: r.name, ...(Object.keys(values).length ? { values } : {}), ...(r.rename ? { rename: r.rename } : {}) });
@@ -276,6 +277,7 @@ interface PartChange {
   color?: string | null;
   opacity?: number;
   material?: string;
+  density?: number;
   mass_kg?: number | null;
   properties?: Record<string, string | boolean>;
   visible?: boolean;
@@ -295,12 +297,19 @@ export async function changeParts(a: PartChange): Promise<string> {
     return changes(before, await exact());
   }
   if (a.material) {
-    const names = [...(await api.prefs()).materials, ...(await api.ask<{ materials: Array<{ name: string }> }>('material.list')).materials].map((m) => m.name);
+    const own = (await api.prefs()).materials;
+    const known = (await api.ask<{ materials: Array<{ name: string; user?: boolean }> }>('material.list')).materials;
+    // One nobody has yet is made for this document.
+    if (a.density != null && !(a.density > 0 && a.density <= 1000)) throw new Error('density is in g/cm³ and more than 0.');
+    const there = known.find((m) => m.name.toLowerCase() === a.material!.toLowerCase());
+    if (a.density != null && (there ? !there.user : own.some((m) => m.name.toLowerCase() === a.material!.toLowerCase()))) throw new Error(`${a.material} is in the library and has its density already. Leave density out, or choose another name.`);
+    if (a.density != null) await run(there ? 'material.edit' : 'material.create', { [there ? 'material' : 'name']: there?.name ?? a.material, density_g_cm3: a.density });
+    const names = [...own, ...known, ...(a.density != null && !there ? [{ name: a.material }] : [])].map((m) => m.name);
     const want = a.material.toLowerCase();
     const hit = names.find((n) => n.toLowerCase() === want) ?? (names.filter((n) => n.toLowerCase().includes(want)).length === 1 ? names.find((n) => n.toLowerCase().includes(want)) : undefined);
     if (!hit) {
       const close = names.filter((n) => want.split(/\W+/).some((w) => w.length > 2 && n.toLowerCase().includes(w)));
-      throw new Error(`There is no material “${a.material}”. ${close.length ? `Like it are: ${[...new Set(close)].slice(0, 40).join(', ')}.` : `There are: ${[...new Set(names)].join(', ')}.`}`);
+      throw new Error(`There is no material “${a.material}”. ${close.length ? `Like it are: ${[...new Set(close)].slice(0, 40).join(', ')}.` : `There are: ${[...new Set(names)].join(', ')}.`} For another one give its density as well.`);
     }
     await run('material.assign', { bodies: some(), material: hit });
   }

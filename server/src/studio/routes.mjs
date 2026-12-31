@@ -14,7 +14,7 @@ import { modelDimensions } from '../model-dimensions.mjs';
 import { FRAME } from '../pack.mjs';
 import { writeWithDrawings } from '../scfile.mjs';
 import { EXPORT_DIR, TAB_NAMES, UPLOAD_DIR, activeTab, checkAsked, history, links, makeTab, metaState, packTabMeta, people, personOf, tabsHere, tm, took } from './base.mjs';
-import { bringMaterial, carryName, changeFeature, followInstances, forgetLook, isSimplified, makeWhole, nameParts, runFeature, syncRenames, takeBack } from './build.mjs';
+import { bringMaterial, changeFeature, followInstances, forgetLook, isSimplified, makeWhole, nameParts, noteRename, runFeature, syncRenames, takeBack } from './build.mjs';
 import { opened, report } from './front.mjs';
 import { asideStep, comeTo, going, learn, noteHeld, park, release, slowOnes, watch } from './held.mjs';
 import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan } from './previews.mjs';
@@ -199,8 +199,9 @@ export async function answer(req, res, url, pathname, person) {
             delete tm().built[id];
             id = result.feature;
           }
-          const same = result.joint == null && (await desk.bridge.inspect()).timeline.some((t) => t.id === id && t.name === body.name);
-          if (body.name && !same) await (result.joint != null ? desk.bridge.execute('joint.edit', { joint: id, name: body.name }) : desk.bridge.execute('timeline.rename', { feature: id, name: body.name })).catch(() => {});
+          const from = result.joint == null ? (await desk.bridge.inspect()).timeline.find((t) => t.id === id)?.name : null;
+          if (body.name && result.joint != null) await desk.bridge.execute('joint.edit', { joint: id, name: body.name }).catch(() => {});
+          else if (body.name && from !== body.name && (await desk.bridge.execute('timeline.rename', { feature: id, name: body.name }).then(() => true, () => false))) await noteRename({ kind: 'feature', id, from, to: body.name });
         } else {
           result = await runFeature(desk.bridge, body, body.name).catch(refuse);
           desk.built = true;
@@ -455,11 +456,7 @@ export async function answer(req, res, url, pathname, person) {
           body.gesture ||= `cancel-${Date.now()}`;
           await desk.bridge.execute('timeline.delete', { features: [cut.id] }).catch(() => {});
         } else if (cut) tell({ type: 'notice', text: 'Someone else changed the model while the sketch was open. Changes from before that were kept.' }, [seat]);
-        if (renaming) {
-          tm().renames = tm().renames.filter((r) => r.on);
-          tm().renames.push({ ...renaming, depth: depthOf(await desk.bridge.inspect()), on: true });
-          carryName(renaming);
-        }
+        if (renaming) await noteRename(renaming);
         if (was) await followInstances(was);
         if (steps) {
           // Sketches a feature used up show again when it goes, and hide when it comes back.
@@ -555,9 +552,9 @@ export async function answer(req, res, url, pathname, person) {
         }
         // The first one is what the others are placed against.
         if ((await placements(desk.bridge)).instances.length === 1) await desk.bridge.execute('occurrence.ground', { occurrence: result.occurrence, grounded: true });
-        else await setAside(result.occurrence);
+        else if (!asked.inPlace) await setAside(result.occurrence);
         const state = await collectFullState();
-        noteGesture('insert', `insert-${Date.now()}`, depth, state.doc.undo);
+        noteGesture('insert', asked.gesture || `insert-${Date.now()}`, depth, state.doc.undo);
         return { result, state };
       }, { whole: asked.occurrence == null });
     }
@@ -997,6 +994,8 @@ export async function answer(req, res, url, pathname, person) {
     if (pathname === '/api/ask' && req.method === 'POST') {
       const { command, params, face, whole } = await readJsonBody(req);
       if (!READS.test(command || '')) return sendJson(res, 400, { error: `Not a question: ${command}` });
+      // Only to see what would happen on the way.
+      if (command === 'joint.sweep') params.apply = false;
       // Copies that are only drawn have to be there for it.
       if ((whole || /^(file\.export_face_dxf|sheet\.export_dxf)$/.test(command)) && isSimplified(tm())) {
         const result = await onLoan(async () => {

@@ -308,6 +308,34 @@ test('counts can be worked out and follow variables', async () => {
   assert.equal(await parts(), 6);
 });
 
+test('sizes of features that were made in another program', async () => {
+  await s.create('Elsewhere');
+  await s.run('parameters.add', { name: 'w', expression: '12 mm' });
+  await s.run('solid.box', { length: 40, width: 20, height: 'w', corner: [0, 0, 0], name: 'Slab', body_name: 'Slab' });
+  await s.run('solid.cylinder', { diameter: '6 mm', height: 30, base: [10, 10, -5], operation: 'cut', name: 'Bore' });
+  await use('open_document', { document: 'Elsewhere' });
+  const size = async () => Number(/volume ([\d.]+)/.exec(await use('mass_properties', {}))[1]);
+  const is = async (l, d) => assert.ok(Math.abs((await size()) - (l * 20 - (Math.PI * d * d) / 4) * 12) < 0.5);
+  await is(40, 6);
+  // The variable stays; a diameter shows as one.
+  const box = String(await use('get_feature', { feature: 'Slab' }));
+  assert.match(box, /height: Height, length — w/);
+  assert.match(box, /corner@0: Corner X, length — 0 mm/);
+  assert.match(String(await use('get_feature', { feature: 'Bore' })), /radius: Diameter, length — 6 mm/);
+  await use('edit_feature', { feature: 'Slab', options: { length: 50, 'corner@0': -10 } });
+  await is(50, 6);
+  await use('edit_feature', { feature: 'Bore', options: { radius: '8 mm' } });
+  await is(50, 8);
+  const { info, ui } = await s.post('/api/feature/inspect', { feature: (await s.state()).timeline.find((x) => x.name === 'Slab').id });
+  assert.equal(info.definition.height, 'w');
+  assert.deepEqual(info.definition.corner.map(parseFloat), [-10, 0, 0]);
+  assert.equal(ui, null);
+  await use('undo');
+  await is(50, 6);
+  await assert.rejects(use('edit_feature', { feature: 'Slab', options: { length: 0 } }));
+  await is(50, 6);
+});
+
 test('ends with the connection', async () => {
   const { devices } = await s.post('/api/account/devices');
   const app = devices.find((d) => d.app);

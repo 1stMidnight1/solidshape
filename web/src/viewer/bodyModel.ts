@@ -33,6 +33,8 @@ export interface BodyModel {
   threads: Float32Array;
   verts: THREE.Vector3[];
   box: THREE.Box3;
+  /** The simplified pattern of each stretch at the end of the outline. */
+  by?: Int32Array;
   /** Of each simplified pattern, how many copies are drawn and how many have no place in it; and what they add to its volume. */
   copied?: number[];
   missed?: number[];
@@ -244,7 +246,7 @@ function withCopies(m: BodyModel, copies: Copies[]): BodyModel {
   outline.set(m.outline);
   outline.set(d.outline, m.outline.length);
   const made: BodyModel = {
-    ...m, geometry, faceOf: d.faceOf, runs: runBoxes(d.pos), outline, box: new THREE.Box3().setFromArray(d.pos), copied: d.copied, missed: d.missed, added: d.added,
+    ...m, geometry, faceOf: d.faceOf, runs: runBoxes(d.pos), outline, box: new THREE.Box3().setFromArray(d.pos), copied: d.copied, missed: d.missed, added: d.added, by: d.by,
     smooth: once(() => {
       const own = m.smooth();
       return [...own, ...Array.from(d.like, (i) => own[i])];

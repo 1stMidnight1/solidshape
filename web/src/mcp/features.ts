@@ -7,7 +7,7 @@ import type { AppState, DialogKind, SelectionItem } from '../types';
 import { readable } from '../wording';
 import { changes } from './describe';
 import { featureNamed, refOf, resolve, type Ref } from './refs';
-import { exact, say, take } from './window';
+import { notices, exact, say, take } from './window';
 
 export type Selections = Record<string, Array<Ref | Picked> | Ref | Picked>;
 /** Some features keep something of their own with what was picked, such as how many or which way round. */
@@ -114,25 +114,34 @@ function setterOf(key: string, fields: Field[]): ((v: unknown) => unknown) | und
 function wrongFor(f: BoxField, i: SelectionItem, state: AppState): string {
   return `${refOf(i, state)} cannot go into ${f.key} (${f.label}). It takes ${takes(f)}.`;
 }
-/** Values and picks go in one by one, since each can bring up others. */
+/** Values and picks go in one by one, since each can bring up others. It does not matter which of the two something was given as. */
 function fill(start: Session, options: Values, selections: Selections, state: AppState): Session {
   let s = start;
-  const values = new Map(Object.entries(options));
-  const boxes = new Map(Object.entries(selections));
   const c = () => contextOf(state, s);
   const model = { ...state, bodies: c().bodies };
+  const values = new Map<string, unknown>();
+  const boxes = new Map<string, unknown>();
+  const known = () => allFields(fieldsOf(s, c()), s.values);
+  const isBox = (key: string) => known().some((f) => f.t === 'box' && f.key === key);
+  for (const [key, v] of [...Object.entries(options), ...Object.entries(selections)]) (isBox(key) || (key in selections && !setterOf(key, known())) ? boxes : values).set(key, v);
   for (let moved = true; moved && (values.size || boxes.size); ) {
     moved = false;
-    for (const [key, v] of values) {
-      const set = setterOf(key, allFields(fieldsOf(s, c()), s.values));
-      if (!set) continue;
-      s = settle(withValue(s, key, set(v), c()), c());
-      values.delete(key);
+    // Choices come before sizes: some of them, such as the type of a hole, bring sizes of their own.
+    const fits = [...values].map(([key, v]) => ({ key, v })).filter((x) => setterOf(x.key, known()));
+    const next = fits.find((x) => !known().some((f) => f.t === 'num' && f.key === x.key)) ?? fits[0];
+    if (next) {
+      s = settle(withValue(s, next.key, setterOf(next.key, known())!(next.v), c()), c());
+      values.delete(next.key);
       moved = true;
-      break;
     }
     if (moved) continue;
-    for (const [key, refs] of boxes) {
+    for (const [key] of values)
+      if (isBox(key)) {
+        boxes.set(key, values.get(key));
+        values.delete(key);
+      }
+    for (const [key, given] of boxes) {
+      const refs = given as Selections[string];
       const f = boxFields(fieldsOf(s, c()), s.values).find((x) => x.key === key);
       if (!f) continue;
       const list = (refs == null ? [] : Array.isArray(refs) ? refs : [refs]).flatMap((r) => {
@@ -151,10 +160,7 @@ function fill(start: Session, options: Values, selections: Selections, state: Ap
   }
   const [bad] = [...values.keys(), ...boxes.keys()];
   if (bad) {
-    const fields = allFields(fieldsOf(s, c()), s.values);
-    if (boxes.has(bad) && setterOf(bad, fields)) throw new Error(`${bad} is an option, not a selection.`);
-    if (values.has(bad) && fields.some((f) => f.t === 'box' && f.key === bad)) throw new Error(`${bad} is a selection, not an option.`);
-    throw new Error(`${FEATURES[s.kind]!.title} has no ${boxes.has(bad) ? 'selection' : 'option'} “${bad}” with these options. There is:\n${fieldLines(fieldsOf(s, c()), s, model).join('\n')}`);
+    throw new Error(`${FEATURES[s.kind]!.title} has no “${bad}” with these options. There is:\n${fieldLines(fieldsOf(s, c()), s, model).join('\n')}`);
   }
   return s;
 }
@@ -197,11 +203,19 @@ export async function add(type: string, name: string | undefined, options: Value
   const now = await exact();
   const made = now.timeline.find((t) => !t.auto && t.partOf == null && t.ui && !state.timeline.some((x) => x.id === t.id));
   if (!made || !idle(now)) return told;
-  if (!('flip' in options)) {
-    const other = await edit(`#${made.id}`, undefined, { flip: !s.values.flip }).then(exact, () => null);
-    if (other && !idle(other)) return `${changes(state, other)}\nThere was nothing to cut in the usual direction, so it cuts the other way (flip: ${!s.values.flip}).`;
-    if (other) await edit(`#${made.id}`, undefined, { flip: Boolean(s.values.flip) });
+  // Tried in turn: the other direction, then the parts besides the one the sketch lies on.
+  const was = { flip: Boolean(s.values.flip), mergeAll: Boolean(s.values.mergeAll) };
+  const turn = 'flip' in options ? [] : [{ ...was, flip: !was.flip }];
+  const all = was.mergeAll || selections.scope || 'mergeAll' in options || state.bodies.length < 2 ? [] : [{ ...was, mergeAll: true }, ...turn.map((x) => ({ ...x, mergeAll: true }))];
+  for (const next of [...turn, ...all]) {
+    const other = await edit(`#${made.id}`, undefined, next).then(exact, () => null);
+    if (other && !idle(other)) {
+      // What was said about the first try no longer holds.
+      notices().filter((x) => !/removes no material/.test(x)).forEach(say);
+      return `${changes(state, other)}\nThere was nothing to cut the usual way, so it is set to ${[next.flip !== was.flip && `cut in the other direction (flip: ${next.flip})`, next.mergeAll && 'cut all parts (mergeAll: true)'].filter(Boolean).join(' and ')}.`;
+    }
   }
+  if (turn.length + all.length) await edit(`#${made.id}`, undefined, was).catch(() => null);
   return `${told}\nNOTHING WAS CUT: ${made.name} does not reach any part. Check where its sketch lies, its direction (flip) and its depth, with edit_feature.`;
 }
 

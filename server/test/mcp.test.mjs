@@ -372,6 +372,22 @@ test('a fillet keeps its edge when a later size splits it, and one undo takes th
   assert.ok(Math.abs((await volume()) - (60000 - 10 * 40 * 5 - cut * 100)) < 1, String(await volume()));
 });
 
+test('a cut that misses its part tries the other ones', async () => {
+  await use('create_document', { name: 'Lid' });
+  const block = async (name, z, h) => {
+    if (z) await use('add_feature', { type: 'plane', name: 'Up', options: { dist: z }, selections: { base: 'Top' } });
+    await use('create_sketch', { on: z ? 'Up' : 'Top', name, steps: [{ op: 'rectangle', center: 'origin', width: 40, height: 40 }] });
+    await use('add_feature', { type: 'extrude', options: { depth: h }, selections: { profiles: `sketch:${name}` } });
+  };
+  await block('Low', 0, 20);
+  await use('add_feature', { type: 'shell', options: { thick: 2 }, selections: { faces: { direction: '+z', most: '+z' } } });
+  await block('High', 20, 3);
+  await use('create_sketch', { on: 'Up', name: 'Dot', steps: [{ op: 'circle', center: [10, 0], diameter: 4 }] });
+  const said = String(await use('add_feature', { type: 'extrude', options: { op: 'remove', depth: 3 }, selections: { profiles: 'sketch:Dot' } }));
+  assert.match(said, /mergeAll/);
+  assert.ok(!/NOTHING WAS CUT/.test(said), said);
+});
+
 test('ends with the connection', async () => {
   const { devices } = await s.post('/api/account/devices');
   const app = devices.find((d) => d.app);

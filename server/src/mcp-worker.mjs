@@ -48,15 +48,30 @@ globalThis.toPng = (width, height, pixels) => {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
 };
 
-const { call, isGone } = await import(bundle);
+const { call, isGone, leave } = await import(bundle);
 let last = Promise.resolve();
-parentPort.on('message', ({ id, tool, args }) => {
+/** The call that is being done, and those nobody waits for any more. */
+let now = null;
+const given = new Set();
+parentPort.on('message', ({ id, tool, args, quit }) => {
+  if (quit) {
+    given.add(quit);
+    if (quit === now) leave(true);
+    return;
+  }
   // One after the other: a call may build on what the one before it made.
   last = last.then(async () => {
+    if (given.delete(id)) return;
+    now = id;
     try {
       parentPort.postMessage({ id, content: await call(tool, args), tab: sessionStorage.getItem(`solidshape.tab.${doc}`) });
     } catch (e) {
       parentPort.postMessage({ id, error: e?.message || String(e), stack: e?.stack, gone: isGone() });
+      // The engine may still be at it, for nobody.
+      leave(true);
     }
+    leave(false);
+    given.delete(id);
+    now = null;
   });
 });

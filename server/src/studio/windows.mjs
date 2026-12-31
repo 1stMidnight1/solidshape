@@ -37,10 +37,11 @@ export function askWhether(d, to = waitingFor(d)) {
   return true;
 }
 export const askNoMore = (d) => !d.bridge.late && !d.copy.late && tell({ type: 'late', desk: null }, waitingFor(d));
-/** Somebody does not want to wait any longer. */
-export function stopWaiting(n) {
+/** Somebody does not want to wait any longer. `alone`: the window that says so, if it only speaks for itself. */
+export function stopWaiting(n, alone = null) {
   const d = desks.find((x) => x.n === n);
   if (!d?.bridge.late && !d?.copy.late) return;
+  if (alone && waitingFor(d).some((s) => s !== alone)) return;
   // The copy does the same as the main engine, only later.
   if (d.bridge.late) d.bridge.stop();
   d.copy.stop();

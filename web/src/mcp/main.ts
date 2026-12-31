@@ -10,7 +10,7 @@ import { find, sketchNamed, tell, type Query } from './refs';
 import { createSketch, editSketch } from './sketch';
 import { exact, notices, peek, start, state, together } from './window';
 
-export { isGone } from './window';
+export { isGone, leave } from './window';
 
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string } | ({ type: 'made' } & Made);
 const TOOLS: Record<string, (a: any) => Promise<string | Content[]>> = {

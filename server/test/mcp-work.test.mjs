@@ -74,10 +74,17 @@ test('parts come into an assembly as one or each by itself, and a joint is follo
   const face = (part, direction) => ({ kind: 'face', part, direction });
   await use('add_feature', { type: 'joint', name: 'Fast', options: { offset: 40 }, selections: { a: face('Part 1', '+x'), b: face('Part 2', '-x') } });
   await use('add_feature', { type: 'joint', name: 'Slide', options: { type: 'slider', offset: 2 }, selections: { a: face('Part 1', '+x'), b: face('Part 3', '-x') } });
-  assert.match(String(await use('interference', { joint: 'Slide', from: 0, to: 60 })), /at (31\.99|32) mm Part 3:1 meets Part 2:1/);
-  assert.match(String(await use('interference', { joint: 'Slide', from: 0, to: 30 })), /nothing runs into anything/);
+  const way = String(await use('interference', { joint: 'Slide', from: 0, to: 60 }));
+  assert.match(way, /Part [23] and Part [23] overlap from 32(\.\d+)? mm to 4[23](\.\d+)? mm; most at/);
+  assert.doesNotMatch(way, /It stops|no time/);
+  assert.match(String(await use('interference', { joint: 'Slide', from: '0 mm', to: 30 })), /no two parts overlap/);
   await assert.rejects(use('interference', { joint: 'Slide' }), /Give from and to/);
-  assert.match(String(await use('get_overview')), /Slide — slider, [^\n]*now at distance 0 mm, offset 2 mm/);
+  assert.match(String(await use('get_overview')), /Slide — slider, [^\n]*slides along \(1, 0, 0\), now at distance 0 mm, offset 2 mm/);
+  // Limits and other joints hold it back, which is said.
+  await use('edit_feature', { feature: 'Slide', options: { limit: true, minmm0: 0, maxmm0: 10 } });
+  assert.match(String(await use('edit_assembly', { steps: [{ do: 'move_joint', joint: 'Slide', value: 15 }] })), /^Slide got to 10 mm and not to 15: its limits/);
+  assert.match(String(await use('interference', { joint: 'Slide', to: 20 })), /to 10 mm[^\n]*\nIt stops at 10 mm and does not get to 20 mm: its limits/);
+  await use('undo', { steps: 2 });
   // A name of one's own stays, one that was given by itself goes by the type.
   await use('edit_feature', { feature: 'Slide', options: { type: 'cylindrical' } });
   assert.match(String(await use('get_overview')), /Slide — cylindrical/);
@@ -97,4 +104,34 @@ test('tells of pieces that hang on to nothing, but not of hollows', async () => 
   await use('change_parts', { parts: ['Part 1'], material: 'Pine', density: 0.5 });
   assert.match(String(await use('mass_properties')), /mass [\d.]+ g/);
   await assert.rejects(use('change_parts', { parts: ['Part 1'], material: 'Balsa' }), /There is no material “Balsa”[^]*density/);
+});
+
+test('a joint in a loop takes the others with it, and says where it is held', async () => {
+  await use('create_document', { name: 'Loop' });
+  // Four plates with holes, one above the other when they are together.
+  const plate = async (name, y, long, holes) => {
+    await use('create_sketch', { on: 'Top', name, steps: [{ op: 'rectangle', corner: [-5, y - 5], width: long, height: 10 }, ...holes.map((x) => ({ op: 'circle', center: [x, y], diameter: 4 }))] });
+    await use('add_feature', { type: 'extrude', name, options: { depth: 5 }, selections: { profiles: name } });
+  };
+  await plate('Base', 0, 60, [0]);
+  await plate('Crank', 20, 20, [0, 10]);
+  await plate('Rod', 40, 40, [0, 30]);
+  await plate('Block', 60, 10, [0]);
+  await use('tabs', { action: 'create', type: 'assembly' });
+  await use('edit_assembly', { steps: [{ do: 'insert', from: 'Part Studio 1', separate: true }] });
+  const hole = (part, x, y, z) => ({ kind: 'edge', part, shape: 'circle', radius: 2, near: [x, y, z] });
+  const turn = (name, a, b, more) => use('add_feature', { type: 'joint', name, options: { type: 'revolute', ...more }, selections: { a, b } });
+  assert.match(String(await turn('Drive', hole('Part 1', 0, 0, 5), hole('Part 2', 0, 20, 0))), /Drive — revolute, [^\n]*turns about \(0, 0, 1\) through \(0, 0, 5\)/);
+  await turn('Pin', hole('Part 2', -10, 0, 10), hole('Part 3', 0, 40, 0));
+  await turn('End', hole('Part 3', 20, 0, 15), hole('Part 4', 0, 60, 0));
+  const side = (part) => ({ kind: 'face', part, surface: 'plane', direction: '+y' });
+  assert.match(String(await use('add_feature', { type: 'joint', name: 'Guide', options: { type: 'planar', flip: true }, selections: { a: side('Part 1'), b: side('Part 4') } })), /Guide — planar, [^\n]*in the plane facing \(0, 1, 0\)/);
+  const before = String(await use('get_overview'));
+  const way = String(await use('interference', { joint: 'Drive', from: 0, to: 360 }));
+  assert.match(way, /from 0 deg to 360 deg, looked at every \d+(\.\d+)? deg: no two parts overlap/);
+  assert.match(way, /Moves with it: Guide, [xy] between [^\n]*, (20|19\.\d+) mm in all/);
+  assert.equal(String(await use('get_overview')), before);
+  // One more joint and nothing can move any more.
+  await turn('Lock', hole('Part 1', 0, 0, 5), hole('Part 2', 0, 20, 0), { type: 'rigid' });
+  assert.match(String(await use('edit_assembly', { steps: [{ do: 'move_joint', joint: 'Drive', value: 30 }] })), /^Drive got to 0 deg and not to 30: the other joints/);
 });

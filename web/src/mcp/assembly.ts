@@ -50,7 +50,8 @@ export interface Change {
   reverse?: boolean;
 }
 
-async function step(o: Change): Promise<void> {
+/** Does it, and says what the changes do not show by themselves. */
+async function step(o: Change): Promise<string | void> {
   const s = await state();
   const several = () => {
     const l = o.instances ?? (o.instance != null ? [o.instance] : []);
@@ -115,7 +116,9 @@ async function step(o: Change): Promise<void> {
       for (const [index, value] of values.entries()) {
         const v = j.values[index];
         if (!v) throw new Error(`${j.name} moves in ${j.values.length} way${j.values.length === 1 ? '' : 's'}: ${j.values.map((x) => x.name).join(', ') || 'none'}.`);
-        await run('joint.drive', { joint: j.id, index, value: typeof value === 'number' ? `${value} ${v.unit}` : value });
+        const { result } = await run('joint.drive', { joint: j.id, index, value: typeof value === 'number' ? `${value} ${v.unit}` : value });
+        const [at, asked] = [result.values[index].value, result.requested[index].value];
+        if (Math.abs(at - asked) > 1e-3) return `${j.name} got to ${round(at, 3)} ${v.unit} and not to ${round(asked, 3)}: ${held({ loop: Boolean(result.stopped_by_loop) })}.`;
       }
       return;
     }
@@ -138,15 +141,17 @@ export async function editAssembly(steps: Change[]): Promise<string> {
   const before = await exact();
   if (!before.assembly) throw new Error('No assembly is open. Open one, or make one with the tabs tool: {"action": "create", "type": "assembly"}.');
   if (!steps?.length) throw new Error('Give one or more steps.');
+  const notes: string[] = [];
   for (const [i, o] of steps.entries()) {
     try {
-      await step(o);
+      const note = await step(o);
+      if (note) notes.push(note);
     } catch (e) {
       const done = i ? ` ${i} step${i > 1 ? 's' : ''} before it ${i > 1 ? 'are' : 'is'} done:\n${changes(before, await exact())}` : ' Nothing was changed.';
       throw new Error(`Step ${i + 1} (${o.do}): ${(e as Error).message}${done}`);
     }
   }
-  return changes(before, await exact());
+  return [...notes, changes(before, await exact())].join('\n');
 }
 
 /* ------------------------------------------------------------------ reports */
@@ -157,14 +162,8 @@ export async function billOfMaterials(): Promise<string> {
   if (!rows.length) return 'There is nothing in this assembly yet.';
   return ['Item | Name | Quantity | Material | Mass each (g) | Mass (g)', ...rows.map((r) => [r.item, r.definition, r.count, r.material === 'Default' ? '' : r.material, r.mass_g == null ? '' : round(r.mass_g, 2), r.mass_g == null ? '' : round(r.mass_g * r.count, 2)].join(' | '))].join('\n');
 }
-interface Sweep {
-  stopped_at: number | null;
-  stopped_by: { a: string; b: string; at?: number[] } | null;
-  /** Pairs of instances. */
-  touching_at_start: Array<[string, string]>;
-  budget_exceeded?: boolean;
-}
-/** Whether parts meet while a joint moves. The assembly itself stays as it is. */
+const held = (v: { loop: boolean }) => (v.loop ? 'the other joints let it go no further' : 'its limits let it go no further');
+/** What happens while a joint moves. The assembly itself stays as it is. */
 async function along(s: AppState, a: { joint?: string | number; from?: number | string; to?: number | string }): Promise<string> {
   if (!s.assembly) throw new Error('Joints move in an assembly. Open one first.');
   const j = jointNamed(s, a.joint!);
@@ -173,13 +172,15 @@ async function along(s: AppState, a: { joint?: string | number; from?: number | 
   const [low, high] = v.limits ?? [null, null];
   const [from, to] = [a.from ?? low, a.to ?? high];
   if (from == null || to == null) throw new Error(`Give from and to for ${v.name}, in ${v.unit}: ${j.name} has no limits.`);
-  const value = (x: number | string) => (typeof x === 'number' ? `${x} ${v.unit}` : x);
-  const r = await api.ask<Sweep>('joint.sweep', { joint: j.id, from: value(from), to: value(to), budget_s: 60 });
-  const way = `${j.name}, ${v.name} from ${value(from)} to ${value(to)}`;
-  const start = r.touching_at_start.map(([x, y]) => `${x} and ${y}`).join('; ');
+  const value = (x: number | string) => (Number.isFinite(Number(x)) ? Number(x) : (sized(x) as string));
+  const r = await api.travel({ joint: j.id, unit: v.unit, from: value(from), to: value(to) });
+  const at = (x: number) => `${round(x, 2)} ${v.unit}`;
+  if (r.stuck) throw new Error(`${j.name} cannot start at ${at(r.stuck.asked)}, only get to ${at(r.stuck.at)}: ${held(r.stuck)}.`);
   return [
-    r.stopped_at == null ? `${way}: nothing runs into anything${r.budget_exceeded ? ' as far as it was looked at; it took too long to finish, so ask for a shorter way' : ''}.` : `${way}: at ${round(r.stopped_at, 2)} ${v.unit} ${r.stopped_by ? `${r.stopped_by.a} meets ${r.stopped_by.b}${r.stopped_by.at ? ` at (${r.stopped_by.at.map((x) => round(x, 2)).join(', ')})` : ''}` : 'parts meet'}. What comes after that was not looked at.`,
-    start && `Touching or overlapping already at the start: ${start}. Without joint you get by how much parts overlap as they stand now.`,
+    `${j.name}, ${v.name} from ${at(r.from)} to ${at(r.stopped?.at ?? r.reached)}, looked at every ${at(Math.abs(r.to - r.from) / r.steps)}: ${r.overlaps.length ? 'parts overlap on the way.' : 'no two parts overlap.'}`,
+    r.stopped ? `It stops at ${at(r.stopped.at)} and does not get to ${at(r.to)}: ${held(r.stopped)}.` : Math.abs(r.reached - r.to) > 1e-3 && `There was no time for the rest of the way to ${at(r.to)}.`,
+    ...r.overlaps.map((o) => `${o.a} and ${o.b} overlap ${o.runs.map(([x, y]) => (x === y ? `at ${at(x)}` : `from ${at(x)} to ${at(y)}`)).join(', ')}; most at ${at(o.at)}, by ${show({ value: o.volume, power: 3 }, 'mm')}`),
+    ...r.ways.map((w) => `Moves with it: ${w.joint}, ${w.name} between ${round(w.min, 3)} and ${round(w.max, 3)} ${w.unit}, ${round(w.max - w.min, 3)} ${w.unit} in all`),
   ].filter(Boolean).join('\n');
 }
 export async function interference(a: { joint?: string | number; from?: number | string; to?: number | string } = {}): Promise<string> {

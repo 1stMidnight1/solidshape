@@ -55,7 +55,7 @@ const STEPS = list(
       width: size(''), height: size(''), diameter: size(''), radius: size(''), minor: size(''), distance: size(''), distance2: size(''), spacing: size(''), spacing2: size(''), value: size(''),
       count: num(), count2: num(), sides: num(), angle: num('Degrees'), rho: num(), scale: num(),
       items: refs('What the step is about'), curves: list(text()), curve: text(), line: text(), along: list(text()), corners: list({}), dimension: text(),
-      type: text('For constrain: coincident, concentric, parallel, tangent, horizontal, vertical, perpendicular, equal, midpoint, normal, pierce, symmetric, fix, curvature'),
+      type: text('For constrain: coincident (two lines then lie on one line), concentric, parallel, tangent, horizontal, vertical, perpendicular, equal, midpoint, normal, pierce, symmetric, fix, curvature'),
       orientation: one(['horizontal', 'vertical']), across: one(['flats', 'corners']), side: point('"in", "out" or a point'), direction: either('[x, y] or a line', list(num()), { type: 'string' }), direction2: either('[x, y] or a line', list(num()), { type: 'string' }), move: numbers(2),
       text: text(), font: text(), bold: yes(), italic: yes(), file: text('From send_file'),
       dimensions: yes(), construction: yes(), clockwise: yes(), tangent: yes(), copy: yes(), on: yes(), infer: yes('false: a line that is nearly horizontal or vertical is not made so'),
@@ -164,7 +164,7 @@ export const TOOLS: Tool[] = [
   }),
   tool('edit_assembly', 'Edit the assembly', 'delete', 'Works on the open assembly: insert parts of a Part Studio or whole assemblies, duplicate, delete, ground, group, rename, move and relate. An instance is what moves as one: insert makes one of everything it is given, and with separate one of each part, standing to each other as they were modelled. What would lie on something that is there is put beside it, but not with separate. The first instance of an assembly is grounded by itself. Joints are made with add_feature, type "joint".', { steps: DO }, ['steps']),
   tool('bill_of_materials', 'Bill of materials', 'read', 'The bill of materials of the open assembly.'),
-  tool('interference', 'Interference', 'read', 'Finds parts that overlap as they stand. With joint: moves that joint from one value to another and tells where parts first run into each other, without changing the assembly.', { joint: text('A joint of the open assembly'), from: size('Where it starts, mm or degrees. Default: its lower limit'), to: size('Where it ends. Default: its upper limit') }),
+  tool('interference', 'Interference', 'read', 'Finds parts that overlap as they stand. With joint: also takes that joint from one value to another, without changing the assembly, and tells where on the way parts overlap, where it can go no further, and how far the other joints move with it.', { joint: text('A joint of the open assembly'), from: size('Where it starts, mm or degrees. Default: its lower limit'), to: size('Where it ends. Default: its upper limit') }),
   tool('create_drawing', 'Create a drawing', 'write', 'Makes a drawing of a Part Studio or assembly in a new tab, with views and dimensions, and shows it.', {
     of: text('Tab. Default: the open one'), part: text('Only this part'), configuration: text(), name: text(), size: one(['a4', 'a3', 'a2', 'a1', 'a0']), projection: one(['first', 'third'], 'Default: third'), views: yes('false: an empty sheet'), dimensions: yes('false: views without dimensions'),
   }),

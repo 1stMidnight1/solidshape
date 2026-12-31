@@ -97,13 +97,19 @@ class Window {
     this.worker.on('exit', () => over());
     this.worker.unref();
   }
-  ask(tool, args) {
+  /** `res`: where the answer goes. If that is closed before, nobody waits for it any more. */
+  ask(tool, args, res) {
     this.used = Date.now();
+    let quit;
     return new Promise((done, fail) => {
       const id = ++this.n;
       this.waiting.set(id, { done, fail });
       this.worker.postMessage({ id, tool, args });
-    }).finally(() => (this.used = Date.now()));
+      res.once('close', (quit = () => this.worker.postMessage({ quit: id })));
+    }).finally(() => {
+      this.used = Date.now();
+      res.off('close', quit);
+    });
   }
   end() {
     void this.worker.terminate();
@@ -156,7 +162,7 @@ export class Mcp {
       res.setHeader('WWW-Authenticate', 'Bearer');
       return sendJson(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Connect this app in SolidShape under Settings, Account, and use the token shown there.' } });
     }
-    const from = { req, session: session.id, token, address: isNear(req) ? null : addressOf(req), link: `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}` };
+    const from = { req, res, session: session.id, token, address: isNear(req) ? null : addressOf(req), link: `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}` };
     let asked;
     try {
       asked = JSON.parse((await readBody(req, 48 << 20)).toString('utf8'));
@@ -276,7 +282,7 @@ export class Mcp {
       );
       this.#windows.set(key, w);
     }
-    return w.ask(name, args);
+    return w.ask(name, args, from.res);
   }
   async #inDocument(name, { document, ...args }, from, chat) {
     // Clients need not tell their chats apart, so the document used last may be that of another chat.

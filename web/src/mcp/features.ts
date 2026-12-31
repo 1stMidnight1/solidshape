@@ -65,7 +65,7 @@ function fieldLines(fields: Field[], s: Session, state: AppState, deep = 0): str
 }
 /** What the dialog shows by its picture only. */
 const ALSO: Partial<Record<DialogKind, string>> = {
-  joint: 'The two origins are brought together: the middle of a flat face, the center of a round edge or face, the middle of a straight edge, or a corner. Flat faces come to look at each other; flip turns that round. The instance that is fixed, or held already, stays and the other one comes to it. offset (away from the first face) and angle set where the joint has its 0. How far it has moved from there is a value of its own: limits refer to that value, and move_joint of edit_assembly sets it.',
+  joint: 'The two origins are brought together: the middle of a flat face, the center of a round edge or face, the middle of a straight edge, or a corner. A joint slides along, or turns about, the way its first origin faces: square to a flat face, along the axis of a round edge or face, and for a straight edge or a corner square to a face beside it. Several joints between the same two instances add up: two planar ones leave one straight way. Flat faces come to look at each other; flip turns that round. The instance that is fixed, or held already, stays and the other one comes to it. offset (away from the first face) and angle set where the joint has its 0. How far it has moved from there is a value of its own: limits refer to that value, and move_joint of edit_assembly sets it.',
 };
 export function describe(type: string | undefined, options: Values | undefined, state: AppState): string {
   if (!type) {

@@ -404,7 +404,7 @@ export function resolve(ref: Ref, s: AppState): SelectionItem[] {
     const e = model.edges.find((x) => edgeName(model, x) === name) ?? model.edges.find((x) => x.info.name === name.replace(/#\d+$/, ''));
     if (e) return [edgeItem(model, e, s.timeline)];
   }
-  throw new Error(`${b.name} has no ${kind} “${name}” any more. The model has changed since; use find_geometry again.`);
+  throw new Error(`${b.name} has no ${kind} “${name}” in this tab. Names of faces, edges and corners hold for one tab and can change with the model; use find_geometry again.`);
 }
 export const resolveAll = (refs: Ref | Ref[] | null | undefined, s: AppState): SelectionItem[] => {
   const seen = new Set<string>();

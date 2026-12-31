@@ -17,7 +17,7 @@ import { EXPORT_DIR, TAB_NAMES, UPLOAD_DIR, activeTab, checkAsked, history, link
 import { bringMaterial, changeFeature, followInstances, forgetLook, isSimplified, makeWhole, nameParts, noteRename, runFeature, syncRenames, takeBack } from './build.mjs';
 import { opened, report } from './front.mjs';
 import { asideStep, comeTo, going, learn, noteHeld, park, release, slowOnes, watch } from './held.mjs';
-import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan } from './previews.mjs';
+import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan, tryJoint } from './previews.mjs';
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
 import { appearancesIn, countAndSize, lookAfter, placements, readShapes, snapshotBodiesFrom, withHelpers } from './shapes.mjs';
 import { gridResult, gridSteps } from './grid.mjs';
@@ -559,6 +559,9 @@ export async function answer(req, res, url, pathname, person) {
       }, { whole: asked.occurrence == null });
     }
 
+    // Moves a joint on the copy only, to see what happens on the way.
+    if (pathname === '/api/assembly/travel' && req.method === 'POST') return sendJson(res, 200, { result: await tryJoint(await readJsonBody(req)) });
+
     if (pathname === '/api/tabs/create' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const type = body.type || 'part-studio';
@@ -994,8 +997,6 @@ export async function answer(req, res, url, pathname, person) {
     if (pathname === '/api/ask' && req.method === 'POST') {
       const { command, params, face, whole } = await readJsonBody(req);
       if (!READS.test(command || '')) return sendJson(res, 400, { error: `Not a question: ${command}` });
-      // Only to see what would happen on the way.
-      if (command === 'joint.sweep') params.apply = false;
       // Copies that are only drawn have to be there for it.
       if ((whole || /^(file\.export_face_dxf|sheet\.export_dxf)$/.test(command)) && isSimplified(tm())) {
         const result = await onLoan(async () => {

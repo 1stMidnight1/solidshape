@@ -88,9 +88,9 @@ wss.on('connection', async (ws, req) => {
 });
 
 /** What a window says by itself: which dialog is on its screen, or that it draws along in the open sketch. */
-function heard(seat, { type, open, desk: n }) {
+function heard(seat, { type, open, desk: n, alone }) {
   const d = seat.desk;
-  if (type === 'stop') return stopWaiting(n);
+  if (type === 'stop') return stopWaiting(n, alone && seat);
   if (type === 'open') {
     seat.open = open && typeof open === 'object' ? { kind: String(open.kind), id: Number(open.id) || null, name: String(open.name ?? '').slice(0, 80) } : null;
     if (!d) return;

@@ -141,10 +141,17 @@ const withSettings = (t: TimelineItem, s: AppState) => {
   const more = kindOf(t) === 'sketch' ? sizesIn(s, t.id) : settings(t, s);
   return `${featureLine(t, s)}${more ? ` | ${more}` : ''}`;
 };
+/** Which way a joint lets things move, in the assembly. */
+const wayOf = (j: JointItem) => {
+  if (!j.at) return '';
+  const [z, o] = [`(${j.at.z.map((x) => round(x, 4)).join(', ')})`, `(${j.at.origin.map((x) => round(x)).join(', ')})`];
+  const how: Record<string, string> = { revolute: `turns about ${z} through ${o}`, slider: `slides along ${z}`, cylindrical: `turns about and slides along ${z} through ${o}`, pin_slot: `turns about ${z} and slides across it, at ${o}`, planar: `slides in the plane facing ${z} at ${o}`, ball: `turns every way about ${o}` };
+  return how[j.type] ? `, ${how[j.type]}` : '';
+};
 export const jointLine = (j: JointItem, s: AppState) => {
   const name = (id: number) => s.assembly?.instances.find((i) => i.id === id)?.name ?? 'the assembly';
   const values = j.values.map((v) => `${v.name} ${round(v.value)} ${v.unit}${v.limits ? ` (limits ${v.limits.map((x) => x ?? '–').join(' to ')})` : ''}`);
-  return `${j.name} — ${j.type}, ${name(j.a)} and ${name(j.b)}${values.length ? `, now at ${values.join(', ')}` : ''}${j.offset ? `, offset ${round(j.offset)} mm` : ''}${j.angle ? `, turned by angle ${round(j.angle)} deg` : ''}${j.flip ? ', flip' : ''}${j.suppressed ? ', suppressed' : ''}${j.error ? `, ERROR: ${readable(j.error)}` : ''}`;
+  return `${j.name} — ${j.type}, ${name(j.a)} and ${name(j.b)}${wayOf(j)}${values.length ? `, now at ${values.join(', ')}` : ''}${j.offset ? `, offset ${round(j.offset)} mm` : ''}${j.angle ? `, turned by angle ${round(j.angle)} deg` : ''}${j.flip ? ', flip' : ''}${j.suppressed ? ', suppressed' : ''}${j.error ? `, ERROR: ${readable(j.error)}` : ''}`;
 };
 
 const section = (title: string, lines: string[]) => (lines.length ? `\n${title}:\n${lines.map((l) => `  ${l}`).join('\n')}` : '');

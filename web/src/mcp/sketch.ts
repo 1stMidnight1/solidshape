@@ -145,6 +145,8 @@ class Sketcher {
   }
   /** Where a point is, and which one if it is there already. */
   at(p: At, what = 'A point'): { at: Vec2; id?: string } {
+    // A pair written as text.
+    if (typeof p === 'string' && /^\s*\[.*\]\s*$/.test(p) && !this.known(p)) p = p.trim().slice(1, -1).split(',').map((x) => x.trim().replace(/^"|"$/g, '')) as At;
     if (typeof p === 'string') {
       const id = this.known(p);
       const at = id === 'origin' ? ([0, 0] as Vec2) : id && this.detail.points?.find((x) => String(x.id) === id)?.at;
@@ -483,7 +485,7 @@ const OPS: Record<string, (k: Sketcher, o: Op) => Promise<Made | void>> = {
     await k.run('sketch.drag', { entity: p.id, from: p.at, to: k.at(o.to, 'to').at });
   },
   async constrain(k, o) {
-    const type = String(o.type ?? '');
+    const type = o.type === 'collinear' ? 'coincident' : String(o.type ?? '');
     if (!CONSTRAINTS.includes(type)) throw new Error(`There is no constraint “${type}”. There are: ${CONSTRAINTS.filter((c) => c !== 'symmetry').join(', ')}.`);
     const items = ([o.items ?? []].flat() as Ref[]).flatMap((r) => k.pick(r));
     const before = new Set((k.detail.constraints || []).map((c) => String(c.id)));

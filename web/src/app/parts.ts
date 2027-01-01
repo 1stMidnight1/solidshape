@@ -46,7 +46,7 @@ export interface AppParts {
   setSection: Setter<Section>;
   inSketch: boolean;
   tool: SketchTool;
-  /** The feature that is being brought up to date, once that takes a while. */
+  /** The feature that is being worked on while the feature list, which shows it, is closed. */
   updating: string | null;
   instanceOf: (body: string | undefined) => InstanceItem | undefined;
   selection: SelectionItem[];

@@ -9,6 +9,8 @@ export interface Settings extends ThemeChoice, Look {
   deviceName: string;
   /** Units of a new document. */
   newUnits: 'mm' | 'in';
+  /** Seconds after which a window asks whether to go on waiting for the engine; 0 never. */
+  patience: number;
 
   /** What a window opens with. The view menu changes it for the moment only. */
   perspective: boolean;
@@ -42,6 +44,7 @@ export interface Settings extends ThemeChoice, Look {
 export const DEFAULTS: Settings = {
   deviceName: '',
   newUnits: 'mm',
+  patience: 120,
   theme: THEME_PRESETS[0].id,
   draft: null,
   saved: [],
@@ -92,6 +95,7 @@ const bars = (v: unknown) => v !== null && typeof v === 'object' && !Array.isArr
 const speed = (v: unknown) => Number(v) >= 0.25 && Number(v) <= 3;
 const FITS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   newUnits: oneOf('mm', 'in'),
+  patience: (v) => v === 0 || (Number(v) >= 5 && Number(v) <= 3600),
   theme: (v) => String(v).startsWith('my:') || THEME_PRESETS.some((p) => p.id === v),
   // Never kept.
   draft: () => false,

@@ -44,6 +44,29 @@ test('without an answer it goes on, and the question is taken back', async () =>
   assert.ok(volume(await state()) < was - 3000);
 });
 
+test('a window says itself when it wants to be asked', async () => {
+  w.say({ type: 'patience', seconds: 0 });
+  await wait(200);
+  let asked = false;
+  let over = false;
+  const made = grid(20).finally(() => (over = true));
+  await until(() => ((asked ||= w.late != null), over), 30000);
+  await made;
+  assert.equal(asked, false);
+  // What is under way already goes by the new time, too.
+  await wait(2500);
+  const t0 = Date.now();
+  const long = grid(45).then(() => null, (e) => e);
+  w.say({ type: 'patience', seconds: 2 });
+  const desk = await until(() => w.late, 20000);
+  assert.ok(Date.now() - t0 > 1500);
+  w.say({ type: 'stop', desk });
+  assert.match((await long).message, /^Stopped\.$/);
+  await until(() => w.late == null);
+  w.say({ type: 'patience', seconds: null });
+  await wait(200);
+});
+
 test('what an assistant asked for ends when it has left, unless somebody else waits', async () => {
   const { token } = (s.as('owner'), await s.post('/api/account/connect', { name: 'Bench' }));
   const { use } = await connect(s.base, token);

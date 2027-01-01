@@ -345,6 +345,13 @@ export function sayOpen(open: Open | null) {
   opened = open;
   say({ type: 'open', open });
 }
+let patience: number | null = null;
+/** Tells the host after how many seconds to ask this window whether to go on waiting, 0 for never. Null leaves that to the host. */
+export function sayPatience(seconds: number | null) {
+  if (seconds === patience) return;
+  patience = seconds;
+  say({ type: 'patience', seconds });
+}
 /** Gives up what the engine takes so long for. `alone`: only if nobody else waits for it. */
 export const stopWaiting = (desk: number, alone = false) => say({ type: 'stop', desk, alone });
 /** Draws along in the sketch somebody else has open. */
@@ -369,6 +376,7 @@ export function connectWebSocket(
     ws.onopen = () => {
       onStatus(true);
       if (opened) say({ type: 'open', open: opened });
+      if (patience != null) say({ type: 'patience', seconds: patience });
     };
     ws.onmessage = async (ev) => {
       try {

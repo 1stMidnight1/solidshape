@@ -8,6 +8,8 @@ import { readable } from '../wording';
 import type { BodySnapshot, CompositePart, ConfigTable, FolderItem, SelectionItem, TimelineItem } from '../types';
 import { bodyItem } from '../viewer/bodyModel';
 import { ORIGIN_ITEM, planeItem } from '../viewer/pick';
+import { NEW } from '../work';
+import { Working } from './Working';
 
 type Row = Pick<BodySnapshot, 'name' | 'visible' | 'volumeMm3'>;
 interface LeftPanelProps {
@@ -372,6 +374,7 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
             {loose ? <i className="loose" /> : null}
           </span>
           {nameCell(`f${t.id}`, active ? p.active!.name : t.name, (n) => p.onRenameFeature(t, n))}
+          <Working of={[t.id]} />
           <OnFeature id={t.id} tab={p.tab} />
           {isSketch(t) || isPlane(t) || isCurve(t) ? eye(!t.hidden, t.name, () => (isPlane(t) ? p.onTogglePlane(t.name) : p.onToggleSketch(t.id))) : null}
         </div>
@@ -406,6 +409,7 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
           <Icon name={closed ? 'chevronRight' : 'chevronDown'} size={13} />
           <Icon name="folder" size={15} />
           {nameCell(key, folder.name, (n) => p.onRenameFolder(folder.id, n))}
+          {closed ? <Working of={inside.map((t) => t.id)} /> : null}
         </div>
         {closed ? (barAfter >= first && barAfter <= end && showBar ? bar : null) : inside.map((t) => featureRow(t, folder))}
       </React.Fragment>
@@ -539,6 +543,7 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
                 <Icon name={p.active.icon} size={16} />
               </span>
               <span className="name">{p.active.name}</span>
+              <Working of={[NEW]} />
             </div>
             {bar}
           </>

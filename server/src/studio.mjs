@@ -15,7 +15,7 @@ import { renameDocument } from './studio/saving.mjs';
 import { collectFullState } from './studio/state.mjs';
 import { begin, bringOthers, noteAsked, settle } from './studio/steps.mjs';
 import { goTo, openDesk, sketchers, tidy, withNamesOfTabs } from './studio/tabs.mjs';
-import { askWhether, broadcast, deskOf, isNear, lead, present, refresh, seatOf, seats, send, stopWaiting, tell, tellCommon, tellPeople } from './studio/windows.mjs';
+import { askWhether, broadcast, deskOf, isNear, lead, present, refresh, seatOf, seats, send, setPatience, stopWaiting, tell, tellCommon, tellPeople } from './studio/windows.mjs';
 
 /** Only the front server may ask here. */
 const isFront = (req) => req.headers['x-solidshape-key'] === process.env.SOLIDSHAPE_KEY;
@@ -88,8 +88,9 @@ wss.on('connection', async (ws, req) => {
 });
 
 /** What a window says by itself: which dialog is on its screen, or that it draws along in the open sketch. */
-function heard(seat, { type, open, desk: n, alone }) {
+function heard(seat, { type, open, desk: n, alone, seconds }) {
   const d = seat.desk;
+  if (type === 'patience') return setPatience(seat, seconds);
   if (type === 'stop') return stopWaiting(n, alone && seat);
   if (type === 'open') {
     seat.open = open && typeof open === 'object' ? { kind: String(open.kind), id: Number(open.id) || null, name: String(open.name ?? '').slice(0, 80) } : null;

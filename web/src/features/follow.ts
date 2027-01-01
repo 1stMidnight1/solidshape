@@ -7,6 +7,7 @@ import { sketchCurveItem } from '../viewer/pick';
 import { toCad, toThree } from '../viewer/rig';
 import { Basis, sketchFrame } from '../viewer/sketchGeom';
 import type { Build, Ctx, Sels, Values } from './common';
+import { startWork, type Work } from '../work';
 import { CURVE_FEATURES } from './curves';
 import { FEATURES } from './defs';
 
@@ -134,25 +135,19 @@ export async function changing<T>(work: () => Promise<T>): Promise<T> {
     window.removeEventListener('pagehide', closed);
   }
 }
-/** Tells which feature is being brought up to date, by its name. */
-let tellUpdating: (name: string | null) => void = () => {};
-export const onUpdating = (f: (name: string | null) => void) => {
-  tellUpdating = f;
-  return () => void (tellUpdating = () => {});
-};
-
 /** Works out again what comes after a change. `from` is the place in the timeline of what changed. */
-export async function followAll(...how: Parameters<typeof followEach>) {
+export async function followAll(...[start, from, gesture, onState, onError]: [start: AppState, from: number, gesture: string, onState: (s: AppState) => void, onError: (m: string) => void]) {
+  const work = startWork();
   try {
-    return await followEach(...how);
+    return await followEach(start, from, gesture, onState, onError, work);
   } finally {
-    tellUpdating(null);
+    work.done();
   }
 }
 const follows = (t: TimelineItem) => Boolean(t.ui?.values && FEATURES[t.ui.kind] && isWorkedOut(t.ui.kind, t.ui.values as Values, t.ui.sels));
 /** The features that are worked out here, for the server to let what comes after them wait. Older files don't say. */
 export const followers = (timeline: TimelineItem[]) => timeline.filter(follows).map((t) => t.id);
-async function followEach(start: AppState, from: number, gesture: string, onState: (s: AppState) => void, onError: (m: string) => void) {
+async function followEach(start: AppState, from: number, gesture: string, onState: (s: AppState) => void, onError: (m: string) => void, work: Work) {
   let state = start;
   // Ids mean other features in another tab. The rest is done when a window is back here.
   const was = stops;
@@ -163,7 +158,7 @@ async function followEach(start: AppState, from: number, gesture: string, onStat
     if (left()) return leave();
     const t = state.timeline.find((x) => x.id === id);
     if (!t || !due(t)) continue;
-    tellUpdating(t.name);
+    work.at(t.id);
     const r = await api.inspectFeature(id, lookedAt(t.ui!)).catch((e) => {
       if (!left() && !elsewhere(e)) throw e;
     });
@@ -196,26 +191,26 @@ async function followEach(start: AppState, from: number, gesture: string, onStat
   }
   // Slow ones that nothing has changed about come back as they were, and the rest is built.
   const held = state.timeline.find((t) => t.held);
-  if (!held && !state.parked) return pickAgain(state, from, gesture, onState, left);
+  if (!held && !state.parked) return pickAgain(state, from, gesture, onState, left, work);
   if (left()) return leave();
-  if (held) tellUpdating(held.name);
+  if (held) work.at(held.id);
   const r = await api.follow({ through: gesture }).catch((e) => {
     if (!left() && !elsewhere(e)) throw e;
   });
   if (!r?.state) return leave();
   onState((state = r.state));
-  return pickAgain(state, from, gesture, onState, left);
+  return pickAgain(state, from, gesture, onState, left, work);
 }
 
 /** What the engine says of a feature whose edge or face fell into several pieces, or is called something else now. */
 const LOST = /no longer exists as it was picked/;
 /** Features that lost what they were made on get the pieces that are where it was. Those for which there are none keep their error. */
-async function pickAgain(state: AppState, from: number, gesture: string, onState: (s: AppState) => void, left: () => boolean) {
+async function pickAgain(state: AppState, from: number, gesture: string, onState: (s: AppState) => void, left: () => boolean, work: Work) {
   const tried = new Set<number>();
   const next = () => state.timeline.find((t) => t.pos > from && !tried.has(t.id) && LOST.test(t.error ?? '') && t.ui?.values && FEATURES[t.ui.kind]);
   for (let t = next(); t && !left(); t = next()) {
     tried.add(t.id);
-    tellUpdating(t.name);
+    work.at(t.id);
     try {
       const on = [...new Set(Object.values(t.ui!.sels).flat().filter((s) => s.body).map((s) => s.body!))];
       const r = await api.inspectFeature(t.id, on);

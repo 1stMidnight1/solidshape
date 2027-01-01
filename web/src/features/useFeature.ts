@@ -6,6 +6,7 @@ import { accepts, begin, boxFields, buildOf, commit, contextOf, isAsWas, missing
 import { asNow, stopFollowing } from './follow';
 import { copiesIn } from './simple';
 import { FEATURES, allFields, type Build, type Ctx, type Values } from './defs';
+import { NEW, startWork, working } from '../work';
 
 /** Sizes that carry over to the next feature of the same kind; an extrude always starts afresh. */
 const CARRY: DialogKind[] = ['fillet', 'chamfer', 'shell', 'thicken', 'draft', 'rib', 'autoLayout'];
@@ -45,7 +46,7 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
   const sending = useRef<{ dialog: number; done: Promise<AppState | undefined>; sent: Promise<void> | null } | null>(null);
   const seq = useRef(0);
   /** The preview that is asked for next, whether one is on its way, and which dialog they are for. */
-  const waiting = useRef<(() => Promise<void>) | null>(null);
+  const waiting = useRef<{ ask: () => Promise<void>; of: number } | null>(null);
   const running = useRef(false);
   const era = useRef(0);
   const quiet = useRef(0);
@@ -152,14 +153,14 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
       }
     };
     // One at a time, always the newest: the next starts the moment the last is back.
-    waiting.current = ask;
+    waiting.current = { ask, of: editing?.id ?? NEW };
     if (!running.current) {
       running.current = true;
       void (async () => {
         while (waiting.current) {
           const next = waiting.current;
           waiting.current = null;
-          await next();
+          await working(next.of, next.ask);
         }
         running.current = false;
       })();
@@ -254,6 +255,12 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
     setSent(mine);
     waiting.current = null;
     window.clearTimeout(quiet.current);
+    const work = startWork(editing?.id ?? NEW);
+    // What follows from it says so itself.
+    const made = () => {
+      work.done();
+      if (mine === dialogs.current) close();
+    };
     try {
       if (isAsWas(session, build)) {
         close();
@@ -268,12 +275,13 @@ export function useFeature(state: AppState, onState: (s: AppState) => void, onEr
         if (!CARRY.includes(session.kind)) delete lastSizes[session.kind];
         localStorage.setItem(SIZES_KEY, JSON.stringify(lastSizes));
       }
-      return (await commit(session, build, onState, onError, () => mine === dialogs.current && close())).state;
+      return (await commit(session, build, onState, onError, made)).state;
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
       if (mine === dialogs.current) setPreview((p) => ({ ...(p || {}), ok: false, error: m }));
       onError(m);
     } finally {
+      work.done();
       // The dialog is gone once React has drawn.
       setTimeout(() => {
         if (sending.current?.dialog === mine) sending.current = null;

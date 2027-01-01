@@ -1,6 +1,7 @@
 /** The windows that look at the document, and what they are told. */
 import { encode } from '../cache.mjs';
 import { apart, at, desks, later, thisDesk } from '../desks.mjs';
+import { PATIENCE } from '../solidcraft-bridge.mjs';
 import { metaState } from './base.mjs';
 import { keepView } from './front.mjs';
 import { collectFullState, listTabs } from './state.mjs';
@@ -30,11 +31,29 @@ export const tell = (payload, to = [...seats.values()]) => {
   for (const s of to) for (const ws of s.sockets) send(ws, payload);
 };
 const waitingFor = (d) => [...seats.values()].filter((s) => s.sockets.size && (s.desk ?? d) === d);
+/** After how many milliseconds a window wants to be asked whether to go on waiting. */
+const limitOf = (s) => (s.patience == null ? PATIENCE : s.patience || Infinity);
+/** How long it is from `took` milliseconds on until the next of them does; null when nobody waits. */
+export function nextAsk(d, took) {
+  const limits = waitingFor(d).map(limitOf);
+  return limits.length ? Math.min(...limits.filter((ms) => ms > took)) - took : null;
+}
 /** Asks whoever waits for a desk whose engine takes very long whether to go on. Tells whether anybody does; what goes on by itself is in nobody's way. */
 export function askWhether(d, to = waitingFor(d)) {
   if (!to.length || (!d.asked && to.every((s) => s.desk))) return false;
-  tell({ type: 'late', desk: d.n }, to);
+  const since = Math.min(...[d.bridge, d.copy].filter((br) => br.late).map((br) => br.since));
+  const took = Date.now() - since;
+  // Who wanted to go on is asked again after twice as long.
+  const due = to.filter((s) => took >= limitOf(s) - 20 && !(s.told?.since === since && took < 1.9 * s.told.took));
+  for (const s of due) s.told = { since, took };
+  tell({ type: 'late', desk: d.n }, due);
   return true;
+}
+/** A window says after how many seconds it wants to be asked: 0 for never, null for the usual time. */
+export function setPatience(seat, seconds) {
+  const ms = Number(seconds) * 1000;
+  seat.patience = seconds == null || !(ms >= 0) ? null : ms && Math.max(1000, Math.min(ms, 3600000));
+  for (const d of desks) if ((seat.desk ?? d) === d) for (const br of [d.bridge, d.copy]) br.reset();
 }
 export const askNoMore = (d) => !d.bridge.late && !d.copy.late && tell({ type: 'late', desk: null }, waitingFor(d));
 /** Somebody does not want to wait any longer. `alone`: the window that says so, if it only speaks for itself. */

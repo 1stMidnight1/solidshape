@@ -155,7 +155,7 @@ export const ConfigTable: React.FC<ConfigTableProps> = ({ state, off, configurin
             </button>
           ) : null}
           <Icon name="configured" size={120} className="picture" />
-          <p>{features ? 'Add configurations to create different variants of a Part Studio using sketch dimensions, feature parameters, variables, or suppression states.' : 'Add configurations to create different variants of an assembly using variables.'}</p>
+          <p>{features ? 'Add configurations to create different variants of a Part Studio using sketch dimensions, feature parameters, variables, or suppression states.' : `Add configurations to create different variants of an assembly using variables.${ownVariables(state.params).length ? '' : ' Create them in the variable table first.'}`}</p>
         </div>
       </SideDock>
     );

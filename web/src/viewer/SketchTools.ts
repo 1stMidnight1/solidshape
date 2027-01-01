@@ -594,11 +594,11 @@ export class SketchTools {
     for (const { at, on } of sharpCorners(this.detail)) offer(at, { ref: `on:${on[0]}:${at[0]},${at[1]}`, kind: 'cross', on }, POINT_PX);
     if (best) return (best as { snap: Snap }).snap;
     for (const { c, at } of near) offer(at, { ref: `on:${c.id}:${at[0]},${at[1]}`, kind: 'curve', on: [String(c.id)] }, CURVE_PX);
-    if (best) return (best as { snap: Snap }).snap;
+    const reach = LEVEL_PX * this.px;
+    if (best) return this.linedUp((best as { snap: Snap }).snap, hit, last, reach);
 
     const at: Vec2 = [...hit];
     const snap: Snap = { at, ref: at, kind: 'free', guides: [] };
-    const reach = LEVEL_PX * this.px;
     if (from && this.tool === 'line') {
       if (Math.abs(at[1] - from[1]) < reach) {
         at[1] = from[1];
@@ -618,14 +618,7 @@ export class SketchTools {
       if (snap.h || snap.v) snap.guides.push([from, at]);
     }
     if (this.tool !== 'circle' || !from) {
-      const refs = new Set(this.woken);
-      const first = this.points[0]?.made ?? this.points[0]?.point;
-      if (first) refs.add(first);
-      if (last) refs.delete(last.made ?? last.point ?? '');
-      for (const ref of refs) {
-        const p = this.pointAt(ref);
-        // Lined up with its own first corner a rectangle would be flat.
-        if (!p || (from && this.boxy && (Math.abs(p[0] - from[0]) < reach || Math.abs(p[1] - from[1]) < reach))) continue;
+      for (const { ref, p } of this.lineUps(last, reach)) {
         if (!snap.v && !snap.alignX && Math.abs(at[0] - p[0]) < reach) {
           at[0] = p[0];
           snap.alignX = ref;
@@ -638,6 +631,51 @@ export class SketchTools {
       }
     }
     return snap;
+  }
+
+  /** Points a new one can be lined up with: those the cursor was on lately, and where the shape began. */
+  private lineUps(last: Snap | undefined, reach: number): Array<{ ref: string; p: Vec2 }> {
+    const from = last && this.where(last);
+    const refs = new Set(this.woken);
+    const first = this.points[0]?.made ?? this.points[0]?.point;
+    if (first) refs.add(first);
+    if (last) refs.delete(last.made ?? last.point ?? '');
+    return [...refs].flatMap((ref) => {
+      const p = this.pointAt(ref);
+      // Lined up with its own first corner a rectangle would be flat.
+      return p && !(from && this.boxy && (Math.abs(p[0] - from[0]) < reach || Math.abs(p[1] - from[1]) < reach)) ? [{ ref, p }] : [];
+    });
+  }
+
+  /** On a curve there is one way left to go, so it can also be level or plumb with the previous point, or lined up with another one. */
+  private linedUp(snap: Snap, hit: Vec2, last: Snap | undefined, reach: number): Snap {
+    const c = this.curve(snap.on![0]);
+    const from = last ? this.where(last) : null;
+    if (!c || (this.tool === 'circle' && from)) return snap;
+    const far = 40 * this.px;
+    const ways: Array<{ p: Vec2; axis: 0 | 1; ref?: string }> = [];
+    for (const axis of [1, 0] as const) {
+      if (from && (this.tool === 'line' || this.levels)) ways.push({ p: from, axis });
+      for (const x of this.lineUps(last, reach)) ways.push({ ...x, axis });
+    }
+    let best: { d: number; way: (typeof ways)[number]; at: Vec2 } | null = null;
+    for (const way of ways) {
+      const { p, axis } = way;
+      if (Math.abs(hit[axis] - p[axis]) >= reach) continue;
+      const end = (k: number): Vec2 => (axis ? [hit[0] + k * far, p[1]] : [p[0], hit[1] + k * far]);
+      const x = crossingOf(c, { id: 'guide', type: 'line', start_at: end(-1), end_at: end(1) }, hit);
+      // A curve that runs along the guide meets it anywhere or nowhere.
+      if (!x || dist2(x.at, p) < reach || dist2(x.at, hit) > 2 * reach) continue;
+      const d = dist2(x.at, hit);
+      if (!best || d < best.d - 1e-9) best = { d, way, at: x.at };
+    }
+    if (!best) return snap;
+    const { way: { p, axis, ref }, at } = best;
+    return {
+      ...snap, at, ref: `on:${c.id}:${at[0]},${at[1]}`,
+      ...(ref ? (axis ? { alignY: ref } : { alignX: ref }) : axis ? { h: true } : { v: true }),
+      guides: ref || this.tool !== 'line' ? [[p, at]] : [],
+    };
   }
 
   /** Where a clicked point is now: sizing the previous line may have moved it. */
@@ -1179,6 +1217,8 @@ export class SketchTools {
     }
     to.made = to.point ?? `${id}.end`;
     if (!to.point) await this.align(to, to.made);
+    // On a curve the engine does not see by itself that the line is meant to be level.
+    if (to.kind === 'curve') await this.level(to, { line: id });
     const closed = to.point != null && to.point === (first.made ?? first.point);
     if (this.points[this.points.length - 1] === to) {
       if (closed) this.points = [];

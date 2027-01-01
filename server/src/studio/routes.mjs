@@ -20,8 +20,9 @@ import { asideStep, comeTo, going, learn, noteHeld, park, release, slowOnes, wat
 import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan, tryJoint } from './previews.mjs';
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
 import { appearancesIn, countAndSize, lookAfter, placements, readShapes, snapshotBodiesFrom, withHelpers } from './shapes.mjs';
+import { matchConfig, matchSizes } from './configs.mjs';
 import { gridResult, gridSteps } from './grid.mjs';
-import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, matchConfig, noteBar, noteGesture, notePattern, setAside, sketchesIn } from './state.mjs';
+import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, noteBar, noteGesture, notePattern, setAside, sketchesIn } from './state.mjs';
 import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, noteState, saveNow, settle, tabsOf, tellOf, tooLong, travel } from './steps.mjs';
 import { addTab, bringFor, callOf, change, checkTab, deskWith, dropVariables, freshen, goTo, insertShape, moving, readPendingMeta, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
 import { broadcast, deskOf, lead, present, refreshAll, seats, tell, tellCommon } from './windows.mjs';
@@ -235,6 +236,7 @@ export async function answer(req, res, url, pathname, person) {
         if (id != null && !plain && !body.source && activeTab().type !== 'assembly') await nameParts(id, had, result?.remade);
         // A new part may get the name of one that was hidden or coloured and is gone.
         if (body.editing == null) for (const { name } of (await desk.bridge.inspect())?.bodies || []) if (!had.includes(name)) forgetLook(name);
+        if (body.editing != null) await matchSizes();
         const state = await collectFullState();
         noteGesture('feature', body.gesture || `feature-${Date.now()}`, depth, state.doc.undo);
         if (!going()) await noteBar('feature');
@@ -308,17 +310,21 @@ export async function answer(req, res, url, pathname, person) {
           result = await desk.bridge.execute('parameters.add', {
             name: body.name,
             expression: body.expression,
+            ...(body.unit != null ? { unit: body.unit } : {}),
             comment: body.comment || '',
           });
         } else if (body.action === 'change') {
           result = await desk.bridge.execute('parameters.change', {
             name: body.name,
             ...(body.expression != null ? { expression: body.expression } : {}),
+            ...(body.unit != null ? { unit: body.unit } : {}),
             ...(body.new_name ? { new_name: body.new_name } : {}),
             ...(body.comment != null ? { comment: body.comment } : {}),
           });
           const v = body.new_name && activeTab().vars?.find((x) => x.name === body.name);
           if (v) Object.assign(v, { name: body.new_name, was: [...(v.was || []), body.name] });
+        } else if (body.action === 'move') {
+          result = await desk.bridge.execute('parameters.move', { name: body.name, ...(body.before ? { before: body.before } : { after: body.after }) });
         } else if (body.action === 'delete') {
           result = await desk.bridge.execute('parameters.delete', { name: body.name });
         } else if (body.action === 'insert') {
@@ -492,6 +498,9 @@ export async function answer(req, res, url, pathname, person) {
         if (command === 'timeline.suppress' || (command === 'config.row' && params.values)) {
           body.gesture ||= `config-${Date.now()}`;
           await matchConfig(command, params);
+        } else if (/^(sketch\.finish|timeline\.(delete|edit))$/.test(command) && !idle && activeTab().configs?.length) {
+          body.gesture ||= `config-${Date.now()}`;
+          await matchSizes();
         }
         const done = drawn != null ? depthOf(await desk.bridge.inspect()) : null;
         if (drawn != null) await park(body.gesture, drawn, slow);
@@ -776,15 +785,18 @@ export async function answer(req, res, url, pathname, person) {
       });
     }
 
-    // Colours parts: { bodies, color, opacity }; without a colour they look like new ones again.
+    // Colours parts: { bodies, color, opacity }, or faces of them: { faces: [{ body, point or name }], color }; without a colour they look like new ones again.
     if (pathname === '/api/appearance' && req.method === 'POST') {
-      const { bodies = [], color = null, opacity = 1, gesture } = await readJsonBody(req);
+      const { bodies = [], faces = [], color = null, opacity = 1, gesture } = await readJsonBody(req);
       if (color != null && !/^#[0-9a-f]{6}$/i.test(color)) return sendJson(res, 400, { error: 'Not a color.' });
       const state = await desk.bridge.runSerial(async () => {
         const depth = tm().undoDepth;
         tellOf('appearance.assign');
         const clear = Math.max(0.05, Math.min(1, Number(opacity) || 1));
         const now = await appearancesIn(desk.bridge);
+        // Each face is looked for on its own part.
+        const byBody = [...Map.groupBy(faces, (f) => f.body)].map(([body, list]) => ['appearance.assign', { body, faces: list.map((f) => f.point ?? f.name), color }]);
+        if (byBody.length) await desk.bridge.run(byBody, { also: lookAfter('appearance.assign'), all: true });
         for (const n of bodies) for (const old of [tm().bodyColors, tm().bodyOpacity]) delete old[n];
         // An instance in an assembly can look different from its part, which the design has no place for.
         if (activeTab().type === 'assembly') {
@@ -844,6 +856,8 @@ export async function answer(req, res, url, pathname, person) {
         (tm().used[sketch] ||= []).push(...ids);
         tm().adopted.push([tm().undoDepth, sketch, ids]);
       }
+      // Sizes of a feature that go into the table of configurations: name -> { feature, key, label }.
+      if (body.configured) tm().configured = { ...tm().configured, ...body.configured };
       if ('isolated' in body) tm().isolated = body.isolated?.length ? body.isolated.map(String) : null;
       if (body.setProps?.props) {
         tm().props[String(body.setProps.name ?? '')] = body.setProps.props;

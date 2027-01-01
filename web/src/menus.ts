@@ -27,6 +27,7 @@ export interface Actions {
   isolate(names: string[] | null): void;
   opacity(names: string[], value: number): void;
   appearance(names: string[]): void;
+  faceAppearance(faces: SelectionItem[]): void;
   material(names: string[]): void;
   exportBodies(names: string[]): void;
   drawPart(name: string): void;
@@ -289,6 +290,7 @@ export function canvasMenu(s: SelectionItem | null, picked: SelectionItem[], at:
     (flat || s.kind === 'region') && item('View normal to', () => a.normalTo(s), { shortcut: keyOf('normal') }),
     SEP,
     solid && item(`Assign material for ${names.length === 1 ? names[0] : `${names.length} parts`}…`, () => a.material(names), { shortcut: keyOf('material') }),
+    solid && !state.assembly && picked.some((x) => x.kind === 'face') && item('Add face appearance…', () => a.faceAppearance(picked.filter((x) => x.kind === 'face'))),
     solid && item(`Edit appearance for ${names.length === 1 ? names[0] : `${names.length} parts`}…`, () => a.appearance(names), { shortcut: keyOf('appearances') }),
     SEP,
     solid && item(names.length === 1 ? `Delete ${names[0]}…` : 'Delete parts…', () => a.removeBodies(names), { danger: true }),

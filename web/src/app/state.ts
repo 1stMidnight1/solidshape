@@ -28,7 +28,7 @@ export const EMPTY: AppState = {
 
 /** Groups of shortcuts that also mean something in a table. */
 export const TABLE_KEYS = /^(Commands|Document|Tabs)$/;
-export const UTILITY: DialogKind[] = ['measure', 'massProps', 'docDetails', 'appearances', 'variables', 'configurations', 'sectionView', 'times', 'insertParts', 'jointValues', 'gear', 'rackPinion', 'screw', 'motionLink', 'bom', 'interference', 'cutList'];
+export const UTILITY: DialogKind[] = ['measure', 'massProps', 'docDetails', 'sectionView', 'times', 'insertParts', 'jointValues', 'gear', 'rackPinion', 'screw', 'motionLink', 'bom', 'interference', 'cutList'];
 export const RELATIONS: DialogKind[] = ['gear', 'rackPinion', 'screw', 'motionLink'];
 /** Of the shortcuts for the feature list, those that mean something in an assembly too. */
 export const BOTH = /^(edit|suppress|list)$/;

@@ -11,6 +11,8 @@ import type { ViewportHandle } from '../viewer/Viewport';
 import type { CameraRig } from '../viewer/rig';
 import type { SketchTools } from '../viewer/SketchTools';
 import type { SceneTheme } from '../viewer/scene';
+import type { SideKind } from '../side/SideDock';
+import type { Coloring } from '../side/Appearances';
 
 export type Setter<T> = React.Dispatch<React.SetStateAction<T>>;
 export interface Notice {
@@ -44,6 +46,20 @@ export interface AppParts {
   session: Session | null;
   utility: DialogKind | null;
   setSection: Setter<Section>;
+  /** The panel that stands at the right. */
+  side: SideKind | null;
+  setSide: Setter<SideKind | null>;
+  /** Sizes are being chosen for the configurations, of this feature once one was clicked. */
+  configuring: { feature: number | null } | null;
+  setConfiguring: Setter<{ feature: number | null } | null>;
+  /** The appearance editor is open. */
+  coloring: Coloring | null;
+  setColoring: Setter<Coloring | null>;
+  /** Opens it once what else is open is finished. */
+  startColoring: (c: Coloring) => Promise<void>;
+  keepColoring: () => void;
+  /** The variable under the cursor. */
+  lit: string | null;
   inSketch: boolean;
   tool: SketchTool;
   /** The feature that is being worked on while the feature list, which shows it, is closed. */

@@ -54,6 +54,8 @@ function freshTabMeta() {
     built: {},
     /** featureId -> { name the engine gave a body: name it got instead }. */
     renamed: {},
+    /** Sizes in the table of configurations: name the engine gave it -> { feature, key of its field in the dialog, label }. */
+    configured: {},
     /** featureId -> mark of what the client worked it out from. */
     sig: {},
     /** Parts the engine did not hand over directly. The next time they are read first, and the other way at once. */

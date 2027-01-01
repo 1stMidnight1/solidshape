@@ -5,7 +5,7 @@ import { readMesh } from './mesh';
 import { rowsFrom } from './rows';
 import { setPresent, type Open, type Present } from './present';
 import type { Build } from './features/common';
-import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, TabItem, Travel, Vec2 } from './types';
+import type { HistoryList, AppState, BodySnapshot, FeatureUi, PreviewRequest, PreviewResponse, SelectionItem, TabItem, Travel, Vec2 } from './types';
 
 /** Names this window to the server, which then sends only what the window does not have yet. */
 export const BROWSER = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -205,13 +205,18 @@ export const api = {
   /** The part with the sketch that is open finished and every later feature applied. */
   finalBodies: () => requestJson<{ bodies: BodySnapshot[] }>('/api/final', { method: 'POST', body: '{}' }),
   manageParameter: async (payload: {
-    action: 'add' | 'change' | 'delete' | 'insert' | 'detach';
+    action: 'add' | 'change' | 'delete' | 'move' | 'insert' | 'detach';
     name?: string;
     /** Key of a Variable Studio, to insert or detach it. */
     studio?: string;
     expression?: string;
     new_name?: string;
     comment?: string;
+    /** '' is a plain number, 'text' a text. */
+    unit?: string;
+    /** Where it moves to. */
+    before?: string;
+    after?: string;
     /** Changes with the same mark are undone together. */
     gesture?: string;
     due?: number[];
@@ -271,8 +276,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  /** Colours parts; without a colour they look like new ones again. Changes with the same mark are undone together. */
-  paint: (bodies: string[], look: { color: string; opacity: number } | null, gesture?: string) => requestJson<{ state: AppState }>('/api/appearance', { method: 'POST', body: JSON.stringify({ bodies, ...look, gesture }) }),
+  /** Colours parts or faces; without a colour they look like new ones again. Changes with the same mark are undone together. */
+  paint: (bodies: string[], look: { color: string; opacity: number } | null, gesture?: string, faces?: SelectionItem[]) =>
+    requestJson<{ state: AppState }>('/api/appearance', { method: 'POST', body: JSON.stringify({ bodies, ...look, gesture, faces: faces?.map((f) => ({ body: f.body, name: f.ref, point: f.point })) }) }),
   history: () => requestJson<HistoryList>('/api/history'),
   /** Names a state of the document, or with id null what it is like now. */
   nameVersion: (id: number | null, name: string, description: string) => requestJson<{ id: number }>('/api/history/version', { method: 'POST', body: JSON.stringify({ id, name, description }) }),

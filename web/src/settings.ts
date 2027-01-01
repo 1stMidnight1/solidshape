@@ -26,6 +26,9 @@ export interface Settings extends ThemeChoice, Look {
   /** Turns the view to a sketch that opens; switched in the view menu. */
   faceSketch: boolean;
 
+  /** Colors made in the appearance editor. */
+  customColors: string[];
+
   /** The toolbars as they are now, the layout they were taken from ('' for the one that comes with solidshape) and the saved ones. */
   bars: Bars;
   layout: string;
@@ -60,6 +63,7 @@ export const DEFAULTS: Settings = {
   zoomSpeed: 1,
   turnSpeed: 1,
   faceSketch: false,
+  customColors: [],
   bars: {},
   layout: '',
   layouts: [],
@@ -105,6 +109,7 @@ const FITS: Partial<Record<keyof Settings, (v: unknown) => boolean>> = {
   quality: oneOf('sharp', 'balanced', 'fast'),
   mouse: oneOf('onshape', 'solidworks', 'fusion', 'blender'),
   scroll: oneOf('zoom', 'pan'),
+  customColors: (v) => Array.isArray(v) && v.every((c) => typeof c === 'string' && HEX.test(c)),
   bars,
   layouts: (v) => Array.isArray(v) && v.every((l) => typeof l?.name === 'string' && l.name && bars(l.bars)),
   zoomSpeed: speed,

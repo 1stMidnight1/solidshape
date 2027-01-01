@@ -237,10 +237,14 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><path d="M10 3 17 7v6l-7 4-7-4V7l7-4Z" /><path d="M3 7l7 4 7-4M10 11v6" /></svg>;
     case 'appearance':
       return <svg {...s}><circle cx="10" cy="10" r="6.5" /><circle cx="7.5" cy="8" r="1" fill="currentColor" /><circle cx="11.5" cy="7.5" r="1" fill="currentColor" /><circle cx="13" cy="11" r="1" fill="currentColor" /></svg>;
+    case 'addAppearance':
+      return <svg {...s}><circle cx="8.5" cy="9" r="5.8" /><circle cx="6.3" cy="7.2" r=".9" fill="currentColor" /><circle cx="9.8" cy="6.6" r=".9" fill="currentColor" /><path d="M15.5 12v6M12.500 15h6" stroke="var(--ss-accent)" strokeWidth="1.8" /></svg>;
     case 'variable':
-      return <svg {...s}><path d="M6 15c1.5 0 2.5-1.5 3.5-5S11.5 5 13 5M6 8h5" /></svg>;
+      return <svg {...s}><path d="M5 3.5Q1.8 10 5 16.5M15 3.5Q18.2 10 15 16.5M7.3 7.2c1.6 0 1.9 1 2.7 2.9s1.2 2.9 2.7 2.9M12.7 7.2c-2 0-3.2 5.8-5.4 5.8" /></svg>;
     case 'config':
       return <svg {...s}><rect x="3" y="4" width="14" height="12" rx="1" /><path d="M3 8.5h14M8 8.5V16" /></svg>;
+    case 'configured':
+      return <svg {...s} strokeWidth=".7"><path d="M3 4.500h14v11H3ZM3 7.500h14M3 11.500h14M7.500 4.500v11M12.300 4.500v11" /><path d="M3 4.500h14v3H3Z" fill="currentColor" opacity=".25" /></svg>;
     case 'history':
       return <svg {...s}><circle cx="10" cy="10" r="6.5" /><path d="M10 6.5V10l2.5 2" /></svg>;
     case 'notes':

@@ -11,6 +11,7 @@ import { accepts, nextName } from '../features/dialog';
 import { setSettings, settings } from '../settings';
 import type { DialogKind, SketchTool } from '../types';
 import { bodyItem } from '../viewer/bodyModel';
+import { canKeep } from '../side/Appearances';
 import type { StandardView } from '../viewer/rig';
 import { BOTH, READ_ONLY, SKETCH_TOOLS, TABLE_KEYS } from './state';
 import type { AppParts } from './parts';
@@ -19,11 +20,11 @@ import type { usePicking } from './usePicking';
 /** What the menus, the toolbars and the shortcuts do. */
 export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking>) {
   const {
-    assembly, chooseFile, chooseTool, drawing, edit, editJoint, fail, feature, finishSketch, held, holdKeys, inDrawing, inSketch, keys, menu, meta,
+    assembly, chooseFile, chooseTool, coloring, configuring, drawing, edit, editJoint, fail, feature, finishSketch, held, holdKeys, inDrawing, inSketch, keepColoring, keys, menu, meta,
     moving, notify, open, opening, others, pickedInstances, pickedJoints, place, popup, rig, run, searching, sectionWas, selected, selection,
-    session, setConstruction, setDescribing, setDrawingOf, setEndAt, setExporting, setInspector, setLeftClosed, setLook, setMaking, setMenu,
+    session, setColoring, setConfiguring, setConstruction, setDescribing, setDrawingOf, setEndAt, setExporting, setInspector, setLeftClosed, setLook, setMaking, setMenu,
     setOthers, setPast, setPerspective, setPopup, setRenaming, setSearching, setSection, setSelection, setShowConstraints, setShowExpressions,
-    setState, setSubject, setUtility, setVersionForm, setWaiting, sketch, state, theme, utility, view, viewing, waiting,
+    setSide, startColoring, setState, setSubject, setUtility, setVersionForm, setWaiting, sketch, state, theme, utility, view, viewing, waiting,
   } = app;
   const { steer, chooseConstraint, pickedBodies, openSettings, toTab, addTab, importTab, accept } = picking;
 
@@ -106,6 +107,10 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
         return true;
       case 'accept':
       case 'acceptRepeat': {
+        if (coloring) {
+          if (canKeep(coloring)) keepColoring();
+          return true;
+        }
         if (!session) {
           if (utility !== 'sectionView') return false;
           setUtility(null);
@@ -123,7 +128,11 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
         else if (searching) setSearching(false);
         else if (others) setOthers(null);
         else if (session) feature.close();
-        else if (waiting) setWaiting(null);
+        else if (coloring) setColoring(null);
+        else if (configuring) {
+          setConfiguring(null);
+          setSelection([]);
+        } else if (waiting) setWaiting(null);
         else if (utility === 'sectionView') {
           setSection(sectionWas.current);
           setUtility(null);
@@ -353,7 +362,7 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
     // The keys of a text box itself: copying, undoing, moving by words.
     if (typing && /^(ctrl\+(shift\+)?([acvxyz]|left|right|up|down|home|end|delete|backspace)|alt\+(left|right|up|down))$/.test(combo)) return;
     // A button that has the focus is pressed by these itself.
-    if (el?.tagName === 'BUTTON' && el.closest('.ss-dlg, .ss-menu, .ss-settings') && (combo === 'enter' || combo === 'space') && !session) return;
+    if (el?.tagName === 'BUTTON' && el.closest('.ss-dlg, .ss-menu, .ss-settings') && (combo === 'enter' || combo === 'space') && !session && !(coloring && combo === 'enter')) return;
     if (inSketch && !moving && sketch.key(e)) {
       e.preventDefault();
       return;
@@ -425,7 +434,7 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
     edit: (t) => void edit(t),
     rename: setRenaming,
     suppress: (features, suppressed) => void run('timeline.suppress', { features, suppressed }).catch(fail),
-    configure: (feature) => void run('config.configure', { features: [feature] }).then(() => setUtility('configurations'), fail),
+    configure: (feature) => void run('config.configure', { features: [feature] }).then(() => setSide('configurations'), fail),
     remove: (features) => {
       if (!features.length) return;
       setSelection([]);
@@ -496,9 +505,10 @@ export function useCommands(app: AppParts, picking: ReturnType<typeof usePicking
       })().catch(fail);
     },
     appearance: (names) => {
-      setSelection(names.map(bodyItem));
-      setUtility('appearances');
+      const b = state.bodies.find((x) => names.includes(x.name));
+      if (b) void startColoring({ title: 'Appearance', bodies: names, color: b.color ?? theme.part, opacity: b.opacity, set: false });
     },
+    faceAppearance: (faces) => void startColoring({ title: 'Face appearance', faces, color: theme.part, opacity: 1, set: false }),
     material: (bodies) => {
       setSubject({ bodies, feature: null });
       setUtility('material');

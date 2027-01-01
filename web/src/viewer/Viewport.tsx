@@ -43,7 +43,8 @@ export interface ViewportHandle {
   standard(view: StandardView): void;
   /** Shows everything, with `now` without a move there. */
   fit(now?: boolean): void;
-  normalTo(item?: SelectionItem): void;
+  /** Looks straight at a face, a plane or a sketch. `fit`: at the open sketch, with everything in view. */
+  normalTo(item?: SelectionItem, fit?: boolean): void;
   /** Zooms to these things only. */
   zoomTo(items: SelectionItem[]): void;
   /** The parts alone, small, for lists of documents. */
@@ -257,7 +258,11 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       if (now) rig.jump(pose);
       else rig.animateTo(pose);
     },
-    normalTo: (item) => {
+    normalTo: (item, fit) => {
+      if (fit && active) {
+        rig.animateTo(rig.fitPose(corners(), uprightView(frameNormal(sketchFrame(active.detail)!))));
+        return;
+      }
       const s = item ?? selection.find((x) => ['face', 'plane', 'region', 'sketch'].includes(x.kind));
       if (s?.kind === 'face') {
         const f = findFace(models, s);

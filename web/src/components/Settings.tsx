@@ -22,7 +22,7 @@ export type SettingsTab = 'account' | 'general' | 'appearance' | 'view' | 'mouse
 /** The tabs, with the settings that "Restore defaults" puts back in each. */
 const TABS: Array<{ id: SettingsTab; label: string; icon: string; holds: Array<keyof All> }> = [
   { id: 'account', label: 'Account', icon: 'person', holds: [] },
-  { id: 'general', label: 'General', icon: 'settings', holds: ['deviceName', 'newUnits'] },
+  { id: 'general', label: 'General', icon: 'settings', holds: ['deviceName', 'newUnits', 'patience'] },
   { id: 'appearance', label: 'Appearance', icon: 'appearance', holds: ['theme', 'draft'] },
   { id: 'view', label: '3D view', icon: 'cube', holds: ['perspective', 'visualStyle', 'hiddenEdges', 'tangentEdges', 'animate', 'quality'] },
   { id: 'mouse', label: 'Mouse and touchpad', icon: 'mouse', holds: ['mouse', 'scroll', 'reverseZoom', 'zoomSpeed', 'turnSpeed'] },
@@ -158,6 +158,9 @@ const General: React.FC<{ s: All } & Pick<SettingsProps, 'onError' | 'onNotice'>
       </Line>
       <Line label="Default units" note="Used for new documents. To change the units of the open document, use the document menu.">
         <Choice label="Default units" value={s.newUnits} list={[['mm', 'Millimeters'], ['in', 'Inches']]} onPick={(newUnits) => setSettings({ newUnits })} />
+      </Line>
+      <Line label="Long operation warning" note="How long to wait before asking whether to keep waiting or stop.">
+        <Patience value={s.patience} onChange={(patience) => setSettings({ patience })} />
       </Line>
       <h3>Backup</h3>
       <Line label="Settings file" note="Save your settings and keyboard shortcuts to a file, or import them.">
@@ -383,6 +386,50 @@ const Speed: React.FC<{ label: string; value: number; onChange: (v: number) => v
     <output>{Math.round(value * 100)}%</output>
   </>
 );
+
+/** A number of seconds or minutes, or never. */
+const Patience: React.FC<{ value: number; onChange: (seconds: number) => void }> = ({ value, onChange }) => {
+  const [text, setText] = useState<string | null>(null);
+  const [minutes, setMinutes] = useState(value >= 60 && value % 30 === 0);
+  const each = minutes ? 60 : 1;
+  const take = () => {
+    const n = Math.round(Number((text ?? '').replace(',', '.')) * each);
+    if (text?.trim() && n > 0) onChange(Math.max(5, Math.min(3600, n)));
+    setText(null);
+  };
+  return (
+    <>
+      {value ? (
+        <input
+          type="text"
+          inputMode="decimal"
+          className="ss-input short"
+          aria-label="Time before the warning"
+          value={text ?? String(Math.round((value / each) * 100) / 100)}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={take}
+          onKeyDown={(e) => e.key === 'Enter' && take()}
+        />
+      ) : null}
+      <select
+        className="ss-input"
+        aria-label="Unit of the time before the warning"
+        value={!value ? 'never' : minutes ? 'min' : 's'}
+        onChange={(e) => {
+          const to = e.target.value;
+          setText(null);
+          if (to === 'never') return onChange(0);
+          setMinutes(to === 'min');
+          if (!value) onChange(DEFAULTS.patience);
+        }}
+      >
+        <option value="s">seconds</option>
+        <option value="min">minutes</option>
+        <option value="never">Never</option>
+      </select>
+    </>
+  );
+};
 
 /** A color to type or to choose. */
 const Hex: React.FC<{ label: string; value: string; onPick: (hex: string) => void }> = ({ label, value, onPick }) => {

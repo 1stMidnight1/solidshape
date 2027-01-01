@@ -538,9 +538,10 @@ const SketchLayer: React.FC<OverlayProps & { basis: Basis }> = ({
       ))}
       {drafts.map((c, i) => {
         const pts = curvePoints(c, px).map(p2);
+        const dash = c.construction || (sketch.construction && !['image', 'text'].includes(sketch.tool));
         return (
           <g key={i}>
-            <path className={`ss-ov-draft ${c.construction ? 'dash' : ''}`} d={pathOf(pts)} />
+            <path className={`ss-ov-draft ${dash ? 'dash' : ''}`} d={pathOf(pts)} />
             {['circle', 'ellipse', 'spline', 'path'].includes(String(c.type)) && !(sketch.tool === 'arcElliptical' && c.type === 'path') || c.construction ? null : [pts[0], pts[pts.length - 1]].map((p, k) => (p ? <circle key={k} className="ss-ov-draft-end" cx={p.x} cy={p.y} r="2.8" /> : null))}
           </g>
         );
@@ -743,7 +744,7 @@ const SnapMark: React.FC<{ snap: NonNullable<SketchTools['snap']>; p2: (p: Vec2)
   else if (snap.kind !== 'free') names.push(...(snap.kind === 'cross' ? ['coincident', 'coincident'] : ['coincident']));
   if (line && snap.h) names.push('horizontal');
   if (line && snap.v) names.push('vertical');
-  if (snap.kind === 'free') {
+  if (snap.kind === 'free' || snap.kind === 'curve') {
     if (snap.alignX && !names.includes('vertical')) names.push('vertical');
     if (snap.alignY && !names.includes('horizontal')) names.push('horizontal');
   }

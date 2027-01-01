@@ -299,6 +299,26 @@ function fatLines(pos: ArrayLike<number>, color: string, o: LineOpts = {}): Line
   }
   return drawLines(geo, color, o);
 }
+/** Curves in dashes that start anew with each of them, so that what marks a curve covers its dashes and leaves its gaps. */
+function dashLines(curves: number[][], color: string, o: LineOpts): LineSegments2 | null {
+  const pos = curves.flat();
+  if (!pos.length) return null;
+  const geo = lineGeometry([pos]);
+  const from = new Float32Array(pos.length / 3);
+  let i = 0;
+  for (const c of curves) {
+    let at = 0;
+    for (let k = 0; k < c.length; k += 6) {
+      from[i++] = at;
+      at += Math.hypot(c[k + 3] - c[k], c[k + 4] - c[k + 1], c[k + 5] - c[k + 2]);
+      from[i++] = at;
+    }
+  }
+  const buffer = new THREE.InstancedInterleavedBuffer(from, 2, 1);
+  geo.setAttribute('instanceDistanceStart', new THREE.InterleavedBufferAttribute(buffer, 1, 0));
+  geo.setAttribute('instanceDistanceEnd', new THREE.InterleavedBufferAttribute(buffer, 1, 1));
+  return drawLines(geo, color, { ...o, dashed: true });
+}
 /** The same for points that are ready to be drawn. */
 function drawLines(geo: THREE.BufferGeometry | null, color: string, o: LineOpts = {}): LineSegments2 | null {
   if (!geo || (geo as THREE.InstancedBufferGeometry).instanceCount === 0) return null;
@@ -632,6 +652,9 @@ export class StudioScene {
     this.clear('ghosts');
     this.seen = -1;
     for (const { m, color, opacity, edge, cut } of list) {
+      // Through solid walls no region shows.
+      const whole = opacity >= 1;
+      const order = whole ? 6.85 : 6.55;
       const ends = new Set(
         [...m.faces.values()]
           .filter((f) => {
@@ -651,11 +674,11 @@ export class StudioScene {
         const solid = part && pass === 'walls' && !cut ? 1 - (1 - opacity) ** 1.7 : opacity;
         const mesh = new THREE.Mesh(part ?? m.geometry, shaded(color, solid, cutsOf(this.cut, m), pass));
         mesh.userData.shared = !part;
-        mesh.renderOrder = pass === 'depth' ? 6 : pass === 'walls' ? 6.5 : 6.8;
+        mesh.renderOrder = pass === 'depth' ? 6 : pass === 'walls' && !whole ? 6.5 : 6.8;
         this.add('ghosts', mesh);
       }
-      this.add('ghosts', lift(fatLines(m.outline, edge, { kept: true, order: 6.55, clip: cutsOf(this.cut, m), opacity: 0.8 })));
-      this.add('ghosts', lift(drawLines(turnsOf(m), edge, { turn: true, kept: true, order: 6.55, clip: cutsOf(this.cut, m), opacity: 0.8 })));
+      this.add('ghosts', lift(fatLines(m.outline, edge, { kept: true, order, clip: cutsOf(this.cut, m), opacity: 0.8 })));
+      this.add('ghosts', lift(drawLines(turnsOf(m), edge, { turn: true, kept: true, order, clip: cutsOf(this.cut, m), opacity: 0.8 })));
     }
     this.tidy();
   }
@@ -738,16 +761,18 @@ export class StudioScene {
         this.add('sketches', flatFill(regionGeometry(r, s.basis, 0), COLORS.ink, 0.13, { order: 3 }));
       }
       const solid: number[] = [];
-      const dashed: number[] = [];
+      const dashed: number[][] = [];
       for (const c of s.detail.curves || []) {
         if (!isDrawn(c)) continue;
-        (c.construction ? dashed : solid).push(...chain(curve3(c, s.basis, this.px)));
+        const line = chain(curve3(c, s.basis, this.px));
+        if (c.construction) dashed.push(line);
+        else solid.push(...line);
       }
       for (const w of wiresOf(s)) solid.push(...chain(w.pts));
       this.add(
         'sketches',
         fatLines(solid, COLORS.sketchDone, { width: 1.4, order: 5, late: true }),
-        fatLines(dashed, COLORS.sketchDone, { width: 1.1, order: 5, dashed: true, late: true })
+        dashLines(dashed, COLORS.sketchDone, { width: 1.1, order: 5, late: true })
       );
       const hidden = hiddenPoints(s.detail);
       // Of a Bezier curve only the ends lie on it.
@@ -791,20 +816,20 @@ export class StudioScene {
     for (const r of this.regions(s)) {
       this.add('active', flatFill(regionGeometry(r, s.basis, 0), COLORS.ink, 0.17, { order: 8, through: true }));
     }
-    const lines = { free: [] as number[], done: [] as number[], freeDash: [] as number[], doneDash: [] as number[] };
+    const lines = { free: [] as number[][], done: [] as number[][], freeDash: [] as number[][], doneDash: [] as number[][] };
     const defined = definedCurves(s.detail);
     for (const c of s.detail.curves || []) {
       if (!isDrawn(c)) continue;
       const k = (defined.has(String(c.id)) ? 'done' : 'free') + (c.construction ? 'Dash' : '');
-      lines[k as keyof typeof lines].push(...chain(curve3(c, s.basis, this.px)));
+      lines[k as keyof typeof lines].push(chain(curve3(c, s.basis, this.px)));
     }
     const o = { order: 9, through: true };
     this.add(
       'active',
-      fatLines(lines.free, COLORS.sketchFree, { ...o, width: 1.9 }),
-      fatLines(lines.done, COLORS.sketchDefined, { ...o, width: 1.7 }),
-      fatLines(lines.freeDash, COLORS.sketchFree, { ...o, width: 1.3, dashed: true }),
-      fatLines(lines.doneDash, COLORS.sketchDefined, { ...o, width: 1.2, dashed: true })
+      fatLines(lines.free.flat(), COLORS.sketchFree, { ...o, width: 1.9 }),
+      fatLines(lines.done.flat(), COLORS.sketchDefined, { ...o, width: 1.7 }),
+      dashLines(lines.freeDash, COLORS.sketchFree, { ...o, width: 1.3 }),
+      dashLines(lines.doneDash, COLORS.sketchDefined, { ...o, width: 1.2 })
     );
     this.seen = -1;
   }
@@ -904,11 +929,13 @@ export class StudioScene {
   }
 
   private addCurves(layer: string, s: SketchDraw, ref: string | null, color: string, hover: boolean) {
-    const pos = (s.detail.curves || [])
-      .filter((c) => (ref == null ? isDrawn(c) && !c.construction : c.id === ref))
-      .flatMap((c) => chain(curve3(c, s.basis, this.px)));
+    const mine = (s.detail.curves || []).filter((c) => (ref == null ? isDrawn(c) && !c.construction : c.id === ref));
+    const pos = mine.filter((c) => !c.construction).flatMap((c) => chain(curve3(c, s.basis, this.px)));
     for (const w of wiresOf(s)) if (ref == null || w.id === ref) pos.push(...chain(w.pts));
-    this.add(layer, fatLines(pos, color, { width: hover ? 2.4 : 2.8, order: 12, through: true }));
+    const look = { width: hover ? 2.4 : 2.8, order: 12, through: true };
+    // New dashes get their size with the next picture.
+    if (mine.some((c) => c.construction)) this.seen = -1;
+    this.add(layer, fatLines(pos, color, look), dashLines(mine.filter((c) => c.construction).map((c) => chain(curve3(c, s.basis, this.px))), color, look));
   }
 
   /** How many plane squares lie between a point and the eye. */

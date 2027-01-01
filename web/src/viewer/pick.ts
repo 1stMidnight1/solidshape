@@ -292,8 +292,8 @@ export function pickAt(w: PickWorld, x: number, y: number, accept: Accept | null
   let surface: { t: number; item: SelectionItem } | null = null;
   if (face && !face.inside) {
     const info = face.m.faces.get(face.face);
-    // The copies of a simplified pattern have no faces to pick; they stand for the pattern.
-    const pattern = !kinds || kinds.has('feature') ? patternItem(face.m, face.face, w.timeline) : null;
+    // The copies of a simplified pattern have no faces to pick. Where a feature is asked for, they stand for the pattern.
+    const pattern = kinds?.has('feature') ? patternItem(face.m, face.face, w.timeline) : null;
     if (pattern) surface = { t: face.t, item: pattern };
     if (want('face') && face.face >= 0) {
       const planar = info?.surface_type === 'plane';
@@ -429,7 +429,7 @@ export function pickAll(w: PickWorld, x: number, y: number): SelectionItem[] {
       if (!old || at(out) < at(old)) faces.set(m.faceOf[i], out.clone());
     });
     for (const [f, p] of faces) {
-      const item = f >= 0 ? faceItem(m, f, w.timeline, p) : patternItem(m, f, w.timeline);
+      const item = f >= 0 ? faceItem(m, f, w.timeline, p) : null;
       if (item && !found.some((x) => item.kind === 'feature' && x.item.id === item.id)) found.push({ t: at(p), item });
     }
     if (faces.size) found.push({ t: Math.min(...[...faces.values()].map(at)) + 1e-3, item: bodyItem(m.snap.name) });

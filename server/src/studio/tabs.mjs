@@ -19,7 +19,7 @@ import { isChanged, loadTab, noteRev, saveActiveTabSnapshot, tabSnapshotPath, to
 import { withHelpers } from './shapes.mjs';
 import { collectFullState } from './state.mjs';
 import { noteState, renew, revive } from './steps.mjs';
-import { askNoMore, askWhether, broadcast, deskOf, lead, leadWith, present, refresh, tell, tellPeople } from './windows.mjs';
+import { askNoMore, askWhether, broadcast, deskOf, lead, leadWith, nextAsk, present, refresh, tell, tellPeople } from './windows.mjs';
 
 /** Sets up a desk with engines that hold nothing yet. */
 export async function openDesk(warm = false) {
@@ -31,6 +31,7 @@ export async function openDesk(warm = false) {
     d.twin.forget();
   };
   d.bridge.onLate = d.copy.onLate = (late) => (late ? askWhether(d) : askNoMore(d));
+  d.bridge.nextAsk = d.copy.nextAsk = (took) => nextAsk(d, took);
   await Promise.all([d.bridge, d.copy].map((br) => (warm ? warmUp(br, d.folder) : br.start())));
   desks.push(d);
   return d;

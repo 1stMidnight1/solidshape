@@ -167,7 +167,7 @@ process.on('exit', () => {
 });
 
 /** So long nobody is asked whether to go on, and so long the engine may take when nobody can be. */
-const PATIENCE = Number(process.env.SOLIDSHAPE_PATIENCE ?? 120000);
+export const PATIENCE = Number(process.env.SOLIDSHAPE_PATIENCE ?? 120000);
 const LIMIT = 30 * 60000;
 
 /**
@@ -204,6 +204,8 @@ export class SolidCraftBridge {
     this.late = this.stopped = false;
     this.clock = null;
     this.onLate = null;
+    /** Milliseconds from `took` on until the next window wants to be asked; null leaves it to the usual times. */
+    this.nextAsk = null;
     /** Which design is in the engine, see `marksOf`. */
     this.loaded = null;
     /** The engine went away by itself; `onLost` brings its document back before anything else runs. */
@@ -317,17 +319,28 @@ export class SolidCraftBridge {
     this.late = false;
     if (late) this.onLate?.(false);
     this.since = Date.now();
-    if (this.pending.size) this.#wait(PATIENCE);
+    if (this.pending.size) this.#wait(this.#next(0) ?? PATIENCE);
   }
-  /** After two minutes, four, eight and so on. */
+  #next(took) {
+    const ms = this.nextAsk?.(took) ?? null;
+    return ms == null ? null : Math.max(100, Math.min(ms, LIMIT));
+  }
+  /** After two minutes or what the windows want, and again after twice as long each time. */
   #wait(ms) {
     this.clock = setTimeout(() => {
       const took = Date.now() - this.since;
       this.late = true;
       if (!this.onLate?.(true) && took >= LIMIT) this.stop();
-      else this.#wait(took);
+      else this.#wait(Math.min(took, this.#next(took) ?? took));
     }, ms);
     this.clock.unref();
+  }
+  /** A window now wants to be asked at another time. */
+  reset() {
+    if (!this.pending.size) return;
+    clearTimeout(this.clock);
+    const took = Date.now() - this.since;
+    this.#wait(this.#next(took) ?? Math.max(PATIENCE - took, took));
   }
   /** Gives up what the engine is doing. Its document is brought back like after any other end of it. */
   stop() {

@@ -58,7 +58,8 @@ export function useShown(app: AppParts) {
     // Extrudes are see-through, a revolve nearly solid; the slider moves either from there.
     const usual = session?.kind === 'extrude' ? 0.42 : session?.kind === 'revolve' ? 0.93 : 0.72;
     const set = feature.opacity / 0.7;
-    const solidity = set <= 1 ? usual * set : usual + (1 - usual) * ((feature.opacity - 0.7) / 0.3);
+    // Rounding must not take it past 1: a wall more than solid is not drawn at all.
+    const solidity = Math.min(1, set <= 1 ? usual * set : usual + (1 - usual) * ((feature.opacity - 0.7) / 0.3));
     if (session && p?.ok && p.bodies) {
       const all = vis(p.bodies);
       // Parts that this merges or removes stay in the list until it is accepted.

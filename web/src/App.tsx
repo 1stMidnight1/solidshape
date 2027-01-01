@@ -3,7 +3,7 @@ import { docId, downloadDoc, go } from './library';
 import { useElsewhere } from './account/Presence';
 import { names, persons, type Present } from './present';
 import { useSession } from './session';
-import { api, connectWebSocket, joinSketch, onServer, sayOpen, shapeOfImage, stopWaiting } from './api';
+import { api, connectWebSocket, joinSketch, onServer, sayOpen, sayPatience, shapeOfImage, stopWaiting } from './api';
 import { TopBar } from './components/TopBar';
 import { LeftRail } from './components/LeftRail';
 import { VariableStudio } from './components/VariableStudio';
@@ -17,7 +17,8 @@ import { JOINT_TYPES, jointType } from './features/joints';
 import { LeftPanel } from './components/LeftPanel';
 import { isPlane, isSketch, isUsed, rowItem } from './app/rows';
 import { BottomBar } from './components/BottomBar';
-import { barAt, catchUp, changing, followAll, followers, onUpdating } from './features/follow';
+import { barAt, catchUp, changing, followAll, followers } from './features/follow';
+import { useWorking, working } from './work';
 import { UtilityPanel } from './components/UtilityPanels';
 import { Modal } from './components/Modal';
 import { NO_SECTION, type Section } from './components/Analysis';
@@ -33,7 +34,7 @@ import { SketchDialog } from './features/SketchDialog';
 import { ConstraintManager, ProfileInspector } from './features/SketchInspect';
 import { nextName } from './features/dialog';
 import { useFeature, wrongNumber } from './features/useFeature';
-import { setSettings, settings, useSettings } from './settings';
+import { DEFAULTS, setSettings, settings, useSettings } from './settings';
 import { applyTheme } from './themes';
 import type { AppState, BodySnapshot, DialogKind, FeatureUi, Frame, InstanceItem, JointItem, MenuEntry, SelectionItem, SketchTool, TimelineItem, Look } from './types';
 import { bodyItem, noteSteps } from './viewer/bodyModel';
@@ -149,19 +150,9 @@ export const App: React.FC = () => {
   }, []);
   const fail = useCallback((e: unknown) => notify(readable(e), true), [notify]);
 
-  /** A feature that takes a while to follow a change. */
-  const [updating, setUpdating] = useState<string | null>(null);
-  useEffect(() => {
-    let since = 0;
-    let wait = 0;
-    return onUpdating((name) => {
-      window.clearTimeout(wait);
-      if (!name) since = 0;
-      else since ||= performance.now();
-      // Most are done before anyone could read it.
-      wait = window.setTimeout(() => setUpdating(name), name ? Math.max(0, since + 400 - performance.now()) : 0);
-    });
-  }, []);
+  const workingOn = useWorking();
+  /** With the feature list closed there is no row to show it on. */
+  const updating = leftClosed ? state.timeline.find((t) => t.id === workingOn)?.name ?? null : null;
 
   // "Restore" undoes the last step, so the offer ends with the next change to the model.
   const version = versionOf(state);
@@ -173,7 +164,8 @@ export const App: React.FC = () => {
       // What follows a change is undone along with it.
       if (Number.isFinite(at)) gesture ??= `${command}-${Date.now()}`;
       const go = async () => {
-        const r = await api.execute(command, params, undefined, gesture, command === 'sketch.finish' ? followers(latest.current.timeline) : undefined);
+        const on = command === 'sketch.finish' ? latest.current.activeSketch : command === 'timeline.suppress' && !params.suppressed ? (params.features as number[] | undefined)?.[0] ?? null : null;
+        const r = await working(on, () => api.execute(command, params, undefined, gesture, command === 'sketch.finish' ? followers(latest.current.timeline) : undefined));
         setState(r.state);
         const follows = Number.isFinite(at) && !r.result?.unchanged && (command !== 'timeline.roll_to' || r.result?.behind);
         return follows ? { ...r, state: await followAll(r.state, at, gesture!, setState, fail) } : r;
@@ -400,7 +392,7 @@ export const App: React.FC = () => {
     if (state.activeSketch == null) unturned.current = null;
     else if (prefs.faceSketch) {
       unturned.current = rig.pose;
-      view.current?.normalTo();
+      view.current?.normalTo(undefined, true);
     } else if (unturned.current) {
       rig.animateTo(unturned.current);
       unturned.current = null;
@@ -468,6 +460,7 @@ export const App: React.FC = () => {
   const openId = session ? session.editing?.id ?? null : state.activeSketch;
   const openName = session ? (session.editing ? state.timeline.find((t) => t.id === openId)?.name ?? session.name : session.name) : inSketch ? sketchItem?.name ?? 'Sketch' : null;
   const openKind = session ? (session.editing ? 'feature' : 'new') : 'sketch';
+  useEffect(() => sayPatience(prefs.patience === DEFAULTS.patience ? null : prefs.patience), [prefs.patience]);
   useEffect(() => sayOpen(openName == null ? null : { kind: openKind, id: openId, name: openName }), [openName, openId, openKind]);
   useEffect(() => {
     if (state.late && !session && openId == null) void catchUp(latest.current, setState, fail).catch(() => {});
@@ -574,8 +567,8 @@ export const App: React.FC = () => {
         if (inSketch) await finishSketch();
         setSelection([]);
         await holdKeys(async () => {
-          if (isSketch(t)) await run('sketch.edit', { sketch: t.id });
-          else await feature.edit(t);
+          if (isSketch(t)) await working(t.id, () => run('sketch.edit', { sketch: t.id }));
+          else await working(t.id, () => feature.edit(t));
         });
       } catch (e) {
         fail(e);

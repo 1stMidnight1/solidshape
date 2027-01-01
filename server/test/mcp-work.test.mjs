@@ -127,10 +127,8 @@ test('a joint in a loop takes the others with it, and says where it is held', as
   const side = (part) => ({ kind: 'face', part, surface: 'plane', direction: '+y' });
   assert.match(String(await use('add_feature', { type: 'joint', name: 'Guide', options: { type: 'planar', flip: true }, selections: { a: side('Part 1'), b: side('Part 4') } })), /Guide — planar, [^\n]*in the plane facing \(0, 1, 0\)/);
   const before = String(await use('get_overview'));
-  // The computers of GitHub do not get all the way round in the time there is.
-  const to = process.env.CI ? 180 : 360;
-  const way = String(await use('interference', { joint: 'Drive', from: 0, to }));
-  assert.match(way, /from 0 deg to (180|360) deg, looked at every \d+(\.\d+)? deg: no two parts overlap/);
+  const way = String(await use('interference', { joint: 'Drive', from: 0, to: 360 }));
+  assert.match(way, /from 0 deg to 360 deg, looked at every \d+(\.\d+)? deg: no two parts overlap/);
   assert.doesNotMatch(way, /no time/);
   assert.match(way, /Moves with it: Guide, [xy] between [^\n]*, (20|19\.\d+) mm in all/);
   assert.equal(String(await use('get_overview')), before);

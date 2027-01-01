@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { marksOf, rememberFile } from '../cache.mjs';
 import { desk, thisDesk } from '../desks.mjs';
 import { readImages } from '../images.mjs';
+import { stride } from '../pace.mjs';
 import { STUDIOS_KEY as STUDIOS_METADATA_KEY } from '../scfile.mjs';
 import { LOOK } from '../twin.mjs';
 import { UPLOAD_DIR, activeTab, isDrawing } from './base.mjs';
@@ -237,15 +238,21 @@ export const tryJoint = ({ joint, index = 0, unit, from, to, seconds = 20 }) =>
     await go(from);
     const { joints } = await br.execute('joint.list', {});
     for (const j of joints) if (j.id !== joint) for (const v of j.values) went(`${j.id} ${v.name}`, { joint: j.name, name: v.name, unit: v.unit }, v.value);
-    // As many positions as there is time for.
-    const began = Date.now();
+    // The first look takes longer than those after it.
     await overlaps();
-    const steps = Math.min(120, Math.max(12, Math.floor((seconds * 1000) / (1.5 * (Date.now() - began + 10)))));
-    const value = (i) => first.at + ((last - first.at) * i) / steps;
+    // As many positions as there is time for. Some take longer than others, so that shows on the way only.
+    const began = Date.now();
+    const span = Math.abs(last - first.at);
     const pairs = new Map();
-    let [stopped, reached] = [null, first.at];
-    for (let i = 0; i <= steps && !stopped && Date.now() - began < 2 * seconds * 1000; i++) {
-      const s = await go(value(i));
+    let [stopped, reached, gone, widest] = [null, first.at, 0, 0];
+    for (let i = 0; !stopped && Date.now() - began < 2 * seconds * 1000; i++) {
+      if (i) {
+        if (gone >= span) break;
+        const far = stride({ span, left: span - gone, looked: i, spent: Date.now() - began, time: 1.5 * seconds * 1000 });
+        gone = far === span - gone ? span : gone + far;
+        widest = Math.max(widest, far);
+      }
+      const s = await go(gone === span ? last : first.at + Math.sign(last - first.at) * gone);
       if (!s.there) stopped = s;
       reached = s.at;
       for (const f of s.followed) went(`${f.joint} ${f.name}`, { joint: f.joint_name, name: f.name, unit: f.unit }, f.to);
@@ -259,7 +266,7 @@ export const tryJoint = ({ joint, index = 0, unit, from, to, seconds = 20 }) =>
         pairs.set(key, p);
       }
     }
-    return { from: first.at, to: last, reached, steps, stopped, overlaps: [...pairs.values()].map(({ a, b, volume, at, runs }) => ({ a, b, volume, at, runs })), ways: [...ways.values()].filter((w) => w.max - w.min > 1e-3) };
+    return { from: first.at, to: last, reached, steps: widest ? span / widest : 1, stopped, overlaps: [...pairs.values()].map(({ a, b, volume, at, runs }) => ({ a, b, volume, at, runs })), ways: [...ways.values()].filter((w) => w.max - w.min > 1e-3) };
   });
 
 /** Commands that only read. */

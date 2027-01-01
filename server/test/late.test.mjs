@@ -53,8 +53,13 @@ test('a window says itself when it wants to be asked', async () => {
   await until(() => ((asked ||= w.late != null), over), 30000);
   await made;
   assert.equal(asked, false);
-  // What is under way already goes by the new time, too.
+  // The second engine may still be at it on a slow computer, and would be asked about: that has to be over.
+  w.say({ type: 'patience', seconds: 1 });
   await wait(2500);
+  await until(() => w.late == null, 30000);
+  w.say({ type: 'patience', seconds: 0 });
+  await wait(200);
+  // What is under way already goes by the new time, too.
   const t0 = Date.now();
   const long = grid(45).then(() => null, (e) => e);
   w.say({ type: 'patience', seconds: 2 });

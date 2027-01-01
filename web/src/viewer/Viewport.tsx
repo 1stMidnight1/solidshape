@@ -296,6 +296,8 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       if (!r) return;
       scene.resize(r.width, r.height);
       rig.resize(r.width, r.height);
+      // A canvas is empty once its size changes, and the next frame is too late: it would flicker while a panel is dragged.
+      scene.frame();
     };
     size();
     const ro = new ResizeObserver(size);

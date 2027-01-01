@@ -19,7 +19,7 @@ import { isPlane, isSketch, isUsed, rowItem } from './app/rows';
 import { BottomBar } from './components/BottomBar';
 import { barAt, catchUp, changing, followAll, followers } from './features/follow';
 import { useWorking, working } from './work';
-import { UtilityPanel } from './components/UtilityPanels';
+import { DocDetails } from './components/DocDetails';
 import { Modal } from './components/Modal';
 import { NO_SECTION, type Section } from './components/Analysis';
 import type { SettingsTab } from './components/Settings';
@@ -54,6 +54,11 @@ import { useCommands } from './app/useCommands';
 import { usePicking } from './app/usePicking';
 import { useShown } from './app/useShown';
 import { pictureOf } from './picture';
+import { featuresWith, sizesIn } from './features/configure';
+import { Appearances, AppearanceDialog, keepLook, painted, type Coloring } from './side/Appearances';
+import { ConfigTable, ConfigureDialog, toggleSize } from './side/ConfigTable';
+import { VariableTable } from './side/VariableTable';
+import { SIDES, type SideKind } from './side/SideDock';
 
 /** Does what a click that had to wait was meant to do, on what it began on. */
 let clicked: EventTarget | null = null;
@@ -86,6 +91,11 @@ export const App: React.FC = () => {
   const [host, setHost] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [utility, setUtility] = useState<DialogKind | null>(null);
+  const [side, setSide] = useState<SideKind | null>(null);
+  const [configuring, setConfiguring] = useState<{ feature: number | null } | null>(null);
+  const [coloring, setColoring] = useState<Coloring | null>(null);
+  const [lit, setLit] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
   /** Something takes very long: where, for whether to go on with it. */
   const [late, setLate] = useState<number | null>(null);
   const [waiting, setWaiting] = useState<string | null>(null);
@@ -479,6 +489,9 @@ export const App: React.FC = () => {
   const resetDialogs = useCallback(() => {
     feature.close();
     setUtility(null);
+    setConfiguring(null);
+    setColoring(null);
+    setLit(null);
     setWaiting(null);
     setMoving(false);
     setConstraint(null);
@@ -507,6 +520,13 @@ export const App: React.FC = () => {
   const open = useCallback(
     async (kind: DialogKind, chosen?: SelectionItem[], preset?: Record<string, unknown>) => {
       setOthers(null);
+      setConfiguring(null);
+      setColoring(null);
+      if (SIDES.includes(kind)) {
+        setLit(null);
+        setSide((s) => (s === kind ? null : (kind as SideKind)));
+        return;
+      }
       if (UTILITY.includes(kind)) {
         if (kind === 'sectionView' && utility !== kind) {
           sectionWas.current = section;
@@ -556,6 +576,41 @@ export const App: React.FC = () => {
     [session, feature, inSketch, selection, createSketch, state, sketchItem, finishSketch, fail, holdKeys, utility, section]
   );
 
+  /** Accepts what is open, or drops what cannot be: something else is about to take the clicks. */
+  const settleOpen = async () => {
+    setUtility(null);
+    setWaiting(null);
+    setConfiguring(null);
+    setColoring(null);
+    if (session) {
+      if (feature.build && !feature.error) await feature.accept();
+      else feature.close();
+    } else if (inSketch) await holdKeys(finishSketch);
+    setSelection([]);
+  };
+  const configure = async (on: boolean) => {
+    if (!on) {
+      setConfiguring(null);
+      return setSelection([]);
+    }
+    await settleOpen().then(() => setConfiguring({ feature: null }), fail);
+  };
+  const startColoring = async (c: Coloring) => {
+    if (latest.current.doc.viewing) return notify(READ_ONLY, true);
+    setSide('appearances');
+    await settleOpen().then(() => setColoring(c), fail);
+  };
+  const keepColoring = () => {
+    if (!coloring || coloring.done) return;
+    const sent = { ...coloring, done: true };
+    // It stays on the parts until the answer is here.
+    setColoring(sent);
+    void keepLook(sent)
+      .then((s) => s && setState(s), fail)
+      .finally(() => setColoring((c) => (c === sent ? null : c)));
+  };
+  const paint = useMemo(() => (coloring ? painted(coloring) : null), [coloring]);
+
   const edit = useCallback(
     async (t: TimelineItem) => {
       if (latest.current.doc.viewing) return notify(READ_ONLY, true);
@@ -564,6 +619,8 @@ export const App: React.FC = () => {
         if (session) feature.close();
         setWaiting(null);
         setUtility(null);
+        setConfiguring(null);
+        setColoring(null);
         if (inSketch) await finishSketch();
         setSelection([]);
         await holdKeys(async () => {
@@ -625,14 +682,14 @@ export const App: React.FC = () => {
   /* ------------------------------------------------------------ selecting */
 
   const app: AppParts = {
-    feature, assembly, chooseFile, chooseTool, commitMove, constraint, createSketch, describing, drawers, drawing, drawingOf, edit, editJoint,
-    exporting, fail, final, finishSketch, finished, held, holdKeys, inDrawing, inSketch, inspector, instanceOf, isMe, join, keys, making, menu, meta,
+    feature, assembly, chooseFile, chooseTool, coloring, commitMove, configuring, constraint, createSketch, describing, drawers, drawing, drawingOf, edit, editJoint,
+    exporting, fail, final, finishSketch, finished, held, holdKeys, inDrawing, inSketch, inspector, instanceOf, isMe, join, keepColoring, keys, lit, making, menu, meta,
     moved, moving, notice, notify, open, openMenu, opening, others, past, pickedInstances, pickedJoints, place, popup, previewMove, resetDialogs,
-    rig, run, searching, section, sectionWas, selected, selection, session, setConstraint, setConstruction, setDescribing, setDrawingOf, setEndAt,
+    rig, run, searching, section, sectionWas, selected, selection, session, setColoring, setConfiguring, setConstraint, setConstruction, setDescribing, setDrawingOf, setEndAt,
     setExporting, setFinal, setFinished, setInspector, setLeftClosed, setLook, setMaking, setMenu, setNotice, setOthers, setPast, setPerspective,
-    setPopup, setRenaming, setSearching, setSection, setSelection, setSharing, setShowConstraints, setShowExpressions, setState, setSubject, setTool,
+    setPopup, setRenaming, setSearching, setSection, setSelection, setSharing, setSide, setShowConstraints, setShowExpressions, setState, setSubject, setTool,
     setUtility, setVersionForm, setWaiting, sharing, sketch, state, subject, theme, tool, updating, utility, version, versionForm, view, viewing, waiting,
-    watched, who,
+    side, startColoring, watched, who,
   };
   const picking = usePicking(app);
   const { chooseConstraint, openSettings, toTab, leave, addTab, importTab, accept, duplicate, trash, onRow, onPick, onPickMany } = picking;
@@ -659,7 +716,7 @@ export const App: React.FC = () => {
   const under = (item: SelectionItem | null): SelectionItem[] => {
     if (!item) return selection;
     if (selection.some((s) => same(s, item))) return selection;
-    if (!session && !waiting && !moving && utility !== 'sectionView') setSelection([item]);
+    if (!session && !waiting && !moving && !coloring && !configuring && utility !== 'sectionView') setSelection([item]);
     return [item];
   };
   /** All instances a right click on one of them means. */
@@ -670,9 +727,9 @@ export const App: React.FC = () => {
     openMenu(x, y, instanceMenu(list, state, act));
   };
   const onCanvasMenu = (x: number, y: number, item: SelectionItem | null) => {
-    const hit = !session && instanceOf(item?.body);
+    const hit = !session && !coloring && instanceOf(item?.body);
     if (hit) return onInstanceMenu(hit, x, y);
-    if (session || waiting || moving) {
+    if (session || waiting || moving || coloring || configuring) {
       openMenu(x, y, [
         ...(session ? [{ label: `Confirm ${session.name}`, disabled: feature.invalid, onClick: () => void feature.accept() }, { label: 'Cancel', onClick: feature.close }, { separator: true, label: '' }] : []),
         { label: 'Select other…', shortcut: keyOf('selectOther'), onClick: () => act.other(x, y) },
@@ -688,6 +745,23 @@ export const App: React.FC = () => {
     const ids = new Set(picked.map((s) => (s.kind === 'plane' ? state.timeline.find((k) => isPlane(k) && k.name === s.id)?.id : s.kind === 'feature' || s.kind === 'sketch' ? s.feature : undefined)));
     openMenu(x, y, featureMenu(t, state.timeline.filter((k) => ids.has(k.id)), state, act));
   };
+
+  /** The feature whose sizes are on offer, and its dimensions in the view when it is a sketch. */
+  const offered = configuring?.feature != null ? state.timeline.find((t) => t.id === configuring.feature) ?? null : null;
+  const choice = useMemo(() => {
+    const detail = offered && isSketch(offered) ? state.sketches.find((s) => Number(s.id) === offered.id)?.detail : null;
+    if (!detail) return null;
+    const sizes = sizesIn(offered!, state);
+    return {
+      detail,
+      on: sizes.flatMap((s) => (s.dim && state.configs.columns.some((c) => c.param === s.param) ? [s.dim] : [])),
+      onChoose: (id: string) => {
+        const size = sizes.find((s) => s.dim === id);
+        if (size) void toggleSize(size, offered!, state, setState, fail);
+      },
+    };
+  }, [offered, state]);
+  const named = useMemo(() => (/^#\S/.test(filter.trim()) ? featuresWith(filter.trim().slice(1), state) : null), [filter, state]);
 
   const showEnd = (i: number) => {
     const end = ends?.[i];
@@ -804,8 +878,15 @@ export const App: React.FC = () => {
             >
               {banner}
               {bubble}
-              {utility && OF_DOCUMENT.includes(utility) ? <UtilityPanel key={utility} kind={utility} state={state} selection={selection} onState={setState} onNotice={notify} onClose={() => setUtility(null)} /> : null}
+              {utility && OF_DOCUMENT.includes(utility) ? <DocDetails state={state} onClose={() => setUtility(null)} /> : null}
             </DrawingSpace>
+          ) : configuring ? (
+            <div className="ss-configure-bar" role="status">
+              Select parameters to configure
+              <button type="button" onClick={() => void configure(false)}>
+                Done
+              </button>
+            </div>
           ) : place === 'variable-studio' ? (
             <PlainToolbar {...history} name="Variable Studio" />
           ) : inSketch || waiting ? (
@@ -845,6 +926,9 @@ export const App: React.FC = () => {
                 key={state.activeTabId}
                 name={state.tabs.find((t) => t.id === state.activeTabId)!.name}
                 params={state.params}
+                units={state.doc.units}
+                off={Boolean(viewing)}
+                openMenu={openMenu}
                 onChange={(c) =>
                   api.manageParameter(c).then(
                     (r) => setState(r.state),
@@ -907,7 +991,11 @@ export const App: React.FC = () => {
               renaming={renaming}
               busy={Boolean(session) || inSketch || Boolean(waiting)}
               onRenaming={setRenaming}
+              filter={filter}
+              named={named}
+              onFilter={setFilter}
               onSelectMany={(items) => {
+                if (configuring || coloring) return void (items.length && onPick(items[items.length - 1]));
                 if (!session && !inSketch && !waiting) setSelection(items);
               }}
               hiddenPlanes={state.hiddenPlanes}
@@ -931,7 +1019,7 @@ export const App: React.FC = () => {
               onConfig={(row) => void run('config.activate', { row }).catch(fail)}
               onConfigs={() => void open('configurations')}
               onSelectAll={(items) => {
-                if (inSketch || waiting) return;
+                if (inSketch || waiting || configuring || coloring) return;
                 const have = session ? session.sels[session.focus ?? ''] ?? [] : selection;
                 const missing = items.filter((s) => !have.some((x) => same(x, s)));
                 if (session) (missing.length ? missing : items).forEach(feature.pick);
@@ -979,6 +1067,8 @@ export const App: React.FC = () => {
                 theme={theme}
                 look={look}
                 cut={cut}
+                painted={paint}
+                choice={choice}
                 selection={marks}
                 listHover={listHover}
                 inDialog={Boolean(session)}
@@ -992,7 +1082,7 @@ export const App: React.FC = () => {
                 onPick={onPick}
                 onPickMany={onPickMany}
                 onEmpty={() => {
-                  if (!session && !waiting && !moving && utility !== 'sectionView') setSelection([]);
+                  if (!session && !waiting && !moving && !coloring && !configuring && utility !== 'sectionView') setSelection([]);
                 }}
                 onContextMenu={onCanvasMenu}
                 onFlip={() => {
@@ -1004,7 +1094,7 @@ export const App: React.FC = () => {
                   if (f) feature.setValue(f, !session?.values[f]);
                 }}
                 onArrowDrag={onArrowDrag}
-                onDragBody={assembly && !session && !viewing && utility !== 'sectionView' ? onDragBody : null}
+                onDragBody={assembly && !session && !coloring && !viewing && utility !== 'sectionView' ? onDragBody : null}
                 onSelectDimension={(id) => onPick({ kind: 'sketchCurve', id: `${state.activeSketch}:${id}`, label: 'Dimension', sketch: state.activeSketch ?? undefined, ref: id })}
                 onDimensionText={(id, at) => {
                   void meta({ dimText: { sketch: state.activeSketch, id, at } }).then(() => {
@@ -1116,6 +1206,8 @@ export const App: React.FC = () => {
                   onClose={() => setInspector(null)}
                 />
               ) : null}
+              {coloring && !coloring.done ? <AppearanceDialog look={coloring} onLook={setColoring} onAccept={keepColoring} onCancel={() => setColoring(null)} openMenu={openMenu} /> : null}
+              {offered ? <ConfigureDialog key={offered.id} state={state} feature={offered} onState={setState} onError={fail} onClose={() => (setConfiguring({ feature: null }), setSelection([]))} /> : null}
               <Panels app={app} act={act} />
               {waiting || moving ? (
                 <div className="ss-bubble">
@@ -1150,8 +1242,26 @@ export const App: React.FC = () => {
                 />
               ) : null}
               {readout && !CORNER.includes(utility!) ? <div className="ss-readout">{readout}</div> : null}
-              {CORNER.includes(utility!) ? null : <RightRail active={section.on && utility == null ? 'sectionView' : utility} onOpen={(k) => void open(k)} />}
+              {CORNER.includes(utility!) ? null : <RightRail active={section.on && utility == null ? 'sectionView' : utility} side={side} onOpen={(k) => void open(k)} />}
             </div>
+            {drawing || place === 'variable-studio' ? null : side === 'appearances' ? (
+              <Appearances
+                state={state}
+                usual={theme.part}
+                off={Boolean(viewing)}
+                onState={setState}
+                onError={fail}
+                onEdit={(c) => void startColoring(c)}
+                onAddFaces={assembly ? null : () => act.faceAppearance(selection.filter((s) => s.kind === 'face'))}
+                onHover={setListHover}
+                lit={related.bodies}
+                openMenu={openMenu}
+              />
+            ) : side === 'configurations' ? (
+              <ConfigTable state={state} off={Boolean(viewing)} configuring={Boolean(configuring)} features={!assembly} onConfigure={(on) => void configure(on)} onState={setState} onError={fail} openMenu={openMenu} />
+            ) : side === 'variables' ? (
+              <VariableTable state={state} off={Boolean(viewing)} onState={setState} onError={fail} openMenu={openMenu} onLit={setLit} onFilter={assembly ? null : (name) => setFilter(`#${name}`)} onTab={(id) => void toTab(id)} onNewStudio={() => addTab('variable-studio')} />
+            ) : null}
           </div>
 
           <BottomBar

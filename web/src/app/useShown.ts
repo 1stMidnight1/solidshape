@@ -13,13 +13,14 @@ import type { GhostDraw } from '../viewer/Viewport';
 import { toThree } from '../viewer/rig';
 import { frameNormal } from '../viewer/sketchGeom';
 import { NO_CUT, type Cut } from '../viewer/scene';
+import { featuresWith } from '../features/configure';
 import { frameAt, keepList } from './state';
 import type { AppParts } from './parts';
 
 /** What the view shows: parts, planes, sketches, the cut and the signs of a sketch. */
 export function useShown(app: AppParts) {
   const {
-    fail, feature, final, finished, inSketch, inspector, moved, rig, section, selection, session, setFinal, setFinished, setInspector, setSection,
+    coloring, fail, feature, final, finished, inSketch, inspector, lit, moved, rig, section, selection, session, setFinal, setFinished, setInspector, setSection,
     state, theme, utility,
   } = app;
 
@@ -101,7 +102,7 @@ export function useShown(app: AppParts) {
   const picked = useMemo(() => (session ? Object.entries(session.sels).flatMap(([k, v]) => (k === 'scope' ? [] : v)) : selection), [session, selection]);
   /** Only the box being filled lights up in the view. */
   // While parts get a color it is the color that shows; the list tells which they are.
-  const marks = useMemo(() => (session ? (session.focus ? session.sels[session.focus] || [] : picked) : utility === 'appearances' ? [] : selection), [session, picked, selection, utility]);
+  const marks = useMemo(() => (session ? (session.focus ? session.sels[session.focus] || [] : picked) : coloring ? [] : selection), [session, picked, selection, coloring]);
   const drawnSketches = useMemo(() => {
     const used = new Set(session ? picked.map((m) => m.sketch) : []);
     // A sketch that is a step of the feature being edited is about to be drawn anew.
@@ -116,7 +117,7 @@ export function useShown(app: AppParts) {
 
   /** Rows of the feature and part lists that belong to what is lit up in the view. */
   const related = useMemo(() => {
-    const features = new Set<number>();
+    const features = lit ? featuresWith(lit, state) : new Set<number>();
     const bodies = new Set<string>();
     const planes = new Set(marks.filter((s) => s.kind === 'plane').map((s) => s.id));
     for (const s of marks) {
@@ -125,7 +126,7 @@ export function useShown(app: AppParts) {
       if (s.kind === 'feature') for (const b of shown.base) if (b.faces.some((f) => ownerFeature(f.name) === s.feature)) bodies.add(b.name);
     }
     return { features, bodies, planes };
-  }, [marks, shown.base]);
+  }, [marks, shown.base, lit, lit ? state : null]);
   const underdefined = useMemo(
     () => new Set(state.sketches.filter((s) => s.detail && !s.detail.fully_constrained && (s.detail.curves || []).some((c) => !c.fixed)).map((s) => Number(s.id))),
     [state.sketches]

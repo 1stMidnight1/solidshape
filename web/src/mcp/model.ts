@@ -1,6 +1,7 @@
 /** Changes to what is there: tabs, variables, configurations, features, parts, the past. */
 import { api } from '../api';
 import { isCurve, isPlane, isSketch } from '../app/rows';
+import { sizesIn } from '../features/configure';
 import { barAt, followAll, followers } from '../features/follow';
 import { allPlanes, allSketches } from '../menus';
 import type { AppState, HistoryList, PropertyValues, TabItem } from '../types';
@@ -151,6 +152,19 @@ export async function configurations(a: { configure?: string[]; unconfigure?: st
   for (const name of a.configure ?? []) {
     const own = name.replace(/^#/, '');
     const isVariable = variablesOf(before).some((p) => p.name === own);
+    if (!isVariable && !before.timeline.some((t) => t.name === name)) {
+      // “Extrude 1 Depth”: a size of a feature or a dimension of a sketch.
+      const t = before.timeline.filter((x) => !x.auto && new RegExp(`^${x.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ .:/]`).test(name)).sort((x, y) => y.name.length - x.name.length)[0];
+      if (t) {
+        const sizes = sizesIn(t, before);
+        const want = name.slice(t.name.length + 1).trim().toLowerCase();
+        const size = sizes.find((x) => [x.label, x.key, x.dim, x.param].some((w) => w?.toLowerCase() === want));
+        if (!size) throw new Error(`${t.name} has no size “${name.slice(t.name.length + 1)}” to configure. It has: ${sizes.map((x) => `${x.label} (${x.expression})`).join(', ') || 'none'}.`);
+        take((await api.updateMeta({ configured: { [size.param]: { feature: t.id, key: size.key, label: size.label } } })).state);
+        await run('config.configure', { params: [size.param] });
+        continue;
+      }
+    }
     await run('config.configure', isVariable ? { params: [own] } : { features: [featureNamed(before, name).id] });
   }
   for (const name of a.unconfigure ?? []) {
@@ -273,6 +287,7 @@ const TEXTS: Record<string, string> = {
 };
 interface PartChange {
   parts?: Array<string | { ref: string }>;
+  faces?: Ref | Ref[];
   rename?: string;
   color?: string | null;
   opacity?: number;
@@ -313,7 +328,14 @@ export async function changeParts(a: PartChange): Promise<string> {
     }
     await run('material.assign', { bodies: some(), material: hit });
   }
-  if (a.color !== undefined || a.opacity != null) {
+  if (a.faces) {
+    if (a.color === undefined) throw new Error('Give the color for the faces.');
+    if (a.opacity != null) throw new Error('Faces have a color of their own, but the opacity of their part.');
+    if (a.color && !/^#[0-9a-f]{6}$/i.test(a.color)) throw new Error('A color is given like #3366cc.');
+    const faces = resolveAll(a.faces, before);
+    if (!faces.length || faces.some((f) => f.kind !== 'face')) throw new Error('faces takes faces only.');
+    take((await api.paint([], a.color ? { color: a.color, opacity: 1 } : null, mark(), faces)).state);
+  } else if (a.color !== undefined || a.opacity != null) {
     if (a.color && !/^#[0-9a-f]{6}$/i.test(a.color)) throw new Error('A color is given like #3366cc.');
     const of = (n: string) => (a.color === undefined ? before.bodies.find((b) => b.name === n)?.color ?? '#8cb8d4' : a.color);
     // Each keeps the colour it has when only its opacity changes.

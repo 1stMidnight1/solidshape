@@ -172,6 +172,16 @@ test('undo takes back whole clicks after more steps than the engine remembers', 
   assert.deepEqual(await features(), ['Two', 'Blocks', 'Sheets']);
 });
 
+test('sizes are configured and faces colored by name', async () => {
+  await use('create_document', { name: 'Sizes' });
+  await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', center: 'origin', width: 20, height: 10 }] });
+  await use('add_feature', { type: 'extrude', name: 'Plate', options: { depth: 5 }, selections: { profiles: 'region:Base@0,0' } });
+  await assert.rejects(use('configurations', { configure: ['Plate Width'] }), /It has: Depth \(5 mm\)/);
+  await use('configurations', { configure: ['Plate Depth', 'Base Length 1'], rows: [{ name: 'Big', values: { 'Plate Depth': 8, 'Base Length 1': 40 } }], show: 'Big' });
+  assert.match(String(await use('mass_properties', { parts: ['Part 1'] })), /volume 3200 /);
+  await use('change_parts', { faces: [{ kind: 'face', part: 'Part 1', near: [0, 0, 8] }], color: '#ff0000' });
+});
+
 test('what was measured follows variables, configurations and sketches, and is undone with them', async () => {
   await use('create_document', { name: 'Follows' });
   await use('variables', { set: [{ name: 'width', value: 60 }, { name: 'off', value: 5 }] });

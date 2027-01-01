@@ -19,6 +19,11 @@ after(async () => {
   await Promise.all([home?.stop(), mac?.stop()]);
 });
 const row = async (s, id = doc) => (s.as('owner'), (await s.list()).docs.find((d) => d.id === id));
+/** Closes documents once their windows are really gone: the host leaves one alone that somebody looks at. */
+async function shut(s, ids, user = 'owner') {
+  for (const id of ids) await until(async () => (s.as(user), !(await s.list()).docs.find((d) => d.id === id)?.windows));
+  await s.post('/api/library/close', { ids });
+}
 const linked = async () => (mac.as('owner'), (await mac.get('/api/me')).linked);
 /** Both have the same. */
 const inStep = async () => {
@@ -61,8 +66,7 @@ test('it runs where it is opened, and others are led there', async () => {
   assert.equal(m.people.length, 2);
   h.close();
   m.close();
-  await wait(300);
-  await mac.post('/api/library/close', { ids: [doc] });
+  await shut(mac, [doc]);
   await until(async () => !(await row(home)).at);
   await inStep();
 });
@@ -80,7 +84,7 @@ test('a document that is open at home is reached through it', async () => {
 
 test('work goes on while home is off, and arrives when it is back', async () => {
   await wait(1500);
-  await home.post('/api/library/close', { ids: [doc] });
+  await shut(home, [doc]);
   await inStep();
   await homeOff();
   await until(async () => !(await linked()).online, 40000);
@@ -108,7 +112,7 @@ test('work goes on while home is off, and arrives when it is back', async () => 
   o.close();
   assert.equal((await row(home, id)).name, 'Made offline');
   await wait(500);
-  for (const s of [mac, home]) await s.post('/api/library/close', { ids: [doc, id] });
+  for (const s of [mac, home]) await shut(s, [doc, id]);
   await until(async () => !(await row(home)).at);
   await inStep();
 });
@@ -123,8 +127,7 @@ test('different tabs are put together, the same one comes twice', async () => {
   await m.box('M', 2);
   await wait(1500);
   m.close();
-  await wait(300);
-  await mac.post('/api/library/close', { ids: [doc] });
+  await shut(mac, [doc]);
   await mac.stop({ keep: true });
 
   // At home meanwhile, without the other one.
@@ -159,7 +162,7 @@ test('different tabs are put together, the same one comes twice', async () => {
   assert.equal(volume(h.state), 1101);
   h.close();
   await wait(1500);
-  await home.post('/api/library/close', { ids: [doc] });
+  await shut(home, [doc]);
   await inStep();
   const again = await openWindow(mac, doc, 'owner');
   assert.deepEqual(again.names(), ['Part Studio 1', 'Mac only', 'On the road']);
@@ -181,8 +184,7 @@ test('a lent host works on documents and keeps nothing', async () => {
   await first.box('One', 2);
   first.close();
   await wait(1200);
-  home.as('ben');
-  await home.post('/api/library/close', { ids: [id] });
+  await shut(home, [id], 'ben');
   const w = await openWindow(home, id, 'ben');
   assert.equal(volume(w.state), 8);
   home.as('ben');
@@ -229,8 +231,7 @@ test('a host goes on alone and can be linked again', async () => {
   await w.box('Alone', 4);
   await wait(1500);
   w.close();
-  mac.as('owner');
-  await mac.post('/api/library/close', { ids: [mine] });
+  await shut(mac, [mine]);
   await mac.create('Made alone');
 
   await mac.post('/api/host/home', { address: `127.0.0.1:${home.port}`, name: 'owner', password: 'correct horse' });
@@ -268,9 +269,7 @@ test('a copy of a file that no host had opened is told from what was changed sin
     await wait(1500);
     if (stays) return w;
     w.close();
-    await wait(300);
-    s.as('owner');
-    await s.post('/api/library/close', { ids: [id] });
+    await shut(s, [id]);
   };
   await change(home, looked);
   for (const id of [both, open]) await change(home, id, 'Other', 4);

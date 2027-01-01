@@ -16,15 +16,15 @@ const ANALYSIS: typeof PANELS = [
 ];
 
 /** Panel buttons that float over the right edge of the view, and the measuring ones at the bottom right. */
-const RightRailView: React.FC<{ active: DialogKind | null; onOpen: (kind: DialogKind) => void }> = ({ active, onOpen }) => {
+const RightRailView: React.FC<{ active: DialogKind | null; side: DialogKind | null; onOpen: (kind: DialogKind) => void }> = ({ active, side, onOpen }) => {
   const button = (p: (typeof PANELS)[number]) => (
-    <button key={p.icon} type="button" className={p.kind && active === p.kind ? 'active' : ''} title={tipOf(p.tip, p.id ?? p.kind ?? '')} disabled={!p.kind} onClick={() => p.kind && onOpen(p.kind)}>
+    <button key={p.icon} type="button" className={p.kind && (active === p.kind || side === p.kind) ? 'active' : ''} title={tipOf(p.tip, p.id ?? p.kind ?? '')} disabled={!p.kind} onClick={() => p.kind && onOpen(p.kind)}>
       <Icon name={p.icon} size={17} />
     </button>
   );
   return (
     <>
-      <div className="ss-right-rail" aria-label="Panels">
+      <div className={`ss-right-rail ${side ? 'docked' : ''}`} aria-label="Panels">
         {PANELS.map(button)}
       </div>
       <div className="ss-analysis" aria-label="Analysis">

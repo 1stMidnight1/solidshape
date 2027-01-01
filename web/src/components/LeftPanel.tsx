@@ -60,6 +60,10 @@ interface LeftPanelProps {
   onRenameComposite: (id: number, name: string) => Promise<unknown>;
   onEditComposite: (c: CompositePart) => void;
   onCompositeMenu: (c: CompositePart, names: string[], x: number, y: number) => void;
+  /** What the lists are narrowed down to, and the features it names when that is a variable. */
+  filter: string;
+  named: Set<number> | null;
+  onFilter: (text: string) => void;
   onLeaveIsolate: () => void;
   onRenameFeature: (item: TimelineItem, name: string) => Promise<unknown>;
   onRenameBody: (name: string, next: string) => Promise<unknown>;
@@ -101,7 +105,6 @@ const CLOSED = 'Closed composite parts';
 const OPEN = 'Open composite parts';
 
 const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
-  const [filter, setFilter] = useState('');
   const [open, setOpen] = useState(true);
   const [shut, setShut] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState<{ key: string; text: string } | null>(null);
@@ -117,8 +120,9 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
   /** Escape takes the name box away, and the blur that comes with it must keep nothing. */
   const dropped = useRef(false);
 
-  const q = filter.trim().toLowerCase();
-  const rows = useMemo(() => p.timeline.filter((t) => !t.auto && (!q || `${t.name} ${t.kind || ''}`.toLowerCase().includes(q))), [p.timeline, q]);
+  const { filter, named, onFilter: setFilter } = p;
+  const q = named ? '' : filter.trim().toLowerCase();
+  const rows = useMemo(() => p.timeline.filter((t) => !t.auto && (!named || named.has(t.id)) && (!q || `${t.name} ${t.kind || ''}`.toLowerCase().includes(q))), [p.timeline, q, named]);
   const folderOf = useMemo(() => new Map(p.folders.flatMap((f) => f.features.map((id): [number, FolderItem] => [id, f]))), [p.folders]);
   const parts = p.bodies.filter((b) => !q || b.name.toLowerCase().includes(q));
   const curves = rows.filter((t) => isCurve(t) && !t.rolled_back);

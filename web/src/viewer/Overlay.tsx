@@ -9,7 +9,7 @@ import type { ShiftGrip } from './shift';
 import { Icon, GLYPHS, glyphPath } from '../icons';
 import { sharpCorners } from './modify';
 import { dimTexts } from './spread';
-import { bare, Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isDriven, isPulled, linePair, middleAt, shownDims, type DimShape } from './sketchGeom';
+import { bare, Basis, curvePoints, dimGraphics, dimShape, dimTextAt, fmt, hiddenPoints, isDrawn, isDriven, isPulled, linePair, middleAt, shownDims, sketchFrame, type DimShape } from './sketchGeom';
 import { planeCorners, type PlaneDraw } from './scene';
 
 type P = { x: number; y: number };
@@ -35,6 +35,15 @@ interface OverlayProps {
   onArrowDrag: (deltaMm: number, done: boolean) => void;
   onSelectDimension: (id: string) => void;
   onDimensionText: (id: string, at: Vec2) => void;
+  /** A sketch whose dimensions are chosen for the configurations. */
+  choice?: DimChoice | null;
+}
+
+export interface DimChoice {
+  detail: SketchDetail;
+  /** Ids of the dimensions in the table. */
+  on: string[];
+  onChoose: (id: string) => void;
 }
 
 /** Everything that keeps its size on screen: origin, point markers, dimensions, size boxes, the drag arrow. */
@@ -77,10 +86,33 @@ export const Overlay: React.FC<OverlayProps> = (props) => {
           <circle key={i} className={`ss-ov-point ${cls}`} cx={p.x} cy={p.y} r={cls === 'mid' ? 3 : 5} />
         ))}
         {sketch.basis && sketch.detail ? <SketchLayer {...props} basis={sketch.basis} /> : null}
+        {props.choice ? <ChoiceLayer rig={rig} {...props.choice} /> : null}
         {arrow ? <DragArrow rig={rig} arrow={arrow} onFlip={props.onFlip} onDrag={props.onArrowDrag} /> : null}
       </svg>
       {sketch.basis && sketch.detail ? <SizeBoxes sketch={sketch} basis={sketch.basis} rig={rig} /> : null}
     </>
+  );
+};
+
+/** The dimensions of a finished sketch, to click on. */
+const ChoiceLayer: React.FC<DimChoice & { rig: CameraRig }> = ({ rig, detail, on, onChoose }) => {
+  const frame = sketchFrame(detail);
+  if (!frame) return null;
+  const basis = new Basis(frame);
+  const px = 1 / rig.pose.ppm;
+  const dims = shownDims(detail).filter((k) => k.param && !isDriven(k));
+  return (
+    <g>
+      {(detail.curves || []).filter(isDrawn).map((c) => (
+        <path key={String(c.id)} className="ss-ov-base" d={pathOf(curvePoints(c, px).map((p) => rig.project(basis.to3(p))))} />
+      ))}
+      {dims.map((k) => {
+        const shape = dimShape(detail, k);
+        return shape ? (
+          <Dimension key={String(k.id)} shape={shape} text={dimTextAt(detail, k, shape, px)} label={expressionOf(k)} px={px} basis={basis} rig={rig} cls={on.includes(String(k.id)) ? 'choice on' : 'choice'} onDown={(e) => e.button === 0 && (e.stopPropagation(), onChoose(String(k.id)))} />
+        ) : null;
+      })}
+    </g>
   );
 };
 

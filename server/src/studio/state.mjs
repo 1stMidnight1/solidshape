@@ -6,6 +6,7 @@ import { readImages, readWires } from '../images.mjs';
 import { ENGINE } from '../engine.mjs';
 import { UPLOAD_DIR, WAYS, activeTab, isDrawing, metaState, tabsHere, tm } from './base.mjs';
 import { markDrawn } from './build.mjs';
+import { configurations, keepDialogsUp } from './configs.mjs';
 import { boundsOf, placements, readShapes, refine, resolvePlaneFrames, snapshotBodiesFrom } from './shapes.mjs';
 import { canTravel, depthOf } from './steps.mjs';
 import { sketchers, stepOut } from './tabs.mjs';
@@ -160,7 +161,7 @@ export async function noteBar(command) {
   return due;
 }
 
-const DIALOGS = ['featureUi', 'built', 'sig'];
+const DIALOGS = ['featureUi', 'built', 'sig', 'configured'];
 /** Remembers what the dialogs hold at this step, as undo of the engine knows nothing of it. */
 function keepDialogs(meta, design) {
   const { dialogs, undoDepth: depth } = meta;
@@ -304,6 +305,7 @@ export async function collectFullState(exact = false) {
   // What was undone and has been replaced by a new step can't be redone.
   if (!design?.redo) meta.gestures = meta.gestures.filter(([, to]) => to <= meta.undoDepth);
   if (!design?.redo) meta.refused = null;
+  if (Object.keys(meta.configured).length) keepDialogsUp(await definitions(), (await desk.bridge.ask([['parameters.list', {}]]))[0]?.parameters || []);
   keepDialogs(meta, design);
   const timeline = await annotateTimeline(Array.isArray(design?.timeline) ? design.timeline : []);
   const autoIds = new Set(timeline.filter((t) => t.auto).map((t) => t.id));
@@ -326,7 +328,7 @@ export async function collectFullState(exact = false) {
   const [listed, drawing] = await desk.bridge.ask([['parameters.list', {}], ...(desk.sketch != null ? [['sketch.inspect', {}]] : [])]);
   const params = listed?.parameters || [];
   if (activeTab().type === 'part-studio') activeTab().parts = bodySnapshots.filter((b) => !(b.volumeMm3 <= 0)).map((b) => b.name);
-  const configs = isDrawing() ? { active: null, columns: [], rows: [] } : await configurations(timeline);
+  const configs = isDrawing() ? { active: null, columns: [], rows: [] } : await configurations(timeline, await definitions());
   activeTab().configs = configs.rows.map(({ id, name }) => ({ id, name }));
   // Other studios can use these without this one being open.
   activeTab().vars = isDrawing() ? [] : params.filter((p) => p.source === 'user').map(({ name, expression, unit, comment }) => ({ name, expression, unit, comment, was: activeTab().vars?.find((v) => v.name === name)?.was }));
@@ -481,23 +483,6 @@ export async function setAside(occurrence) {
   if (!Number.isFinite(mine.min[0]) || !Number.isFinite(rest.min[0]) || [0, 1, 2].some((k) => mine.min[k] >= rest.max[k] - 1e-6 || mine.max[k] <= rest.min[k] + 1e-6)) return;
   const gap = Math.max(5, Math.round((mine.max[0] - mine.min[0]) * 0.2));
   await desk.bridge.execute('occurrence.move', { occurrence, translate: [Math.round(rest.max[0] + gap - mine.min[0]), 0, 0], space: 'world' });
-}
-
-/** The table of configurations: rows that set the same variables, and features that not all of them have. */
-async function configurations(timeline) {
-  const [table] = await desk.bridge.ask([['config.table', {}]]);
-  const columns = (table?.targets || [])
-    .map(({ key, target }) => (target.param ? { key, label: `#${target.param}`, param: target.param } : target.suppress != null ? { key, label: timeline.find((t) => t.id === target.suppress)?.name ?? key, feature: target.suppress } : null))
-    .filter(Boolean);
-  return { active: table?.active ?? null, columns, rows: (table?.rows || []).map(({ id, name, values }) => ({ id, name, values })) };
-}
-/** Keeps the table and the design the same: what was changed in one is changed in the other. */
-export async function matchConfig(command, params) {
-  const [table] = await desk.bridge.ask([['config.table', {}]]);
-  if (!table?.active || table.matches) return;
-  if (/^config\./.test(command)) {
-    if (command === 'config.row' && params.values) await desk.bridge.execute('config.activate', { row: table.active, reply: 'short' });
-  } else await desk.bridge.execute('config.update_from_design', {});
 }
 
 /** Gives curves in space their points. */

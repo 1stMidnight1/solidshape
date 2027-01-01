@@ -105,6 +105,8 @@ export interface TimelineItem {
   parents?: string[];
   parentIds?: number[];
   ui?: FeatureUi | null;
+  /** Its sizes, with the names the engine gives them. */
+  inputs?: Array<{ label: string; param: string; expression: string; unit?: string }>;
   /** The copies of a simplified pattern. The engine does not have them. */
   copies?: Copies;
 }
@@ -231,6 +233,9 @@ export interface ParameterItem {
   error?: string | null;
   source?: string;
   favorite?: boolean;
+  /** Names in its expression. */
+  uses?: string[];
+  used_by?: string[];
 }
 
 export interface TabItem {
@@ -437,7 +442,8 @@ export interface LinkItem {
 export interface ConfigTable {
   /** Name of the row that is on screen. */
   active: string | null;
-  columns: Array<{ key: string; label: string; param?: string; feature?: number }>;
+  /** A size has the name it goes by and the feature or sketch it is `of`. */
+  columns: Array<{ key: string; label: string; param?: string; feature?: number; size?: string; of?: number }>;
   rows: Array<{ id: number; name: string; values: Record<string, string> }>;
 }
 /** Parts that are listed and exported as one. */

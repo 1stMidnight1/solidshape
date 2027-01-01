@@ -17,7 +17,7 @@ import type {
   Look,
 } from '../types';
 import { bodyModel, findEdge, findFace, ownerFeature } from './bodyModel';
-import { Overlay } from './Overlay';
+import { Overlay, type DimChoice } from './Overlay';
 import { hitFace, pickAll, pickAt, pickBox, sketchCurveItem, sketchPointItem, type PickWorld } from './pick';
 import { useSettings } from '../settings';
 import { dragOf, wheelOf } from './navigation';
@@ -103,6 +103,10 @@ interface ViewportProps {
   onDragBody: ((body: string, from: Vec3, to: Vec3, done: boolean) => void) | null;
   onSelectDimension: (id: string) => void;
   onDimensionText: (id: string, at: Vec2) => void;
+  /** A sketch whose dimensions can be chosen. */
+  choice?: DimChoice | null;
+  /** How parts look while the appearance editor is open. */
+  painted?: ((b: BodySnapshot) => Pick<BodySnapshot, 'color' | 'opacity' | 'faceColors'>) | null;
 }
 
 const PLANE_HALF = 75;
@@ -296,6 +300,8 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
       if (!r) return;
       scene.resize(r.width, r.height);
       rig.resize(r.width, r.height);
+      // A canvas is empty once its size changes, and the next frame is too late: it would flicker while a panel is dragged.
+      scene.frame();
     };
     size();
     const ro = new ResizeObserver(size);
@@ -341,11 +347,16 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
     if (!scene) return;
     scene.cut = cut;
     scene.setBodies(
-      props.bodies.filter((b) => !isEmpty(b)).map((b) => ({ m: bodyModel(b), color: b.color || theme.part, opacity: b.opacity ?? 1, faces: b.faceColors })),
+      props.bodies
+        .filter((b) => !isEmpty(b))
+        .map((b) => {
+          const { color, opacity, faceColors } = props.painted?.(b) ?? b;
+          return { m: bodyModel(b), color: color || theme.part, opacity: opacity ?? 1, faces: faceColors };
+        }),
       look,
       theme.edge
     );
-  }, [props.bodies, look, theme, cut, ready]);
+  }, [props.bodies, props.painted, look, theme, cut, ready]);
   useLayoutEffect(() => sceneRef.current?.setPlanes(planes, theme.planeBorder), [planes, theme, ready]);
   useLayoutEffect(() => sceneRef.current?.setSketches(sketches), [sketches, light, ready]);
   useLayoutEffect(() => sceneRef.current?.setWires(props.wires || [], props.isocurves), [props.wires, props.isocurves, light, ready]);
@@ -696,6 +707,7 @@ export const Viewport: React.FC<ViewportProps> = (props) => {
         onArrowDrag={props.onArrowDrag}
         onSelectDimension={props.onSelectDimension}
         onDimensionText={props.onDimensionText}
+        choice={props.choice}
       />
     </div>
   );

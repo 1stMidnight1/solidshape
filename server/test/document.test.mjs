@@ -127,6 +127,65 @@ test('opens STEP files as new documents', async () => {
   assert.equal(state.doc.name, 'Bracket (2)');
 });
 
+test('faces get colors of their own', async () => {
+  await s.create('Faces');
+  await s.run('solid.box', { length: 10, width: 10, height: 10, name: 'Box' });
+  const look = async () => { const t = await s.state(); const [b] = t.bodies; return { ...(typeof b.shape === 'number' ? t.shapes[b.shape] : b.shape), ...b }; };
+  const { name: body, faces } = await look();
+  const paint = (list, color, gesture) => s.post('/api/appearance', { faces: list.map((f) => ({ body, name: f.name, point: f.point })), color, gesture });
+  await paint(faces.slice(0, 2), '#00ff00');
+  assert.deepEqual((await look()).faceColors, { [faces[0].index]: '#00ff00', [faces[1].index]: '#00ff00' });
+  await paint(faces.slice(0, 1), null, 'edit');
+  await paint(faces.slice(1, 2), '#0000ff', 'edit');
+  assert.deepEqual((await look()).faceColors, { [faces[1].index]: '#0000ff' });
+  await s.run('edit.undo');
+  assert.deepEqual(Object.values((await look()).faceColors), ['#00ff00', '#00ff00']);
+});
+
+test('sizes of features differ between configurations', async () => {
+  await s.create('Sizes');
+  const box = (height, editing = null) => s.feature('solid.box', { length: 10, width: 10, height, corner: [0, 0, 0], operation: 'new' }, { name: 'Box', ui: { kind: 'extrude', values: { depth: height }, sels: {} }, editing });
+  await box('7 mm');
+  const item = async () => (await s.state()).timeline.find((t) => t.name === 'Box');
+  const { id, inputs } = await item();
+  const { param } = inputs.find((x) => x.expression === '7 mm');
+  const key = `param:${param}`;
+  const now = async () => { const t = await s.state(); return [t.configs.active, ...t.configs.rows.map((r) => r.values[key]), t.timeline.find((x) => x.id === id).ui.values.depth, Math.round(t.bodies[0].volumeMm3)]; };
+  await s.post('/api/meta', { configured: { [param]: { feature: id, key: 'depth', label: 'Depth' } } });
+  await s.run('config.configure', { params: [param] });
+  const [column] = (await s.state()).configs.columns;
+  assert.deepEqual([column.label, column.size, column.of], ['Box Depth', 'Depth', id]);
+  const first = (await s.state()).configs.active;
+  await s.run('config.row', { name: 'Tall', values: { [key]: '30 mm' } });
+  assert.deepEqual(await now(), [first, '7 mm', '30 mm', '7 mm', 700]);
+  // The dialog says what the configuration on screen has.
+  await s.run('config.activate', { row: 'Tall' });
+  assert.deepEqual(await now(), ['Tall', '7 mm', '30 mm', '30 mm', 3000]);
+  // What is changed there belongs to that configuration.
+  await box('40 mm', id);
+  assert.deepEqual(await now(), ['Tall', '7 mm', '40 mm', '40 mm', 4000]);
+  await s.run('edit.undo');
+  assert.deepEqual(await now(), ['Tall', '7 mm', '30 mm', '30 mm', 3000]);
+  await s.run('config.activate', { row: first });
+  assert.deepEqual(await now(), [first, '7 mm', '30 mm', '7 mm', 700]);
+  await s.run('timeline.delete', { features: [id] });
+  assert.deepEqual((await s.state()).configs.columns, []);
+  await s.run('edit.undo');
+  assert.equal((await s.state()).configs.columns.length, 1);
+});
+
+test('variables have a type and an order', async () => {
+  await s.create('Variables');
+  const set = (x) => s.post('/api/parameters', x);
+  await set({ action: 'add', name: 'n', expression: '3', unit: '' });
+  await set({ action: 'add', name: 'w', expression: '5 mm' });
+  const list = async () => (await s.state()).params.map((p) => [p.name, p.expression, p.unit ?? '']);
+  assert.deepEqual(await list(), [['n', '3', ''], ['w', '5 mm', 'mm']]);
+  await set({ action: 'move', name: 'w', before: 'n' });
+  await set({ action: 'change', name: 'n', expression: '3 deg', unit: 'deg' });
+  assert.deepEqual(await list(), [['w', '5 mm', 'mm'], ['n', '3 deg', 'deg']]);
+});
+
 test('colors belong to the design', async () => {
   await s.create('Colored');
   await s.run('solid.box', { length: 10, width: 10, height: 10, name: 'Box' });

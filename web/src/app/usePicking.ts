@@ -10,13 +10,14 @@ import { toThree } from '../viewer/rig';
 import { brings } from '../viewer/SketchTools';
 import { Basis, DEFAULT_FRAMES, sketchFrame } from '../viewer/sketchGeom';
 import { CORNER, PLANE_BOX, READ_ONLY, SHAPE_FILES, WHOLE_PARTS, same } from './state';
+import { isPlane, rowItem } from './rows';
 import type { AppParts } from './parts';
 
 /** What is selected and what a click in the model or in a list means; opening tabs and files. */
 export function usePicking(app: AppParts) {
   const {
-    assembly, constraint, createSketch, fail, feature, inSketch, instanceOf, moving, notify, place, resetDialogs, rig, section, selection, session,
-    setConstraint, setNotice, setPopup, setSection, setSelection, setState, setTool, sketch, state, tool, utility, version, view, waiting,
+    assembly, coloring, configuring, constraint, createSketch, fail, feature, inSketch, instanceOf, moving, notify, place, resetDialogs, rig, section, selection, session,
+    setColoring, setConfiguring, setConstraint, setNotice, setPopup, setSection, setSelection, setState, setTool, sketch, state, tool, utility, version, view, waiting,
   } = app;
 
   // What is selected may be gone after an undo or a change.
@@ -66,6 +67,24 @@ export function usePicking(app: AppParts) {
         feature.pick(item);
         return;
       }
+      if (coloring) {
+        setColoring((c) => {
+          if (c?.faces) return item.kind === 'face' ? { ...c, faces: toggle(c.faces, item) } : c;
+          if (!c?.bodies || !item.body) return c;
+          const names = instanceOf(item.body)?.bodies ?? [item.body];
+          const rest = c.bodies.filter((n) => !names.includes(n));
+          return { ...c, bodies: rest.length === c.bodies.length ? [...rest, ...names] : rest.length ? rest : c.bodies };
+        });
+        return;
+      }
+      if (configuring) {
+        const hit = state.timeline.find((t) => (item.kind === 'plane' ? isPlane(t) && t.name === item.id : t.id === (item.sketch ?? item.feature)));
+        const t = hit?.partOf != null ? state.timeline.find((x) => x.id === hit.partOf) : hit;
+        if (!t || t.auto) return;
+        setConfiguring({ feature: t.id });
+        setSelection([rowItem(t)]);
+        return;
+      }
       if (utility === 'sectionView') {
         setSection((s) => {
           if (s.taking === 'free') return item.body ? { ...s, free: s.free.includes(item.body) ? s.free.filter((n) => n !== item.body) : [...s.free, item.body] } : s;
@@ -89,13 +108,17 @@ export function usePicking(app: AppParts) {
       setSelection(next);
       if (inSketch && tool === 'constraint' && constraint) applyConstraint(constraint, next);
     },
-    [waiting, moving, session, feature, selection, inSketch, tool, constraint, createSketch, applyConstraint, sketch, utility, assembly]
+    [waiting, moving, session, feature, selection, inSketch, tool, constraint, createSketch, applyConstraint, sketch, utility, assembly, coloring, configuring, state.timeline]
   );
 
   /** A box adds to what is selected. */
   const onPickMany = useCallback(
     (items: SelectionItem[]) => {
-      if (waiting || moving || utility === 'sectionView' || (inSketch && brings(tool))) return;
+      if (waiting || moving || configuring || utility === 'sectionView' || (inSketch && brings(tool))) return;
+      if (coloring) {
+        setColoring((c) => (c?.faces ? { ...c, faces: [...c.faces, ...items.filter((s) => s.kind === 'face' && !c.faces!.some((h) => same(h, s)))] } : c));
+        return;
+      }
       if (session) {
         const box = feature.fields.find((f) => f.t === 'box' && f.key === session.focus);
         if (box?.t !== 'box' || box.max === 1) return;
@@ -107,7 +130,7 @@ export function usePicking(app: AppParts) {
       setSelection(next);
       if (inSketch && tool === 'constraint' && constraint) applyConstraint(constraint, next);
     },
-    [waiting, moving, utility, inSketch, tool, session, feature, selection, constraint, applyConstraint]
+    [waiting, moving, utility, inSketch, tool, session, feature, selection, constraint, applyConstraint, coloring, configuring]
   );
 
   /** A row in the feature list: while a dialog is open it goes into the box that wants it. */
@@ -153,6 +176,7 @@ export function usePicking(app: AppParts) {
 
   const accept = useMemo<Accept | null>(() => {
     if (waiting || moving) return PLANE_BOX;
+    if (coloring) return coloring.faces ? { kinds: ['face'] } : WHOLE_PARTS;
     if (!session && utility === 'sectionView') return section.taking === 'planes' ? PLANE_BOX : { kinds: ['body'] };
     // To measure, faces and edges count; else an instance is one thing.
     if (!session) return place === 'assembly' && !CORNER.includes(utility!) ? WHOLE_PARTS : null;
@@ -161,7 +185,7 @@ export function usePicking(app: AppParts) {
     // Boxes inside an open checkbox group.
     for (const f of feature.fields) if (f.t === 'check') for (const k of f.kids || []) if (k.t === 'box' && k.key === session.focus) return k.accept;
     return { kinds: [] };
-  }, [waiting, moving, session, feature.fields, utility, section.taking, place]);
+  }, [waiting, moving, session, feature.fields, utility, section.taking, place, coloring]);
 
   /* ------------------------------------------------------------ keyboard */
 

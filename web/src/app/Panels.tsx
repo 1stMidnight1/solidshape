@@ -3,7 +3,7 @@ import { api } from '../api';
 import { BillOfMaterials, InsertParts, Interference, JointValues, Relation } from '../components/AssemblyDialogs';
 import { rowItem } from './rows';
 import { CutList } from '../components/CutList';
-import { UtilityPanel } from '../components/UtilityPanels';
+import { DocDetails } from '../components/DocDetails';
 import { Dependencies, MassPanel, MaterialPanel, MeasurePanel, NO_SECTION, SectionPanel, TimesPanel } from '../components/Analysis';
 import { bodyItem } from '../viewer/bodyModel';
 import { RELATIONS } from './state';
@@ -80,8 +80,8 @@ export const Panels: React.FC<{ app: AppParts; act: ReturnType<typeof useCommand
         <TimesPanel timeline={state.timeline} revision={version} onSelect={(t) => setSelection([rowItem(t)])} onClose={() => setUtility(null)} />
       ) : utility === 'dependencies' && subject.feature != null ? (
         <Dependencies timeline={state.timeline} id={subject.feature} onSelect={(t) => setSelection([rowItem(t)])} onShow={(t) => act.dependencies(t)} onClose={() => setUtility(null)} />
-      ) : utility && !drawing ? (
-        <UtilityPanel key={utility} kind={utility} state={state} selection={selection} onState={setState} onNotice={notify} onClose={() => setUtility(null)} />
+      ) : utility === 'docDetails' && !drawing ? (
+        <DocDetails state={state} onClose={() => setUtility(null)} />
       ) : null}
       
     </>

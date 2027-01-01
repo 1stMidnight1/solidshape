@@ -184,11 +184,13 @@ const lookOf = (name, looks) => {
 
 const NO_SHAPE = new Shape({ faces: [], edges: [], threads: [] }, { positions: [], triangles: [], triFaceIds: [], sides: [], lines: [] });
 
-/** The engine hands over 16,384 triangles at most. Larger parts go through a file. */
-async function largeMesh(br, name) {
+/** The engine hands over this many triangles at most. Larger parts go through a file. */
+const MOST = 16384;
+/** `chord`: how far it may be off a round face, in mm. Otherwise that goes by the size of the part. */
+async function largeMesh(br, name, chord = null) {
   const file = path.join(path.dirname(desk.syncFile), `mesh-${nextId()}.stl`);
   try {
-    await br.execute('file.save_mesh', { path: file, bodies: [name], flat_faces: 'compact', curved_faces: 'chord' });
+    await br.execute(chord ? 'file.export' : 'file.save_mesh', { path: file, bodies: [name], flat_faces: 'compact', curved_faces: 'chord', ...(chord && { chord }) });
     return readStl(await fs.promises.readFile(file));
   } catch {
     return null;
@@ -206,12 +208,53 @@ async function readMeshes(br, names) {
   for (const n of names) {
     let mesh = got.get(n) ?? br.memo.get(question(n)[0] + JSON.stringify(question(n)[1]));
     if (!mesh) {
+      const was = desk.tooLarge.has(n);
       desk.tooLarge.add(n);
-      br.keep(question(n), (mesh = await largeMesh(br, n)));
+      mesh = await largeMesh(br, n);
+      // It may have become simple since, and is drawn like any other then.
+      const plain = was && mesh?.triangles.length <= MOST && (await br.ask([question(n)]))[0];
+      if (plain) {
+        desk.tooLarge.delete(n);
+        mesh = plain;
+      } else br.keep(question(n), mesh);
     }
     got.set(n, mesh);
   }
   return names.map((n) => got.get(n));
+}
+
+/** How far triangles are off round faces in parts that are not large, and how many there may be for that in those that are. */
+const CHORD = 0.05;
+const DENSE = 700000;
+/** A closer tolerance for a large part, if its own shows small holes with a few sides only; each step takes twice the triangles. */
+function closer({ positions, triangles }) {
+  const { min, max } = boundsOf(positions);
+  const own = Math.hypot(...max.map((x, k) => x - min[k])) * 2e-4;
+  let steps = Math.ceil(Math.log2(own / CHORD) / 2 - 1e-9);
+  while (steps > 0 && triangles.length * 2 ** steps > DENSE) steps--;
+  return steps > 0 ? Math.max(CHORD, own / 4 ** steps) : null;
+}
+/** The quick look at a large part is a coarse one. Here it is taken again, closer, and shown before its faces are read, which takes much longer. */
+async function readCloser(group, valid) {
+  const br = desk.bridge;
+  let better = false;
+  for (const b of group) {
+    const { name, key } = b;
+    const mesh = key && desk.tooLarge.has(name) && (desk.largeMeshes.get(key) ?? br.memo.get(meshKey(name)));
+    const chord = mesh && !mesh.close && closer(mesh);
+    if (!chord) continue;
+    const take = (from) => valid() && largeMesh(from, name, chord);
+    const fine = desk.twin.ok && valid() ? await desk.twin.use(() => take(desk.copy), { reads: true, aside: true }).catch(() => null) : await br.runSerial(() => take(br));
+    if (!valid()) return false;
+    if (!fine) continue;
+    fine.close = true;
+    desk.largeMeshes.set(key, fine);
+    br.keep(['model.mesh', { body: name }], fine);
+    keepRough(key, roughOf(b, fine));
+    better = true;
+  }
+  if (better) await showCloser(valid);
+  return valid();
 }
 
 /** Milliseconds for a face, roughly. */
@@ -288,6 +331,13 @@ async function readAside(group, valid) {
 /** How long the engine really takes to answer, of what `QUESTIONS` says. */
 let pace = 1;
 
+/** Sends everyone the same state again, with what was read since. */
+async function showCloser(valid, whole = false) {
+  const state = await desk.bridge.runSerial(() => valid() && collectFullState(whole));
+  if (state) broadcast({ type: 'state', state }, null, { closer: true });
+  return Boolean(state);
+}
+
 /** Reads in full what a state had to show by its triangles, and sends it to everyone. */
 export async function refine() {
   desk.wanted = true;
@@ -306,15 +356,12 @@ export async function refine() {
       while (fine && open.length) {
         const group = [open.shift()];
         for (let ms = readingTime(group[0].name); open.length && (ms += readingTime(open[0].name)) < 150; ) group.push(open.shift());
-        fine = (await readInSteps(desk.bridge, group.map((b) => b.name), valid)) && (await readAside(group, valid));
+        fine = (await readCloser(group, valid)) && (await readInSteps(desk.bridge, group.map((b) => b.name), valid)) && (await readAside(group, valid));
         if (!fine || !open.length || performance.now() - shown < 1000) continue;
-        const state = await desk.bridge.runSerial(() => valid() && collectFullState());
-        if (state) broadcast({ type: 'state', state }, null, { closer: true });
+        await showCloser(valid);
         shown = performance.now();
       }
-      const state = fine && (await desk.bridge.runSerial(() => valid() && collectFullState(true)));
-      if (state) broadcast({ type: 'state', state }, null, { closer: true });
-      else {
+      if (!(fine && (await showCloser(valid, true)))) {
         desk.wanted = true;
         await new Promise((r) => setTimeout(r, 100));
       }
@@ -407,7 +454,7 @@ export async function readQuickly(br, list) {
   // What the second engine took and did not finish.
   const missing = list.filter((b) => !done.has(b));
   if (missing.length) for (const [i, mesh] of (await readMeshes(br, missing.map((b) => b.name))).entries()) done.set(missing[i], roughOf(missing[i], mesh));
-  const large = list.filter((b) => desk.tooLarge.has(b.name) && (br.memo.get(meshKey(b.name))?.triangles.length ?? 0) > 16384).map((b) => b.name);
+  const large = list.filter((b) => desk.tooLarge.has(b.name) && (br.memo.get(meshKey(b.name))?.triangles.length ?? 0) > MOST).map((b) => b.name);
   tm().large = [...tm().large.filter((n) => !list.some((b) => b.name === n)), ...large];
   for (const key of desk.largeMeshes.keys()) {
     if ([...desk.largeMeshes.values()].reduce((n, m) => n + m.triangles.length, 0) <= 600000) break;

@@ -110,8 +110,12 @@ function splitByOrder(triArea, triWeld, triVerts, weldPos, faces, edges) {
     let area = 0;
     let around = 0;
     let spare = 3;
+    let left = false;
     for (let t = from; t < n; t++) {
-      if (on && !triVerts[t].every(on)) break;
+      if (on && !triVerts[t].every(on)) {
+        left = true;
+        break;
+      }
       area += triArea[t];
       const w = triWeld[t];
       for (let k = 0; k < 3; k++) {
@@ -133,19 +137,22 @@ function splitByOrder(triArea, triWeld, triVerts, weldPos, faces, edges) {
       }
       if (area > f.area * (1 + LOOSE) && spare-- <= 0) break;
     }
-    return ends.sort((a, b) => a.miss - b.miss).slice(0, WAYS_ON);
+    // Where the surface is left is a likely end, also when coarse holes make the area of a plate come out too large.
+    if (left && ends.length) ends.at(-1).edge = true;
+    return bestOf(ends);
   };
+  const bestOf = (list) => list.sort((a, b) => a.miss - b.miss).filter((x, i) => i < WAYS_ON || x.edge);
   let ways = [{ at: 0, miss: 0, last: null }];
   for (const f of list) {
     const want = outline.get(f.name) || 0;
     const on = surfaceTest(f);
     const next = new Map();
-    const go = (at, miss, last) => {
-      if (!(next.get(at)?.miss <= miss)) next.set(at, { at, miss, last });
+    const go = (at, miss, last, edge = false) => {
+      if (!(next.get(at)?.miss <= miss)) next.set(at, { at, miss, last, edge });
     };
     for (const way of ways) {
       const ends = runs(f, want, on, way.at);
-      for (const e of ends) go(e.to, way.miss + e.miss, way);
+      for (const e of ends) go(e.to, way.miss + e.miss, way, e.edge);
       // The face may have no triangles, or none that fit.
       if (!ends.length || ends[0].miss > 0.08) {
         go(way.at, way.miss + NONE, way);
@@ -158,7 +165,7 @@ function splitByOrder(triArea, triWeld, triVerts, weldPos, faces, edges) {
         }
       }
     }
-    ways = [...next.values()].sort((a, b) => a.miss - b.miss).slice(0, WAYS_ON);
+    ways = bestOf([...next.values()]);
     ways = ways.filter((w) => w.miss < ways[0].miss + 0.6);
   }
   const best = ways.find((w) => w.at === n) ?? ways[0];
@@ -216,14 +223,16 @@ export function readStl(buf) {
 export function guessGeometry(positions, triangles) {
   const n = triangles.length;
   const normals = new Float64Array(n * 3);
+  const areas = new Float64Array(n);
   const size = positions.length;
   /** Edge -> the triangle on one side; then one more on the other. */
   const sides = new Map();
   const next = new Int32Array(n * 3).fill(-1);
   for (let t = 0; t < n; t++) {
     const [i, j, k] = triangles[t];
-    const c = norm(cross(sub(positions[j], positions[i]), sub(positions[k], positions[i])));
-    normals.set(c, t * 3);
+    const c = cross(sub(positions[j], positions[i]), sub(positions[k], positions[i]));
+    areas[t] = len(c);
+    normals.set(norm(c), t * 3);
     for (let e = 0; e < 3; e++) {
       const [a, b] = [triangles[t][e], triangles[t][(e + 1) % 3]];
       const key = a < b ? a * size + b : b * size + a;
@@ -236,6 +245,11 @@ export function guessGeometry(positions, triangles) {
     }
   }
   const bend = (a, b) => normals[a * 3] * normals[b * 3] + normals[a * 3 + 1] * normals[b * 3 + 1] + normals[a * 3 + 2] * normals[b * 3 + 2];
+  /** Small holes in a large part come with eight sides, all alike. */
+  const smooth = (a, b) => {
+    const k = bend(a, b);
+    return k > 0.88 || (k > 0.69 && Math.abs(areas[a] - areas[b]) < 0.01 * areas[a]);
+  };
   const triFaceIds = new Array(n).fill(-1);
   const faces = [];
   for (let s = 0; s < n; s++) {
@@ -249,7 +263,7 @@ export function guessGeometry(positions, triangles) {
       if (bend(s, t) < 0.99999) flat = false;
       for (let e = 0; e < 3; e++) {
         const o = next[t * 3 + e];
-        if (o >= 0 && triFaceIds[o] < 0 && bend(t, o) > 0.88) (triFaceIds[o] = id), queue.push(o);
+        if (o >= 0 && triFaceIds[o] < 0 && smooth(t, o)) (triFaceIds[o] = id), queue.push(o);
       }
     }
     faces.push({ index: id, name: '', surface_type: flat ? 'plane' : 'other', ...(flat && { plane_normal: [...normals.slice(s * 3, s * 3 + 3)], point: positions[triangles[s][0]] }) });

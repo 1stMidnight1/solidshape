@@ -296,6 +296,7 @@ function asDrawn(snap: BodySnapshot): BodyModel {
   if (twin && twin.snap.faces === snap.faces) return twin;
 
   const faces = new Map(snap.faces.map((f) => [f.index, f]));
+  const named = new Map(snap.faces.map((f) => [f.name, f]));
   const { mesh } = snap;
   const { pos, nor } = shape(snap, faces);
   const geometry = new THREE.BufferGeometry();
@@ -324,7 +325,7 @@ function asDrawn(snap: BodySnapshot): BodyModel {
         vmap.set(`${Math.round(v.x * 1e3)},${Math.round(v.y * 1e3)},${Math.round(v.z * 1e3)}`, v);
       }
     }
-    edges.push({ info, segs, dir, axis: dir ? null : exactAxis(info, circleAxis(segs), snap.faces) });
+    edges.push({ info, segs, dir, axis: dir ? null : exactAxis(info, circleAxis(segs), named) });
   }
 
   const model: BodyModel = {
@@ -474,7 +475,7 @@ function circleAxis(segs: THREE.Vector3[]): { origin: Vec3; dir: Vec3 } | null {
 }
 
 /** The axis from the engine's own numbers: what is drawn is rounded, and parts placed by it would be off a little. */
-function exactAxis(info: EdgeInfo, drawn: Axis | null, all: FaceInfo[]): Axis | null {
+function exactAxis(info: EdgeInfo, drawn: Axis | null, named: Map<string, FaceInfo>): Axis | null {
   if (!drawn || !info.start || !info.end || !info.mid) return drawn;
   const [a, m, b] = [info.start, info.mid, info.end].map(toThree);
   const whole = a.distanceTo(b) <= 1e-6;
@@ -484,7 +485,7 @@ function exactAxis(info: EdgeInfo, drawn: Axis | null, all: FaceInfo[]): Axis | 
   // Which way it faces, the flat face beside it tells, or else the round one: the order it is drawn in changes.
   const d = toThree(k.dir);
   const names = splitTopLevel(info.name || '');
-  const beside = all.filter((f) => names.includes(f.name));
+  const beside = names.flatMap((n) => named.get(n) ?? []);
   for (const n of [...beside.map((f) => f.plane_normal), ...beside.map((f) => f.cylinder?.axis)]) {
     const way = n && toThree(n).normalize();
     if (way && Math.abs(way.dot(d)) > 0.9999) return { origin: k.origin, dir: toCad(center ? way : way.dot(d) < 0 ? d.negate() : d), sure: true };

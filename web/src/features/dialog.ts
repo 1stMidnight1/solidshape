@@ -92,8 +92,10 @@ export function begin(kind: DialogKind, picked: SelectionItem[], from: AppState,
   }
   const focus = boxes.find((b) => b.key !== 'scope' && !sels[b.key]?.length)?.key ?? boxes[0]?.key ?? null;
   const started = Object.keys(sels).length > 0;
+  /** One that takes a single thing and has it: the next one is waiting. */
+  const full = (b: BoxField | undefined) => b?.max === 1 && Boolean(sels[b.key]?.length);
   return settle(
-    { kind, name: nextName([...from.timeline, ...from.composites], d.title), renamed: false, values, sels, focus: started ? (boxes[0]?.key ?? focus) : focus, touched: new Set(), started, editing: null, base: null },
+    { kind, name: nextName([...from.timeline, ...from.composites], d.title), renamed: false, values, sels, focus: started && !full(boxes[0]) ? (boxes[0]?.key ?? focus) : focus, touched: new Set(), started, editing: null, base: null },
     c
   );
 }

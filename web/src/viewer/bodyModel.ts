@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { corners, edgePoints, type Mesh } from '../mesh';
 import type { Axis, BodySnapshot, Copies, EdgeInfo, FaceInfo, SelectionItem, TimelineItem, Vec3 } from '../types';
+import { creased } from './creases';
 import { drawCopies, type Added } from './copies';
 import { toCad, toThree } from './rig';
 
@@ -298,7 +299,9 @@ function asDrawn(snap: BodySnapshot): BodyModel {
   const faces = new Map(snap.faces.map((f) => [f.index, f]));
   const named = new Map(snap.faces.map((f) => [f.name, f]));
   const { mesh } = snap;
-  const { pos, nor } = shape(snap, faces);
+  const { pos, nor: plain } = shape(snap, faces);
+  const meshed = snap.isMesh ? creased(pos) : null;
+  const nor = meshed?.nor ?? plain;
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
@@ -336,8 +339,8 @@ function asDrawn(snap: BodySnapshot): BodyModel {
     runs: runBoxes(pos),
     faces,
     edges,
-    outline: outlineOf(mesh),
-    smooth: once(() => smoothEdges(snap, faces, nor)),
+    outline: meshed?.lines ?? outlineOf(mesh),
+    smooth: once(() => (meshed ? new Array(meshed.lines.length / 6).fill(false) : smoothEdges(snap, faces, nor))),
     verts: [...vmap.values()],
     box: new THREE.Box3().setFromArray(pos),
   };

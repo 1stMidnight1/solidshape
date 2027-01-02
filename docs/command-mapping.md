@@ -37,6 +37,8 @@ What is missing does not show in the app; [left-out.md](left-out.md) lists it.
 | Configurations | `config.*` | |
 | Assign material | `material.*` | Also your own materials |
 | Composite part, Variable Studio | worked out by SolidShape | |
+| Convert mesh, Reduce mesh (not in Onshape) | `mesh.convert`, `mesh.reduce` | Changed with `timeline.edit`, as the engine does not redefine them. Up to 200,000 triangles can be converted |
+| Section stack (not in Onshape) | `mesh.section_stack` | Becomes a folder of ordinary sketches and extrudes |
 
 Features that SolidShape works out from picked geometry (curves in space, Transform, Move face, planes and
 others) are worked out again when something earlier in the list changes.
@@ -51,6 +53,7 @@ others) are worked out again when something earlier in the list changes.
 | Spline, Bezier, Spline point, Spline control point | `sketch.spline.*` |
 | Text | `sketch.text` |
 | Use, Intersection | `sketch.project`, `sketch.intersect` |
+| Mesh section (not in Onshape) | `sketch.fit_curves_to_section` |
 | Construction | `sketch.construction` |
 | Fillet, Chamfer, Trim, Extend, Split, Offset | `sketch.fillet`, `sketch.chamfer.*`, `sketch.trim`, `sketch.extend`, `sketch.break`, `sketch.offset` |
 | Slot | `sketch.offset` and `sketch.arc.center_point`, so it follows the curve it was made from |

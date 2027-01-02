@@ -139,6 +139,11 @@ export function partTools(p: PartProps, pattern: DialogKind = 'linearPattern', e
       go('Make joint', 'makeJoint'),
       go('Corner break', 'cornerBreak'),
     ]),
+    tool('convertMesh', 'convertMesh', 'Convert mesh', [
+      go('Convert mesh', 'convertMesh'),
+      go('Reduce mesh', 'reduceMesh'),
+      go('Section stack', 'sectionStack'),
+    ]),
   ];
 }
 
@@ -286,6 +291,7 @@ const GROUPS: Array<Array<{ tool: SketchTool; label: string; icon: string }>> = 
   [
     { tool: 'use', label: 'Use', icon: 'project' },
     { tool: 'intersect', label: 'Intersection', icon: 'intersect' },
+    { tool: 'meshSection', label: 'Mesh section', icon: 'meshSection' },
   ],
   [
     { tool: 'patternLinear', label: 'Linear pattern', icon: 'patternLinear' },

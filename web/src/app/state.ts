@@ -44,7 +44,7 @@ export const same = (a: SelectionItem, b: SelectionItem) => a.kind === b.kind &&
 export const versionOf = (s: AppState) => `${s.activeTabId}:${s.doc.revision}`;
 
 /** Tools of a sketch that a key or the search can start. */
-export const SKETCH_TOOLS = new Set(['line', 'lineMid', 'rectCorner', 'rectCenter', 'rectAligned', 'polygon', 'polygonOuter', 'slot', 'point', 'text', 'circle', 'circle3', 'ellipse', 'arc3pt', 'arcTangent', 'arcCenter', 'arcElliptical', 'conic', 'spline', 'bezier', 'splinePoint', 'dimension', 'trim', 'extend', 'offset', 'sketchFillet', 'sketchChamfer', 'patternLinear', 'patternCircular', 'use', 'intersect']);
+export const SKETCH_TOOLS = new Set(['line', 'lineMid', 'rectCorner', 'rectCenter', 'rectAligned', 'polygon', 'polygonOuter', 'slot', 'point', 'text', 'circle', 'circle3', 'ellipse', 'arc3pt', 'arcTangent', 'arcCenter', 'arcElliptical', 'conic', 'spline', 'bezier', 'splinePoint', 'dimension', 'trim', 'extend', 'offset', 'sketchFillet', 'sketchChamfer', 'patternLinear', 'patternCircular', 'use', 'intersect', 'meshSection']);
 
 export const READ_ONLY = 'This is an older state of the document. Restore it to change it.';
 

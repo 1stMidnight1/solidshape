@@ -288,7 +288,7 @@ export const App: React.FC = () => {
       setTool('select');
       // Things of the sketch itself have nothing to be projected.
       if (own.length || selection.some((s) => s.kind === 'plane' || s.kind === 'origin')) fail('Could not project the selected entities into the current sketch.');
-      else for (const s of selection) sketch.bring(s, t === 'use');
+      else for (const s of selection) sketch.bring(s, t);
       return;
     }
     sketch.preset = own.flatMap((s) => (s.ref && (s.kind === 'sketchCurve' || s.kind === 'sketchPoint') ? [s.ref] : []));

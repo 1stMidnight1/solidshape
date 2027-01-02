@@ -72,7 +72,7 @@ export const draws = (t: SketchTool) => !['select', 'constraint', 'dimension'].i
 /** A box dragged over the view, from where it was started. Drawn to the left it also takes what it only touches. */
 export type Box = { x0: number; y0: number; x1: number; y1: number };
 /** Tools that take something of the model into the sketch. */
-export const brings = (t: SketchTool) => t === 'use' || t === 'intersect';
+export const brings = (t: SketchTool) => t === 'use' || t === 'intersect' || t === 'meshSection';
 const patterns = (t: SketchTool) => t === 'patternLinear' || t === 'patternCircular';
 const threads = (t: SketchTool) => t === 'spline' || t === 'bezier';
 const startsAt = () => (LENGTH.name === 'in' ? 0.25 * 25.4 : 5);
@@ -2107,8 +2107,14 @@ export class SketchTools {
 
   /* -------------------------------------------------------------- from the model */
 
-  /** A click with Use or Intersection. */
-  bring(item: SelectionItem, use = this.tool === 'use') {
+  /** A click with Use, Intersection or Mesh section. */
+  bring(item: SelectionItem, by: SketchTool = this.tool) {
+    const { body } = item;
+    if (by === 'meshSection') {
+      if (body) void this.enqueue(async () => void (await this.run('sketch.fit_curves_to_section', { body })));
+      return;
+    }
+    const use = by === 'use';
     const ref = modelRef(item);
     if (!ref) return;
     void this.enqueue(async () => {

@@ -83,6 +83,7 @@ export const SHORTCUTS: Shortcut[] = [
   ...F('Planes and curves', ['plane', 'mateConnector', 'helix', 'fitSpline', 'projectedCurve', 'bridgingCurve', 'compositeCurve', 'intersectionCurve', 'trimCurve', 'isocline', 'offsetCurve', 'isoparametricCurve', 'routingCurve']),
   ...F('Frames', ['frame', 'frameTrim', 'gusset', 'endCap']),
   ...S('Part Studio', 'Frames', [['cutList', 'Cut list']]),
+  ...F('Meshes', ['convertMesh', 'reduceMesh', 'sectionStack']),
   ...F('Sheet metal', ['sheetMetal', 'flange', 'hem', 'tab', 'bend', 'jog', 'makeJoint', 'cornerBreak']),
   ...S('Part Studio', 'Feature list', [
     ['toggleSketches', 'Hide/show sketches', 'shift+h'],
@@ -234,6 +235,7 @@ export const SHORTCUTS: Shortcut[] = [
   ...S('Sketch', 'Insert', [
     ['use', 'Use', 'u'],
     ['intersect', 'Intersection'],
+    ['meshSection', 'Mesh section'],
     ['insertDrawing', 'Insert DXF or SVG'],
     ['insertImage', 'Insert image'],
   ]),

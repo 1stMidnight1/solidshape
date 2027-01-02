@@ -93,6 +93,16 @@ export const Icon: React.FC<IconProps> = ({ name, size = 18, className }) => {
       return <svg {...s}><circle cx="10" cy="10" r="5" strokeOpacity="0.6" /><circle cx="10" cy="10" r="1.8" fill="currentColor" stroke="none" /></svg>;
     case 'plane':
       return <svg {...s}><path d="M3 13 7 6h10l-4 7H3Z" fill="currentColor" fillOpacity="0.16" /></svg>;
+    case 'mesh':
+      return <svg {...s}><path d="M10 3 17 7v6l-7 4-7-4V7Z" fill="currentColor" fillOpacity="0.14" /><path d="M3 7h14M3 7l7 10 7-10M3 13l7-10 7 10M3 13h14" strokeWidth={0.8} strokeOpacity="0.8" /></svg>;
+    case 'convertMesh':
+      return <svg {...s}><path d="M10 3 3 7v6l7 4M3 7h7M3 13h7M3 7l7 10M3 13l7-10" strokeWidth={1} strokeOpacity="0.8" /><path d="M10 3 17 7v6l-7 4Z" fill="var(--ss-accent)" fillOpacity="0.3" stroke="var(--ss-accent)" /></svg>;
+    case 'reduceMesh':
+      return <svg {...s}><path d="M3 4h7v12H3ZM3 10h7M3 4l7 6-7 6M10 4 3 10l7 6" strokeWidth={0.9} strokeOpacity="0.8" /><path d="M10 4h7v12h-7ZM10 16 17 4" stroke="var(--ss-accent)" /></svg>;
+    case 'sectionStack':
+      return <svg {...s}><path d="m3 13.5 7-3 7 3-7 3Z" fill="currentColor" fillOpacity="0.15" /><path d="m3 10 7-3 7 3-7 3Z" fill="currentColor" fillOpacity="0.15" /><path d="m3 6.5 7-3 7 3-7 3Z" fill="var(--ss-accent)" fillOpacity="0.3" stroke="var(--ss-accent)" /></svg>;
+    case 'meshSection':
+      return <svg {...s}><path d="M10 3 17 7v6l-7 4-7-4V7ZM3 7h14M3 7l7 10 7-10" strokeWidth={0.8} strokeOpacity="0.7" /><path d="M2.5 11.5c3-2.5 5 1.5 7.5 0s4.5-2 7.5 0" stroke="var(--ss-accent)" strokeWidth={1.9} /></svg>;
     case 'part':
       return <svg {...s}><path d="M10 3 17 7v6l-7 4-7-4V7l7-4Z" fill="currentColor" fillOpacity="0.18" /><path d="M3 7l7 4 7-4M10 11v6" /></svg>;
     case 'sketch':

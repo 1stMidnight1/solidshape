@@ -62,6 +62,8 @@ export interface BodySnapshot {
   place?: number[] | null;
   instance?: number;
   volumeMm3: number | null;
+  /** Imported triangles that are no solid yet. */
+  isMesh?: boolean;
   /** Only its triangles are known so far; the real faces and edges follow. */
   rough?: boolean;
   areaMm2: number | null;
@@ -559,6 +561,9 @@ export type DialogKind =
   | 'belt'
   | 'autoLayout'
   | 'spurGear'
+  | 'convertMesh'
+  | 'reduceMesh'
+  | 'sectionStack'
   | 'wrap'
   | 'decal'
   | 'modifyFillet'
@@ -652,6 +657,7 @@ export type SketchTool =
   | 'patternCircular'
   | 'use'
   | 'intersect'
+  | 'meshSection'
   | 'arcElliptical'
   | 'conic'
   | 'splinePoint'

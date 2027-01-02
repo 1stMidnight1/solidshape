@@ -1607,7 +1607,10 @@ button.ss-probe-row.on { background: var(--ss-accent-select); }
 .ss-modal .mass .ss-input { width: 180px; height: 32px; }
 .ss-modal footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 
-.ss-viewing { position: absolute; z-index: 20; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: calc(100% - 220px); padding: 6px 8px 6px 12px; background: var(--ss-bg-panel); border: 1px solid var(--ss-accent); border-radius: var(--ss-radius-md); box-shadow: var(--ss-shadow-menu); font-size: 13px; }
+.ss-viewing { position: absolute; z-index: 20; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100% - 220px); padding: 6px 8px 6px 12px; background: var(--ss-bg-panel); border: 1px solid var(--ss-accent); border-radius: var(--ss-radius-md); box-shadow: var(--ss-shadow-menu); font-size: 13px; }
+.ss-viewing .state { display: flex; gap: 8px; min-width: 0; white-space: nowrap; }
+.ss-viewing .state b { overflow: hidden; text-overflow: ellipsis; }
+.ss-viewing .state span { flex: none; color: var(--ss-text-secondary); }
 .ss-viewing button { flex: none; }
 .ss-main-col.viewing .ss-tools { opacity: 0.4; pointer-events: none; }
 .ss-viewing + .ss-bubble { top: 68px; }

@@ -54,6 +54,16 @@ const watch = (w: () => void) => {
   watchers.add(w);
   return () => void watchers.delete(w);
 };
+/** The feature the engine says it is building. It knows better than the jobs, which only know what was changed. */
+let building: number | null = null;
+export function engineAt(id: number | null) {
+  if (id === building) return;
+  building = id;
+  tell();
+}
 /** The one of these features that is being worked on, once that takes a while. Without a list, any. */
 export const useWorking = (of?: number[]): number | null =>
-  useSyncExternalStore(watch, () => [...jobs].find(({ id, long }) => long && id != null && (!of || of.includes(id)))?.id ?? null);
+  useSyncExternalStore(watch, () => {
+    const at = building != null ? [building] : [...jobs].flatMap(({ id, long }) => (long && id != null ? [id] : []));
+    return at.find((id) => !of || of.includes(id)) ?? null;
+  });

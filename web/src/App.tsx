@@ -18,7 +18,7 @@ import { LeftPanel } from './components/LeftPanel';
 import { isPlane, isSketch, isUsed, rowItem } from './app/rows';
 import { BottomBar } from './components/BottomBar';
 import { barAt, catchUp, changing, followAll, followers } from './features/follow';
-import { useWorking, working } from './work';
+import { engineAt, useWorking, working } from './work';
 import { DocDetails } from './components/DocDetails';
 import { Modal } from './components/Modal';
 import { NO_SECTION, type Section } from './components/Analysis';
@@ -338,9 +338,10 @@ export const App: React.FC = () => {
       if (m.type === 'doc') setRawState((s) => ({ ...s, doc: { ...s.doc, name: m.name!, path: m.path!, outside: m.outside }, tabs: m.tabs!.some((t) => t.id === s.activeTabId) ? m.tabs! : s.tabs }));
       if (m.type === 'failed') setClosed({ title: 'This document can’t be opened', text: readable(new Error(m.text)), retry: true });
       if (m.type === 'late') setLate(m.desk ?? null);
+      if (m.type === 'building') engineAt(m.feature ?? null);
       if (m.type === 'bye') setClosed({ title: 'This document was closed', text: m.text ?? '', retry: false });
     });
-    const close = connectWebSocket(setState, (on) => (setOnline(on), setLate(null)));
+    const close = connectWebSocket(setState, (on) => (setOnline(on), setLate(null), engineAt(null)));
     // Quicker than the engine, so that there is something to see at once.
     api.lastView().then(({ name, state }) => setRawState((s) => (s === EMPTY ? state ?? { ...s, doc: { ...s.doc, name } } : s))).catch(() => {});
     return () => (off(), close());

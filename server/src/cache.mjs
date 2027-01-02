@@ -48,6 +48,25 @@ export function recallFile(path) {
   return s && s.mtimeMs === f.time && s.size === f.size ? f.marks : null;
 }
 
+/** Mark -> the number that stands for it, and the other way round. */
+const tags = new Map();
+const marked = new Map();
+/**
+ * A time for a feature whose shapes are lent, which the engine keeps and gives back. The engine measures in steps of a
+ * ten-thousandth of a millisecond and these lie in between, so the feature can be told by it from any that was built.
+ */
+export function tagOf(mark) {
+  let n = tags.get(mark);
+  if (!n) {
+    // All but the multiples of a thousand.
+    n = tags.size + 1 + Math.floor(tags.size / 999);
+    tags.set(mark, n);
+    marked.set(n, mark);
+  }
+  return n / 1e7;
+}
+const tagged = (ms) => marked.get(Math.round(ms * 1e7));
+
 let loads = 0;
 /** For a design that was just put into an engine. */
 export const loaded = (path = null) => ({ n: ++loads, marks: path && recallFile(path), seen: new Set(), last: new Map(), vague: new Map(), touched: new Set(), fresh: false, undone: false, open: null, at: null });
@@ -93,6 +112,8 @@ function watch(l, design) {
 /** Feature -> what tells this build of it from any other. Features that are not built have none. */
 export function marksOf(bridge, design) {
   const from = bridge.loaded;
+  // Other engines may have older states of the same features.
+  const scope = bridge.scope ?? '';
   const marks = new Map();
   if (!design?.timeline || !from) return marks;
   if (from.at !== design.revision) watch(from, design);
@@ -100,7 +121,7 @@ export function marksOf(bridge, design) {
   for (const t of design.timeline) {
     if (t.rolled_back || t.suppressed) continue;
     const mark = `${t.id}:${t.ms}`;
-    marks.set(t.id, t.ms ? (from.vague.has(mark) ? `${mark}:${from.vague.get(mark)}` : mark) : from.marks?.get(t.id) ?? `${t.id}:L${from.n}`);
+    marks.set(t.id, t.ms ? (from.vague.has(mark) ? `${mark}:${from.vague.get(mark)}${scope}` : tagged(t.ms) ?? mark + scope) : from.marks?.get(t.id) ?? `${t.id}:L${from.n}`);
   }
   return marks;
 }

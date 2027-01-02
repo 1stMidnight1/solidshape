@@ -829,6 +829,7 @@ export const App: React.FC = () => {
       ) : null}
       <TopBar
         docName={state.doc.name}
+        viewing={viewing?.name ?? null}
         units={state.doc.units}
         connected={online && state.engine.connected}
         engineVersion={state.engine.version}

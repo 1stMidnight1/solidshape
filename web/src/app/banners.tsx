@@ -14,7 +14,7 @@ export function banners(app: AppParts, toTab: ReturnType<typeof usePicking>['toT
   const viewingBanner = viewing ? (
     <div className="ss-viewing" role="status">
       <span>
-        You are looking at <b>{viewing.name}</b> from {when(viewing.t)}. It cannot be changed.
+        <b>{viewing.name}</b> · {when(viewing.t)} · View only
       </span>
       <button type="button" className="ss-secondary-btn" onClick={() => void api.showHistory(null).then((r) => setState(r.state)).catch(fail)}>
         Return to Main

@@ -47,6 +47,10 @@ Tools and options of Onshape that are not in SolidShape. They do not show in the
 | Bend: own K factor for one bend | One K factor for each sheet metal rule | – |
 | Sketch: Flow (G3) | G2 at most in a flat sketch; G3 works in Bridging curve | – |
 | Extrude, Fillet, Chamfer, Hole: tolerance of a size | Tolerances only in drawings | – |
+| Versions and history: Compare | Nothing for two states of a design | Open both and list the features that differ; drawing the difference needs both models at once |
+| Versions and history: branches, merging | One line of history | Only when somebody needs it |
+| Versions and history: Open in new browser tab, Copy link | An address names a document, not a state of it | Put the entry into the address |
+| Versions and history: search by tab, person or date | Search by name, description and change | – |
 | Sketch: Disable imprinting | The outline of a face is always imprinted | – |
 
 ## Not needed
@@ -70,6 +74,7 @@ SolidCraft does these by itself, always the same way.
 | Sketch | Show errors | Constraints that conflict are refused as they are made |
 | Drawings | Section, detail and auxiliary views of an isometric or detail view | They start from a view that looks square at the part |
 | Export | Version | STEP AP242, IGES 5.3 and Rhino 8 |
+| Versions and history | Show/Hide merges and automatic versions | There are no branches, and every change is kept anyway |
 
 ## Not planned
 

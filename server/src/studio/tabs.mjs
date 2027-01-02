@@ -13,6 +13,7 @@ import { Twin } from '../twin.mjs';
 import { TAB_CACHE_DIR, activeTab, allowPaths, cliPath, history, isDrawing, links, metaState, packTabMeta, recalled, tabsHere, tm, unpackTabMeta } from './base.mjs';
 import { colorParts, isSimplified, makeWhole } from './build.mjs';
 import { release } from './held.mjs';
+import { learnEngine } from './lending.mjs';
 import { syncPreviewFile } from './previews.mjs';
 import { sendJson } from './routes.mjs';
 import { isChanged, loadTab, noteRev, saveActiveTabSnapshot, tabSnapshotPath, touchDocument, working } from './saving.mjs';
@@ -83,6 +84,8 @@ export async function goTo(seat, tab, { old = null, first = null } = {}) {
       }
       d.drawers.clear();
       d.old = old;
+      // Planes are mostly where they are now.
+      if (old) for (const [name, was] of from?.planeFrames ?? []) if (!d.planeFrames.has(name)) d.planeFrames.set(name, was);
       try {
         await showTab(tab);
         await first?.();
@@ -144,7 +147,7 @@ export function tidy() {
     void withDocument(async () => {
       for (const d of leftDesks()) {
         if (desks.length < 2 || !isLeft(d)) continue;
-        if (!d.old && metaState.tabs.includes(d.tab) && Date.now() - d.leftAt < STAY && hasRoom()) continue;
+        if ((d.old || metaState.tabs.includes(d.tab)) && Date.now() - d.leftAt < STAY && hasRoom()) continue;
         if (!d.old && metaState.tabs.includes(d.tab)) {
           await at(d, async () => {
             const write = await noteState();
@@ -597,6 +600,7 @@ async function warmUp(br, folder) {
   try {
     await br.execute('solid.box', { length: 1, width: 1, height: 1 });
     await br.execute('file.save_as', { path: file, overwrite: true });
+    learnEngine(file);
   } catch (e) {
     console.warn('[Engine] could not warm up:', e.message);
   }

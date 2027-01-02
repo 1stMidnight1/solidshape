@@ -4,7 +4,7 @@ import { apart, desk, thisDesk } from '../desks.mjs';
 import { drawingOf } from '../drawing.mjs';
 import { readImages, readWires } from '../images.mjs';
 import { ENGINE } from '../engine.mjs';
-import { UPLOAD_DIR, WAYS, activeTab, isDrawing, metaState, tabsHere, tm } from './base.mjs';
+import { UPLOAD_DIR, WAYS, activeTab, homeOf, isDrawing, metaState, tabsHere, tm } from './base.mjs';
 import { markDrawn } from './build.mjs';
 import { configurations, keepDialogsUp } from './configs.mjs';
 import { boundsOf, placements, readShapes, refine, resolvePlaneFrames, snapshotBodiesFrom } from './shapes.mjs';
@@ -318,7 +318,7 @@ export async function collectFullState(exact = false) {
   const frames = await resolvePlaneFrames(
     planeItems.map((t) => ({
       name: t.name,
-      key: JSON.stringify([activeTab().id, order.slice(0, order.indexOf(t.id) + 1).map((id) => marks.get(id)), t.inputs, design.params]),
+      key: JSON.stringify([homeOf(), order.slice(0, order.indexOf(t.id) + 1).map((id) => marks.get(id)), t.inputs, design.params]),
     }))
   );
   const planes = planeItems
@@ -360,7 +360,7 @@ export async function collectFullState(exact = false) {
   const open = [];
   for (const s of listOf) {
     if (s.id === desk.sketch) continue;
-    const key = JSON.stringify(['sketch', activeTab().id, marks.get(s.id) ?? `R${desk.bridge.loaded.last.get(s.id) ?? desk.bridge.revision}`, s, sizes.get(s.name), tm().helpers[s.id], tm().used[s.id], Boolean(tm().built[s.id]?.steps)]);
+    const key = JSON.stringify(['sketch', homeOf(), marks.get(s.id) ?? `R${desk.bridge.loaded.last.get(s.id) ?? desk.bridge.revision}${desk.bridge.scope}`, s, sizes.get(s.name), tm().helpers[s.id], tm().used[s.id], Boolean(tm().built[s.id]?.steps)]);
     const known = findShape(key);
     if (known) details.set(s.id, known);
     else open.push({ id: s.id, key });

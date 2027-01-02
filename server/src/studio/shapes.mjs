@@ -6,7 +6,7 @@ import { desk, desks } from '../desks.mjs';
 import { classifyBodyGeometry, guessGeometry, readStl, sizeOfMesh, unplace } from '../geometry.mjs';
 import { PARAMETERS, WHOLE } from '../solidcraft-bridge.mjs';
 import { restSorting, sortApart } from '../sorting.mjs';
-import { activeTab, isDrawing, tm } from './base.mjs';
+import { activeTab, homeOf, isDrawing, tm } from './base.mjs';
 import { collectFullState } from './state.mjs';
 import { isCut, readPendingMeta, tabOf } from './tabs.mjs';
 import { broadcast } from './windows.mjs';
@@ -76,7 +76,7 @@ export async function snapshotBodiesFrom(br, includeHidden = false, read = readS
   const looks = await appearancesIn(br);
   // Parts go by the features they come from. A feature can make several, and only some of them may be changed later or
   // be gone, so the name says which one it is; after a new name the part is read again.
-  const keyOf = (made, own, name, marked) => JSON.stringify([activeTab().id, made.map(marked), name, own]);
+  const keyOf = (made, own, name, marked) => JSON.stringify([homeOf(), made.map(marked), name, own]);
   const taken = br === desk.bridge ? desk.twin.taken : null;
   const found = new Map();
   let open = [];

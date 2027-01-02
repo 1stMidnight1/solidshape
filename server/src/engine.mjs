@@ -20,10 +20,12 @@ const PROGRAM = `solidcraft-cli${WINDOWS ? '.exe' : ''}`;
 const BIN = path.resolve(process.env.SOLIDSHAPE_BIN || path.join(import.meta.dirname, '../../bin'));
 
 /** One built from `engine/` is taken before the released one. */
-export const findEngine = (bin = BIN) => [process.env.SOLIDCRAFT_CLI, path.join(bin, `${NAME}+solidshape`, PROGRAM), path.join(bin, NAME, PROGRAM), path.join(bin, PROGRAM)].filter(Boolean).find((f) => fs.existsSync(f)) ?? null;
+export const findEngine = (bin = BIN) => [process.env.SOLIDCRAFT_CLI, path.join(bin, `${NAME}+solidshape2`, PROGRAM), path.join(bin, `${NAME}+solidshape`, PROGRAM), path.join(bin, NAME, PROGRAM), path.join(bin, PROGRAM)].filter(Boolean).find((f) => fs.existsSync(f)) ?? null;
 
 /** One built from `engine/` runs here. It works out shapes anew that the released one saved. */
-export const ownEngine = () => /\+solidshape[\\/]/.test(findEngine() ?? '');
+export const ownEngine = () => /\+solidshape2?[\\/]/.test(findEngine() ?? '');
+/** It builds only what is new when it opens another state of a design it had open before. */
+export const reuses = () => /\+solidshape2[\\/]/.test(findEngine() ?? '');
 
 /** Downloads the engine into `bin`. `told` hears how far it is, from 0 to 1. With `only` earlier versions there go. */
 export async function getEngine(bin = BIN, { told = () => {}, only = false } = {}) {

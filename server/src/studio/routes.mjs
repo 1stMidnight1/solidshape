@@ -981,7 +981,10 @@ export async function answer(req, res, url, pathname, person) {
     if (/^\/api\/history\/(show|restore)$/.test(pathname) && req.method === 'POST') {
       const { id } = await readJsonBody(req);
       const restore = pathname.endsWith('restore');
+      const turn = (seat.looks = (seat.looks ?? 0) + 1);
       return moving(req, res, async () => {
+        // Someone who clicks through the list only waits for the last one.
+        if (!restore && turn !== seat.looks) return thisDesk();
         await settle();
         if (id == null) {
           const back = metaState.tabs.includes(seat.before) ? seat.before : metaState.tabs.find((t) => t.key === activeTab()?.key) ?? metaState.tabs[0];

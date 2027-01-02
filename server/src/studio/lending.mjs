@@ -7,7 +7,9 @@ import { at, desk, hasDocument, later, thisDesk } from '../desks.mjs';
 import { ENGINE, ownEngine, reuses } from '../engine.mjs';
 import { about, alike, lend, shared } from '../solved.mjs';
 import { TAB_CACHE_DIR, WARM_DIR, isDrawing, metaState } from './base.mjs';
+import { written } from './previews.mjs';
 import { working } from './saving.mjs';
+import { deskWith } from './tabs.mjs';
 
 /** The build of the engine that runs here, as it writes it into files with shapes. */
 let engine = null;
@@ -68,14 +70,35 @@ export function noteBuilt(file) {
 }
 const inEngine = (rows) => Math.max(0, ...(built.get(desk.bridge.proc) ?? []).map((was) => shared(rows, was)));
 
-/** The present state of a studio if it is open at another desk and nothing there is missing in its file: { d, file, is }. */
+/**
+ * The present state of a studio: { d, file, is }. `file` is where it stands as it is now, null where the last changes are
+ * in no file yet. `d` is the desk that has it open, if memory is not too short for one.
+ */
 function presentOf(key) {
   const d = working().find((x) => x.tab.key === key && x !== thisDesk() && x.sketch == null);
-  if (!d) return null;
+  if (!d) {
+    const file = metaState.tabs.find((t) => t.key === key && !deskWith(t))?.filePath;
+    const is = file && about(file);
+    return is ? { d: null, file, is } : null;
+  }
   const { tab, bridge } = d;
-  const file = metaState.fileTab === tab ? metaState.currentFilePath : tab.filePath;
-  const is = file && !tab.unsaved && tab.savedRevision === bridge.revision ? about(file) : null;
-  return is && { d, file, is };
+  const files = [
+    written(d, false) && d.aheadFile,
+    d.present?.load === tab.load && d.present.revision === bridge.revision && d.present.file,
+    !tab.unsaved && tab.savedRevision === bridge.revision && (metaState.fileTab === tab ? metaState.currentFilePath : tab.filePath),
+  ].filter((x) => x && about(x));
+  const file = files.find((x) => about(x).engine === engine) ?? files[0] ?? null;
+  return { d, file, is: file && about(file) };
+}
+/** Writes that state with its shapes. What is in a file already can be used the next time too. */
+async function solvePresent({ d, file }) {
+  const { tab, bridge } = d;
+  const { load } = tab;
+  const { revision } = bridge;
+  if (file && !file.startsWith(d.folder)) return keepSolved(d, warmFile(await fs.promises.readFile(file), tab.key), true);
+  const to = await keepSolved(d, path.join(d.folder, 'present.sc'), true);
+  d.present = { file: to, load, revision };
+  return to;
 }
 
 /**
@@ -98,14 +121,19 @@ export async function openLent(tab, file, open, more = []) {
     if (n > best.n) best = { from, n };
   }
   // The present state is written with its shapes if that is closer than all there is.
-  if (main && main.is.engine !== engine && score(main.is) > best.n && hasDocument()) {
-    const to = warmFile(await fs.promises.readFile(main.file), tab.key);
-    await at(main.d, () => keepSolved(main.d, to, true)).then(() => (best = { from: to, n: score(main.is) }), (e) => console.warn('[Shapes]', e.message));
+  if (main?.d && main.is?.engine !== engine && (!main.is || score(main.is) > best.n) && hasDocument()) {
+    try {
+      const from = await at(main.d, () => solvePresent(main));
+      const n = score(about(from));
+      if (n > best.n) best = { from, n };
+    } catch (e) {
+      console.warn('[Shapes]', e.message);
+    }
   }
   const { from, n } = best;
   if (reuses() && n !== Infinity && inEngine(want.rows) >= n) return n > 1 ? open(file) : null;
   if (!from) return null;
-  const live = main?.file === from ? marksOf(main.d.bridge, await main.d.bridge.inspect()) : null;
+  const live = main?.d && main.file === from ? marksOf(main.d.bridge, await main.d.bridge.inspect()) : null;
   const marks = live ?? marksIn(from);
   if (from.startsWith(WARM_DIR)) {
     fs.utimesSync(from, new Date(), new Date());

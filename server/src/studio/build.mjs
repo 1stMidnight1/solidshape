@@ -137,6 +137,12 @@ export async function runFeature(br, { command, params = {}, before = [], or, st
       throw e;
     }
   }
+  if (command === 'mesh.section_stack') {
+    // No feature of its own, but ordinary sketches and extrudes in a folder.
+    const r = await br.execute(command, params, { also: br === desk.bridge ? lookAfter('feature') : LOOK });
+    if (name && r.group != null) await br.execute('timeline.rename_group', { group: r.group, name });
+    return { ...r, created_bodies: r.bodies, parts: [] };
+  }
   const parts = [];
   try {
     await runParts(br, before, parts);
@@ -363,6 +369,18 @@ async function recombine(id, params, parts, then = []) {
   await desk.bridge.run([aside(false), ...then], { also: lookAfter('feature') });
 }
 
+/** How a mesh that is converted or reduced gets its new values: the engine cannot redefine these two, but edit them. Also its part, where that goes by the mesh. */
+export async function meshEdit(br, id, command, { body, replace_source: replace = command === 'mesh.convert', ...values }) {
+  const { definition: was } = await br.execute('timeline.inspect', { feature: id });
+  const solid = command === 'mesh.convert';
+  const auto = (mesh, keep) => (keep ? `${mesh} ${solid ? 'Solid' : 'Reduced'}` : mesh);
+  const from = was.body_names?.[0] ?? was.body;
+  // One that was renamed keeps its name.
+  const to = from === auto(was.body, solid ? Boolean(was.keep_mesh) : !was.replace_source) ? auto(body, !replace) : from;
+  const set = { body, ...(solid ? { keep_mesh: !replace, repair: false } : { replace_source: replace, percentage: null, triangle_count: null }), ...values, ...(to !== from && { body_names: [to] }) };
+  return { step: ['timeline.edit', { feature: id, set }], from, to };
+}
+
 async function remakeNow(id, job) {
   if (job.command === 'joint.create') {
     await desk.bridge.execute(job.again.command, job.again.params);
@@ -386,6 +404,12 @@ async function remakeNow(id, job) {
     const now = await desk.bridge.execute('sketch.inspect', { sketch: id });
     await followCurves(id, (old.wires || []).map((w) => w.id), (now.wires || []).map((w) => w.id));
     return { feature: id };
+  }
+  if (/^mesh\.(convert|reduce)$/.test(command)) {
+    const { step, from, to } = await meshEdit(desk.bridge, id, command, params);
+    await desk.bridge.execute(...step, { also: lookAfter('feature') });
+    if (to !== from) carryName({ kind: 'body', from, to });
+    return { feature: id, filled: params };
   }
   if (command === 'canvas.decal') {
     const made = await runFeature(desk.bridge, { command, params });

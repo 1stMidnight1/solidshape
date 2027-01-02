@@ -7,7 +7,7 @@ import { stride } from '../pace.mjs';
 import { STUDIOS_KEY as STUDIOS_METADATA_KEY } from '../scfile.mjs';
 import { LOOK } from '../twin.mjs';
 import { UPLOAD_DIR, activeTab, isDrawing } from './base.mjs';
-import { markDrawn, runFeature } from './build.mjs';
+import { markDrawn, meshEdit, runFeature } from './build.mjs';
 import { factsOf, noteRev } from './saving.mjs';
 import { readInSteps, readQuickly, readShapes, snapshotBodiesFrom } from './shapes.mjs';
 import { addWires, lightFile } from './state.mjs';
@@ -103,7 +103,7 @@ async function runPreview({ command, params = {}, again = null, always = false, 
   if (place >= 0 && editing) editing = { ...editing, position: place + 1 - (desk.helpersOf.get(Number(editing.id))?.length ?? 0) };
   const whole = editing && (always || finalPreview) && !steps && !before.length;
   const position = editing && !whole ? editing.position - 1 : null;
-  const simple = !before.length && !steps && !setup?.length && !or && command !== 'canvas.decal';
+  const simple = !before.length && !steps && !setup?.length && !or && !['canvas.decal', 'mesh.section_stack'].includes(command);
   const read = exact ? readShapes : readQuickly;
 
   let ghostBodies = [];
@@ -122,7 +122,8 @@ async function runPreview({ command, params = {}, again = null, always = false, 
 
   let result;
   if (whole) {
-    result = await desk.twin.show(again ? [again.command, again.params] : ['timeline.redefine', { feature: editing.id, command, params }], null, exact ? [] : guess(command));
+    const mesh = /^mesh\./.test(command) && (await meshEdit(br, editing.id, command, params));
+    result = await desk.twin.show(mesh ? mesh.step : again ? [again.command, again.params] : ['timeline.redefine', { feature: editing.id, command, params }], null, exact ? [] : guess(command));
     result = { ...result, feature: editing.id };
   } else if (simple) {
     result = await desk.twin.show([command, { ...params, ...(name && !editing ? { name } : {}) }], position, exact ? [] : guess(command));

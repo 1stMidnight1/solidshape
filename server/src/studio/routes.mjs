@@ -232,8 +232,11 @@ export async function answer(req, res, url, pathname, person) {
           tm().hiddenSketches.add(sid);
           if (id != null) (tm().hid[id] ??= []).push(sid);
         }
+        // Its slabs take the place of the sketches they are made of.
+        if (result?.slabs?.length) for (const sid of result.sketches) tm().hiddenSketches.add(sid);
         const had = (before?.bodies || []).map((b) => b.name);
-        if (id != null && !plain && !body.source && activeTab().type !== 'assembly') await nameParts(id, had, result?.remade);
+        // What is made of a mesh is called after it.
+        if (id != null && !plain && !body.source && !body.command?.startsWith('mesh.') && activeTab().type !== 'assembly') await nameParts(id, had, result?.remade);
         // A new part may get the name of one that was hidden or coloured and is gone.
         if (body.editing == null) for (const { name } of (await desk.bridge.inspect())?.bodies || []) if (!had.includes(name)) forgetLook(name);
         if (body.editing != null) await matchSizes();

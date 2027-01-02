@@ -4,7 +4,7 @@ import { startServer } from './run.mjs';
 export async function open(env) {
   const s = await startServer({ env });
   const { token } = await s.post('/api/account/connect', { name: 'Bench' });
-  return { stop: () => s.stop(), chat: (way = '') => connect(s.base, token, way), base: s.base, token, token2: async (name) => (await s.post('/api/account/connect', { name })).token };
+  return { stop: () => s.stop(), stateOf: (id) => (s.turn(id), s.state()), chat: (way = '') => connect(s.base, token, way), base: s.base, token, token2: async (name) => (await s.post('/api/account/connect', { name })).token };
 }
 /** One conversation: the documents it opens are its own. */
 export async function connect(base, token, way = '') {

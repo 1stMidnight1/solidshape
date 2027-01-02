@@ -1,10 +1,11 @@
 /** Making and changing features, with their hidden steps. */
+import { pickColor } from '../colors.mjs';
 import { desk } from '../desks.mjs';
 import { readWires } from '../images.mjs';
 import { LOOK } from '../twin.mjs';
 import { activeTab, metaState, people, tm } from './base.mjs';
 import { bringBack, forget, isHeld } from './held.mjs';
-import { countAndSize, lookAfter, placements } from './shapes.mjs';
+import { appearancesIn, countAndSize, lookAfter, placements } from './shapes.mjs';
 import { faceSketches, fillIn, lightFile } from './state.mjs';
 import { depthOf } from './steps.mjs';
 
@@ -277,6 +278,7 @@ export function syncRenames(depth) {
 export async function nameParts(id, had, remade = []) {
   const { bodies: now = [], timeline = [] } = await desk.bridge.inspect();
   if (!now.some((b) => remade.includes(b.name) || !had.includes(b.name))) return;
+  const names = new Map(now.map((b) => [b.name, b.name]));
   // Parts of features that wait keep their names, and so do deleted ones: Delete part finds them by name.
   const gone = timeline.filter((t) => t.type === 'RemoveFeature').map((t) => desk.bridge.execute('timeline.inspect', { feature: t.id }));
   const used = new Set([...now.map((b) => b.name), ...(tm().held?.names ?? []), ...(await Promise.all(gone)).flatMap((r) => r.definition?.bodies ?? [])]);
@@ -290,6 +292,7 @@ export async function nameParts(id, had, remade = []) {
     while (used.has(`${kind} ${n}`)) n++;
     const name = `${kind} ${n}`;
     steps.push(['body.rename', { body: b.name, name }]);
+    names.set(b.name, name);
     used.add(name);
     if (remade.includes(b.name)) {
       carryName({ kind: 'body', from: b.name, to: name });
@@ -297,7 +300,28 @@ export async function nameParts(id, had, remade = []) {
     }
     if (id != null) (tm().renamed[id] ??= {})[b.name] = name;
   }
+  steps.push(...(await colorSteps(now.map((b) => b.name).filter((n) => !had.includes(n)), names)));
   await desk.bridge.run(steps, { also: lookAfter('feature') });
+}
+
+/** What colors the new parts `fresh`. Copies look like what they are copies of, and parts of a file as they do there. `names`: what they are called by then. */
+async function colorSteps(fresh, names = new Map()) {
+  if (!fresh.length) return [];
+  const looks = await appearancesIn(desk.bridge);
+  const bare = fresh.filter((n) => !looks.get(n)?.color);
+  const used = ((await desk.bridge.inspect()).bodies || []).map((b) => looks.get(b.name)?.color?.toLowerCase()).filter(Boolean);
+  const groups = new Map();
+  for (const n of bare) {
+    const color = pickColor(used);
+    used.push(color);
+    groups.set(color, [...(groups.get(color) ?? []), names.get(n) ?? n]);
+  }
+  return [...groups].map(([color, bodies]) => ['appearance.assign', { bodies, color, opacity: 1 }]);
+}
+/** Gives every part that was not there before a color. */
+export async function colorParts(had) {
+  const now = ((await desk.bridge.inspect())?.bodies || []).map((b) => b.name);
+  await desk.bridge.run(await colorSteps(now.filter((n) => !had.includes(n))), { also: lookAfter('feature') });
 }
 
 /** A feature that names a body it makes itself, like a copy, finds it under the name it got since. */

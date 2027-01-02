@@ -1,6 +1,7 @@
 /** What the tools for AI assistants promise, and what they tell of the model. */
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { PART_COLORS } from '../src/colors.mjs';
 import { open } from './mcp.mjs';
 
 let s;
@@ -138,4 +139,13 @@ test('a joint in a loop takes the others with it, and says where it is held', as
   assert.match(String(await use('change_features', { action: 'delete', features: ['Lock', 'Guide'] })), /Gone: Lock[^]*Gone: Guide|Gone: Guide[^]*Gone: Lock/);
   await use('undo');
   assert.match(String(await use('get_overview')), /Lock — rigid/);
+});
+
+test('parts it makes get a color, like those of a person', async () => {
+  const id = /Document id: ([\w-]+)/.exec(await use('create_document', { name: 'Painted' }))[1];
+  await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', center: 'origin', width: 40, height: 20 }] });
+  await use('add_feature', { type: 'extrude', name: 'Plate', options: { depth: 5 }, selections: { profiles: 'Base' } });
+  const { bodies } = await s.stateOf(id);
+  assert.equal(bodies.length, 1);
+  assert.ok(PART_COLORS.includes(bodies[0].color), bodies[0].color);
 });

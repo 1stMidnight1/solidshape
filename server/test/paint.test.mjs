@@ -10,7 +10,13 @@ before(async () => (s = await startServer()));
 after(() => s?.stop());
 
 const rest = (ms) => new Promise((r) => setTimeout(r, ms));
-const colored = (file) => Object.keys(JSON.parse(readZip(file).get('document.json')().toString()).appearances?.bodies ?? {}).sort();
+const PAINT = '#211e1e';
+/** New parts have a color already, so only the one given here counts. */
+const colored = (file) =>
+  Object.entries(JSON.parse(readZip(file).get('document.json')().toString()).appearances?.bodies ?? {})
+    .filter(([, a]) => `#${a.color.map((v) => v.toString(16).padStart(2, '0')).join('')}` === PAINT)
+    .map(([name]) => name)
+    .sort();
 /** The parts with a color in the state of the first tab that the history goes on from. */
 function kept() {
   const history = path.join(s.dir, 'history');
@@ -33,10 +39,10 @@ test('every color stays in what is saved, also in a document with several tabs t
   assert.equal(state.tabs.find((t) => t.id === state.activeTabId).name, first.name);
   const done = [];
   for (const { name } of state.bodies) {
-    await s.post('/api/appearance', { bodies: [name], color: '#211e1e', opacity: 1, gesture: `look-${name}` });
+    await s.post('/api/appearance', { bodies: [name], color: PAINT, opacity: 1, gesture: `look-${name}` });
     done.push(name);
     await rest(10000);
     assert.deepEqual(kept(), done, `after ${name}`);
-    assert.deepEqual((await s.state()).bodies.filter((b) => b.color).map((b) => b.name), done);
+    assert.deepEqual((await s.state()).bodies.filter((b) => b.color === PAINT).map((b) => b.name), done);
   }
 });

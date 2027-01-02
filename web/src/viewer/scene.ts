@@ -167,8 +167,9 @@ function shade(base: string | null, opacity: number, clip: THREE.Plane[], soft: 
     transparent: opacity < 1,
     depthWrite: opacity >= 1,
     polygonOffset: true,
-    polygonOffsetFactor: 1.5,
-    polygonOffsetUnits: 2,
+    // Where a see-through part touches a solid one, its face stays behind that of the other, or the two would show in patches.
+    polygonOffsetFactor: opacity < 1 ? 3 : 1.5,
+    polygonOffsetUnits: opacity < 1 ? 16 : 2,
     clipping: clip.length > 0,
     clippingPlanes: clip,
   });

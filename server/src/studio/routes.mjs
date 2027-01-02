@@ -24,7 +24,7 @@ import { matchConfig, matchSizes } from './configs.mjs';
 import { gridResult, gridSteps } from './grid.mjs';
 import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, noteBar, noteGesture, notePattern, setAside, sketchesIn } from './state.mjs';
 import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, noteState, saveNow, settle, tabsOf, tellOf, tooLong, travel } from './steps.mjs';
-import { addTab, bringFor, callOf, change, checkTab, deskWith, dropVariables, freshen, goTo, insertShape, moving, readPendingMeta, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
+import { addTab, bringFor, callOf, change, checkTab, deskWith, dropVariables, freshen, goTo, insertShape, moving, readPendingMeta, readyDesk, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
 import { broadcast, deskOf, lead, present, refreshAll, seats, tell, tellCommon } from './windows.mjs';
 
 /** What cannot be done to an older state. */
@@ -956,6 +956,7 @@ export async function answer(req, res, url, pathname, person) {
     }
 
     if (pathname === '/api/history' && req.method === 'GET') {
+      if (!desk.old) readyDesk(req.seat);
       return sendJson(res, 200, {
         entries: history.entries.map(({ id, t, what, by, version }) => ({ id, t, what, by, version })),
       });

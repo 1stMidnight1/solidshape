@@ -82,13 +82,18 @@ test('the engine builds everything itself where the shapes are not those of the 
 });
 
 test('an engine of our own takes up what it built before when another state is opened', { skip: !reuses() && 'the released engine runs here' }, async () => {
-  await one.execute('doc.open', { path: at('five') });
-  const was = marksOf(one, await one.inspect());
-  await one.execute('doc.open', { path: at('changed-bare') });
-  await two.execute('doc.open', { path: at('changed-bare') });
-  assert.deepEqual(await measure(one), await measure(two));
-  assert.ok(was.size);
-  assert.equal((await one.inspect()).timeline.filter((t) => t.ms).length, 1);
+  const times = async (br) => new Map((await br.inspect()).timeline.map((t) => [t.id, t.ms]));
+  for (const from of ['five-bare', 'five']) {
+    await one.execute('file.new', {});
+    await one.execute('doc.open', { path: at(from) });
+    const was = await times(one);
+    await one.execute('doc.open', { path: at('changed-bare') });
+    await two.execute('doc.open', { path: at('changed-bare') });
+    assert.deepEqual(await measure(one), await measure(two));
+    // What is taken up keeps the time it took then.
+    const now = await times(one);
+    if (from === 'five-bare') assert.equal([...now].filter(([id, ms]) => ms && ms === was.get(id)).length, 4);
+  }
 });
 
 test('looking back shows each state as it was and sends only what is new', async () => {

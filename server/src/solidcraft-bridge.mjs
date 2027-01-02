@@ -32,6 +32,12 @@ function renamedParts(before, now, changed) {
   const names = new Set(now.bodies.map((b) => b.name));
   return before.bodies.some((b) => !names.has(b.name)) || now.bodies.some((b) => was.get(b.name) !== b.feature && !changed.has(b.feature));
 }
+/**
+ * A command as the engine gets it. Of a design that is opened without its shapes the engine would keep a copy of its own. For
+ * that it measures every part after every feature, a minute and more on all cores for a large one, and who opens the same
+ * design again waits for it. What is worth keeping is kept here (`studio/lending.mjs`).
+ */
+const sent = (command, params) => (command === 'doc.open' ? { reuse_import: false, ...params } : params);
 /** Before that it is not worth telling which feature the engine is at. */
 const TELL = 400;
 /** The features in the order they have while these commands run, as far as that is known. New ones are at no place here. */
@@ -442,7 +448,7 @@ export class SolidCraftBridge {
    */
   async batch(steps, how = { rollback: false }) {
     await this.ensureReady();
-    const res = await this._rpc('tools/call', { name: 'batch', arguments: { commands: steps.map(([command, params = {}]) => ({ command, params })), ...how } });
+    const res = await this._rpc('tools/call', { name: 'batch', arguments: { commands: steps.map(([command, params = {}]) => ({ command, params: sent(command, params) })), ...how } });
     // When a later feature fails because of the change, a sentence about that comes before the answer.
     for (const { text } of res?.content || []) {
       if (text?.[0] !== '{') continue;
@@ -486,7 +492,7 @@ export class SolidCraftBridge {
 
   /** One command by itself. */
   call(id, params = {}) {
-    return this.callTool('call_command', { id, params });
+    return this.callTool('call_command', { id, params: sent(id, params) });
   }
 
   /** Runs a command. `also` are questions about the design after it that are asked in the same message. */

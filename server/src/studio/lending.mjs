@@ -27,16 +27,19 @@ function kept(key) {
   return files.sort((a, b) => b.t - a.t).map(({ file }) => file);
 }
 
+async function put(file, to, marks, key) {
+  await fs.promises.mkdir(WARM_DIR, { recursive: true });
+  await fs.promises.rename(file, to);
+  rememberFile(to, marks);
+  if (key) for (const old of kept(key).slice(MOST)) fs.rmSync(old, { force: true });
+  return to;
+}
 /** Keeps the studio at a desk with its shapes, for the next time this state or one like it is wanted. With `inside` a job of its main engine waits for it. */
 export async function keepSolved(d, to, inside = false) {
   const copy = path.join(TAB_CACHE_DIR, `_warm-${nextId()}.sc`);
   let marks = new Map();
   await d.twin[inside ? 'wait' : 'use'](() => d.copy.execute('file.save_as', { path: copy, overwrite: true }), { aside: true, first: (design) => (marks = marksOf(d.bridge, design)) });
-  await fs.promises.mkdir(WARM_DIR, { recursive: true });
-  await fs.promises.rename(copy, to);
-  rememberFile(to, marks);
-  if (d.tab?.key) for (const file of kept(d.tab.key).slice(MOST)) fs.rmSync(file, { force: true });
-  return to;
+  return put(copy, to, marks, d.tab?.key);
 }
 /** The same for an older state that took long to open, unless the window went on to another one. */
 export function keepLater(d) {
@@ -63,12 +66,12 @@ function marksIn(file) {
 
 /** What the engines of a desk have built since they were started: the rows of each design. */
 const built = new WeakMap();
-export function noteBuilt(file) {
-  const { proc } = desk.bridge;
+export function noteBuilt(file, { proc } = desk.bridge) {
+  if (!reuses()) return;
   const rows = proc && about(file)?.rows;
-  if (rows) built.set(proc, [rows, ...(built.get(proc) ?? [])].slice(0, 20));
+  if (rows) built.set(proc, [rows, ...(built.get(proc) ?? [])].slice(0, 50));
 }
-const inEngine = (rows) => Math.max(0, ...(built.get(desk.bridge.proc) ?? []).map((was) => shared(rows, was)));
+const inEngine = (rows, { proc } = desk.bridge) => Math.max(0, ...(built.get(proc) ?? []).map((was) => shared(rows, was)));
 
 /**
  * The present state of a studio: { d, file, is }. `file` is where it stands as it is now, null where the last changes are
@@ -88,7 +91,8 @@ function presentOf(key) {
     !tab.unsaved && tab.savedRevision === bridge.revision && (metaState.fileTab === tab ? metaState.currentFilePath : tab.filePath),
   ].filter((x) => x && about(x));
   const file = files.find((x) => about(x).engine === engine) ?? files[0] ?? null;
-  return { d, file, is: file && about(file) };
+  const noted = d.noted?.load === tab.load && d.noted.revision === bridge.revision ? d.noted.is : null;
+  return { d, file, is: file ? about(file) : noted };
 }
 /** Writes that state with its shapes. What is in a file already can be used the next time too. */
 async function solvePresent({ d, file }) {
@@ -99,6 +103,37 @@ async function solvePresent({ d, file }) {
   const to = await keepSolved(d, path.join(d.folder, 'present.sc'), true);
   d.present = { file: to, load, revision };
   return to;
+}
+
+/**
+ * A state the studio was in a while ago is written with its shapes by the second engine there, which went through it and
+ * still has all of it. Then it takes up the present state again.
+ */
+async function solveBeside(d, file, to) {
+  const { copy, twin } = d;
+  const [now, solved] = [0, 1].map(() => path.join(d.folder, `beside-${nextId()}.sc`));
+  let marks;
+  let said;
+  const there = new Promise((r) => (said = r));
+  const { done } = await twin.start(async () => {
+    try {
+      await copy.execute('file.save_as', { path: now, overwrite: true, cache: false, preview: false });
+      try {
+        await copy.execute('doc.open', { path: file });
+        marks = new Map([...marksOf(copy, await copy.inspect())].map(([id, mark]) => [id, twin.alias.get(mark) ?? mark]));
+        await copy.execute('file.save_as', { path: solved, overwrite: true });
+        said(put(solved, to, marks, d.tab.key));
+      } finally {
+        await copy.execute('doc.open', { path: now }).catch(() => twin.drop('the present state could not be opened again'));
+        // It is compared anew before it is used.
+        Object.assign(twin, { ahead: true, at: null, known: null });
+      }
+    } finally {
+      fs.rmSync(now, { force: true });
+    }
+  });
+  // Nobody has to wait for the way back.
+  return Promise.race([there, done.then(() => there)]);
 }
 
 /**
@@ -119,6 +154,11 @@ export async function openLent(tab, file, open, more = []) {
     if (is?.engine !== engine) continue;
     const n = score(is);
     if (n > best.n) best = { from, n };
+  }
+  if (main?.d && best.n !== Infinity && !(main.is && score(main.is) === Infinity) && inEngine(want.rows) < want.rows.length && inEngine(want.rows, main.d.copy) === want.rows.length && hasDocument()) {
+    const to = warmFile(await fs.promises.readFile(file), tab.key);
+    const done = await at(main.d, () => solveBeside(main.d, file, to)).catch((e) => console.warn('[Shapes]', e.message));
+    if (done) return open(done);
   }
   // The present state is written with its shapes if that is closer than all there is.
   if (main?.d && main.is?.engine !== engine && (!main.is || score(main.is) > best.n) && hasDocument()) {

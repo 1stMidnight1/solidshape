@@ -6,11 +6,12 @@ import { apart, at, desk, desks, later, thisDesk, withDocument } from '../desks.
 import { nameOf, stampOf } from '../files.mjs';
 import { Links } from '../links.mjs';
 import { gist, readOwn, readZip } from '../scfile.mjs';
+import { about } from '../solved.mjs';
 import { UNDO_CAP } from '../solidcraft-bridge.mjs';
 import { TAB_CACHE_DIR, activeTab, history, homeOf, isDrawing, makeTab, metaState, packTabMeta, tm, unpackTabMeta, useLinks } from './base.mjs';
 import { ask, report } from './front.mjs';
 import { release } from './held.mjs';
-import { keepSolved } from './lending.mjs';
+import { keepSolved, noteBuilt } from './lending.mjs';
 import { writeAhead } from './previews.mjs';
 import { factsOf, isDirty, isSlow, isTab, listOfTabs, loadTab, noteRev, openDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, tabsFor, working } from './saving.mjs';
 import { collectFullState } from './state.mjs';
@@ -142,6 +143,8 @@ export async function noteState() {
     const all = d.keptAll;
     d.keptAll = false;
     await written;
+    noteBuilt(copy, d.copy);
+    d.noted = { load: undo.load, revision: design.revision, is: about(copy) };
     // The other tabs are as they were noted or left last; those at other desks note themselves.
     const { tabs } = metaState;
     const studios = [];

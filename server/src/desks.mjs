@@ -41,6 +41,8 @@ export class Desk {
     /** Where it is written while everybody goes on, and what is in there: { tab, load, revision, facts, list, marks, bare }. */
     this.aheadFile = path.join(this.folder, 'ahead.sc');
     this.ahead = null;
+    /** The state that was noted last: { load, revision, is }, see `about`. */
+    this.noted = null;
     /** Milliseconds the design takes to be written with its shapes. */
     this.saveTook = 0;
     /** The tab in the engines. */

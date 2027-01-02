@@ -21,7 +21,7 @@ export const deskOf = (seat) => (desks.includes(seat.desk) ? seat.desk : lead())
 let leading = null;
 export const leadWith = (d) => (leading = d);
 export function lead() {
-  if (!desks.includes(leading) || leading.old) leading = desks.find((d) => !d.old) ?? desks[0];
+  if (!desks.includes(leading) || leading.old) leading = desks.find((d) => !d.old && d.tab) ?? desks.find((d) => !d.old) ?? desks[0];
   return leading;
 }
 

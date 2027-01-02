@@ -57,6 +57,18 @@ function spareDesk(seat) {
   return empty ?? (hasRoom() ? null : left[0] ?? (alone ? own : null));
 }
 
+let coming = null;
+/** Somebody is about to look at older states: has a desk ready for that, as starting one takes a while. */
+export function readyDesk(seat) {
+  if (coming || spareDesk(seat) || !hasRoom()) return;
+  coming = openDesk().then((d) => {
+    d.leftAt = Date.now();
+    tidy();
+    return d;
+  });
+  coming.catch((e) => console.warn('[Desks]', e.message)).finally(() => (coming = null));
+}
+
 /** The window leaves the sketch it draws in. If nobody else does, the sketch is closed. */
 async function leaveSketch(seat, d) {
   d.drawers.delete(seat.browser);
@@ -75,6 +87,7 @@ export async function goTo(seat, tab, { old = null, first = null } = {}) {
   let d = old ? null : deskWith(tab);
   for (const other of working()) noteRev(other.tab, { revision: other.bridge.revision });
   if (!d) {
+    if (coming) await coming.catch(() => {});
     const made = !(d = spareDesk(seat)) && (d = await openDesk());
     await at(d, async () => {
       const was = { tab: d.tab, old: d.old };
@@ -148,7 +161,7 @@ export function tidy() {
     void withDocument(async () => {
       for (const d of leftDesks()) {
         if (desks.length < 2 || !isLeft(d)) continue;
-        if ((d.old || metaState.tabs.includes(d.tab)) && Date.now() - d.leftAt < STAY && hasRoom()) continue;
+        if ((d.old || !d.tab || metaState.tabs.includes(d.tab)) && Date.now() - d.leftAt < STAY && hasRoom()) continue;
         if (!d.old && metaState.tabs.includes(d.tab)) {
           await at(d, async () => {
             const write = await noteState();

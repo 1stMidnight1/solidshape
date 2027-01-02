@@ -18,6 +18,9 @@ export function ofHsv([h, s, v]: Hsv): string {
   };
   return hexOf([at(5), at(3), at(1)]);
 }
+/** A color with its opacity as two more digits, unless it is solid, and the two apart again. */
+export const withClear = (hex: string, opacity: number) => (opacity < 1 ? hex + Math.round(opacity * 255).toString(16).padStart(2, '0') : hex);
+export const clearOf = (kept: string): [hex: string, opacity: number] => [kept.slice(0, 7), kept.length > 7 ? Math.round(parseInt(kept.slice(7), 16) / 2.55) / 100 : 1];
 const mix = (a: string, b: string, k: number) => hexOf(rgbOf(a).map((v, i) => v + (rgbOf(b)[i] - v) * k) as Rgb);
 
 /** The colors of the first row, and below them each hue from light to dark. */

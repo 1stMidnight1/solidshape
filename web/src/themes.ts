@@ -4,6 +4,8 @@ export interface ThemePreset {
   light?: boolean;
   /** Listed with the user's own themes: those, and the one everyone starts with. */
   custom?: boolean;
+  /** Buttons and chosen rows are bright and have dark letters. */
+  ink?: boolean;
   vars: Record<string, string>;
 }
 /** The colors a theme is made from; the rest follows from them. */
@@ -45,10 +47,12 @@ function readable(hex: string, on: string, towards: string, least: number): stri
   return c;
 }
 
-/** The colors that go with an accent. `fill` is for what has white letters on it. */
-function accentVars(accent: string, panel: string, light?: boolean, fill = accent): Record<string, string> {
+/** The letters on a bright button. */
+const INK = '#1b1512';
+/** The colors that go with an accent. `fill` is for what has white letters on it, or dark ones with `ink`. */
+function accentVars(accent: string, panel: string, light?: boolean, fill = accent, ink = false): Record<string, string> {
   const line = readable(accent, panel, light ? '#000000' : '#ffffff', 4);
-  const solid = readable(fill, '#ffffff', '#000000', 4.8);
+  const solid = ink ? fill : readable(fill, '#ffffff', '#000000', 4.8);
   const base = {
     '--ss-accent': line,
     '--ss-plane-active': line,
@@ -56,6 +60,17 @@ function accentVars(accent: string, panel: string, light?: boolean, fill = accen
     '--ss-accent-solid': solid,
     '--ss-accent-solid-hover': light ? mix(solid, '#000000', 0.18) : mix(solid, '#ffffff', 0.12),
   };
+  // Towards the panel a bright color turns gray and brown; towards black it stays what it is.
+  if (ink)
+    return {
+      ...base,
+      '--ss-on-accent': INK,
+      '--ss-accent-select': mix(solid, '#000000', 0.06),
+      '--ss-accent-hover': mix(solid, '#0a0400', 0.65),
+      '--ss-bg-tint-primary': mix(solid, panel, 0.86),
+      '--ss-bg-tint-active': mix(solid, '#0a0400', 0.74),
+      '--ss-row-hover': mix(solid, '#0a0400', 0.65),
+    };
   return light
     ? {
         ...base,
@@ -94,13 +109,14 @@ const LIGHT: Record<string, string> = {
 };
 
 /** A theme from a few colors: like a set of keycaps, one for the letters, one for the keys around them and one that stands out. */
-type Seed = Omit<ThemeColors, 'fill'> & { light?: boolean; /** Where that is not the accent. */ fill?: string };
-function make(label: string, { light, bars, panel, text, accent, fill, view, part }: Seed): ThemePreset {
+type Seed = Omit<ThemeColors, 'fill'> & { light?: boolean; /** Where that is not the accent. */ fill?: string; /** Dark letters on it, if they can be read there. */ ink?: boolean };
+function make(label: string, { light, bars, panel, text, accent, fill, view, part, ...more }: Seed): ThemePreset {
+  const ink = Boolean(more.ink && !light && contrast(fill ?? accent, INK) >= 4.8);
   /** The panel, moved towards the letters. */
   const p = (amount: number) => mix(panel, text, amount);
   const vars: Record<string, string> = {
     ...(light ? LIGHT : {}),
-    ...accentVars(accent, panel, light, fill),
+    ...accentVars(accent, panel, light, fill, ink),
     '--ss-bg-topbar': bars,
     '--ss-bg-tabbar': bars,
     '--ss-bg-rail': mix(bars, panel, 0.5),
@@ -129,7 +145,7 @@ function make(label: string, { light, bars, panel, text, accent, fill, view, par
     '--ss-edge-color': mix(light ? text : view, '#000000', 0.55),
     '--ss-plane-border': light ? mix(text, view, 0.3) : text,
   };
-  return { id: label.toLowerCase().replace('é', 'e').replace(/ /g, '-'), label, light, vars };
+  return { id: label.toLowerCase().replace('é', 'e').replace(/ /g, '-'), label, light, ink, vars };
 }
 
 /* ---------------------------------------------------------------- themes */
@@ -288,7 +304,7 @@ const THEMES: ThemePreset[] = [
     },
   },
 
-  { ...make('Default', { bars: '#1a1817', panel: '#252220', text: '#f5efe9', accent: '#ffb88a', fill: '#a86c4a', view: '#302c2a', part: '#a9b8c4' }), custom: true },
+  { ...make('Default', { bars: '#161515', panel: '#21201f', text: '#f4f0ec', accent: '#ea8846', fill: '#ea8846', ink: true, view: '#2d2b2a', part: '#a9b8c4' }), custom: true },
   make('Nord', { bars: '#272c36', panel: '#2e3440', text: '#eceff4', accent: '#88c0d0', fill: '#5e81ac', view: '#3b4252', part: '#a3be8c' }),
   make('Dracula', { bars: '#191a21', panel: '#282a36', text: '#f8f8f2', accent: '#ff79c6', fill: '#7d5bbe', view: '#2f3142', part: '#bd93f9' }),
   make('Gruvbox', { bars: '#1d2021', panel: '#282828', text: '#ebdbb2', accent: '#fabd2f', fill: '#af3a03', view: '#32302f', part: '#8ec07c' }),
@@ -348,13 +364,14 @@ export const colorsOf = ({ vars }: ThemePreset): ThemeColors => ({
   part: vars['--ss-part-default'],
 });
 /** A theme from its colors. What they have in common with those of `base` looks exactly as it does there. */
-function build(colors: ThemeColors, base?: ThemePreset): Pick<ThemePreset, 'light' | 'vars'> {
+function build(colors: ThemeColors, base?: ThemePreset): Pick<ThemePreset, 'light' | 'ink' | 'vars'> {
   // Dark letters on something lighter make a light theme.
   const light = glow(colors.panel) > glow(colors.text);
-  const { vars } = make('', { ...colors, light });
-  if (!base || Boolean(base.light) !== light) return { light, vars };
-  const was = make('', { ...colorsOf(base), light }).vars;
-  return { light, vars: { ...base.vars, ...Object.fromEntries(Object.entries(vars).filter(([k, v]) => v !== was[k])) } };
+  const { ink, vars } = make('', { ...colors, light, ink: base?.ink });
+  // With other letters on the buttons, nothing about the accent is as it was.
+  if (!base || Boolean(base.light) !== light || Boolean(base.ink) !== ink) return { light, ink, vars };
+  const was = make('', { ...colorsOf(base), light, ink }).vars;
+  return { light, ink, vars: { ...base.vars, ...Object.fromEntries(Object.entries(vars).filter(([k, v]) => v !== was[k])) } };
 }
 const preset = (id?: string) => THEME_PRESETS.find((t) => t.id === id);
 /** The colors a theme is kept with. */
@@ -394,14 +411,14 @@ async function colorTab() {
   const svg = await icon;
   const style = getComputedStyle(document.documentElement);
   const color = (name: string) => style.getPropertyValue(name).trim();
-  const own = svg.replace(/#ffb88a|#252220|#fff\b/g, (c) => color({ '#ffb88a': '--ss-accent', '#252220': '--ss-bg-panel' }[c] ?? '--ss-text-primary'));
+  const own = svg.replace(/#ea8846|#21201f|#fff\b/g, (c) => color({ '#ea8846': '--ss-accent', '#21201f': '--ss-bg-panel' }[c] ?? '--ss-text-primary'));
   const href = `data:image/svg+xml,${encodeURIComponent(own)}`;
   if (link.href !== href) link.href = href;
 }
 
 /** Colors the page and returns what it used. `light` is about the 3D view. */
 export function applyTheme(s: ThemeChoice): { vars: Record<string, string>; light: boolean } {
-  const { light: page, vars: own } = themeOf(s);
+  const { light: page, ink, vars: own } = themeOf(s);
   const vars = { ...own };
   const view = vars['--ss-viewport-bg'];
   const light = glow(view) > 0.2;
@@ -417,6 +434,7 @@ export function applyTheme(s: ThemeChoice): { vars: Record<string, string>; ligh
   // What a theme leaves out is as the style sheet has it.
   for (const k of NAMES) if (!(k in vars)) style.removeProperty(k);
   for (const [k, v] of Object.entries(vars)) style.setProperty(k, v);
+  document.documentElement.toggleAttribute('data-ink', Boolean(ink));
   style.colorScheme = page ? 'light' : 'dark';
   colorTab().catch(() => (icon = null));
   return { vars, light };

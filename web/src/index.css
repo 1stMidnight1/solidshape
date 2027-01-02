@@ -234,7 +234,7 @@ input[type="text"], input[type="number"] {
   height: 24px;
   border-radius: 50%;
   background: var(--ss-accent-solid);
-  color: #fff;
+  color: var(--ss-on-accent, #fff);
 }
 .ss-device .badge i { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border: 2px solid var(--ss-bg-topbar); border-radius: 50%; background: var(--ss-success-hover); }
 .ss-device .badge i.offline { background: var(--ss-error); }
@@ -293,7 +293,7 @@ input[type="text"], input[type="number"] {
   background: var(--ss-accent-solid);
   border: 1px solid var(--ss-accent-solid);
   border-radius: var(--ss-radius-md);
-  color: #fff;
+  color: var(--ss-on-accent, #fff);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -459,7 +459,7 @@ input[type="text"], input[type="number"] {
 .ss-tools.arranging { align-self: start; min-height: 100%; padding-left: 2px; overflow: visible; background: var(--ss-bg-tint-primary); }
 .ss-tools.arranging .ss-arrange { flex: 1; flex-wrap: wrap; min-width: 0; }
 .ss-tools.arranging .search { margin-right: 0; font-size: 13px; }
-.ss-tools.arranging .done { margin-right: 10px; border-color: transparent; background: var(--ss-accent-solid); color: #fff; }
+.ss-tools.arranging .done { margin-right: 10px; border-color: transparent; background: var(--ss-accent-solid); color: var(--ss-on-accent, #fff); }
 .ss-tools.arranging .done:hover { background: var(--ss-accent-solid-hover); }
 
 /* Tools to move around: in the toolbar itself and in the settings. */
@@ -579,7 +579,7 @@ input[type="text"], input[type="number"] {
 .ss-tree .row.related { box-shadow: 0 1px 0 var(--ss-text-secondary); }
 .ss-tree .row.related:not(:hover) { background: var(--ss-bg-tint-active); }
 .ss-tree .row.selected { background: var(--ss-accent-select); }
-.ss-tree .row.active, .ss-tree .row.active.hidden, .ss-tree .row.active .eye { color: #fff; }
+.ss-tree .row.active, .ss-tree .row.active.hidden, .ss-tree .row.active .eye { color: var(--ss-on-accent, #fff); }
 .ss-tree .row.active { background: var(--ss-accent-solid); font-weight: 600; }
 /* The green in an icon has to show on it. */
 .ss-tree .row.active .icon { --ss-accent: color-mix(in srgb, var(--ss-accent-solid) 45%, #fff); }
@@ -753,7 +753,7 @@ input[type="text"], input[type="number"] {
   font-size: 14px;
   text-align: right;
 }
-.ss-tally input::selection { background: var(--ss-accent-solid); color: #fff; }
+.ss-tally input::selection { background: var(--ss-accent-solid); color: var(--ss-on-accent, #fff); }
 .ss-tally span {
   position: absolute;
   left: calc(100% + 1px);
@@ -802,7 +802,7 @@ input[type="text"], input[type="number"] {
   text-align: right;
   user-select: text;
 }
-.ss-dim-popup input::selection { background: var(--ss-accent-solid); color: #fff; }
+.ss-dim-popup input::selection { background: var(--ss-accent-solid); color: var(--ss-on-accent, #fff); }
 .ss-dim-popup button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 3px; cursor: pointer; }
 .ss-dim-popup .ok { grid-column: 4; background: #0a8f0a; border: none; color: #fff; }
 .ss-dim-popup .ok:hover { background: #0ca60c; }
@@ -1193,7 +1193,7 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-text-tools { display: flex; gap: 3px; margin: 6px 6px 0; }
 .ss-text-tools button:not([aria-haspopup]):not([role]) { width: 26px; height: 26px; background: none; border: 1px solid transparent; border-radius: 2px; font-size: 14px; cursor: pointer; }
 .ss-text-tools > button:hover { background: var(--ss-bg-control); }
-.ss-text-tools > button.on:not([aria-haspopup]):not([role]) { background: var(--ss-accent-solid); color: #fff; }
+.ss-text-tools > button.on:not([aria-haspopup]):not([role]) { background: var(--ss-accent-solid); color: var(--ss-on-accent, #fff); }
 .ss-text-show { margin: 6px; padding: 5px 8px; height: 34px; overflow: hidden; background: #c8cccf; color: #15181a; font-size: 19px; line-height: 24px; white-space: nowrap; }
 .ss-text-words { display: block; width: calc(100% - 12px); height: 74px; margin: 0 6px; padding: 5px 7px; resize: none; background: var(--ss-bg-control); border: 1px solid var(--ss-text-secondary); color: inherit; font: inherit; font-size: 14px; }
 .ss-text-words:focus { outline: 1px solid var(--ss-accent); }
@@ -1207,7 +1207,7 @@ button.ss-dlg-side:hover { background: var(--ss-bg-control); }
 .ss-drop > button[aria-expanded='true'] span { font-style: italic; opacity: 0.7; }
 .ss-drop .list button { display: block; width: 100%; height: 26px; padding: 0 6px; background: none; border: none; font-size: 14px; text-align: left; cursor: pointer; white-space: nowrap; }
 .ss-drop .list button:hover { background: var(--ss-bg-control-hover); }
-.ss-drop .list button.on { background: var(--ss-accent-solid); color: #fff; }
+.ss-drop .list button.on { background: var(--ss-accent-solid); color: var(--ss-on-accent, #fff); }
 .ss-num { flex: 1; min-width: 0; height: 23px; padding: 2px 4px 0; background: transparent; border: none; border-bottom: 1px solid var(--ss-text-secondary); outline: none; font-size: 13.33px; text-align: right; }
 .ss-num:hover { background: var(--ss-bg-control); }
 .ss-num:focus { border-bottom: 2px solid var(--ss-accent); padding-top: 3px; }
@@ -1725,7 +1725,7 @@ button.ss-probe-row.on { background: var(--ss-accent-select); }
 .ss-choice { display: inline-flex; padding: 2px; background: var(--ss-bg-control); border-radius: 5px; }
 .ss-choice button { height: 24px; padding: 0 10px; background: none; border: none; border-radius: 3px; color: var(--ss-text-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .ss-choice button:hover { color: var(--ss-text-primary); }
-.ss-choice button.on { background: var(--ss-accent-solid); color: #fff; }
+.ss-choice button.on { background: var(--ss-accent-solid); color: var(--ss-on-accent, #fff); }
 .ss-theme-list { position: relative; width: 270px; }
 .ss-theme-list > button, .ss-theme-list [role='option'] { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0 10px; text-align: left; cursor: pointer; }
 .ss-theme-list > button { height: 32px; background: var(--ss-box-bg); border: 1px solid var(--ss-border-strong); border-radius: 4px; }
@@ -1779,3 +1779,25 @@ button.ss-probe-row.on { background: var(--ss-accent-select); }
   .ss-account-btn { margin: 0; }
   .ss-viewing { flex-wrap: wrap; width: calc(100% - 24px); max-width: none; }
 }
+
+/* ==================== Bright accents ==================== */
+/* On a bright button or chosen row everything is dark. Where hovering gives it a dark background, it stays light. */
+[data-ink] :is(
+  .ss-icon-btn.active:not(:hover), .ss-rail-btn.active:not(:hover), .ss-right-rail button.active:not(:hover), .ss-tree .row.selected, .ss-tree .row.active,
+  .ss-looks .row.part.on, .ss-dlg footer .final.on, .ss-file-list button.on:not(:hover), button.ss-probe-row.on, .ss-probe-filters .grid button.on,
+  .ss-history .row.on, .ss-settings nav button.on, .ss-theme-list [role='option'].on, .ss-docs .section.on, .ss-docs .views button.on, .ss-docs tr.doc.on td
+) {
+  --ss-text-primary: var(--ss-on-accent);
+  --ss-text-secondary: color-mix(in srgb, var(--ss-on-accent) 88%, var(--ss-accent-select));
+  --ss-text-muted: color-mix(in srgb, var(--ss-on-accent) 82%, var(--ss-accent-select));
+  --ss-text-disabled: color-mix(in srgb, var(--ss-on-accent) 66%, var(--ss-accent-select));
+  --ss-error-text: #6b0a10;
+  --ss-accent: color-mix(in srgb, var(--ss-accent-select) 35%, #fff);
+  --ss-bg-control: rgba(0, 0, 0, 0.16);
+  --ss-bg-control-hover: rgba(0, 0, 0, 0.24);
+  color: var(--ss-text-primary);
+}
+[data-ink] .ss-tree .row.selected:is(.hidden, .suppressed, .back):not(.active) { color: var(--ss-text-disabled); }
+[data-ink] .ss-tree .row.selected.error:not(.active):not(.hidden) { color: var(--ss-error-text); }
+/* On white paper it has to be darker. */
+[data-ink] .ss-sheetview .over { --ss-accent-solid: #b85a1c; }

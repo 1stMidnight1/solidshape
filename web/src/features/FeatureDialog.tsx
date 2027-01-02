@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, shapeOfImage } from '../api';
 import { Icon } from '../icons';
 import type { SelectionItem } from '../types';
@@ -12,6 +12,8 @@ interface FrameProps {
   canAccept?: boolean;
   wide?: boolean;
   cls?: string;
+  /** Opens where it was dragged to last time, which is kept under this name. */
+  keepAt?: string;
   onAccept?: () => void;
   onCancel: () => void;
   onRename?: (name: string) => void;
@@ -21,15 +23,46 @@ interface FrameProps {
   children?: React.ReactNode;
 }
 
+const PLACES = 'solidshape.dialogPlaces';
+type Place = { x: number; y: number };
+const START: Place = { x: 0, y: 0 };
+function places(): Record<string, Place> {
+  try {
+    return JSON.parse(localStorage.getItem(PLACES) || '{}') ?? {};
+  } catch {
+    return {};
+  }
+}
+function placeOf(name: string | undefined): Place {
+  const p = name ? places()[name] : null;
+  return p && p.x >= 0 && p.y >= 0 ? { x: p.x, y: p.y } : START;
+}
+
 /** The dialog shell: title, accept, cancel. Drags by its header, sits at the left edge of the canvas. */
-export const DialogFrame: React.FC<FrameProps> = ({ title, invalid, canAccept = true, wide, cls = '', onAccept, onCancel, onRename, note, footer, children }) => {
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
+export const DialogFrame: React.FC<FrameProps> = ({ title, invalid, canAccept = true, wide, cls = '', keepAt, onAccept, onCancel, onRename, note, footer, children }) => {
+  const [offset, setOffset] = useState(() => placeOf(keepAt));
+  const box = useRef<HTMLDivElement>(null);
+  // The window may be smaller than it was then, and the header has to stay within reach.
+  useLayoutEffect(() => {
+    const [el, room] = [box.current!, box.current!.offsetParent];
+    if (!keepAt || !room) return;
+    const fit = (v: number, most: number) => Math.max(0, Math.min(v, most));
+    setOffset((o) => ({ x: fit(o.x, room.clientWidth - el.offsetWidth), y: fit(o.y, room.clientHeight - el.offsetTop - 32) }));
+  }, []);
   const [draft, setDraft] = useState<string | null>(null);
   const startDrag = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('button, input')) return;
     const from = { x: e.clientX - offset.x, y: e.clientY - offset.y };
-    const move = (ev: PointerEvent) => setOffset({ x: Math.max(0, ev.clientX - from.x), y: Math.max(0, ev.clientY - from.y) });
+    let at: Place | null = null;
+    const move = (ev: PointerEvent) => setOffset((at = { x: Math.max(0, ev.clientX - from.x), y: Math.max(0, ev.clientY - from.y) }));
     const up = () => {
+      if (at && keepAt) {
+        try {
+          localStorage.setItem(PLACES, JSON.stringify({ ...places(), [keepAt]: at }));
+        } catch {
+          // Private windows keep nothing.
+        }
+      }
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
     };
@@ -41,7 +74,7 @@ export const DialogFrame: React.FC<FrameProps> = ({ title, invalid, canAccept = 
     setDraft(null);
   };
   return (
-    <div className={`ss-dlg ${wide ? 'wide' : ''} ${cls}`} style={{ transform: `translate(${offset.x}px, ${offset.y}px)` }}>
+    <div ref={box} className={`ss-dlg ${wide ? 'wide' : ''} ${cls}`} style={{ transform: `translate(${offset.x}px, ${offset.y}px)` }}>
       <header className={invalid ? 'invalid' : ''} onPointerDown={startDrag}>
         {draft == null ? (
           <span className="title" title={title} onDoubleClick={() => onRename && setDraft(title)}>

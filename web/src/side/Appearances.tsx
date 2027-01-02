@@ -6,7 +6,7 @@ import { setSettings, useSettings } from '../settings';
 import type { AppState, BodySnapshot, MenuEntry, SelectionItem, TimelineItem } from '../types';
 import { bodyModel, faceItem } from '../viewer/bodyModel';
 import { SideDock } from './SideDock';
-import { BASIC, PALETTE, hexOf, hsvOf, ofHsv, rgbOf, type Hsv, type Rgb } from './colors';
+import { BASIC, PALETTE, clearOf, hexOf, hsvOf, ofHsv, rgbOf, withClear, type Hsv, type Rgb } from './colors';
 
 /** What the appearance editor is open for: whole parts, or faces. */
 export interface Coloring {
@@ -179,9 +179,33 @@ export const AppearanceDialog: React.FC<{ look: Coloring; onLook: (l: Coloring) 
     color(hexOf(rgb.map((x, k) => (k === i ? n : x)) as Rgb));
     return true;
   };
-  const tile = (hex: string, key: string, more: React.ButtonHTMLAttributes<HTMLButtonElement> = {}) => <button key={key} type="button" title={hex} aria-label={hex} className={look.color === hex ? 'on' : ''} style={{ background: hex }} onClick={() => color(hex)} {...more} />;
+  const tile = (hex: string, key: string) => <button key={key} type="button" title={hex} aria-label={hex} className={look.color === hex ? 'on' : ''} style={{ background: hex }} onClick={() => color(hex)} />;
+  // Faces have the opacity of their part, so only the color of theirs counts.
+  const mine = withClear(look.color, look.faces ? 1 : look.opacity);
+  const own = (kept: string, i: number) => {
+    const [hex, opacity] = clearOf(kept);
+    const name = opacity < 1 ? `${hex}, opacity ${opacity.toFixed(2)}` : hex;
+    return (
+      <button
+        key={kept}
+        type="button"
+        title={name}
+        aria-label={name}
+        className={`swatch ${mine === kept ? 'on' : ''}`}
+        style={{ '--look': hex, '--clear': opacity } as React.CSSProperties}
+        onClick={() => onLook({ ...look, color: hex, opacity: look.faces ? look.opacity : opacity, set: true })}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          openMenu(e.clientX, e.clientY, [
+            { label: 'Update color', onClick: () => setSettings({ customColors: [...new Set(customColors.map((c, k) => (k === i ? mine : c)))] }) },
+            { label: 'Delete', onClick: () => setSettings({ customColors: customColors.filter((_, k) => k !== i) }) },
+          ]);
+        }}
+      />
+    );
+  };
   return (
-    <DialogFrame title={look.title} cls="look" canAccept={ready} onAccept={onAccept} onCancel={onCancel}>
+    <DialogFrame title={look.title} cls="look" keepAt="appearance" canAccept={ready} onAccept={onAccept} onCancel={onCancel}>
       {look.faces ? (
         <div className="ss-dlg-row box">
           <SelectBox label="Faces" items={look.faces} active state={look.faces.length ? '' : 'needs'} onRemove={(i) => onLook({ ...look, faces: look.faces!.filter((_, k) => k !== i) })} />
@@ -244,19 +268,9 @@ export const AppearanceDialog: React.FC<{ look: Coloring; onLook: (l: Coloring) 
       <div className="own">
         <span>Custom colors</span>
         <div>
-          {customColors.map((hex, i) =>
-            tile(hex, hex, {
-              onContextMenu: (e) => {
-                e.preventDefault();
-                openMenu(e.clientX, e.clientY, [
-                  { label: 'Update color', onClick: () => setSettings({ customColors: [...new Set(customColors.map((c, k) => (k === i ? look.color : c)))] }) },
-                  { label: 'Delete', onClick: () => setSettings({ customColors: customColors.filter((_, k) => k !== i) }) },
-                ]);
-              },
-            })
-          )}
-          {customColors.includes(look.color) || customColors.length >= 40 ? null : (
-            <button type="button" className="add" title="Add to custom colors" onClick={() => setSettings({ customColors: [...customColors, look.color] })}>
+          {customColors.map(own)}
+          {customColors.includes(mine) || customColors.length >= 40 ? null : (
+            <button type="button" className="add" title="Add to custom colors" onClick={() => setSettings({ customColors: [...customColors, mine] })}>
               <Icon name="plus" size={12} />
             </button>
           )}

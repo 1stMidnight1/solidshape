@@ -606,7 +606,8 @@ export class StudioScene {
         mesh.renderOrder = opacity < 1 ? 2 : 0;
         put(mesh);
       }
-      const look: LineOpts = { clip, order: 4, opacity: style === 'translucent' ? 0.85 : own < 1 ? Math.max(0.35, own) : 1 };
+      // The opacity of a part is that of its faces. Its edges stay as they are, so they have to wait for the faces.
+      const look: LineOpts = { clip, order: 4, late: opacity < 1, opacity: style === 'translucent' ? 0.85 : 1 };
       if (style !== 'shaded') {
         const edges = batch.lines(tangentEdges === 'visible' ? 'all' : 'sharp');
         const tangent = tangentEdges === 'phantom' ? batch.lines('tangent') : null;
@@ -618,7 +619,7 @@ export class StudioScene {
         draw(line, look);
         if (hidden) draw(hidden[0], { ...look, ...hidden[1] });
       }
-      put(lift(drawLines(batch.lines('threads'), line, { ...look, width: 1, opacity: 0.5 * opacity })));
+      put(lift(drawLines(batch.lines('threads'), line, { ...look, width: 1, opacity: style === 'translucent' ? 0.175 : 0.5 })));
     }
     if (this.cut.planes.length) this.addCaps(list, line);
     this.tidy();

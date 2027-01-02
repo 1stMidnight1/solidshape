@@ -18,7 +18,7 @@ import { FEATURES } from './defs';
  */
 const WORKED_OUT = new Set<DialogKind>([
   ...(Object.keys(CURVE_FEATURES) as DialogKind[]),
-  'transform', 'moveFace', 'enclose', 'plane', 'mutualTrim', 'thread', 'bodyDraft', 'deleteFace', 'linearPattern', 'circularPattern', 'curvePattern', 'draft', 'jog', 'faceBlend', 'replaceFace', 'fillPattern', 'advancedThread', 'belt', 'autoLayout', 'spurGear',
+  'transform', 'moveFace', 'enclose', 'plane', 'mutualTrim', 'thread', 'bodyDraft', 'deleteFace', 'linearPattern', 'circularPattern', 'curvePattern', 'draft', 'jog', 'faceBlend', 'replaceFace', 'fillPattern', 'advancedThread', 'belt', 'autoLayout', 'spurGear', 'reduceMesh',
 ]);
 export const isWorkedOut = (kind: DialogKind, v: Values, s: Sels = {}) =>
   WORKED_OUT.has(kind) ||

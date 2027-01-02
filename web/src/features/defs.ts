@@ -9,6 +9,7 @@ import { type Values, type Option, type Field, type Ctx, type FeatureDef, approx
 import { curvesOf, flat, MORE, nextSurface, pathOf, sketchesOf, skipField, skipped, surface, WAY } from './more';
 import { CURVE_FEATURES, connectorAt, shifted } from './curves';
 import { JOINT } from './joints';
+import { MESH_TOOLS } from './meshTools';
 import { METAL_FEATURES } from './metal';
 import { LAB } from './lab';
 import { isSimple, ring, row, seedsOf, simpleField, simplified } from './simple';
@@ -1394,6 +1395,7 @@ export const FEATURES: Partial<Record<DialogKind, FeatureDef>> = {
   ...MORE,
   ...CURVE_FEATURES,
   ...METAL_FEATURES,
+  ...MESH_TOOLS,
   ...LAB,
   sizes: SIZES,
 

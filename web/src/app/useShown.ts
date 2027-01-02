@@ -90,7 +90,7 @@ export function useShown(app: AppParts) {
   }, [state.bodies, state.timeline, session?.base, session?.kind, session?.editing, feature.build?.full, feature.preview, feature.final, feature.opacity, theme.part, finished, moved]);
 
   /** What the list of parts shows of them. */
-  const partRows = useMemo(() => shown.names.map((b) => ({ name: b.name, visible: b.visible, volumeMm3: b.volumeMm3 == null ? null : 0 })), [shown.names]);
+  const partRows = useMemo(() => shown.names.map((b) => ({ name: b.name, visible: b.visible, volumeMm3: b.volumeMm3 == null ? null : 0, isMesh: b.isMesh })), [shown.names]);
   // Answers name their parts anew, also those that did not change.
   const bodiesDrawn = useRef<BodySnapshot[]>([]);
   bodiesDrawn.current = keepList(bodiesDrawn.current, shown.bodies, (b) => b.name);

@@ -77,7 +77,7 @@ export function partLine(b: BodySnapshot): string {
     n > 1 ? `in ${n} SEPARATE PIECES that do not touch` : '',
     b.volumeMm3 != null ? `volume ${round(b.volumeMm3, 2)} mm³` : `surface, area ${round(b.areaMm2 ?? 0, 2)} mm²`,
     sizeOf(b),
-    b.rough ? '' : `${m.faces.size} faces, ${m.edges.length} edges`,
+    b.isMesh ? `a MESH of ${b.mesh.faceOf.length} triangles, no solid: features for solids do not work on it until convertMesh makes it one` : b.rough ? '' : `${m.faces.size} faces, ${m.edges.length} edges`,
     b.color ? `color ${b.color}` : '',
     b.opacity < 1 ? `opacity ${b.opacity}` : '',
     b.visible ? '' : 'hidden',

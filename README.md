@@ -52,6 +52,7 @@ This downloads everything it needs (about 250 MB) into `solidshape` in your home
 - **Assemblies** with joints, relations, rigid groups, a bill of materials and interference detection.
 - **Drawings** with views, dimensions, tolerances, balloons and parts lists, as PDF, DXF, SVG and PNG.
 - **Files:** STEP, IGES, Rhino, STL, 3MF, OBJ, GLB and USD out; STEP and meshes in.
+- **Meshes:** converted to solids with flat and round faces, repaired, reduced, and cut into sketches.
 - **Autosave and version history**, sharing, and several people in one document at the same time.
 - **37 themes**, your own colors, toolbars and keyboard shortcuts, mouse schemes, and a layout that fits laptops and trackpads.
 - **AI assistants** can design with you through a built-in MCP server.

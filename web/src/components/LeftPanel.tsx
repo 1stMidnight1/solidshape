@@ -11,7 +11,7 @@ import { ORIGIN_ITEM, planeItem } from '../viewer/pick';
 import { NEW } from '../work';
 import { Working } from './Working';
 
-type Row = Pick<BodySnapshot, 'name' | 'visible' | 'volumeMm3'>;
+type Row = Pick<BodySnapshot, 'name' | 'visible' | 'volumeMm3' | 'isMesh'>;
 interface LeftPanelProps {
   /** Key of the tab. */
   tab: string;
@@ -433,7 +433,7 @@ const LeftPanelView: React.FC<LeftPanelProps> = (p) => {
         onDoubleClick={() => !p.busy && p.onRenaming(`b${b.name}`)}
         onContextMenu={at((x, y) => p.onBodyMenu(b.name, x, y))}
       >
-        <Icon name={b.volumeMm3 == null ? 'fill' : 'part'} size={15} />
+        <Icon name={b.isMesh ? 'mesh' : b.volumeMm3 == null ? 'fill' : 'part'} size={15} />
         {nameCell(`b${b.name}`, b.name, (n) => p.onRenameBody(b.name, n))}
         {eye(b.visible, b.name, () => p.onToggleBody(b.name))}
       </div>

@@ -136,6 +136,13 @@ export function looks(names: string[], state: AppState, a: Actions, of: string):
 }
 const sheetMetal = (state: AppState) => state.timeline.some((t) => /sheet/i.test(`${t.kind} ${t.type} ${t.ui?.kind}`));
 
+/** For a mesh that is no solid yet. */
+function meshes(names: string[], state: AppState, a: Actions): (MenuEntry | false)[] {
+  if (names.length !== 1 || state.assembly || !state.bodies.find((b) => b.name === names[0])?.isMesh) return [];
+  const go = (label: string, kind: DialogKind) => item(`${label}…`, () => a.open(kind, [bodyItem(names[0])]), { shortcut: keyOf(kind) });
+  return [go('Convert mesh', 'convertMesh'), go('Reduce mesh', 'reduceMesh'), go('Section stack', 'sectionStack')];
+}
+
 export function bodyMenu(names: string[], state: AppState, a: Actions): MenuEntry[] {
   const one = names.length === 1;
   return tidy([
@@ -146,6 +153,9 @@ export function bodyMenu(names: string[], state: AppState, a: Actions): MenuEntr
     names.length > 1 && item('Composite part…', () => a.open('compositePart', names.map(bodyItem))),
     one && item(`Create drawing of ${names[0]}…`, () => a.drawPart(names[0])),
     item('Export…', () => a.exportBodies(names), { shortcut: keyOf('export') }),
+    SEP,
+    ...meshes(names, state, a),
+    SEP,
     one && sheetMetal(state) && item('Export flat pattern as DXF…', () => a.exportFlat(names[0])),
     SEP,
     ...looks(names, state, a, ''),
@@ -268,6 +278,7 @@ export function canvasMenu(s: SelectionItem | null, picked: SelectionItem[], at:
   const flat = s.kind === 'face' && s.surfaceType === 'plane';
   const names = [...new Set(picked.map((x) => x.body).filter((b): b is string => Boolean(b)))];
   const solid = Boolean(s.body);
+  const meshed = state.bodies.find((b) => b.name === s.body)?.isMesh;
   return tidy([
     owner && item(`Edit ${owner.name}…`, () => a.edit(owner)),
     base && item(`Edit ${base.name}…`, () => a.edit(base)),
@@ -276,8 +287,9 @@ export function canvasMenu(s: SelectionItem | null, picked: SelectionItem[], at:
     flat && item('New sketch…', () => a.sketchOn(s), { shortcut: keyOf('sketch') }),
     (flat || s.kind === 'region' || s.kind === 'sketch') && item('Extrude…', () => a.open('extrude'), { shortcut: keyOf('extrude') }),
     (s.kind === 'region' || s.kind === 'sketch') && item('Revolve…', () => a.open('revolve'), { shortcut: keyOf('revolve') }),
-    (s.kind === 'face' || s.kind === 'edge') && item('Fillet…', () => a.open('fillet'), { shortcut: keyOf('fillet') }),
-    (s.kind === 'face' || s.kind === 'edge') && item('Chamfer…', () => a.open('chamfer')),
+    ...meshes(names, state, a),
+    (s.kind === 'face' || s.kind === 'edge') && !meshed && item('Fillet…', () => a.open('fillet'), { shortcut: keyOf('fillet') }),
+    (s.kind === 'face' || s.kind === 'edge') && !meshed && item('Chamfer…', () => a.open('chamfer')),
     flat && item('Section view…', () => a.section(s)),
     SEP,
     ...(solid ? looks(names, state, a, names.length === 1 ? ` ${names[0]}` : ' parts') : []),

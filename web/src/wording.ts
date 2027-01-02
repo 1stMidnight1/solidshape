@@ -1,5 +1,12 @@
 /** What the engine says at length, and what is said instead. */
 const SHORT: [RegExp, string][] = [
+  [/the mesh is \d+ separate bodies/, 'This mesh has several separate pieces. Use the Standard method.'],
+  [/mesh must be closed|the mesh is not closed/, 'This mesh has holes. Turn on Repair mesh.'],
+  [/more than the \d+ conversion can take/, 'This mesh has too many triangles. Use Reduce mesh first.'],
+  [/faces? left as the mesh's facets/, 'Areas that are not flat, cylindrical, conical, spherical or toroidal stay as triangles.'],
+  [/reduction could not remove any/, 'This mesh cannot be reduced any further.'],
+  [/reduction stopped at \d+ triangles/, 'The mesh cannot be reduced this far without losing its shape. It was reduced as far as possible.'],
+  [/mesh bodies (can only be|have no)|is a mesh body/, 'This is a mesh. Use Convert mesh to make it a solid first.'],
   [/invalid value: dimension value -/, 'Enter a value above 0.'],
   [/it names one edge twice/, 'Click on two different edges.'],
   [/the offset circle would have no size/, 'The circle is too small for this width.'],

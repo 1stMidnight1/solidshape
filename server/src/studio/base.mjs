@@ -134,7 +134,7 @@ export const personOf = (req) => {
 export const took = [];
 
 /** Commands that reach beyond the document: files of the host, other programs, the engine itself. They are not for browsers. */
-const FAMILIES = /^(sketch|solid|surface|sheet|timeline|edit|body|occurrence|component|joint|assembly|drawing|canvas|material|appearance|config|selection|parameters|face|inspect|model|plane|axis|point|construct|pattern|section|frame)\./;
+const FAMILIES = /^(sketch|solid|surface|sheet|timeline|edit|body|occurrence|component|joint|assembly|drawing|canvas|material|appearance|config|selection|parameters|face|inspect|model|plane|axis|point|construct|pattern|section|frame|mesh)\./;
 const ALSO = new Set(['document.units', 'file.export_face_dxf']);
 const FILE = /[\\/]|^[a-z]:|\.(sc|step|stp|iges|igs|stl|obj|3mf|glb|usdz?|3dm|dxf|dwg|svg|pdf|png|jpe?g|csv|json|xml|html?|txt|dat|ts|js|py)$/i;
 const realName = (file) => {

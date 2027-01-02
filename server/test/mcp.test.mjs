@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { stl, tube } from './mesh.mjs';
 import { startServer } from './run.mjs';
 
 let s;
@@ -401,6 +402,20 @@ test('a cut that misses its part tries the other ones', async () => {
   const said = String(await use('add_feature', { type: 'extrude', options: { op: 'remove', depth: 3 }, selections: { profiles: 'sketch:Dot' } }));
   assert.match(said, /mergeAll/);
   assert.ok(!/NOTHING WAS CUT/.test(said), said);
+});
+
+test('a mesh is told apart from a solid, and made one', async () => {
+  const id = await s.bring('knob.stl', stl(tube(10, 20)));
+  await use('open_document', { document: id });
+  assert.match(String(await use('get_overview')), /part:knob — .*a MESH of 384 triangles/);
+  await use('create_sketch', { on: 'Top', name: 'Cut', steps: [{ op: 'mesh_section', items: ['part:knob'] }] });
+  assert.match(String(await use('get_sketch', { sketch: 'Cut' })), /circle/);
+  await use('add_feature', { type: 'sectionStack', options: { spacing: 4, extrude: true }, selections: { mesh: 'part:knob', plane: 'Top' } });
+  assert.match(String(await use('get_overview')), /knob slab 5/);
+  await use('undo');
+  await use('add_feature', { type: 'convertMesh', selections: { mesh: 'part:knob' } });
+  assert.match(String(await use('get_overview')), /part:knob — .*3 faces/);
+  await assert.rejects(use('add_feature', { type: 'reduceMesh', selections: { mesh: 'part:knob' } }), /knob is already a solid/);
 });
 
 test('ends with the connection', async () => {

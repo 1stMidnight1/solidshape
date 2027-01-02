@@ -4,7 +4,7 @@ import { isSketch, isUsed } from '../app/rows';
 import { approx, planeFrame, planeRef, tidy } from '../features/common';
 import { followAll, followers } from '../features/follow';
 import { nextName } from '../features/dialog';
-import type { AppState, FeatureUi, SelectionItem, SketchDetail, Vec2 } from '../types';
+import type { AppState, FeatureUi, SelectionItem, SketchDetail, SketchTool, Vec2 } from '../types';
 import { sketchCurveItem, sketchPointItem } from '../viewer/pick';
 import type { CameraRig } from '../viewer/rig';
 import { Basis, DEFAULT_FRAMES, dist2, hiddenPoints, insidePolygon, curvePoints, isDrawn, sketchFrame, slotCap } from '../viewer/sketchGeom';
@@ -381,8 +381,9 @@ const OPS: Record<string, (k: Sketcher, o: Op) => Promise<Made | void>> = {
     await k.byTool(() => k.tools.insertDrawing(o.file.path));
     return Object.fromEntries((k.detail.curves || []).filter((c) => !before.has(String(c.id)) && editable(c)).map((c, i) => [`[${i + 1}]`, String(c.id)]));
   },
-  use: (k, o) => bring(k, o, true),
-  intersect: (k, o) => bring(k, o, false),
+  use: (k, o) => bring(k, o, 'use'),
+  intersect: (k, o) => bring(k, o, 'intersect'),
+  mesh_section: (k, o) => bring(k, o, 'meshSection'),
   async offset(k, o) {
     need(o, 'distance');
     const ids = k.curves(o.curves, 'curves');
@@ -552,11 +553,11 @@ function corners(k: Sketcher, o: Op): unknown[] {
     return p.id;
   });
 }
-async function bring(k: Sketcher, o: Op, use: boolean): Promise<Made> {
+async function bring(k: Sketcher, o: Op, by: SketchTool): Promise<Made> {
   const items = ([o.items ?? []].flat() as Ref[]).flatMap((r) => resolve(r, k.state));
   if (!items.length) throw new Error('items is missing: edges, faces or curves of the model.');
   const before = new Set((k.detail.curves || []).filter(isDrawn).map((c) => String(c.id)));
-  for (const i of items) await k.byTool(() => k.tools.bring(i, use));
+  for (const i of items) await k.byTool(() => k.tools.bring(i, by));
   return Object.fromEntries((k.detail.curves || []).filter((c) => isDrawn(c) && !before.has(String(c.id))).map((c, i) => [`[${i + 1}]`, String(c.id)]));
 }
 export const STEPS = Object.keys(OPS);

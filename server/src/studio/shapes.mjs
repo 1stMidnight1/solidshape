@@ -141,7 +141,7 @@ export async function snapshotBodiesFrom(br, includeHidden = false, read = readS
   const rest = open.filter((b) => !half.includes(b));
   const parts = await Promise.all([rest.length ? read(br, rest) : [], half.length ? desk.copy.runSerial(() => read(desk.copy, half)).catch(() => read(br, half)) : []]);
   for (const b of parts.flat()) found.set(b.name, b);
-  return { design, open: [], bodies: names.map((name) => ({ ...found.get(name), name, visible: includeHidden || isShown(name, alone), ...lookOf(name, looks) })) };
+  return { design, open: [], bodies: names.map((name) => ({ ...found.get(name), name, isMesh: found.get(name)?.isMesh ?? meshedBy(design, makers.get(name)), visible: includeHidden || isShown(name, alone), ...lookOf(name, looks) })) };
 }
 
 const isShown = (name, alone) => !tm().hiddenBodies.has(name) && (!alone || alone.includes(name));
@@ -181,6 +181,15 @@ const lookOf = (name, looks) => {
   const color = own?.color ?? tm().bodyColors[name] ?? null;
   return { color, opacity: (own?.color ? own.opacity : tm().bodyOpacity[name]) ?? 1, ...(own?.faces && { faceColors: own.faces }) };
 };
+
+/** An imported mesh that is no solid yet: one surface of triangles, without edges. */
+const looksMeshed = (faces, edges) => faces.length > 0 && !edges.length && faces.every((f) => f.exact === false && f.surface_type === 'other');
+/** The same before its faces are known, by the features it comes from. */
+function meshedBy(design, made = []) {
+  const types = new Map((design.timeline || []).map((t) => [t.id, t.type]));
+  const own = made.map((id) => types.get(id));
+  return own.some((t) => t === 'MeshFeature' || t === 'MeshReduceFeature') && !own.includes('MeshConvertFeature');
+}
 
 const NO_SHAPE = new Shape({ faces: [], edges: [], threads: [] }, { positions: [], triangles: [], triFaceIds: [], sides: [], lines: [] });
 
@@ -406,8 +415,8 @@ async function shapeApart(part) {
   if (!mesh) return shapeOf(part);
   return new Shape({ faces: part.faces, edges: part.edges, threads: part.threads }, mesh);
 }
-function partOf({ name, key, home, mesh, faces, size }, shape, now = true) {
-  const body = { name, volumeMm3: size.volume_mm3 ?? null, areaMm2: size.area_mm2 ?? null, bounds: home ? (size.bbox && isSquare(home) ? boundsOf([size.bbox.min, size.bbox.max].map((p) => unplace(home, p))) : mesh && boundsOf(mesh.positions)) ?? null : size.bbox ?? null, shape };
+function partOf({ name, key, home, mesh, faces, edges, size }, shape, now = true) {
+  const body = { name, isMesh: looksMeshed(faces, edges), volumeMm3: size.volume_mm3 ?? null, areaMm2: size.area_mm2 ?? null, bounds: home ? (size.bbox && isSquare(home) ? boundsOf([size.bbox.min, size.bbox.max].map((p) => unplace(home, p))) : mesh && boundsOf(mesh.positions)) ?? null : size.bbox ?? null, shape };
   if (key && mesh) keepShape(key, body);
   if (key) desk.largeMeshes.delete(key);
   if (now) {

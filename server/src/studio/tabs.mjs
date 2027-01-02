@@ -290,6 +290,10 @@ export async function insertShape(file, called = path.basename(file)) {
   });
   const n = ((await desk.bridge.inspect())?.timeline || []).filter((t) => /^Import \d+$/.test(t.name)).length + 1;
   await desk.bridge.execute('timeline.rename', { feature: r.feature, name: `Import ${n}` }).catch(() => {});
+  // A mesh has no name of its own, and the engine only knows the file by the name it has here.
+  const [body] = r.created_bodies || [];
+  const name = path.parse(called).name.trim().slice(0, 60);
+  if (!/\.st(e?)p$/i.test(file) && r.created_bodies?.length === 1 && body === path.parse(file).name && name) await desk.bridge.execute('body.rename', { body, name }).catch(() => {});
 }
 
 /** Working copies of the studios that are not on screen. */

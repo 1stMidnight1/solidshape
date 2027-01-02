@@ -14,7 +14,7 @@ import { modelDimensions } from '../model-dimensions.mjs';
 import { FRAME } from '../pack.mjs';
 import { writeWithDrawings } from '../scfile.mjs';
 import { EXPORT_DIR, TAB_NAMES, UPLOAD_DIR, activeTab, checkAsked, history, links, makeTab, metaState, packTabMeta, people, personOf, tabsHere, tm, took } from './base.mjs';
-import { bringMaterial, changeFeature, followInstances, forgetLook, isSimplified, makeWhole, nameParts, noteRename, runFeature, syncRenames, takeBack } from './build.mjs';
+import { bringMaterial, changeFeature, colorParts, followInstances, forgetLook, isSimplified, makeWhole, nameParts, noteRename, runFeature, syncRenames, takeBack } from './build.mjs';
 import { opened, report } from './front.mjs';
 import { asideStep, comeTo, going, learn, noteHeld, park, release, slowOnes, watch } from './held.mjs';
 import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan, tryJoint } from './previews.mjs';
@@ -237,6 +237,7 @@ export async function answer(req, res, url, pathname, person) {
         const had = (before?.bodies || []).map((b) => b.name);
         // What is made of a mesh is called after it.
         if (id != null && !plain && !body.source && !body.command?.startsWith('mesh.') && activeTab().type !== 'assembly') await nameParts(id, had, result?.remade);
+        else if (id != null && !body.source && activeTab().type === 'part-studio') await colorParts(had);
         // A new part may get the name of one that was hidden or coloured and is gone.
         if (body.editing == null) for (const { name } of (await desk.bridge.inspect())?.bodies || []) if (!had.includes(name)) forgetLook(name);
         if (body.editing != null) await matchSizes();
@@ -788,7 +789,7 @@ export async function answer(req, res, url, pathname, person) {
       });
     }
 
-    // Colours parts: { bodies, color, opacity }, or faces of them: { faces: [{ body, point or name }], color }; without a colour they look like new ones again.
+    // Colours parts: { bodies, color, opacity }, or faces of them: { faces: [{ body, point or name }], color }; without a colour they look as the theme says.
     if (pathname === '/api/appearance' && req.method === 'POST') {
       const { bodies = [], faces = [], color = null, opacity = 1, gesture } = await readJsonBody(req);
       if (color != null && !/^#[0-9a-f]{6}$/i.test(color)) return sendJson(res, 400, { error: 'Not a color.' });

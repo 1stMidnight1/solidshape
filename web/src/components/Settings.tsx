@@ -227,9 +227,9 @@ const PARTS: Array<[keyof ThemeColors, string, string]> = [
   ['panel', 'Panels', 'Feature list, dialogs and menus.'],
   ['text', 'Text', 'Light text creates a dark theme; dark text creates a light theme.'],
   ['accent', 'Accent', 'Icon highlights, focus outlines and the active tab.'],
-  ['fill', 'Buttons and selected rows', 'Darkened automatically if white text would be hard to read.'],
+  ['fill', 'Buttons and selected rows', 'Adjusted automatically if text on it would be hard to read.'],
   ['view', '3D view background', ''],
-  ['part', 'New parts', 'Default color for parts without a custom appearance.'],
+  ['part', 'Uncolored parts', 'Parts without a color of their own. New parts get a random one.'],
 ];
 /** Built-in themes are never replaced: saving always makes or changes one of the user's own. */
 const SaveTheme: React.FC<{ s: All; theme: OwnTheme; mine: boolean }> = ({ s, theme, mine }) => {

@@ -157,9 +157,10 @@ export async function openLent(tab, file, open, more = []) {
   if (!engine || !tab.key || isDrawing(tab)) return null;
   const want = about(file);
   if (!want?.rows.length || want.engine === engine) return null;
-  // An engine that takes up what it built before gets along with features missing in between, others only at the end.
-  const near = reuses() ? shared : alike;
-  const score = (is) => (is.rest !== want.rest ? (reuses() ? near(want.rows, is.rows) : 0) : alike(want.rows, is.rows) === want.rows.length ? Infinity : near(want.rows, is.rows));
+  const score = (is) => {
+    const n = is.rest === want.rest ? alike(want.rows, is.rows) : 0;
+    return n === want.rows.length ? Infinity : n;
+  };
   const main = presentOf(tab.key);
   let best = { from: null, n: 1 };
   for (const from of [main?.file, ...more, ...kept(tab.key)]) {
@@ -184,8 +185,8 @@ export async function openLent(tab, file, open, more = []) {
     }
   }
   const { from, n } = best;
-  if (reuses() && n !== Infinity && inEngine(want.rows) >= n) return n > 1 ? open(file) : null;
-  if (!from) return null;
+  // An engine that remembers what it built may have more of it, also where features are missing in between.
+  if (!from || (n !== Infinity && inEngine(want.rows) > n)) return null;
   const live = main?.d && main.file === from ? marksOf(main.d.bridge, await main.d.bridge.inspect()) : null;
   const marks = live ?? marksIn(from);
   if (from.startsWith(WARM_DIR)) {
@@ -195,10 +196,7 @@ export async function openLent(tab, file, open, more = []) {
   // Next to the file itself, as links to others are told from there.
   const to = path.join(path.dirname(file), `_lent-${nextId()}.sc`);
   try {
-    const whole = n === Infinity || !reuses();
-    if (!(await lend(whole ? file : from, from, to, marks))) return null;
-    const res = await open(to);
-    return whole ? res : await open(file);
+    return (await lend(file, from, to, marks)) ? await open(to) : null;
   } finally {
     // The second engine may still be reading it.
     void desk.copy.runSerial(() => fs.rmSync(to, { force: true })).catch(() => {});

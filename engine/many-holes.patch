@@ -56,6 +56,21 @@ index 880dc453..6ad7dd3c 100644
  
  # The Windows launcher (src/bundle_stub.rs) leaves Ctrl+C to the app through a safe API (already in
  # the tree through the app).
+diff --git a/apps/solidcraft-cli/evaluation_source.rs b/apps/solidcraft-cli/evaluation_source.rs
+index 2d39bd35..d8e478bf 100644
+--- a/apps/solidcraft-cli/evaluation_source.rs
++++ b/apps/solidcraft-cli/evaluation_source.rs
+@@ -582,6 +582,10 @@ pub fn stamp() {
+     let root = crate_dir.join("../..");
+     let has_git = root.join(".git").exists();
+     let source = evaluation_source(&root).or_else(|| evaluation_source_from_disk(&root, true)).unwrap_or_else(|| "unknown".into());
++    // A change that computes the same models can be built under the digest from before it, so that
++    // the models files keep are still taken.
++    println!("cargo:rerun-if-env-changed=SOLIDCRAFT_EVALUATION_SOURCE_AS");
++    let source = std::env::var("SOLIDCRAFT_EVALUATION_SOURCE_AS").unwrap_or(source);
+     println!("cargo:rustc-env=SOLIDCRAFT_EVALUATION_SOURCE={source}");
+     println!("cargo:rustc-env=SOLIDCRAFT_EVALUATION_CRATES={}", EVALUATION_CRATES.join(","));
+     // An edit to what computes models restamps the digest: it carries uncommitted changes.
 diff --git a/apps/solidcraft-cli/src/main.rs b/apps/solidcraft-cli/src/main.rs
 index 760e8840..c17f7bb9 100644
 --- a/apps/solidcraft-cli/src/main.rs
@@ -72,7 +87,7 @@ index 760e8840..c17f7bb9 100644
      solidcraft_cli::run()
  }
 diff --git a/crates/doc/src/eval.rs b/crates/doc/src/eval.rs
-index 4da95cb8..a6b1d566 100644
+index 4da95cb8..c21f4c9a 100644
 --- a/crates/doc/src/eval.rs
 +++ b/crates/doc/src/eval.rs
 @@ -848,7 +848,15 @@ impl ModelBody {
@@ -92,6 +107,182 @@ index 4da95cb8..a6b1d566 100644
          if let Ok(mut list) = self.edge_measures.lock() {
              list.retain(|(k, body, _)| !same(k, body));
              list.insert(0, (key, self.body.clone(), found.clone()));
+@@ -3558,6 +3566,25 @@ impl EvalCache {
+         (self.imports.len(), self.imports.values().map(|p| p.bytes).sum())
+     }
+ 
++    /// Take up what `other` holds besides what is here already.
++    fn take_up(&mut self, other: EvalCache) {
++        for (key, s) in other.states.map {
++            if !self.states.map.contains_key(&key) {
++                let display = s.value.state.display_units();
++                self.states.put_with_display(key, s.value, s.bytes.saturating_sub(s.display_bytes), s.ms, &display);
++            }
++        }
++        for (key, s) in other.changes.map {
++            if !self.changes.map.contains_key(&key) {
++                let display = s.value.state.display_units();
++                self.changes.put_with_display(key, s.value, s.bytes.saturating_sub(s.display_bytes), s.ms, &display);
++            }
++        }
++        for (feature, p) in other.imports {
++            self.pin_import(feature, p.key, p.change, p.bytes);
++        }
++    }
++
+     /// Keep import feature `feature`'s change under `key`. An earlier change of the same feature
+     /// (its file or settings since edited) goes back to the byte-bounded changes, where an undo
+     /// can still find it while it is worth keeping.
+@@ -12545,6 +12572,19 @@ enum PreviewRigor {
+ }
+ 
+ impl Model {
++    /// Share the evaluation cache of `from`, with what this model's own holds taken up into it: a
++    /// design opened after another finds what was built for either.
++    pub fn share_cache(&mut self, from: &Model) {
++        if Arc::ptr_eq(&self.cache, &from.cache) {
++            return;
++        }
++        let own = self.cache.lock().map(|mut own| std::mem::take(&mut *own));
++        if let (Ok(own), Ok(mut cache)) = (own, from.cache.lock()) {
++            cache.take_up(own);
++        }
++        self.cache = from.cache.clone();
++    }
++
+     pub fn new() -> Self {
+         Model::default()
+     }
+diff --git a/crates/doc/src/model_cache.rs b/crates/doc/src/model_cache.rs
+index b0f4f67f..ef479eb1 100644
+--- a/crates/doc/src/model_cache.rs
++++ b/crates/doc/src/model_cache.rs
+@@ -2448,7 +2448,9 @@ impl Model {
+         let mut pass1_component_keys = HashMap::new();
+         let mut any_errored = false;
+         let mut skipped_matches_doc = true;
++        let mut reserved = doc.reserved_body_names.clone();
+         for (i, (f, r)) in doc.features.iter().zip(features).enumerate() {
++            reserve_names(&mut reserved, f, i < marker);
+             if let Some(s) = stepper.as_mut() {
+                 s.flush_for_feature(f, &before);
+             }
+@@ -2606,6 +2608,7 @@ impl Model {
+                         ctx,
+                         shared,
+                         &before,
++                        &reserved,
+                         &import_digests,
+                         &constructions,
+                         &component_digests,
+@@ -2735,7 +2738,12 @@ impl Model {
+             let mut cache_joints = std::collections::BTreeMap::new();
+             // A stale model's results are not what these inputs give: none goes into the cache.
+             if let (false, Ok(mut cache)) = (stale, model.cache.lock()) {
+-                for (i, (f, r)) in doc.features.iter().zip(&model.results).enumerate().filter(|(_, (_, r))| !r.skipped && r.error.is_none()) {
++                let mut reserved = doc.reserved_body_names.clone();
++                for (i, (f, r)) in doc.features.iter().zip(&model.results).enumerate() {
++                    reserve_names(&mut reserved, f, i < marker);
++                    if r.skipped || r.error.is_some() {
++                        continue;
++                    }
+                     if let Some(s) = cache_stepper.as_mut() {
+                         s.flush_for_feature(f, &before);
+                     }
+@@ -2752,6 +2760,7 @@ impl Model {
+                             ctx,
+                             shared,
+                             &before,
++                            &reserved,
+                             &model.import_digests,
+                             &constructions,
+                             &component_digests,
+@@ -3026,6 +3035,13 @@ fn lost_from(v: &Json) -> Result<Vec<crate::LostProjection>> {
+         .collect()
+ }
+ 
++/// The names a suppressed feature stores are kept free from there on, as [`Model::evaluate`] keeps them.
++fn reserve_names(reserved: &mut std::collections::BTreeSet<String>, f: &Feature, reached: bool) {
++    if f.suppressed && reached {
++        reserved.extend(f.body_names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()).map(str::to_string));
++    }
++}
++
+ #[allow(clippy::too_many_arguments)]
+ fn cache_adopted_result(
+     cache: &mut EvalCache,
+@@ -3036,6 +3052,7 @@ fn cache_adopted_result(
+     ctx: u64,
+     shared: u64,
+     before: &ModelState,
++    reserved: &std::collections::BTreeSet<String>,
+     import_digests: &ImportDigests,
+     constructions: &[usize],
+     component_digests: &super::ComponentDigests,
+@@ -3044,6 +3061,14 @@ fn cache_adopted_result(
+     // The pass's one map of the timeline: a set built for each feature mapped the whole timeline
+     // again for every feature that read a body, so adopting a large design cost its features
+     // squared.
++    // An evaluation has the design's reserved names in the state each feature starts from.
++    let named;
++    let before = if before.reserved_body_names == *reserved {
++        before
++    } else {
++        named = ModelState { reserved_body_names: reserved.clone(), ..before.clone() };
++        &named
++    };
+     let key = EvalKey::with_components(
+         eval_doc,
+         vals,
+diff --git a/crates/engine/src/cmd/file.rs b/crates/engine/src/cmd/file.rs
+index 5a47e99b..011ec3c0 100644
+--- a/crates/engine/src/cmd/file.rs
++++ b/crates/engine/src/cmd/file.rs
+@@ -2855,7 +2855,7 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
+                 show_meanwhile(s, provisional, path, &checked, disk);
+             }
+             let saved = file.model.as_ref().or_else(|| kept.as_ref().filter(|k| k.current).and_then(|k| k.model.as_ref()));
+-            Session::opened_validating(doc, saved, s.validation())
++            Session::opened_beside(doc, saved, s.validation(), &s.model)
+         }
+         (None, None) => return Err(EngineError::Other(format!("{path}: the design could not be opened"))),
+     };
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+index 6d4e54d3..d592f80b 100644
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -3135,6 +3135,17 @@ impl Session {
+         Self::opened_healing_mode(doc, None, validation, None, false, Some(from))
+     }
+ 
++    /// [`Self::opened_validating`], sharing the evaluation cache of `from`, the model the session
++    /// has open: another state of the same design evaluates only what differs from it.
++    pub(crate) fn opened_beside(
++        doc: Document,
++        saved: Option<&solidcraft_doc::SavedModel>,
++        validation: solidcraft_kernel::Validation,
++        from: &Model,
++    ) -> Self {
++        Self::opened_healing_mode(doc, saved, validation, None, false, Some(from))
++    }
++
+     fn opened_healing_mode(
+         mut doc: Document,
+         saved: Option<&solidcraft_doc::SavedModel>,
+@@ -3152,7 +3163,12 @@ impl Session {
+         let mut doc = Arc::new(doc);
+         // A model saved under another check mode holds that mode's results: evaluated again.
+         let model = match Self::saved_model_with_mode(&doc, saved, final_only).filter(|model| model.validation() == validation) {
+-            Some(model) => model,
++            Some(mut model) => {
++                if let Some(from) = cache {
++                    model.share_cache(from);
++                }
++                model
++            }
+             None => {
+                 // Stored body names follow the numbering of the STEP reader that inserted each
+                 // file; this version's reader may number the bodies otherwise (#13382). The
 diff --git a/crates/kernel-solidcore/src/body.rs b/crates/kernel-solidcore/src/body.rs
 index 283b9647..7267d797 100644
 --- a/crates/kernel-solidcore/src/body.rs
@@ -1291,6 +1482,83 @@ index 00000000..3682483e
 +        same(&holed, &ops::union_all(&made.iter().collect::<Vec<_>>()).unwrap());
 +    }
 +}
+diff --git a/crates/mcp/src/server.rs b/crates/mcp/src/server.rs
+index 43eb5293..de6e4162 100644
+--- a/crates/mcp/src/server.rs
++++ b/crates/mcp/src/server.rs
+@@ -960,7 +960,12 @@ impl Tools for Agent {
+         self.backend.set_progress(progress.cloned());
+         self.backend.set_cancel_flag(self.cancel.clone());
+         let backend = self.backend.as_mut();
+-        let mut result = vfs::scoped(scope, || call_tool_with_context(backend, name, args, options, &ctx));
++        let in_process = backend.in_process();
++        let run = || vfs::scoped(scope, || call_tool_with_context(backend, name, args, options, &ctx));
++        let mut result = match progress {
++            Some(reporter) if in_process => telling_features(reporter, run),
++            _ => run(),
++        };
+         self.backend.set_progress(None);
+         self.backend.set_cancel_flag(None);
+         // Asked after the call: the first call may be the one that bridged to the app.
+@@ -1836,3 +1841,45 @@ impl Server {
+         self.inner.serve_http_listener(listener, config)
+     }
+ }
++
++/// How often a change of the feature being built is looked for.
++#[cfg(not(target_arch = "wasm32"))]
++const FEATURES_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
++
++/// Runs `f` and tells `reporter` which feature the session is building: its place in the
++/// timeline from 0, and how many there are. Only what takes a while is told.
++#[cfg(not(target_arch = "wasm32"))]
++fn telling_features<R>(reporter: &ProgressReporter, f: impl FnOnce() -> R) -> R {
++    use solidcraft_engine::doc::progress::{Progress, watch};
++    use std::sync::{Arc, atomic::AtomicBool};
++    /// Ends the watcher however `f` ends.
++    struct Over<'a>(&'a AtomicBool, std::thread::Thread);
++    impl Drop for Over<'_> {
++        fn drop(&mut self) {
++            self.0.store(true, Ordering::SeqCst);
++            self.1.unpark();
++        }
++    }
++    let progress = Arc::new(Progress::default());
++    let over = AtomicBool::new(false);
++    std::thread::scope(|scope| {
++        let watcher = scope.spawn(|| {
++            let mut told = None;
++            while !over.load(Ordering::SeqCst) {
++                std::thread::park_timeout(FEATURES_EVERY);
++                let now = progress.features();
++                if now.0 < now.1 && told != Some(now) && !over.load(Ordering::SeqCst) {
++                    told = Some(now);
++                    reporter.report(now.0 as f64, Some(now.1 as f64), Some("feature"));
++                }
++            }
++        });
++        let _over = Over(&over, watcher.thread().clone());
++        watch(progress.clone(), f)
++    })
++}
++
++#[cfg(target_arch = "wasm32")]
++fn telling_features<R>(_reporter: &ProgressReporter, f: impl FnOnce() -> R) -> R {
++    f()
++}
+diff --git a/rust-toolchain.toml b/rust-toolchain.toml
+index 11983125..12155a61 100644
+--- a/rust-toolchain.toml
++++ b/rust-toolchain.toml
+@@ -4,6 +4,6 @@
+ # oldest release the code builds on. solidcore/ keeps its own rust-toolchain.toml.
+ [toolchain]
+ channel = "1.99.1"
+-components = ["rustfmt", "clippy"]
+-targets = ["wasm32-unknown-unknown"]
++components = []
++targets = []
+ profile = "minimal"
 diff --git a/solidcore/crates/solidcore-kernel/src/topology/brep/p9.rs b/solidcore/crates/solidcore-kernel/src/topology/brep/p9.rs
 index 5ef3f001..655bc84c 100644
 --- a/solidcore/crates/solidcore-kernel/src/topology/brep/p9.rs

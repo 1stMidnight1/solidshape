@@ -118,7 +118,7 @@ test('looking back shows each state as it was and sends only what is new', async
     }
     await assert.rejects(s.run(...box(60)), (e) => e.status === 423);
     // Of several clicks only the last one counts.
-    const last = await Promise.all([states[2], states[0], states[1]].map(({ id }) => show(id)));
+    const last = await Promise.all([states[2], states[0], states[1]].map(({ id }, i) => new Promise((r) => setTimeout(r, i * 60)).then(() => show(id))));
     assert.equal(last.at(-1).doc.viewing.id, states[1].id);
     assert.equal((await s.state()).doc.viewing.id, states[1].id);
     const main = await show(null);

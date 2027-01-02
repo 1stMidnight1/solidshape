@@ -6,7 +6,7 @@ import { marksOf, nextId, recallFile, rememberFile } from '../cache.mjs';
 import { at, desk, hasDocument, later, thisDesk } from '../desks.mjs';
 import { ENGINE, ownEngine, reuses } from '../engine.mjs';
 import { about, alike, lend, shared } from '../solved.mjs';
-import { TAB_CACHE_DIR, WARM_DIR, isDrawing, metaState } from './base.mjs';
+import { TAB_CACHE_DIR, WARM_DIR, history, isDrawing, metaState } from './base.mjs';
 import { written } from './previews.mjs';
 import { working } from './saving.mjs';
 import { deskWith } from './tabs.mjs';
@@ -52,6 +52,19 @@ export function keepLater(d) {
     void keepSolved(d, to).catch((e) => console.warn('[Shapes]', e.message));
   };
   later(go, 3000).unref();
+}
+
+/** A version was made of the present state. People look at those again, so a larger one is kept with its shapes while it is there. */
+export function keepVersion(d) {
+  const { tab, bridge } = d;
+  const { revision } = bridge;
+  if (!tab.key || !tab.mark || isDrawing(tab) || d.saveTook < 100) return;
+  const keep = async () => {
+    if (d.tab !== tab || d.closed || bridge.revision !== revision || d.sketch != null) return;
+    const to = warmFile(await fs.promises.readFile(history.file(tab.mark)), tab.key);
+    if (!fs.existsSync(to)) await keepSolved(d, to);
+  };
+  later(() => void keep().catch((e) => console.warn('[Shapes]', e.message)), 2000).unref();
 }
 
 /** What tells the builds of the features in a file. Of one that an earlier process wrote nothing is known but that they are its own. */

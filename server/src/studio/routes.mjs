@@ -17,6 +17,7 @@ import { EXPORT_DIR, TAB_NAMES, UPLOAD_DIR, activeTab, checkAsked, history, link
 import { bringMaterial, changeFeature, colorParts, followInstances, forgetLook, isSimplified, makeWhole, nameParts, noteRename, runFeature, syncRenames, takeBack } from './build.mjs';
 import { opened, report } from './front.mjs';
 import { asideStep, comeTo, going, learn, noteHeld, park, release, slowOnes, watch } from './held.mjs';
+import { keepVersion } from './lending.mjs';
 import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan, tryJoint } from './previews.mjs';
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
 import { appearancesIn, countAndSize, lookAfter, placements, readShapes, snapshotBodiesFrom, withHelpers } from './shapes.mjs';
@@ -974,6 +975,7 @@ export async function answer(req, res, url, pathname, person) {
         if (body.id == null && (!last || last.version || JSON.stringify(last.studios) !== JSON.stringify(history.now.studios))) id = (await history.add('')).id;
         return history.name(id, body.name == null ? null : { name: String(body.name).trim().slice(0, 120) || 'Version', description: String(body.description || '').slice(0, 10000), ...(person && { by: person.name }) });
       });
+      if (body.id == null) for (const d of working()) keepVersion(d);
       broadcast({ type: 'history' });
       return sendJson(res, 200, { id: entry.id });
     }

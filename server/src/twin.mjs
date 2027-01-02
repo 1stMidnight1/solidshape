@@ -29,6 +29,9 @@ const signature = (d) =>
     d.units,
   ]);
 
+/** The colors of parts and faces, which the design does not tell. */
+const paintOf = (list) => JSON.stringify([list.bodies, list.faces].map((all) => Object.entries(all ?? {}).map((one) => JSON.stringify(Array.isArray(all) ? one[1] : one)).sort()));
+
 export class Twin {
   /** `save` writes the document from the main engine into `file` for the copy to load. */
   constructor(main, copy, file, save, rests = () => false) {
@@ -224,6 +227,9 @@ export class Twin {
    */
   async start(fn, { keep = false, reads = false, aside = false, lend = false, first = null } = {}) {
     const design = await this.main.inspect();
+    // In a sketch no colors change, and asking would take time.
+    const looks = design.active_sketch == null ? await this.main.execute('appearance.list', {}).catch(() => null) : null;
+    const paint = looks && paintOf(looks);
     first?.(design);
     this.seen(design);
     const load = !this.ok;
@@ -251,9 +257,11 @@ export class Twin {
       if (!keep || load || this.at !== design.revision) {
         if (!load) await this.back();
         const own = await this.copy.inspect();
-        if (this.spoiled >= mine || signature(own) !== signature(design)) {
+        // Just loaded, it has the colors that are in the file.
+        const faded = !load && paint && own.active_sketch == null && paintOf(await this.copy.execute('appearance.list', {})) !== paint;
+        if (this.spoiled >= mine || faded || signature(own) !== signature(design)) {
           this.top += 1000;
-          this.drop('it differs');
+          this.drop(faded ? 'its colors differ' : 'it differs');
           if (process.env.SOLIDSHAPE_DEBUG) {
             const [a, b] = [signature(own), signature(design)];
             const i = [...a].findIndex((c, k) => c !== b[k]);

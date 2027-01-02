@@ -1,5 +1,6 @@
 /** Previews, made by the second engine. */
 import fs from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { marksOf, rememberFile } from '../cache.mjs';
 import { desk, thisDesk } from '../desks.mjs';
 import { readImages } from '../images.mjs';
@@ -15,6 +16,8 @@ import { addWires, lightFile } from './state.mjs';
 /** Lets an engine write its design, with all its shapes unless it is to be `bare`, and with the list of tabs if one is given. */
 async function writeShapes(br, file, list = null, bare = false) {
   const t0 = performance.now();
+  // Writing down what is there already is no step, and the undo after it would take back the last change instead.
+  if (holds(await br.inspect(), list)) list = null;
   if (list) await br.run([['document.metadata.set', { key: STUDIOS_METADATA_KEY, value: list }]], { also: LOOK });
   try {
     await br.execute('file.save_as', { path: file, overwrite: true, ...(bare && { cache: false, preview: false }) });
@@ -23,19 +26,19 @@ async function writeShapes(br, file, list = null, bare = false) {
   }
   if (!bare) desk.saveTook = performance.now() - t0;
 }
-const holds = (design, list) => !list || JSON.stringify(design.metadata?.[STUDIOS_METADATA_KEY]) === JSON.stringify(list);
+/** Whether a design has the list of tabs in it. The engine may give the fields in another order. */
+const holds = (design, list) => !list || isDeepStrictEqual(design.metadata?.[STUDIOS_METADATA_KEY], JSON.parse(JSON.stringify(list)));
 
 /** The preview engine writes the tab at this desk while everybody goes on. Saving the document takes it from there. With `inside` a job of the main engine waits for it. */
 export async function writeAhead(list = null, { bare = false, inside = false } = {}) {
   const d = thisDesk();
   let is = null;
-  let whole = true;
   const now = await (inside ? d.bridge.inspect() : d.bridge.runSerial(() => d.bridge.inspect()));
   if (written(d, false)?.list === JSON.stringify(list) && (bare || !d.ahead.bare)) return;
   await d.twin[inside ? 'wait' : 'use'](
     async () => {
       d.ahead = null;
-      await writeShapes(d.copy, d.aheadFile, whole ? null : list, bare);
+      await writeShapes(d.copy, d.aheadFile, list, bare);
       d.ahead = is;
     },
     {
@@ -43,7 +46,6 @@ export async function writeAhead(list = null, { bare = false, inside = false } =
       aside: holds(now, list),
       first: (design) => {
         noteRev(d.tab, design);
-        whole = holds(design, list);
         is = { tab: d.tab, load: d.tab.load, revision: design.revision, facts: factsOf(d.tab), list: JSON.stringify(list), marks: marksOf(d.bridge, design), bare };
       },
     }
@@ -60,7 +62,7 @@ export async function syncPreviewFile(br = isDrawing() ? desk.bridge : null, lis
   if (noted ? desk.synced === revKey + noted : desk.synced?.startsWith(revKey)) return;
   revKey += noted;
   if (br) await writeShapes(br, desk.syncFile);
-  else await desk.twin.wait(() => writeShapes(desk.copy, desk.syncFile, noted ? list : null));
+  else await desk.twin.wait(() => writeShapes(desk.copy, desk.syncFile, list));
   desk.synced = revKey;
   rememberFile(desk.syncFile, marksOf(desk.bridge, d));
 }

@@ -200,7 +200,13 @@ export async function add(type: string, name: string | undefined, options: Value
   if ((kind === 'joint') !== Boolean(state.assembly)) throw new Error(kind === 'joint' ? 'Joints are made in an assembly. Open one, or add one with the tabs tool.' : 'An assembly has no features of its own but joints. Open a Part Studio for this.');
   let s = fill(begin(kind, [], state)!, options, selections, state);
   if (name) s = { ...s, name, renamed: true };
-  const told = await build(s, state);
+  const told = await build(s, state).catch(async (e) => {
+    // Nothing in common with the part this way: as with a cut, the other way is what was meant.
+    if (s.values.op !== 'intersect' || !('flip' in s.values) || 'flip' in options || !/intersection is empty/.test(String(e?.message))) throw e;
+    const flip = !s.values.flip;
+    const other = await build({ ...s, values: { ...s.values, flip } }, state).catch(() => Promise.reject(e));
+    return `${other}\nThere was nothing in common the usual way, so it goes in the other direction (flip: ${flip}).`;
+  });
   if (s.values.op !== 'remove' || !('flip' in s.values)) return told;
   // A cut that meets no part is no error for the engine, but never what was meant.
   const idle = (now: AppState) => state.bodies.every((b) => Math.abs((now.bodies.find((x) => x.name === b.name)?.volumeMm3 ?? 0) - (b.volumeMm3 ?? 0)) < 1e-6);

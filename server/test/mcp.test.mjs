@@ -388,6 +388,35 @@ test('a fillet keeps its edge when a later size splits it, and one undo takes th
   assert.ok(Math.abs((await volume()) - (60000 - 10 * 40 * 5 - cut * 100)) < 1, String(await volume()));
 });
 
+test('what is kept in common goes the way the part is', async () => {
+  await use('create_document', { name: 'Common' });
+  await use('create_sketch', { on: 'Top', name: 'Base', steps: [{ op: 'rectangle', from: [0, 0], to: [100, 100] }] });
+  await use('add_feature', { type: 'extrude', name: 'Block', options: { depth: 50 }, selections: { profiles: 'Base' } });
+  await use('create_sketch', { on: 'Top', name: 'Core', steps: [{ op: 'rectangle', from: [20, 20], to: [60, 60] }] });
+  const made = { type: 'extrude', name: 'Keep', selections: { profiles: 'Core' } };
+  // Asked for the empty side, it stays an error.
+  await assert.rejects(use('add_feature', { ...made, options: { op: 'intersect', depth: 20, flip: true } }), /intersection is empty/);
+  const said = String(await use('add_feature', { ...made, options: { op: 'intersect', depth: 20 } }));
+  assert.match(said, /volume 32000 mm³/);
+  assert.match(said, /other direction \(flip: false\)/);
+});
+
+test('a new part does not take the name of a deleted one', async () => {
+  await use('create_document', { name: 'Names' });
+  const box = async (name, x) => {
+    await use('create_sketch', { on: 'Top', name: `${name} outline`, steps: [{ op: 'rectangle', from: [x, 0], to: [x + 100, 100] }] });
+    return /New: part:(Part \d+)/.exec(String(await use('add_feature', { type: 'extrude', name, options: { depth: 10 }, selections: { profiles: `${name} outline` } })))[1];
+  };
+  const first = await box('A', 10);
+  await use('add_feature', { type: 'boolean', name: 'Join', options: { op: 'union' }, selections: { tools: [first, await box('B', 60)] } });
+  const gone = await box('C', 400);
+  await use('add_feature', { type: 'deletePart', name: 'Gone', selections: { seeds: [gone] } });
+  const made = /New: part:(Part \d+)/.exec(String(await use('add_feature', { type: 'mirror', name: 'Other side', selections: { seeds: first, plane: 'Right' } })))[1];
+  assert.ok(made !== gone && made !== first, made);
+  // The deleted one stays deleted.
+  assert.equal(String(await use('get_overview')).match(/^ {2}part:/gm).length, 2);
+});
+
 test('a cut that misses its part tries the other ones', async () => {
   await use('create_document', { name: 'Lid' });
   const block = async (name, z, h) => {

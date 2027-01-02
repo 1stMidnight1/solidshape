@@ -275,10 +275,11 @@ export function syncRenames(depth) {
  * Parts of files and of other studios keep the names they come with.
  */
 export async function nameParts(id, had, remade = []) {
-  const now = (await desk.bridge.inspect()).bodies || [];
-  // Parts of features that wait keep their names.
-  const used = new Set([...now.map((b) => b.name), ...(tm().held?.names ?? [])]);
+  const { bodies: now = [], timeline = [] } = await desk.bridge.inspect();
   if (!now.some((b) => remade.includes(b.name) || !had.includes(b.name))) return;
+  // Parts of features that wait keep their names, and so do deleted ones: Delete part finds them by name.
+  const gone = timeline.filter((t) => t.type === 'RemoveFeature').map((t) => desk.bridge.execute('timeline.inspect', { feature: t.id }));
+  const used = new Set([...now.map((b) => b.name), ...(tm().held?.names ?? []), ...(await Promise.all(gone)).flatMap((r) => r.definition?.bodies ?? [])]);
   const sizes = await countAndSize(desk.bridge, now.map((b) => b.name).filter((n) => remade.includes(n) || !had.includes(n)));
   const steps = [];
   for (const b of now) {

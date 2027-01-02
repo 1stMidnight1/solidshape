@@ -32,6 +32,29 @@ function renamedParts(before, now, changed) {
   const names = new Set(now.bodies.map((b) => b.name));
   return before.bodies.some((b) => !names.has(b.name)) || now.bodies.some((b) => was.get(b.name) !== b.feature && !changed.has(b.feature));
 }
+/**
+ * A command as the engine gets it. Of a design that is opened without its shapes the engine would keep a copy of its own. For
+ * that it measures every part after every feature, a minute and more on all cores for a large one, and who opens the same
+ * design again waits for it. What is worth keeping is kept here (`studio/lending.mjs`).
+ */
+const sent = (command, params) => (command === 'doc.open' ? { reuse_import: false, ...params } : params);
+/** Before that it is not worth telling which feature the engine is at. */
+const TELL = 400;
+/** The features in the order they have while these commands run, as far as that is known. New ones are at no place here. */
+export function orderFor(timeline, steps) {
+  let ids = timeline.map((t) => t.id);
+  for (const [command, params] of steps) {
+    const some = new Set(params?.features ?? []);
+    if (/^(doc\.open|file\.)/.test(command)) return [];
+    if (command === 'timeline.delete') ids = ids.filter((id) => !some.has(id));
+    if (command === 'timeline.move_many') {
+      const rest = ids.filter((id) => !some.has(id));
+      rest.splice(rest.indexOf(params.after) + 1, 0, ...ids.filter((id) => some.has(id)));
+      ids = rest;
+    }
+  }
+  return ids;
+}
 /** A size that is a mere number of millimetres. The engine rounds one with many decimals. */
 const plain = (expression) => (/^-?\d{1,7}(\.\d{1,6})?( ?mm)?$/.test(expression) ? parseFloat(expression) : null);
 /**
@@ -211,6 +234,10 @@ export class SolidCraftBridge {
     /** The engine went away by itself; `onLost` brings its document back before anything else runs. */
     this.lost = false;
     this.onLost = null;
+    /** Hears which feature is being built in a change that takes a while, and null when that is over. Only an engine built from `engine/` tells. */
+    this.onBuilding = null;
+    this.order = null;
+    this.building = null;
     this.closed = false;
   }
 
@@ -243,6 +270,7 @@ export class SolidCraftBridge {
       } catch {
         return;
       }
+      if (msg.method === 'notifications/progress') return this.#at(msg.params);
       if (msg.id != null && this.pending.has(msg.id)) {
         const entry = this.pending.get(msg.id);
         this.pending.delete(msg.id);
@@ -301,6 +329,7 @@ export class SolidCraftBridge {
   }
 
   _rpc(method, params) {
+    if (method === 'tools/call' && this.order) params = { ...params, _meta: { progressToken: this.seq + 1 } };
     return new Promise((resolve, reject) => {
       if (!this.proc?.stdin.writable) {
         return reject(new Error('solidcraft-cli stdin not writable'));
@@ -310,6 +339,28 @@ export class SolidCraftBridge {
       if (this.pending.size === 1) this.#heard();
       this.proc.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
     });
+  }
+
+  /** The engine is at another feature, the one at `progress` of the timeline. */
+  #at({ progressToken, progress, message } = {}) {
+    if (message !== 'feature' || !this.order || !this.pending.has(progressToken)) return;
+    clearTimeout(this.toTell);
+    const tell = () => {
+      const id = this.order?.[progress] ?? null;
+      if (id === this.building) return;
+      this.building = id;
+      this.onBuilding?.(id);
+    };
+    const left = this.since + TELL - Date.now();
+    if (left <= 0) return tell();
+    this.toTell = setTimeout(tell, left);
+  }
+  #built() {
+    clearTimeout(this.toTell);
+    this.order = null;
+    if (this.building == null) return;
+    this.building = null;
+    this.onBuilding?.(null);
   }
 
   /** The engine answered, or has something to do again. */
@@ -397,7 +448,7 @@ export class SolidCraftBridge {
    */
   async batch(steps, how = { rollback: false }) {
     await this.ensureReady();
-    const res = await this._rpc('tools/call', { name: 'batch', arguments: { commands: steps.map(([command, params = {}]) => ({ command, params })), ...how } });
+    const res = await this._rpc('tools/call', { name: 'batch', arguments: { commands: steps.map(([command, params = {}]) => ({ command, params: sent(command, params) })), ...how } });
     // When a later feature fails because of the change, a sentence about that comes before the answer.
     for (const { text } of res?.content || []) {
       if (text?.[0] !== '{') continue;
@@ -441,7 +492,7 @@ export class SolidCraftBridge {
 
   /** One command by itself. */
   call(id, params = {}) {
-    return this.callTool('call_command', { id, params });
+    return this.callTool('call_command', { id, params: sent(id, params) });
   }
 
   /** Runs a command. `also` are questions about the design after it that are asked in the same message. */
@@ -468,6 +519,7 @@ export class SolidCraftBridge {
     const known = this.memo;
     const before = known.get(keyOf(WHOLE)) ?? null;
     this.trail.note(before, known);
+    if (this.onBuilding && this.writing === 1) this.order = orderFor(before?.timeline ?? [], steps);
     const twin = this.mirror?.(steps);
     let told = false;
     try {
@@ -540,6 +592,7 @@ export class SolidCraftBridge {
       throw e;
     } finally {
       this.writing--;
+      if (!this.writing) this.#built();
     }
   }
 

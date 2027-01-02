@@ -13,13 +13,14 @@ import { Twin } from '../twin.mjs';
 import { TAB_CACHE_DIR, activeTab, allowPaths, cliPath, history, isDrawing, links, metaState, packTabMeta, recalled, tabsHere, tm, unpackTabMeta } from './base.mjs';
 import { colorParts, isSimplified, makeWhole } from './build.mjs';
 import { release } from './held.mjs';
+import { learnEngine } from './lending.mjs';
 import { syncPreviewFile } from './previews.mjs';
 import { sendJson } from './routes.mjs';
 import { isChanged, loadTab, noteRev, saveActiveTabSnapshot, tabSnapshotPath, touchDocument, working } from './saving.mjs';
 import { withHelpers } from './shapes.mjs';
 import { collectFullState } from './state.mjs';
 import { noteState, renew, revive } from './steps.mjs';
-import { askNoMore, askWhether, broadcast, deskOf, lead, leadWith, nextAsk, present, refresh, tell, tellPeople } from './windows.mjs';
+import { askNoMore, askWhether, broadcast, deskOf, lead, leadWith, nextAsk, present, refresh, tell, tellBuilding, tellPeople } from './windows.mjs';
 
 /** Sets up a desk with engines that hold nothing yet. */
 export async function openDesk(warm = false) {
@@ -31,6 +32,7 @@ export async function openDesk(warm = false) {
     d.twin.forget();
   };
   d.bridge.onLate = d.copy.onLate = (late) => (late ? askWhether(d) : askNoMore(d));
+  d.bridge.onBuilding = (id) => tellBuilding(d, id);
   d.bridge.nextAsk = d.copy.nextAsk = (took) => nextAsk(d, took);
   await Promise.all([d.bridge, d.copy].map((br) => (warm ? warmUp(br, d.folder) : br.start())));
   desks.push(d);
@@ -55,6 +57,18 @@ function spareDesk(seat) {
   return empty ?? (hasRoom() ? null : left[0] ?? (alone ? own : null));
 }
 
+let coming = null;
+/** Somebody is about to look at older states: has a desk ready for that, as starting one takes a while. */
+export function readyDesk(seat) {
+  if (coming || spareDesk(seat) || !hasRoom()) return;
+  coming = openDesk().then((d) => {
+    d.leftAt = Date.now();
+    tidy();
+    return d;
+  });
+  coming.catch((e) => console.warn('[Desks]', e.message)).finally(() => (coming = null));
+}
+
 /** The window leaves the sketch it draws in. If nobody else does, the sketch is closed. */
 async function leaveSketch(seat, d) {
   d.drawers.delete(seat.browser);
@@ -73,6 +87,7 @@ export async function goTo(seat, tab, { old = null, first = null } = {}) {
   let d = old ? null : deskWith(tab);
   for (const other of working()) noteRev(other.tab, { revision: other.bridge.revision });
   if (!d) {
+    if (coming) await coming.catch(() => {});
     const made = !(d = spareDesk(seat)) && (d = await openDesk());
     await at(d, async () => {
       const was = { tab: d.tab, old: d.old };
@@ -83,6 +98,8 @@ export async function goTo(seat, tab, { old = null, first = null } = {}) {
       }
       d.drawers.clear();
       d.old = old;
+      // Planes are mostly where they are now.
+      if (old) for (const [name, was] of from?.planeFrames ?? []) if (!d.planeFrames.has(name)) d.planeFrames.set(name, was);
       try {
         await showTab(tab);
         await first?.();
@@ -144,7 +161,7 @@ export function tidy() {
     void withDocument(async () => {
       for (const d of leftDesks()) {
         if (desks.length < 2 || !isLeft(d)) continue;
-        if (!d.old && metaState.tabs.includes(d.tab) && Date.now() - d.leftAt < STAY && hasRoom()) continue;
+        if ((d.old || !d.tab || metaState.tabs.includes(d.tab)) && Date.now() - d.leftAt < STAY && hasRoom()) continue;
         if (!d.old && metaState.tabs.includes(d.tab)) {
           await at(d, async () => {
             const write = await noteState();
@@ -597,6 +614,7 @@ async function warmUp(br, folder) {
   try {
     await br.execute('solid.box', { length: 1, width: 1, height: 1 });
     await br.execute('file.save_as', { path: file, overwrite: true });
+    learnEngine(file);
   } catch (e) {
     console.warn('[Engine] could not warm up:', e.message);
   }

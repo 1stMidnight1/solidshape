@@ -174,6 +174,8 @@ export function checkAsked(what) {
 /** The tab the running job is about, and those that belong with it: the document's, or those of an older state of it. */
 export const activeTab = () => desk.tab;
 export const tabsHere = () => desk.old?.tabs ?? metaState.tabs;
+/** A state of a tab from the history knows the same parts as the tab it is a state of. */
+export const homeOf = (tab = activeTab()) => tab.as ?? tab.id;
 export const isDrawing = (tab = activeTab()) => tab?.type === 'drawing';
 export function tm() {
   return activeTab().meta;

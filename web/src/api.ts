@@ -333,6 +333,8 @@ interface ServerMessage {
   outside?: AppState['doc']['outside'];
   /** `late`: where the engine takes very long, null when that is over. */
   desk?: number | null;
+  /** `building`: the feature the engine is at, null when it is done. */
+  feature?: number | null;
   /** `present` */
   people?: Array<{ window: string; id: string; name: string; picture: number | null; tab: string | null; open: Open | null }>;
 }

@@ -28,6 +28,8 @@ export class Desk {
     /** The design is in the first; the second is for previews, see `Twin`. */
     this.bridge = new SolidCraftBridge(cli, allowed);
     this.copy = new SolidCraftBridge(cli, allowed);
+    /** What sets the builds of its features apart from those at other desks. */
+    this.bridge.scope = `@${this.n}`;
     this.twin = null;
     /** Where the design is written for the copy, and what the copy writes of its own. */
     this.syncFile = path.join(this.folder, 'sync.sc');
@@ -39,6 +41,8 @@ export class Desk {
     /** Where it is written while everybody goes on, and what is in there: { tab, load, revision, facts, list, marks, bare }. */
     this.aheadFile = path.join(this.folder, 'ahead.sc');
     this.ahead = null;
+    /** The state that was noted last: { load, revision, is }, see `about`. */
+    this.noted = null;
     /** Milliseconds the design takes to be written with its shapes. */
     this.saveTook = 0;
     /** The tab in the engines. */

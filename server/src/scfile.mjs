@@ -23,7 +23,10 @@ function directory(buf) {
   return entries;
 }
 
-const unpack = (e) => (e.head.readUInt16LE(10) === 8 ? zlib.inflateRawSync(e.raw) : e.raw);
+/** The content of an entry, or only the beginning of it: what the first `some` bytes of it in the file hold. */
+export const unpack = (e, some = null) => (e.head.readUInt16LE(10) !== 8 ? e.raw : some ? zlib.inflateRawSync(e.raw.subarray(0, some), { finishFlush: zlib.constants.Z_SYNC_FLUSH }) : zlib.inflateRawSync(e.raw));
+/** Name -> entry as it is in the file, to go into another one. */
+export const entriesOf = (buf) => new Map(directory(buf).map((e) => [e.name, e]));
 
 /** Entry name -> function that gives its content. */
 export function readZip(file) {
@@ -45,13 +48,13 @@ export function readOwn(file) {
 export function solvedBy(buf) {
   const e = directory(buf).find((e) => e.name === 'cache/model.json');
   if (!e) return null;
-  const start = (e.head.readUInt16LE(10) === 8 ? zlib.inflateRawSync(e.raw.subarray(0, 1 << 17), { finishFlush: zlib.constants.Z_SYNC_FLUSH }) : e.raw).toString('latin1', 0, 1 << 19);
+  const start = unpack(e, 1 << 17).toString('latin1', 0, 1 << 19);
   return `${start.match(/"app":"([^"]*)"/)?.[1]} ${start.match(/"build":"[^"]*\/([^"]*)"/)?.[1]}`;
 }
 
 const ownEntry = (data) => entryOf(OWN, Buffer.from(JSON.stringify(data)));
-function entryOf(name, text) {
-  const raw = zlib.deflateRawSync(text);
+export function entryOf(name, text, level = 6) {
+  const raw = zlib.deflateRawSync(text, { level });
   const head = Buffer.alloc(46);
   head.writeUInt32LE(0x02014b50, 0);
   head.writeUInt16LE(20, 4);
@@ -124,7 +127,7 @@ export async function writeWhole(to, data) {
   }
 }
 
-function pack(entries, data) {
+export function pack(entries, data) {
   entries = [...entries];
   if (data) entries.push(ownEntry(data));
   const body = [];

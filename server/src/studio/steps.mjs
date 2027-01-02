@@ -6,10 +6,12 @@ import { apart, at, desk, desks, later, thisDesk, withDocument } from '../desks.
 import { nameOf, stampOf } from '../files.mjs';
 import { Links } from '../links.mjs';
 import { gist, readOwn, readZip } from '../scfile.mjs';
+import { about } from '../solved.mjs';
 import { UNDO_CAP } from '../solidcraft-bridge.mjs';
-import { TAB_CACHE_DIR, WARM_DIR, activeTab, history, isDrawing, makeTab, metaState, packTabMeta, tm, unpackTabMeta, useLinks } from './base.mjs';
+import { TAB_CACHE_DIR, activeTab, history, homeOf, isDrawing, makeTab, metaState, packTabMeta, tm, unpackTabMeta, useLinks } from './base.mjs';
 import { ask, report } from './front.mjs';
 import { release } from './held.mjs';
+import { keepSolved, noteBuilt } from './lending.mjs';
 import { writeAhead } from './previews.mjs';
 import { factsOf, isDirty, isSlow, isTab, listOfTabs, loadTab, noteRev, openDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, tabsFor, working } from './saving.mjs';
 import { collectFullState } from './state.mjs';
@@ -141,6 +143,8 @@ export async function noteState() {
     const all = d.keptAll;
     d.keptAll = false;
     await written;
+    noteBuilt(copy, d.copy);
+    d.noted = { load: undo.load, revision: design.revision, is: about(copy) };
     // The other tabs are as they were noted or left last; those at other desks note themselves.
     const { tabs } = metaState;
     const studios = [];
@@ -297,10 +301,7 @@ async function solveFiles() {
     const { warm, warmAt } = d.tab;
     d.tab.warm = null;
     if (!warm || warmAt !== d.bridge.revision || isDrawing(d.tab)) continue;
-    const copy = path.join(TAB_CACHE_DIR, `_warm-${nextId()}.sc`);
-    await d.twin.use(() => d.copy.execute('file.save_as', { path: copy, overwrite: true }), { aside: true });
-    await fs.promises.mkdir(WARM_DIR, { recursive: true });
-    await fs.promises.rename(copy, warm);
+    await keepSolved(d, warm);
   }
   if (metaState.tabs.some((t) => t.bare)) await saveFileNow(true);
 }
@@ -371,6 +372,9 @@ export function tabsOf(entry) {
   const stamp = nextId();
   return entry.studios.map((s, i) => {
     const tab = makeTab({ id: `ps-${stamp}-${i}`, name: s.name, ...isTab(s), mark: s.mark });
+    // What did not change since is known already.
+    const now = metaState.tabs.find((t) => t.key === tab.key);
+    if (now) tab.as = homeOf(now);
     if (s.mark && fs.existsSync(history.file(s.mark))) {
       tab.filePath = tabSnapshotPath(tab.id);
       fs.copyFileSync(history.file(s.mark), tab.filePath);
@@ -388,7 +392,7 @@ export async function loadStudios(entry, key = null) {
   desk.old = null;
   desk.tab = tabs.find((t) => t.key === key) ?? tabs[entry.active] ?? tabs[0];
   try {
-    await loadTab(activeTab());
+    await loadTab(activeTab(), [was.old, was].map((o) => o?.tabs.find((t) => t.key === activeTab().key)?.filePath));
     await readPendingMeta(activeTab());
   } catch (e) {
     Object.assign(metaState, { tabs: was.tabs, units: was.units });

@@ -9,6 +9,8 @@ import { Devices } from './Devices';
 
 interface TopBarProps {
   docName: string;
+  /** The version or change that is open instead of Main. */
+  viewing: string | null;
   units: string;
   connected: boolean;
   engineVersion: string;
@@ -36,6 +38,7 @@ interface TopBarProps {
 
 const TopBarView: React.FC<TopBarProps> = ({
   docName,
+  viewing,
   units,
   connected,
   engineVersion,
@@ -138,7 +141,7 @@ const TopBarView: React.FC<TopBarProps> = ({
           </button>
         )}
 
-        <span className="ss-branch-badge" title="Active workspace">Main</span>
+        <span className="ss-branch-badge" title={viewing ?? 'Active workspace'}>{viewing ?? 'Main'}</span>
       </div>
 
       <div className="ss-topbar-right">

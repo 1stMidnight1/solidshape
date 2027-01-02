@@ -21,7 +21,7 @@ export const deskOf = (seat) => (desks.includes(seat.desk) ? seat.desk : lead())
 let leading = null;
 export const leadWith = (d) => (leading = d);
 export function lead() {
-  if (!desks.includes(leading) || leading.old) leading = desks.find((d) => !d.old) ?? desks[0];
+  if (!desks.includes(leading) || leading.old) leading = desks.find((d) => !d.old && d.tab) ?? desks.find((d) => !d.old) ?? desks[0];
   return leading;
 }
 
@@ -56,6 +56,17 @@ export function setPatience(seat, seconds) {
   for (const d of desks) if ((seat.desk ?? d) === d) for (const br of [d.bridge, d.copy]) br.reset();
 }
 export const askNoMore = (d) => !d.bridge.late && !d.copy.late && tell({ type: 'late', desk: null }, waitingFor(d));
+/** Tells the windows at a desk which feature the engine is building there, and with null that it is done. */
+export function tellBuilding(d, id) {
+  // One that is a step of another feature is not in their list.
+  for (let owner = id; owner != null; ) {
+    id = owner;
+    owner = [...d.helpersOf].find(([, list]) => list.includes(id))?.[0] ?? null;
+  }
+  const to = id == null ? d.hearing ?? [] : present(d);
+  d.hearing = id == null ? null : [...new Set([...(d.hearing ?? []), ...to])];
+  tell({ type: 'building', feature: id }, to);
+}
 /** Somebody does not want to wait any longer. `alone`: the window that says so, if it only speaks for itself. */
 export function stopWaiting(n, alone = null) {
   const d = desks.find((x) => x.n === n);

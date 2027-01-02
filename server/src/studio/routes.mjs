@@ -17,6 +17,7 @@ import { EXPORT_DIR, TAB_NAMES, UPLOAD_DIR, activeTab, checkAsked, history, link
 import { bringMaterial, changeFeature, colorParts, followInstances, forgetLook, isSimplified, makeWhole, nameParts, noteRename, runFeature, syncRenames, takeBack } from './build.mjs';
 import { opened, report } from './front.mjs';
 import { asideStep, comeTo, going, learn, noteHeld, park, release, slowOnes, watch } from './held.mjs';
+import { keepVersion } from './lending.mjs';
 import { READS, bodiesBefore, computePreview, finalBodies, finePreview, onLoan, tryJoint } from './previews.mjs';
 import { loadTab, openDocument, renameDocument, saveActiveTabSnapshot, saveDocument, tabSnapshotPath, touchDocument, working } from './saving.mjs';
 import { appearancesIn, countAndSize, lookAfter, placements, readShapes, snapshotBodiesFrom, withHelpers } from './shapes.mjs';
@@ -24,7 +25,7 @@ import { matchConfig, matchSizes } from './configs.mjs';
 import { gridResult, gridSteps } from './grid.mjs';
 import { collectFullState, dialogsAt, faceSketches, keepOutline, markHelpers, noteBar, noteGesture, notePattern, setAside, sketchesIn } from './state.mjs';
 import { bringOthers, canTravel, depthOf, edited, follow, keepNow, known, loadStudios, noteState, saveNow, settle, tabsOf, tellOf, tooLong, travel } from './steps.mjs';
-import { addTab, bringFor, callOf, change, checkTab, deskWith, dropVariables, freshen, goTo, insertShape, moving, readPendingMeta, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
+import { addTab, bringFor, callOf, change, checkTab, deskWith, dropVariables, freshen, goTo, insertShape, moving, readPendingMeta, readyDesk, removeTab, tabOf, withNamesOfTabs, withStudio } from './tabs.mjs';
 import { broadcast, deskOf, lead, present, refreshAll, seats, tell, tellCommon } from './windows.mjs';
 
 /** What cannot be done to an older state. */
@@ -956,6 +957,7 @@ export async function answer(req, res, url, pathname, person) {
     }
 
     if (pathname === '/api/history' && req.method === 'GET') {
+      if (!desk.old) readyDesk(req.seat);
       return sendJson(res, 200, {
         entries: history.entries.map(({ id, t, what, by, version }) => ({ id, t, what, by, version })),
       });
@@ -973,6 +975,7 @@ export async function answer(req, res, url, pathname, person) {
         if (body.id == null && (!last || last.version || JSON.stringify(last.studios) !== JSON.stringify(history.now.studios))) id = (await history.add('')).id;
         return history.name(id, body.name == null ? null : { name: String(body.name).trim().slice(0, 120) || 'Version', description: String(body.description || '').slice(0, 10000), ...(person && { by: person.name }) });
       });
+      if (body.id == null) for (const d of working()) keepVersion(d);
       broadcast({ type: 'history' });
       return sendJson(res, 200, { id: entry.id });
     }
@@ -981,7 +984,10 @@ export async function answer(req, res, url, pathname, person) {
     if (/^\/api\/history\/(show|restore)$/.test(pathname) && req.method === 'POST') {
       const { id } = await readJsonBody(req);
       const restore = pathname.endsWith('restore');
+      const turn = (seat.looks = (seat.looks ?? 0) + 1);
       return moving(req, res, async () => {
+        // Someone who clicks through the list only waits for the last one.
+        if (!restore && turn !== seat.looks) return thisDesk();
         await settle();
         if (id == null) {
           const back = metaState.tabs.includes(seat.before) ? seat.before : metaState.tabs.find((t) => t.key === activeTab()?.key) ?? metaState.tabs[0];
